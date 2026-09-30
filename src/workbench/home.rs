@@ -57,6 +57,26 @@ impl HomeState {
             .cloned();
     }
 
+    /// Move the selection by `delta` within `targets` (one navigable zone).
+    /// A selection outside the zone enters it at the first item.
+    pub fn select_within(&mut self, targets: &[ResourceTarget], delta: isize, wrap: bool) {
+        if targets.is_empty() {
+            return;
+        }
+        let last = targets.len() - 1;
+        let next = match targets
+            .iter()
+            .position(|target| Some(target) == self.selected.as_ref())
+        {
+            None => 0,
+            Some(current) if wrap => {
+                (current as isize + delta).rem_euclid(targets.len() as isize) as usize
+            }
+            Some(current) => current.saturating_add_signed(delta).min(last),
+        };
+        self.selected = Some(targets[next].clone());
+    }
+
     /// Poll a worker and schedule at most one Git scan per five seconds. No Git
     /// subprocess or filesystem scan blocks the render thread.
     pub fn refresh_git(&mut self, workspace: &Path, force: bool) {

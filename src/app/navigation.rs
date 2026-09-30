@@ -134,6 +134,17 @@ impl App {
                 };
                 self.activate_workbench_tab(tabs[next]);
             }
+            // Session and Home are not closable; leave Ctrl+W to the composer
+            // (delete word) instead of silently switching views.
+            KeyCode::Char('w')
+                if self.mode == Mode::Chat
+                    && matches!(
+                        self.active_workbench_tab(),
+                        WorkbenchTab::Home | WorkbenchTab::Session
+                    ) =>
+            {
+                return false;
+            }
             KeyCode::Char('w') => match self.active_workbench_tab() {
                 WorkbenchTab::File(index) => {
                     self.activate_workbench_tab(WorkbenchTab::CloseFile(index))

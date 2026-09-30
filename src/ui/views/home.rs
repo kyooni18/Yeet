@@ -3,7 +3,10 @@ use super::super::{
     support::{icons, theme},
 };
 use crate::{
-    app::{App, HomeAction},
+    app::{
+        App, HomeAction,
+        focus::{FocusView, Zone},
+    },
     workbench::{ResourceItem, ResourceKind, ResourceTarget},
 };
 use ratatui::{
@@ -29,9 +32,13 @@ fn draw_compact(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     ])
     .split(area);
     tabbar::draw(frame, app, rows[0], tabbar::Active::Home);
+    app.focus_map.begin(Some(FocusView::Home));
+    app.focus_map.register(Zone::Composer, rows[2]);
     if area.width >= 75 {
         let panes = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
             .split(rows[1]);
+        app.focus_map.register(Zone::Main, panes[0]);
+        app.focus_map.register(Zone::Inspector, panes[1]);
         draw_activity(frame, app, panes[0]);
         frame.render_widget(Block::default().style(theme::base()), panes[1]);
         draw_inspector(
@@ -45,6 +52,7 @@ fn draw_compact(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             ),
         );
     } else {
+        app.focus_map.register(Zone::Main, rows[1]);
         draw_activity(frame, app, rows[1]);
     }
     draw_composer(frame, app, rows[2]);
@@ -219,7 +227,7 @@ fn draw_activity(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
     if app.home.scroll + capacity < rows.len() {
         frame.render_widget(
-            Paragraph::new("↓ more  ·  Esc then j/k").style(Style::default().fg(theme::muted())),
+            Paragraph::new("↓ more  ·  Esc then ↑/↓").style(Style::default().fg(theme::muted())),
             Rect::new(
                 area.x + 2,
                 area.bottom().saturating_sub(usage_height + 1),
@@ -367,7 +375,7 @@ fn draw_inspector(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         return;
     }
     let Some(item) = app.home.selected_item() else {
-        frame.render_widget(Paragraph::new(format!("{}\n\nSelect a session, recent view, task or changed file.\n\nEsc  Browse Home\ni    Write a prompt", app.home.content.workspace.display())).style(Style::default().fg(theme::text_dim())).wrap(Wrap { trim: true }), Rect::new(area.x, area.y + 2, area.width, area.height.saturating_sub(2)));
+        frame.render_widget(Paragraph::new(format!("{}\n\nSelect a session, recent view, task or changed file.\n\nEsc  Browse Home\nTab  Next session\ni    Write a prompt", app.home.content.workspace.display())).style(Style::default().fg(theme::text_dim())).wrap(Wrap { trim: true }), Rect::new(area.x, area.y + 2, area.width, area.height.saturating_sub(2)));
         return;
     };
     let title = Paragraph::new(item.title.clone())
@@ -408,14 +416,17 @@ fn draw_inspector(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         ResourceKind::View => "Open view →",
     };
     let button = Rect::new(area.x, button_y, area.width, 1);
-    frame.render_widget(
-        Paragraph::new(label).style(Style::default().fg(theme::text())),
-        button,
-    );
+    let focused = !app.input_focused && app.home_focus == Zone::Inspector;
+    let button_style = if focused {
+        theme::selected().add_modifier(ACTIVE)
+    } else {
+        Style::default().fg(theme::text())
+    };
+    frame.render_widget(Paragraph::new(label).style(button_style), button);
     let target = item.target.clone();
     app.home_targets.push((button, HomeAction::Open(target)));
     frame.render_widget(
-        Paragraph::new("Esc  Browse   j/k  Select   Enter  Open")
+        Paragraph::new("Tab  Session   ←↓↑→  Move   Enter  Open   i  Prompt")
             .style(Style::default().fg(theme::muted()))
             .wrap(Wrap { trim: true }),
         Rect::new(area.x, area.bottom() - 2, area.width, 2),
@@ -462,16 +473,13 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     );
     let columns = Layout::horizontal([Constraint::Length(scale_x(232) as u16), Constraint::Min(1)])
         .split(body);
-    draw_sessions_rail(
-        frame,
-        app,
-        Rect::new(
-            columns[0].x,
-            columns[0].y,
-            columns[0].width,
-            columns[0].height + composer_height,
-        ),
+    let rail = Rect::new(
+        columns[0].x,
+        columns[0].y,
+        columns[0].width,
+        columns[0].height + composer_height,
     );
+    draw_sessions_rail(frame, app, rail);
     let activity_width = scale_x(540).min(columns[1].width as u32) as u16;
     let content_inset = scale_x(30) as u16;
     let inspector_x = bounds.x + scale_x(832) as u16;
@@ -486,16 +494,26 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         inspector,
     );
     let inspector_inset = scale_x(24) as u16;
-    draw_activity(
-        frame,
-        app,
-        Rect::new(
-            columns[1].x + content_inset,
-            body.y,
-            activity_width,
-            body.height,
-        ),
+    let activity = Rect::new(
+        columns[1].x + content_inset,
+        body.y,
+        activity_width,
+        body.height,
     );
+    let composer = Rect::new(
+        bounds.x + scale_x(232) as u16,
+        rows[2].y,
+        bounds.width.saturating_sub(scale_x(232) as u16),
+        rows[2].height,
+    );
+    app.focus_map.begin(Some(FocusView::Home));
+    if !app.home.content.sessions.is_empty() {
+        app.focus_map.register(Zone::Rail, rail);
+    }
+    app.focus_map.register(Zone::Main, activity);
+    app.focus_map.register(Zone::Inspector, inspector);
+    app.focus_map.register(Zone::Composer, composer);
+    draw_activity(frame, app, activity);
     draw_inspector(
         frame,
         app,
@@ -506,16 +524,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
             inspector.height,
         ),
     );
-    draw_composer(
-        frame,
-        app,
-        Rect::new(
-            bounds.x + scale_x(232) as u16,
-            rows[2].y,
-            bounds.width.saturating_sub(scale_x(232) as u16),
-            rows[2].height,
-        ),
-    );
+    draw_composer(frame, app, composer);
     status::draw(frame, app, rows[3]);
 }
 
@@ -537,6 +546,7 @@ fn draw_composer(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::focus::{FocusView, Zone};
     use crate::{
         model::{
             AgentTaskItem, AuthProviderItem, FrontendCommand, ProviderUsageStatus,
@@ -672,6 +682,26 @@ mod tests {
         terminal
             .draw(|frame| crate::ui::draw(frame, &mut app))
             .unwrap();
+        // Arrows follow the wide layout: rail -> activity -> inspector, composer
+        // below; Esc never leaves Home and a draft keeps arrows in the composer.
+        let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        app.focus_zone(FocusView::Home, Zone::Rail);
+        assert!(matches!(
+            app.home.selected,
+            Some(ResourceTarget::Session(_))
+        ));
+        assert!(app.handle_focus_key(&press(KeyCode::Right)));
+        assert_eq!(app.focused_zone(FocusView::Home), Zone::Main);
+        assert!(app.handle_focus_key(&press(KeyCode::Char('l'))));
+        assert_eq!(app.focused_zone(FocusView::Home), Zone::Inspector);
+        assert!(app.handle_home_key(&press(KeyCode::Esc)));
+        assert!(app.home_visible() && !app.input_focused);
+        assert!(app.handle_focus_key(&press(KeyCode::Down)));
+        assert_eq!(app.focused_zone(FocusView::Home), Zone::Composer);
+        assert!(!app.handle_focus_key(&press(KeyCode::Up)));
+        assert!(!app.handle_focus_key(&press(KeyCode::Left)));
+        assert!(app.handle_home_key(&press(KeyCode::Esc)));
+        assert_eq!(app.focused_zone(FocusView::Home), Zone::Inspector);
         let new = app
             .home_targets
             .iter()

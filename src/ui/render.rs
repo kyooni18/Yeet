@@ -23,6 +23,7 @@ use status::draw as draw_status;
 
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     app.observe_workbench_view();
+    app.focus_map.begin(None);
     app.home_targets.clear();
     app.tab_targets.clear();
     app.view_targets.clear();
@@ -165,6 +166,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         );
     }
     let composer_area = Rect::new(pane.x, chunks[4].y, pane.width, chunks[4].height);
+    register_session_focus(app, pane, composer_area);
     draw_input(frame, app, composer_area, area.x + 1);
     draw_status(frame, app, status_area);
     views::sessions::draw_context_menu(frame, app);
@@ -201,6 +203,24 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     }
 
     chrome::draw(frame, app);
+}
+
+fn register_session_focus(app: &mut App, pane: Rect, composer: Rect) {
+    use crate::app::focus::{FocusView, Zone};
+    app.focus_map.begin(Some(FocusView::Session));
+    let (x, y, width, height) = app.sidebar_area;
+    app.focus_map
+        .register(Zone::Rail, Rect::new(x, y, width, height));
+    app.focus_map.register(
+        Zone::Main,
+        Rect::new(
+            pane.x,
+            pane.y,
+            pane.width,
+            composer.y.saturating_sub(pane.y),
+        ),
+    );
+    app.focus_map.register(Zone::Composer, composer);
 }
 
 fn draw_suggestions(

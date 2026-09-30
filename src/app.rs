@@ -8,6 +8,7 @@ pub mod files;
 mod home;
 pub(crate) use home::HomeAction;
 pub mod diff;
+pub(crate) mod focus;
 mod input;
 mod navigation;
 pub use navigation::WorkbenchTab;
@@ -156,6 +157,9 @@ pub struct App {
     pub(crate) sidebar_focus: bool,
     pub(crate) sidebar_cursor: usize,
     pub(crate) sidebar_nav_ids: Vec<Option<String>>,
+    pub(crate) focus_map: focus::FocusMap,
+    pub(crate) home_focus: focus::Zone,
+    pub(crate) diff_focus: focus::Zone,
     pub quit: bool,
     pub backend_message: Option<String>,
     pub stream_started_at: Option<Instant>,
@@ -234,6 +238,10 @@ impl Default for App {
             sidebar_focus: false,
             sidebar_cursor: 0,
             sidebar_nav_ids: Vec::new(),
+            focus_map: Default::default(),
+            // Home selects the first session by default, which lives in the rail.
+            home_focus: focus::Zone::Rail,
+            diff_focus: focus::Zone::Main,
             quit: false,
             backend_message: None,
             stream_started_at: None,
@@ -471,7 +479,7 @@ impl App {
             return Ok(());
         }
 
-        if self.handle_workbench_key(&event) {
+        if self.handle_workbench_key(&event) || self.handle_focus_key(&event) {
             return Ok(());
         }
         if self.handle_home_key(&event) {

@@ -194,9 +194,10 @@ impl App {
         self.mode = Mode::Diff;
     }
     pub(crate) fn handle_diff_key(&mut self, e: KeyEvent) {
-        if e.code == KeyCode::Esc {
-            self.mode = Mode::Chat;
-            self.home_override = Some(true);
+        // Views are left through tabs (Ctrl+Tab, Ctrl+W), never Esc.
+        if e.code == KeyCode::Esc
+            || !(e.modifiers - crossterm::event::KeyModifiers::SHIFT).is_empty()
+        {
             return;
         }
         if matches!(e.code, KeyCode::Enter | KeyCode::Char('o')) {
@@ -222,20 +223,25 @@ impl App {
             }
             return;
         }
+        let rail = self.focused_zone(super::focus::FocusView::Diff) == super::focus::Zone::Rail;
         let Some(s) = self.diff_tabs.get_mut(self.active_diff) else {
             return;
         };
         match e.code {
+            KeyCode::Down | KeyCode::Char('j') if rail => s.move_file(1),
+            KeyCode::Up | KeyCode::Char('k') if rail => s.move_file(-1),
+            KeyCode::Home | KeyCode::Char('g') if rail => s.move_file(isize::MIN / 2),
+            KeyCode::End | KeyCode::Char('G') if rail => s.move_file(isize::MAX / 2),
             KeyCode::Down | KeyCode::Char('j') => {
                 s.scroll = (s.scroll + 1).min(s.lines.len().saturating_sub(1))
             }
             KeyCode::Up | KeyCode::Char('k') => s.scroll = s.scroll.saturating_sub(1),
             KeyCode::PageDown => s.scroll = (s.scroll + 15).min(s.lines.len().saturating_sub(1)),
             KeyCode::PageUp => s.scroll = s.scroll.saturating_sub(15),
-            KeyCode::Home => s.scroll = 0,
-            KeyCode::End => s.scroll = s.lines.len().saturating_sub(1),
-            KeyCode::Right | KeyCode::Char(']') => s.move_file(1),
-            KeyCode::Left | KeyCode::Char('[') => s.move_file(-1),
+            KeyCode::Home | KeyCode::Char('g') => s.scroll = 0,
+            KeyCode::End | KeyCode::Char('G') => s.scroll = s.lines.len().saturating_sub(1),
+            KeyCode::Char(']') => s.move_file(1),
+            KeyCode::Char('[') => s.move_file(-1),
             KeyCode::Char('f') => {
                 s.full = !s.full;
                 s.scroll = 0;
@@ -365,6 +371,18 @@ mod tests {
             .map(|c| c.symbol())
             .collect::<String>();
         assert!(rendered.contains("changes only"));
+        // Esc never leaves the view; Tab switches rail files from the patch and
+        // h focuses the rail, where k moves the file selection.
+        let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        app.handle_diff_key(press(KeyCode::Esc));
+        assert_eq!(app.mode, Mode::Diff);
+        let first = app.diff_tabs[0].selected;
+        assert!(app.handle_focus_key(&press(KeyCode::Tab)));
+        assert_ne!(app.diff_tabs[0].selected, first);
+        assert!(app.handle_focus_key(&press(KeyCode::Char('h'))));
+        assert_eq!(app.diff_focus, crate::app::focus::Zone::Rail);
+        app.handle_diff_key(press(KeyCode::Char('k')));
+        assert_eq!(app.diff_tabs[0].selected, first);
         app.handle_diff_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.mode, Mode::Files);
         assert_eq!(app.files.as_ref().unwrap().tabs[0], root.join("alpha.rs"));

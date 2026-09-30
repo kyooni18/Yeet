@@ -763,3 +763,32 @@ expands the selected work unit; the draft is never edited/submitted by these key
 Selection is hidden while the composer or session rail has focus. A click on a
 work header also selects it when the composer is unfocused; drag-to-copy remains
 independent. Active/failed tool groups retain automatic expansion.
+
+### Keyboard navigation model
+
+One model for every workbench view (`src/app/focus.rs`):
+
+- **Spatial focus.** Each frame, the renderer registers the zones it actually
+  drew (`Rail`, `Main`, `Inspector`, `Composer`) with their screen rectangles.
+  Arrow keys, and `hjkl` outside text entry, first move inside the focused zone
+  (lists, transcript work items, patch scroll). A direction the zone does not
+  consume moves focus to the nearest zone lying fully in that direction, scored
+  by edge gap plus cross-axis distance from the zone's center. Reversing the
+  last move returns to its origin even on a geometric tie. Hidden rails or
+  inspectors are simply not registered, so narrow layouts degrade naturally.
+- **Composer.** With a draft, the composer owns all arrows (caret, lines) and Tab
+  (completion). An empty composer lets arrows leave it (`←` to the rail, `↑` to
+  the content).
+- **Tab / Shift+Tab** switch the left-rail element from any zone: Session loads
+  the next/previous session, Home selects the next session, Diff selects the next
+  changed file. Files keeps Tab/Shift+Tab for its open file tabs (its rail is not
+  interactive). Ctrl+Tab remains workbench-tab switching.
+- **Esc never exits a view.** It only drops transient state: composer focus,
+  transcript selection, context menu, Files find/hints. Views are left via tabs
+  (Ctrl+Tab, Ctrl+W on closable tabs, launcher). Esc still closes modal dialogs
+  and the Views switcher overlay.
+- **Enter/Space activate**, arrows only move: the session rail no longer loads a
+  session on `→`, and Home no longer opens on `→` (it moves to the inspector,
+  whose Open button highlights when focused).
+- Ctrl+W on the non-closable Session/Home tabs is left to the composer
+  (delete word).

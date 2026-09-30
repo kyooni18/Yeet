@@ -3,7 +3,11 @@ use super::super::{
     components::{composer, status, tabbar},
     support::{icons, theme},
 };
-use crate::app::{App, WorkbenchTab, diff::DiffState};
+use crate::app::{
+    App, WorkbenchTab,
+    diff::DiffState,
+    focus::{FocusView, Zone},
+};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -28,6 +32,8 @@ pub(in crate::ui) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     ])
     .split(area);
     tabbar::draw(frame, app, rows[0], WorkbenchTab::Diff(app.active_diff));
+    app.focus_map.begin(Some(FocusView::Diff));
+    let rail_focused = app.diff_focus == Zone::Rail;
     let Some(s) = app.diff_tabs.get_mut(app.active_diff) else {
         return;
     };
@@ -45,7 +51,9 @@ pub(in crate::ui) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     ])
     .split(rows[1]);
     let (rail, main, inspector) = (cols[0], cols[1], cols[2]);
-    draw_rail(frame, s, rail);
+    app.focus_map.register(Zone::Rail, rail);
+    app.focus_map.register(Zone::Main, main);
+    draw_rail(frame, s, rail, rail_focused);
     let inset = if main.width >= 50 { 4 } else { 1 };
     let heading = Rect::new(
         main.x + inset,
@@ -183,7 +191,8 @@ pub(in crate::ui) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     status::draw(frame, app, rows[2]);
 }
 
-fn draw_rail(frame: &mut Frame<'_>, s: &mut DiffState, rail: Rect) {
+/// The selection keeps its highlight color only while the rail has focus.
+fn draw_rail(frame: &mut Frame<'_>, s: &mut DiffState, rail: Rect, focused: bool) {
     if rail.width == 0 {
         return;
     }
@@ -228,9 +237,14 @@ fn draw_rail(frame: &mut Frame<'_>, s: &mut DiffState, rail: Rect) {
     let mut last = rail.y + 1;
     for (row, (label, index)) in rows.into_iter().skip(start).take(available).enumerate() {
         let r = Rect::new(rail.x, rail.y + 1 + row as u16, rail.width, 1);
-        let style = if index == Some(s.selected) {
+        let style = if index == Some(s.selected) && focused {
             theme::surface()
                 .bg(theme::selected_color())
+                .fg(theme::text())
+                .add_modifier(Modifier::BOLD)
+        } else if index == Some(s.selected) {
+            theme::surface()
+                .bg(theme::surface_raised())
                 .fg(theme::text())
                 .add_modifier(Modifier::BOLD)
         } else {
@@ -343,7 +357,10 @@ fn draw_inspector(
         Line::styled(s.branch.clone(), Style::default().fg(theme::muted())),
         Line::raw(""),
         Line::styled("f context · n/p hunk", Style::default().fg(theme::muted())),
-        Line::styled("←/→ file · Enter open", Style::default().fg(theme::muted())),
+        Line::styled(
+            "Tab file · ←/→ pane · Enter open",
+            Style::default().fg(theme::muted()),
+        ),
     ]);
     frame.render_widget(Paragraph::new(lines), inner);
 }

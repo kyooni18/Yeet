@@ -292,14 +292,15 @@ impl FilesState {
 
     pub fn apply(&mut self, action: Action) -> FilesOutcome {
         match action {
-            Action::Close if self.hints => self.hints = false,
-            Action::Close if self.find.is_some() => {
+            Action::Close | Action::Dismiss if self.hints => self.hints = false,
+            Action::Close | Action::Dismiss if self.find.is_some() => {
                 self.find = None;
                 self.find_locked = false;
                 self.cursor = 0;
                 self.refresh_detail();
             }
             Action::Close => return FilesOutcome::Close,
+            Action::Dismiss => {}
             Action::FocusInput => {
                 self.find.get_or_insert_with(String::new);
                 self.find_locked = false;

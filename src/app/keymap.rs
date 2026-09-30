@@ -10,6 +10,7 @@ pub enum Context {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Close,
+    Dismiss,
     FocusInput,
     ToggleHints,
     MoveUp,
@@ -34,6 +35,7 @@ impl Action {
     pub fn label(self) -> &'static str {
         match self {
             Action::Close => "close",
+            Action::Dismiss => "dismiss",
             Action::FocusInput => "input",
             Action::ToggleHints => "hints",
             Action::MoveUp => "up",
@@ -64,6 +66,11 @@ pub struct KeySpec {
 
 impl KeySpec {
     pub fn new(code: KeyCode, modifiers: KeyModifiers) -> Self {
+        // Terminals report Shift+Tab as either Tab+Shift or BackTab.
+        let code = match code {
+            KeyCode::Tab if modifiers.contains(KeyModifiers::SHIFT) => KeyCode::BackTab,
+            code => code,
+        };
         Self {
             code,
             modifiers: normalize(code, modifiers),
@@ -99,6 +106,7 @@ impl KeySpec {
             "esc" => KeyCode::Esc,
             "enter" => KeyCode::Enter,
             "tab" => KeyCode::Tab,
+            "backtab" => KeyCode::BackTab,
             "backspace" => KeyCode::Backspace,
             "space" => KeyCode::Char(' '),
             "up" => KeyCode::Up,
@@ -124,6 +132,7 @@ impl KeySpec {
             KeyCode::Esc => "esc".to_owned(),
             KeyCode::Enter => "enter".to_owned(),
             KeyCode::Tab => "tab".to_owned(),
+            KeyCode::BackTab => "shift+tab".to_owned(),
             KeyCode::Backspace => "⌫".to_owned(),
             KeyCode::Char(' ') => "space".to_owned(),
             KeyCode::Up => "↑".to_owned(),
@@ -149,10 +158,10 @@ impl KeySpec {
     }
 }
 
-/// Shift is already encoded in the character (`?`, `G`), so drop it.
+/// Shift is already encoded in the character (`?`, `G`) or in BackTab.
 fn normalize(code: KeyCode, modifiers: KeyModifiers) -> KeyModifiers {
     match code {
-        KeyCode::Char(_) => modifiers - KeyModifiers::SHIFT,
+        KeyCode::Char(_) | KeyCode::BackTab => modifiers - KeyModifiers::SHIFT,
         _ => modifiers,
     }
 }
@@ -169,7 +178,8 @@ impl Default for Keymap {
             bindings: Vec::new(),
         };
         let files = [
-            ("esc", Close),
+            // Esc only dismisses transient state; views never close on Esc.
+            ("esc", Dismiss),
             ("q", Close),
             ("i", FocusInput),
             ("?", ToggleHints),
@@ -190,6 +200,7 @@ impl Default for Keymap {
             ("space", OpenAsTab),
             ("v", OpenViews),
             ("tab", NextTab),
+            ("backtab", PrevTab),
             ("p", ToggleInfo),
             ("c", ToggleChangedOnly),
             ("d", ToggleDiff),

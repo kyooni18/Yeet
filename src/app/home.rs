@@ -1,4 +1,4 @@
-use super::{App, Mode, WorkbenchTab, files::FilesState};
+use super::{App, Mode, WorkbenchTab, files::FilesState, focus::Zone};
 use crate::{
     model::FrontendCommand,
     workbench::{ResourceTarget, WorkspaceContent},
@@ -171,6 +171,11 @@ impl App {
     pub(crate) fn apply_home_action(&mut self, action: HomeAction) {
         match action {
             HomeAction::Select(target) => {
+                self.home_focus = if self.home_zone_targets(Zone::Main).contains(&target) {
+                    Zone::Main
+                } else {
+                    Zone::Rail
+                };
                 self.home.selected = Some(target);
                 self.input_focused = false;
             }
@@ -255,15 +260,24 @@ impl App {
             }
             return false;
         }
+        // Arrows that leave a zone were already taken by the focus map; the
+        // rest move within the focused list.
+        let zone = self.focused_zone(super::focus::FocusView::Home);
+        let targets = self.home_zone_targets(zone);
         match event.code {
-            KeyCode::Char('i') | KeyCode::Esc | KeyCode::Tab => self.input_focused = true,
-            KeyCode::Down | KeyCode::Char('j') => self.home.select_next(1),
-            KeyCode::Up | KeyCode::Char('k') => self.home.select_next(-1),
-            KeyCode::PageDown => self.home.select_next(8),
-            KeyCode::PageUp => self.home.select_next(-8),
-            KeyCode::Home => self.home.select_next(isize::MIN),
-            KeyCode::End => self.home.select_next(isize::MAX),
-            KeyCode::Enter | KeyCode::Right => {
+            KeyCode::Char('i') => self.input_focused = true,
+            KeyCode::Esc => {}
+            KeyCode::Down | KeyCode::Char('j') => self.home.select_within(&targets, 1, false),
+            KeyCode::Up | KeyCode::Char('k') => self.home.select_within(&targets, -1, false),
+            KeyCode::PageDown => self.home.select_within(&targets, 8, false),
+            KeyCode::PageUp => self.home.select_within(&targets, -8, false),
+            KeyCode::Home | KeyCode::Char('g') => {
+                self.home.select_within(&targets, isize::MIN, false)
+            }
+            KeyCode::End | KeyCode::Char('G') => {
+                self.home.select_within(&targets, isize::MAX, false)
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
                 if let Some(target) = self.home.selected.clone() {
                     self.open_resource(target);
                 }
