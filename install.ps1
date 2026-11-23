@@ -130,6 +130,8 @@ if ($Build) {
         if ($LASTEXITCODE -ne 0) { throw "RuntimeSource dependency install failed." }
         npm --prefix RuntimeSource run build
         if ($LASTEXITCODE -ne 0) { throw "Runtime build failed." }
+        node RuntimeSource\scripts\build-native.mjs
+        if ($LASTEXITCODE -ne 0) { throw "Native runtime build failed." }
         if ($ExperimentalWebUI) {
             if (-not (Test-Path "web\package.json")) { throw "Experimental WebUI requires the web source directory." }
             npm --prefix web ci

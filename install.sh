@@ -106,6 +106,9 @@ install_artifacts() {
   cp -R "$runtime/dist" "$runtime_new/dist"
   cp -R "$runtime/skills" "$runtime_new/skills"
   cp "$runtime/package.json" "$runtime_new/package.json"
+  if [ -f "$runtime/yeet-runtime" ]; then
+    install -m 755 "$runtime/yeet-runtime" "$runtime_new/yeet-runtime"
+  fi
 
   lifecycle="$docs/Scripts/install-lifecycle.mjs"
   [ -f "$lifecycle" ] || die "install source is missing process lifecycle helper"
@@ -185,6 +188,7 @@ install_source() {
     cd "$root"
     npm --prefix RuntimeSource ci
     npm --prefix RuntimeSource run build
+    node RuntimeSource/scripts/build-native.mjs
     if [ "$EXPERIMENTAL_WEBUI" -eq 1 ]; then
       [ -f web/package.json ] || die "experimental WebUI requires the web source directory"
       npm --prefix web ci

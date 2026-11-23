@@ -63,3 +63,5 @@ frontend/react-native/android/
 frontend/react-native/dist-native/
 frontend/react-native/test-results/
 frontend/react-native/playwright-report/
+RuntimeSource/yeet-runtime
+RuntimeSource/yeet-runtime.exe

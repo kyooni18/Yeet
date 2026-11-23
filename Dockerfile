@@ -14,6 +14,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     npm --prefix RuntimeSource run build \
+    && node RuntimeSource/scripts/build-native.mjs \
     && cargo build --locked --release \
     && cp /src/target/release/yeet /tmp/yeet
 
@@ -42,6 +43,7 @@ COPY --from=build /tmp/yeet /usr/local/bin/yeet
 COPY --from=build /src/RuntimeSource/dist /usr/local/share/yeet/runtime/dist
 COPY --from=build /src/RuntimeSource/skills /usr/local/share/yeet/runtime/skills
 COPY --from=build /src/RuntimeSource/package.json /usr/local/share/yeet/runtime/package.json
+COPY --from=build /src/RuntimeSource/yeet-runtime /usr/local/share/yeet/runtime/yeet-runtime
 
 ENV HOME=/home/node \
     YEET_CONFIG_DIR=/home/node/.config/yeet \

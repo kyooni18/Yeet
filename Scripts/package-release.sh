@@ -29,6 +29,7 @@ checksum() {
 cd "$ROOT"
 npm --prefix RuntimeSource ci
 npm --prefix RuntimeSource run build
+node RuntimeSource/scripts/build-native.mjs
 npm --prefix web ci
 npm --prefix web run build
 export YEET_EXPERIMENTAL_WEBUI=1
@@ -45,6 +46,7 @@ install -m 755 "$BINARY" "$STAGE/bin/yeet"
 cp -R RuntimeSource/dist "$STAGE/share/yeet/runtime/dist"
 cp -R RuntimeSource/skills "$STAGE/share/yeet/runtime/skills"
 cp RuntimeSource/package.json "$STAGE/share/yeet/runtime/package.json"
+cp RuntimeSource/yeet-runtime "$STAGE/share/yeet/runtime/yeet-runtime"
 cp README.md CHANGELOG.md LICENSE.txt "$STAGE/"
 cp install.sh "$STAGE/install.sh"
 mkdir -p "$STAGE/Scripts"

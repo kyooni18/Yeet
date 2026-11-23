@@ -1,7 +1,7 @@
 use std::{
     io::{BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
-    process::{ChildStdin, ChildStdout, Command, Stdio},
+    process::{ChildStdin, ChildStdout, Stdio},
 };
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    core::{edit_daemon_script, node_executable},
+    core::{RuntimeEntry, runtime_command},
     platform::TrackedChild,
 };
 
@@ -140,11 +140,8 @@ pub struct EditClient {
 
 impl EditClient {
     pub fn start(root: &Path) -> Result<Self> {
-        let node = node_executable()?;
-        let script = edit_daemon_script()?;
-        let mut command = Command::new(node);
+        let mut command = runtime_command(RuntimeEntry::EditDaemon)?;
         command
-            .arg(script)
             .arg("--root")
             .arg(root)
             .arg("--allow-outside")

@@ -28,6 +28,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "RuntimeSource dependency install failed." }
     npm --prefix RuntimeSource run build
     if ($LASTEXITCODE -ne 0) { throw "Runtime build failed." }
+    node (Join-Path $Root "RuntimeSource\scripts\build-native.mjs")
+    if ($LASTEXITCODE -ne 0) { throw "Native runtime build failed." }
     npm --prefix web ci
     if ($LASTEXITCODE -ne 0) { throw "WebUI dependency install failed." }
     npm --prefix web run build
@@ -63,6 +65,7 @@ try {
     Copy-Item -Recurse -Force $RuntimeDist (Join-Path $RuntimeStage "dist")
     Copy-Item -Recurse -Force "RuntimeSource\skills" (Join-Path $RuntimeStage "skills")
     Copy-Item -Force "RuntimeSource\package.json" (Join-Path $RuntimeStage "package.json")
+    Copy-Item -Force (Join-Path $Root "RuntimeSource\yeet-runtime.exe") (Join-Path $RuntimeStage "yeet-runtime.exe")
     Copy-Item -Force "README.md", "CHANGELOG.md", "LICENSE.txt", "install.ps1" $Stage
     $BundledPdfSkill = Join-Path $RuntimeStage "skills\pdf\SKILL.md"
     if (-not (Test-Path $BundledPdfSkill -PathType Leaf)) {

@@ -40,11 +40,8 @@ impl BridgeClient {
     }
 
     fn start_with_workspace(workspace: Option<&Path>) -> Result<Self> {
-        let node = node_executable()?;
-        let script = bridge_script()?;
-        let mut command = Command::new(node);
+        let mut command = runtime_command(RuntimeEntry::Bridge)?;
         command
-            .arg(script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -195,11 +192,8 @@ impl BridgeClient {
             }
         }
 
-        let node = node_executable()?;
-        let script = bridge_script()?;
-        let mut command = Command::new(node);
+        let mut command = runtime_command(RuntimeEntry::Bridge)?;
         command
-            .arg(script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
