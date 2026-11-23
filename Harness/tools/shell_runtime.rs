@@ -175,19 +175,39 @@ impl ToolRegistry {
             restricted_operation(&command)
         };
         let requested_working_directory = object.get("workingDirectory").and_then(Value::as_str);
-        let effective_cwd = self.shell_working_directory(requested_working_directory)?;
+        let mut effective_cwd = self.shell_working_directory(requested_working_directory)?;
         if !effective_cwd.is_dir() {
             bail!(
                 "Invalid shell working directory: {}",
                 effective_cwd.display()
             );
         }
-        // Commands already start in effective_cwd, so a leading `cd <same dir> &&`
-        // is pure noise (and defeats cache/approval matching); drop it.
+        // Commands already start in effective_cwd, so a leading `cd <dir> &&` is
+        // noise at best. A cd into the current directory is dropped; a cd into
+        // another plain directory becomes the effective directory, so sandbox
+        // and approval checks see where the command really runs and the cd
+        // persists like it would in a live shell.
+        let mut cd_note: Option<String> = None;
         let command = if direct.is_none() {
-            strip_redundant_cd(&command, &effective_cwd)
-                .map(str::to_owned)
-                .unwrap_or(command)
+            match leading_cd_target(&command, &effective_cwd, dirs::home_dir().as_deref()) {
+                Some((dir, rest)) => {
+                    let rest = rest.to_owned();
+                    if effective_cwd.canonicalize().ok().as_ref() == Some(&dir) {
+                        cd_note = Some(
+                            "Removed a redundant leading cd: commands already start in shellCwd."
+                                .to_owned(),
+                        );
+                    } else {
+                        cd_note = Some(format!(
+                            "Moved the leading cd to the working directory ({}). Do not prefix cd; set workingDirectory instead, or rely on the directory persisting between calls.",
+                            dir.display()
+                        ));
+                        effective_cwd = dir;
+                    }
+                    rest
+                }
+                None => command,
+            }
         } else {
             command
         };
@@ -363,6 +383,9 @@ impl ToolRegistry {
                     },
                 );
                 value["hint"] = json!(hint);
+                if let Some(note) = cd_note {
+                    value["cdNote"] = json!(note);
+                }
                 return Ok(value.to_string());
             }
         }
@@ -443,6 +466,9 @@ impl ToolRegistry {
         value["shellCwd"] = json!(shell_cwd);
         if let Some(note) = cwd_note {
             value["cwdNote"] = json!(note);
+        }
+        if let Some(note) = cd_note {
+            value["cdNote"] = json!(note);
         }
         Ok(value.to_string())
     }
@@ -671,10 +697,10 @@ fn shell_diagnostic_lines(output: &crate::shell::ShellResult, limit: usize) -> V
 
 const CWD_REPORT_MARKER: &str = "__YEET_SHELL_CWD__=";
 
-/// Returns the command without a leading `cd <dir> && ` / `cd <dir>;` when
-/// `<dir>` is a plain literal path naming `cwd` itself. Anything with shell
-/// expansion or a different directory is left untouched.
-fn strip_redundant_cd<'a>(command: &'a str, cwd: &Path) -> Option<&'a str> {
+/// Splits a leading `cd <dir> &&` / `cd <dir>;` into the literal target and the
+/// remaining command. Only plain targets qualify: no globs, escapes, command
+/// substitution or variables other than a leading `~`, `$HOME` or `${HOME}`.
+fn split_leading_cd(command: &str) -> Option<(&str, &str)> {
     let rest = command.strip_prefix("cd")?;
     if !rest.starts_with(char::is_whitespace) {
         return None;
@@ -684,20 +710,23 @@ fn strip_redundant_cd<'a>(command: &'a str, cwd: &Path) -> Option<&'a str> {
         Some(after) if after.starts_with(char::is_whitespace) => after.trim_start(),
         _ => rest,
     };
-    let (target, rest) = match rest.chars().next()? {
+    let (target, rest, single_quoted) = match rest.chars().next()? {
         quote @ ('\'' | '"') => {
             let inner = &rest[1..];
             let end = inner.find(quote)?;
-            (&inner[..end], &inner[end + 1..])
+            (&inner[..end], &inner[end + 1..], quote == '\'')
         }
         _ => {
             let end = rest
                 .find(|c: char| c.is_whitespace() || ";&|<>()".contains(c))
                 .unwrap_or(rest.len());
-            (&rest[..end], &rest[end..])
+            (&rest[..end], &rest[end..], false)
         }
     };
-    if target.is_empty() || target.contains(['$', '`', '\\', '*', '?', '~', '[', '{', '\n']) {
+    let literal = home_relative(target)
+        .filter(|_| !single_quoted)
+        .map_or(target, |(_, tail)| tail);
+    if target.is_empty() || literal.contains(['$', '`', '\\', '*', '?', '~', '[', '{', '\n']) {
         return None;
     }
     let rest = rest.trim_start_matches([' ', '\t']);
@@ -709,14 +738,34 @@ fn strip_redundant_cd<'a>(command: &'a str, cwd: &Path) -> Option<&'a str> {
     if rest.is_empty() {
         return None;
     }
-    let path = Path::new(target);
-    let candidate = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        cwd.join(path)
+    Some((target, rest))
+}
+
+/// `~`, `$HOME` or `${HOME}` followed by nothing or a `/...` tail.
+fn home_relative(target: &str) -> Option<((), &str)> {
+    let tail = target
+        .strip_prefix("${HOME}")
+        .or_else(|| target.strip_prefix("$HOME"))
+        .or_else(|| target.strip_prefix('~'))?;
+    (tail.is_empty() || tail.starts_with('/')).then_some(((), tail))
+}
+
+/// The canonical directory a leading `cd` moves into (relative targets resolve
+/// from `cwd`) and the command that follows it. None unless it names an existing
+/// directory.
+fn leading_cd_target<'a>(
+    command: &'a str,
+    cwd: &Path,
+    home: Option<&Path>,
+) -> Option<(PathBuf, &'a str)> {
+    let (target, rest) = split_leading_cd(command)?;
+    let path = match home_relative(target) {
+        Some((_, tail)) => home?.join(tail.trim_start_matches('/')),
+        None if Path::new(target).is_absolute() => PathBuf::from(target),
+        None => cwd.join(target),
     };
-    let same = candidate.canonicalize().ok()? == cwd.canonicalize().ok()?;
-    same.then_some(rest)
+    let dir = path.canonicalize().ok()?;
+    dir.is_dir().then_some((dir, rest))
 }
 
 /// Removes a legacy cwd trailer from captured stdout and returns the directory.
@@ -938,7 +987,13 @@ mod process_execution_tests {
 
 #[cfg(all(test, unix))]
 mod redundant_cd_tests {
-    use super::strip_redundant_cd;
+    use super::leading_cd_target;
+    use std::path::Path;
+
+    fn strip_redundant_cd<'a>(command: &'a str, cwd: &Path) -> Option<&'a str> {
+        let (dir, rest) = leading_cd_target(command, cwd, None)?;
+        (dir == cwd.canonicalize().ok()?).then_some(rest)
+    }
 
     #[test]
     fn strips_only_cd_into_current_directory() {
@@ -959,5 +1014,30 @@ mod redundant_cd_tests {
         assert_eq!(strip_redundant_cd(&format!("cd {abs}"), &cwd), None);
         assert_eq!(strip_redundant_cd("cd $HOME && ls", &cwd), None);
         assert_eq!(strip_redundant_cd("cdx . && ls", &cwd), None);
+    }
+
+    #[test]
+    fn resolves_leading_cd_into_other_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        let sub = cwd.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let sub = sub.canonicalize().unwrap();
+        assert_eq!(
+            leading_cd_target("cd sub && ls", &cwd, None),
+            Some((sub.clone(), "ls"))
+        );
+        assert_eq!(
+            leading_cd_target("cd $HOME/sub && ls", &cwd, Some(&cwd)),
+            Some((sub.clone(), "ls"))
+        );
+        assert_eq!(
+            leading_cd_target("cd ~ && ls", &cwd, Some(&cwd)),
+            Some((cwd.clone(), "ls"))
+        );
+        assert_eq!(leading_cd_target("cd missing && ls", &cwd, None), None);
+        assert_eq!(leading_cd_target("cd $OTHER/sub && ls", &cwd, Some(&cwd)), None);
+        assert_eq!(leading_cd_target("cd '$HOME/sub' && ls", &cwd, Some(&cwd)), None);
+        assert_eq!(leading_cd_target("cd ~root && ls", &cwd, Some(&cwd)), None);
     }
 }
