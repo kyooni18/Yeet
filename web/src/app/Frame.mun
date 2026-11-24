@@ -8,7 +8,7 @@ import { surface, look, interactProps } from "./surfaces"
 import {
   statusSnapshot, page, sidebarOpen, inspectorOpen, toggleSidebar, toggleInspector, workspaceFiles, workspaceChanges,
   displayPath, openPage, openSheet, manageSession, elapsed, isWorking, runtimeState,
-  chooseWorkspace, workspaces, isNewChat, connected,
+  chooseWorkspace, workspaces, isNewChat, connected, isWide,
 } from "./state"
 
 const PAGE_TITLES: Record<string, string> = {
@@ -91,8 +91,10 @@ export struct TitleBar: View {
           .transition(Transition.scale(0.85))
       }
       HStack(spacing: 8) {
+        // On a narrow new chat the workspace chooser is the title: "New session" would only truncate beside it.
         Text(pageTitle()).lineLimit(1)
           .withProps({ className: "titlebar-title", role: "heading", "aria-level": "1" })
+          .style(page.value === "chat" && isNewChat() === true && !isWide.value ? { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)" } : {})
         if pageContext() !== "" {
           Text(pageContext()).lineLimit(1).withProps({ className: "titlebar-context", title: pageContext() })
         }

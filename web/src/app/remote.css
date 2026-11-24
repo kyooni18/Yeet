@@ -452,7 +452,9 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 .workspace-chooser__field svg { flex: none; }
 .workspace-picker { box-sizing: border-box; width: min(220px, 36vw); min-width: 0; height: 28px; padding: 0 18px 0 0; border: 0; border-radius: 0; background: no-repeat right 4px center / 10px 10px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%23888' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5'/%3E%3C/svg%3E"); color: var(--text); font: inherit; font-size: 13px; text-overflow: ellipsis; -webkit-appearance: none; appearance: none; cursor: pointer; }
 .workspace-picker:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-inline); }
-@media (hover: none), (pointer: coarse) { .workspace-chooser__field { height: 44px; background: transparent; } .workspace-picker { height: 44px; font-size: 16px; } }
+@media (hover: none), (pointer: coarse) { .workspace-chooser__field { height: 44px; } .workspace-picker { height: 44px; font-size: 16px; } }
+/* The picker hugs the chosen name, so its chevron sits beside it rather than at the end of a fixed field. */
+@supports (field-sizing: content) { .workspace-picker { field-sizing: content; width: auto; max-width: min(220px, 50vw); } }
 
 /* Reasoning slider: filled track, a dot per stop, a round thumb. The native range input stays on top for keyboard and touch. */
 .reasoning-slider { padding: 2px 2px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
