@@ -93,7 +93,8 @@ struct SessionRow: View {
           if session.id === runtimeState.value.current_session_id && runtimeState.value.is_streaming {
             Spinner()
           }
-          Text(session.title || "Untitled").lineLimit(1).style({ flex: "1", minWidth: "0" })
+          Text(session.title || "Untitled").lineLimit(1).style({ minWidth: "0" })
+          Spacer()
           // One list, not one list per workspace: label the row instead.
           if showWorkspace {
             Text(session.workspace_label).fontSize(12).foregroundStyle(color.faint).lineLimit(1)

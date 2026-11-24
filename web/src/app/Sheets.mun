@@ -4,7 +4,7 @@ import { workIcon } from "./workIcons"
 import { SheetBlur } from "./Blur.mun"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
-import { remote, sheet, connected, openSheet, shortModel, settingsEditorValue, toolbarControl, isTouch } from "./state"
+import { remote, sheet, connected, openSheet, shortModel, modelName, providerName, settingsEditorValue, toolbarControl, isTouch } from "./state"
 import { snappy } from "./motion"
 import { surface, look, interactProps } from "./surfaces"
 import { FeatureSheet, sheetTitle } from "./FeatureSheets.mun"
@@ -71,7 +71,7 @@ struct ModelSheet: View {
       ScrollView() {
         VStack(alignment: .stretch, spacing: 1) {
           ForEach(filteredModels(), { id: item => item.id }) { item in
-            ListRow(title: shortModel(item.model || item.id), detail: item.provider === item.id ? "" : item.provider, selected: item.id === remote.value.state.active_model, action: { chooseModel(item.id) })
+            ListRow(title: modelName(item.model || item.id), detail: item.provider === item.id ? "" : providerName(item.provider), selected: item.id === remote.value.state.active_model, action: { chooseModel(item.id) })
               .disabled(!connected())
           }
         }.style({ width: "100%", minWidth: "0" })

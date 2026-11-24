@@ -354,6 +354,48 @@ export function shortModel(model: string): string {
   return model.split('/').pop() || model
 }
 
+const BRANDS: Record<string, string> = {
+  gpt: 'GPT', claude: 'Claude', gemini: 'Gemini', llama: 'Llama', mistral: 'Mistral', qwen: 'Qwen',
+  deepseek: 'DeepSeek', grok: 'Grok', kimi: 'Kimi', glm: 'GLM', phi: 'Phi', gemma: 'Gemma',
+}
+const PROVIDERS: Record<string, string> = {
+  openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', openrouter: 'OpenRouter', xai: 'xAI',
+  mistral: 'Mistral', deepseek: 'DeepSeek', ollama: 'Ollama', groq: 'Groq', azure: 'Azure', bedrock: 'Bedrock',
+}
+
+/**
+ * A model id as people say it: `anthropic/claude-opus-5-5` reads "Claude Opus 5.5",
+ * `gpt-5.6-sol` reads "GPT-5.6 Sol", `llama-3.1-70b-instruct` reads "Llama 3.1 70B Instruct".
+ * Presentation only; the id stays the value that is sent and shown in tooltips.
+ */
+export function modelName(model: string): string {
+  const id = shortModel(model ?? '').replace(/[-_@](\d{8}|latest)$/i, '')
+  if (!id) return ''
+  const words: string[] = []
+  for (const token of id.split(/[-_\s]+/).filter(Boolean)) {
+    const previous = words[words.length - 1]
+    // Consecutive bare numbers are one version: 5-5 → 5.5.
+    if (/^\d+$/.test(token) && previous && /^\d+(\.\d+)*$/.test(previous)) { words[words.length - 1] = `${previous}.${token}`; continue }
+    // GPT keeps its hyphen to the version that follows: GPT-5.6, GPT-4o.
+    if (previous === 'GPT' && /^\d/.test(token)) { words[words.length - 1] = `GPT-${token}`; continue }
+    const brand = BRANDS[token.toLowerCase()]
+    const fused = /^([a-z]+)(\d.*)$/i.exec(token)
+    if (brand) words.push(brand)
+    else if (fused && BRANDS[fused[1].toLowerCase()]) words.push(BRANDS[fused[1].toLowerCase()] + fused[2]) // qwen3 → Qwen3
+    else if (/^v\d/i.test(token)) words.push('V' + token.slice(1))
+    else if (/^\d+(\.\d+)?[bkm]$/i.test(token)) words.push(token.toUpperCase())
+    else if (/^[a-z]/.test(token) && !/\d/.test(token)) words.push(token[0].toUpperCase() + token.slice(1))
+    else words.push(token)
+  }
+  return words.join(' ')
+}
+
+/** A provider id as a name: `openai` reads "OpenAI". */
+export function providerName(provider: string): string {
+  if (!provider) return ''
+  return PROVIDERS[provider.toLowerCase()] ?? provider[0].toUpperCase() + provider.slice(1)
+}
+
 export function contextLabel(): string {
   const percent = statusSnapshot.value.contextPercent
   return percent == null ? '' : `${Math.round(percent)}% context`

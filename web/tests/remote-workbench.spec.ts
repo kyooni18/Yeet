@@ -58,7 +58,7 @@ test('workspace panel reads live changes and files, preserves the draft, and rem
   await expect(panel.locator('.panel-summary')).toContainText('2 changed files')
   await expect(panel.getByLabel('Context usage')).toHaveAttribute('value', '21')
   await expect(panel.getByText('42,000 / 200,000 tokens')).toBeAttached()
-  await expect(panel.getByRole('button', { name: 'Model gpt-5.6-sol' })).toBeAttached()
+  await expect(panel.getByRole('button', { name: 'Model GPT-5.6 Sol' })).toBeAttached()
   await expect(panel).toContainText('69% remaining')
   await expect(panel.locator('.status-row').filter({ hasText: 'Cost' })).toHaveCount(0)
   await expect(page.locator('.composer-context')).toContainText('21% context')

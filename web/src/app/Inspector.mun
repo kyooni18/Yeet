@@ -10,7 +10,7 @@ import { Patch } from "./Pages.mun"
 import { tokenCount, activeProvider, subscription, resetLabel } from "./status"
 import {
   statusSnapshot as remote, workspaceFiles, workspaceChanges, connected, isDesktop, inspectorTab, toggleInspector, selectInspectorTab,
-  refreshInspector, displayPath, openPage, openSheet, manageSession, contextLabel, shortModel,
+  refreshInspector, displayPath, openPage, openSheet, manageSession, contextLabel, shortModel, modelName, providerName, reasoningLabel,
 } from "./state"
 
 function changeSummary(): string {
@@ -241,9 +241,9 @@ struct SessionStatus: View {
         StatusRow(label: "State", value: remote.value.state.is_streaming ? "Working" : connectionState(remote.value.connection))
       }
       Text("Session settings").withProps({ className: "section-label status-section" })
-      SettingRow(label: "Model", value: shortModel(remote.value.state.active_model) || "Choose a model", sheet: "model")
+      SettingRow(label: "Model", value: modelName(remote.value.state.active_model) || "Choose a model", sheet: "model")
         .withProps({ title: remote.value.state.active_model })
-      SettingRow(label: "Response", value: remote.value.state.active_reasoning_level || "Default", sheet: "reasoning")
+      SettingRow(label: "Response", value: reasoningLabel() || remote.value.state.active_reasoning_level || "Default", sheet: "reasoning")
       SettingRow(label: "Sandbox & permissions", value: "", sheet: "permissions")
       SettingRow(label: "Capabilities", value: "", sheet: "capabilities")
       if remote.value.state.current_session_id {
@@ -278,7 +278,7 @@ struct SessionStatus: View {
       }
       Text("Limits").withProps({ className: "section-label status-section" })
       if (activeProvider(remote.value.state)) {
-        StatusRow(label: "Provider", value: [activeProvider(remote.value.state).provider, activeProvider(remote.value.state).usage?.plan].filter(Boolean).join(" · "))
+        StatusRow(label: "Provider", value: [providerName(activeProvider(remote.value.state).provider), activeProvider(remote.value.state).usage?.plan].filter(Boolean).join(" · "))
         ForEach(activeProvider(remote.value.state).usage?.windows ?? [], { id: window => window.id }) { window in
           VStack(alignment: .stretch, spacing: 6) {
             StatusRow(label: window.label, value: Math.round(window.remainingPercent) + "% remaining")

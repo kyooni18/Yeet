@@ -8,6 +8,8 @@ Shell: fixed app frame; the document never scrolls, only panes do
     Canvas: the app background; Main is flat on it, with no frame or border of its own
     Panes: LeftNavigation and WorkspacePanel are inset 8px from the window, 16px corners, a hairline ring plus soft shadow instead of borders
       Wide: stay in the layout so no content is covered; narrow: the same surface overlays Main above a scrim
+      TitleLine: on wide layouts Main's title bar starts 8px down like the panes, so every header (sidebar, title bar, workspace panel) shares one centre line
+      Rows inside a pane: inset 8px from both pane edges; content 16px from the pane edge, matching the pane header
     Corners: 6px inline (code, chips), 8px controls and rows inside a pane (16px surface minus 8px inset), 16px surfaces (panes, composer, sheets, bubbles)
     Blur: ProgressiveBlur is the only blur material and marks "above what scrolls beneath": under the title bar and above the composer on the conversation, behind drawers (edge) and sheets (uniform)
       Blur layers are siblings of animated views, never descendants (an ancestor's opacity hides the backdrop); prefers-reduced-transparency turns blur off for solid bars
@@ -17,8 +19,10 @@ Shell: fixed app frame; the document never scrolls, only panes do
     ScrollRegion: independently scrollable, min-height 0
       Navigation: Sessions, Files, Diff, Agents, Scheduled tasks, Capabilities (opens its sheet), Debate; icon + label + optional count
         Rows: 30px pointer, 44px touch; selection is fill plus weight
+        Icons: drawn at the size their call names (16px navigation, 12px chevrons), never a blanket size
       SessionSearch
       RecentSessions: title, relative age, selected and running state
+        Row: title truncates on the left, age right-aligned at the row end
     Footer: connection state only while not connected, Settings; always reachable
   Main: flexible, min-width 0
     TitleBar: 44px; NewChatWorkspace (labeled native workspace choice + open-path action) beside the title for an empty new chat only, never in the composer or sidebar; Session settings button beside the session title (opens Manage session); floats over the transcript on a top blur on the conversation, solid with a rule on other pages; navigation toggle, page title + one line of context, page controls, run state, connection problem, workspace-panel toggle
@@ -55,7 +59,7 @@ Shell: fixed app frame; the document never scrolls, only panes do
     Composer: floats over the bottom of the transcript on a bottom blur; its measured height pads the transcript and positions Jump to latest; same column alignment, one bordered flat surface, auto-growing field
       Compact: 10px top, 8px sides and bottom inset; field and controls row sit 4px apart; controls are 28px on pointer, 44px on touch
       Controls: one quiet row; attachment, model-and-reasoning, context, send/stop
-        ModelReasoning: one trigger showing model and reasoning level; opens a sheet with the reasoning slider, then a labelled Model section (search field with glass, rows with the current model tinted and checked)
+        ModelReasoning: one trigger showing model and reasoning level, left-aligned; touch: the 44px attach key's glyph lines up with the message text; opens a sheet with the reasoning slider, then a labelled Model section (search field with glass, rows with the current model tinted and checked)
           ReasoningSlider: discrete stops, filled track, a dot per stop, round thumb, chosen level beside the name, first and last level beneath; keyboard and touch operable
         Send: flat accent key, 8px corners concentric with the 16px surface and 8px inset; neutral when it cannot send; inverted square while stopping
         Phone: same single row; context does not take a line of its own
@@ -66,6 +70,7 @@ Shell: fixed app frame; the document never scrolls, only panes do
     Header: 44px, on the title-bar line; workspace name, refresh, close
     Context: one line for path and branch, one for change summary
     Tabs: segmented Status (default), Changes, Files; count for changes
+    ModelNames: everywhere a model is shown it reads as people say it ("GPT-5.6 Sol", "Claude Opus 5.5"), providers as names ("OpenAI"); the raw id stays in tooltips and is what is sent
     Status: Session settings group first: Model, Response (reasoning and goal), Sandbox & permissions, Capabilities, Manage session; each row opens its sheet and shows a chevron
       Then flat rows without dividers; context, usage, provider limits and reset windows
       Quiet defaults omitted: state only while working or disconnected; agents only when active

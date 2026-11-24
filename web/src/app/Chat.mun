@@ -3,7 +3,7 @@ import { workIcon } from "./workIcons"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
 import {
-  remote, isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
+  remote, isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, modelName, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
 } from "./state"
 import { snappy, breathe, interactive } from "./motion"
 import { fill, motionKey, interactProps, isHovered, look, surface, controlSide } from "./surfaces"
@@ -498,7 +498,7 @@ struct Composer: View {
           }
           Button(action: { openSheet("model") }, label: {
             HStack(spacing: 4) {
-              Text(shortModel(remote.value.state.active_model) || "Model").lineLimit(1).style({ minWidth: "0" })
+              Text(modelName(remote.value.state.active_model) || "Model").lineLimit(1).style({ minWidth: "0" })
               if reasoningLabel() !== "" {
                 Text("·").foregroundStyle(color.faint)
                 Text(reasoningLabel()).lineLimit(1).style({ flex: "none" })
@@ -508,7 +508,7 @@ struct Composer: View {
                 .foregroundStyle(isHovered("model-trigger") && connected() ? color.muted : color.faint)
                 .padding({ leading: 2 })
             }
-            .frame(minHeight: controlSide())
+            .frame(minHeight: controlSide(), alignment: .leading)
           })
           .withProps({ className: "model-trigger", "aria-haspopup": "dialog", "aria-label": "Model and reasoning", title: [remote.value.state.active_model, reasoningLabel()].filter(Boolean).join(" · ") || "Choose model and reasoning", ...interactProps("model-trigger") })
           .disabled(!connected())

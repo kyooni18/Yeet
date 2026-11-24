@@ -69,7 +69,10 @@
   --z-pane: 21;
   --z-sheet: 30;
   --z-toast: 40;
-  --bar-h: calc(var(--titlebar-height) + env(safe-area-inset-top, 0px));
+  /* Top of the title-bar line. Inset panes start 8px down, so on wide layouts Main's
+     title bar starts there too and every header shares one line. */
+  --frame-top: env(safe-area-inset-top, 0px);
+  --bar-h: calc(var(--titlebar-height) + var(--frame-top));
   --composer-h: 0px;
   /* Panes: a hairline ring plus soft depth, in place of a border on every edge. */
   --shadow-pane: 0 0 0 1px rgba(46, 52, 54, 0.07), 0 2px 6px rgba(0, 0, 0, 0.04), 0 14px 36px rgba(0, 0, 0, 0.07);
@@ -134,10 +137,9 @@ button, input, textarea, select { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: default; text-align: left; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; opacity: 0.45; }
 button svg { flex-shrink: 0; }
-/* VectorSymbol's width/height options describe geometry, not its DOM frame. */
-svg[data-mun="VectorSymbol"] { width: 18px; height: 18px; flex: none; }
-.panel-empty svg[data-mun="VectorSymbol"] { width: 28px; height: 28px; }
-.panel-context svg[data-mun="VectorSymbol"] { width: 13px; height: 13px; }
+/* Icons size themselves from Icon(..., { width, height }); this is the default for unsized ones. */
+svg[data-mun="VectorSymbol"] { flex: none; }
+svg[data-mun="VectorSymbol"]:not([width]) { width: 18px; height: 18px; }
 input::placeholder, textarea::placeholder { color: var(--faint); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 ::selection { background: color-mix(in srgb, var(--focus) 25%, transparent); }
@@ -187,14 +189,13 @@ textarea.form-field { resize: vertical; min-height: 96px; }
 
 /* App frame. Chrome (title bar, footer, navigation) is compact and not
    selectable; only the panes inside it scroll. */
-.titlebar, .statusbar, #sidebar, .panel-header, .topbar { box-sizing: content-box; min-height: var(--titlebar-height); flex: none; padding: env(safe-area-inset-top) 8px 0 14px; border-bottom: 1px solid var(--line); background: var(--chrome); }
+.titlebar, .statusbar, .panel-header, .topbar { box-sizing: content-box; min-height: var(--titlebar-height); flex: none; padding: var(--frame-top) 8px 0 14px; border-bottom: 1px solid var(--line); background: var(--chrome); }
 .titlebar-location { flex: 0 1 auto; min-width: 0; align-items: baseline !important; }
 .titlebar-title { flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: var(--w-emphasis); }
 .titlebar-context { flex: 0 10000 auto; min-width: 0; font-size: 12px; color: var(--muted); }
 .connection-label { max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; font-size: 12px; }
 .connection-label:empty { display: none; }
 .statusbar { box-sizing: border-box; height: var(--statusbar-height); flex: none; padding: 0 14px; border-top: 1px solid var(--line); background: var(--chrome); font-size: 12px; color: var(--muted); overflow: hidden; }
-.statusbar svg[data-mun="VectorSymbol"] { width: 13px; height: 13px; }
 .statusbar-item { flex: none; min-width: 0; white-space: nowrap; }
 .statusbar-path { flex: 0 1 auto; overflow: hidden; }
 /* The footer is pointer-density chrome. Compact and touch layouts keep the
@@ -206,7 +207,7 @@ textarea.form-field { resize: vertical; min-height: 96px; }
    them instead of being cut by a rule. */
 .chat-surface { position: relative; margin-top: calc(-1 * var(--bar-h)); z-index: var(--z-main); }
 .thread-scroll { position: absolute !important; inset: 0; overscroll-behavior: contain; padding-top: var(--bar-h); padding-bottom: var(--composer-h); scroll-padding: calc(var(--bar-h) + 24px) 24px calc(var(--composer-h) + 24px); }
-.topbar { position: relative; z-index: var(--z-bar); }
+.topbar { position: relative; z-index: var(--z-bar); box-sizing: border-box; min-height: var(--bar-h); }
 .topbar--floating { background: transparent; border-bottom-color: transparent; }
 .bar-blur, .composer-blur { position: absolute; left: 0; right: 0; pointer-events: none; }
 .bar-blur { top: 0; height: calc(100% + 24px); z-index: -1; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 80%, transparent) 0, color-mix(in srgb, var(--bg) 55%, transparent) 60%, transparent 100%); }
@@ -375,6 +376,7 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
    their row overlaps the gap before the next item instead of adding a blank
    line. The row itself moves (not its contents): rows are paint-contained. */
 @media (hover: hover) and (min-width: 900px) {
+  :root { --frame-top: max(8px, env(safe-area-inset-top, 0px)); }
   .conversation-content > .message-block:not(:last-child) { margin-bottom: -20px; }
 }
 /* Tool rows hang their hover padding outside the reading column, so icons and
@@ -416,10 +418,10 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 /* Phone: one control row. The context percentage keeps its place; the word "context" yields
    its width to the model name, which must stay readable on a 320px screen. */
 @media (max-width: 599px) {
-  .composer-controls { display: grid !important; grid-template-columns: 44px minmax(0, 1fr) auto auto 44px; grid-template-rows: auto; gap: 2px !important; margin-left: 0; width: 100% !important; }
+  .composer-controls { display: grid !important; grid-template-columns: 29px minmax(0, 1fr) auto auto 44px; grid-template-rows: auto; gap: 2px !important; margin-left: 0; width: 100% !important; }
   .composer-controls > [data-mun="Spacer"] { display: none; }
   .composer-controls > * { grid-row: 1; }
-  .composer-controls > :first-child { grid-column: 1; }
+  .composer-controls > :first-child { grid-column: 1; justify-self: start; margin-left: -15px; } /* the 44px attach key's glyph lines up with the message text */
   .composer-controls > .model-trigger { grid-column: 2; max-width: none; width: 100%; min-width: 0; }
   .composer-controls > select { grid-column: 3; width: auto; max-width: 84px !important; }
   .composer-controls > .composer-context { grid-column: 4; align-self: center; text-align: right; padding: 0 6px; }
