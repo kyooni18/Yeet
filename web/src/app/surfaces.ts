@@ -1,6 +1,7 @@
-import { State, type StateRef } from '@mun/core'
+import { State, type StateRef, type View } from '@mun/core'
 import { color } from './theme'
 import { isTouch } from './state'
+import { interactive } from './motion'
 
 /**
  * Interactive surfaces, applied with Mün's built-in modifiers. A view reads its
@@ -45,6 +46,20 @@ export function weight(state: Interaction): 'regular' | null {
 /** Value for `.animation(interactive, value:)`: any interaction change animates. */
 export function motionKey(state: Interaction): string {
   return `${state.hovering}|${state.pressed}|${state.selected}|${state.enabled}`
+}
+
+/**
+ * The whole interactive look as one reusable modifier: `.modifier(surface(look(key)))`.
+ * Ink, fill, selection weight, corner radius and the interactive spring, all through
+ * Mün's built-in modifiers.
+ */
+export function surface(state: Interaction, radius = state.radius ?? 8) {
+  return (content: View) => content
+    .foregroundStyle(ink(state))
+    .background(fill(state))
+    .fontWeight(weight(state))
+    .cornerRadius(radius)
+    .animation(interactive, motionKey(state))
 }
 
 /**

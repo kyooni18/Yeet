@@ -4,6 +4,8 @@ import { workIcon } from "./workIcons"
 import { color } from "./theme"
 import { inspectorRef } from "./drawer"
 import { IconButton, Segmented } from "./Common.mun"
+import { surface, look, interactProps, rowHeight, controlSide, isHovered } from "./surfaces"
+import { interactive } from "./motion"
 import { Patch } from "./Pages.mun"
 import { tokenCount, activeProvider, subscription, resetLabel } from "./status"
 import {
@@ -39,9 +41,14 @@ struct PanelRow: View {
         Text(title).lineLimit(1).style({ minWidth: "0", flex: "1" })
         Text(detail).fontSize(12).foregroundStyle(color.muted).style({ whiteSpace: "nowrap" })
       }
+      .frame(maxWidth: .infinity, minHeight: rowHeight(), alignment: .leading)
     })
-    .withProps({ className: "panel-row", title, "aria-pressed": selected })
+    .withProps({ className: "panel-row", title, "aria-pressed": selected, ...interactProps("panel:" + title) })
     .disabled(!connected())
+    .padding({ leading: 8, trailing: 8 })
+    .fontSize(12)
+    .style({ width: "100%" })
+    .modifier(surface(look("panel:" + title, { selected: selected, enabled: connected() })))
   }
 }
 
@@ -125,11 +132,10 @@ struct Files: View {
           Text([Math.ceil(workspaceFiles.value.info.size / 1024) + " KB", workspaceFiles.value.info.lines ? workspaceFiles.value.info.lines + " lines" : ""].filter(Boolean).join(" · "))
             .fontSize(12).foregroundStyle(color.muted)
           if workspaceFiles.value.info.status {
-            Button("Review changes →") {
+            PanelLink(title: "Review changes →", enabled: connected(), action: () => {
               remoteStore.requestChanges(workspaceFiles.value.info.path, false)
               selectInspectorTab("changes")
-            }
-            .withProps({ className: "panel-link" }).disabled(!connected())
+            })
           }
         }
         .withProps({ className: "file-details" })
@@ -138,22 +144,55 @@ struct Files: View {
   }
 }
 
-/** A setting that opens its own sheet: label, current value, and a chevron that says "more". */
+/** A row that opens a sheet: label, current value, and a chevron that says "more".
+ * It bleeds 8px past the column so its fill lines up with the panel's padding. */
+struct PanelAction: View {
+  let label: String
+  let value: String
+  let action: () => void
+  var body: some View {
+    Button(action: action, label: {
+      HStack(spacing: 8) {
+        Text(label).foregroundStyle(value ? color.muted : color.text)
+        Spacer()
+        if value {
+          Text(value).style({ textAlign: "right", overflowWrap: "anywhere", minWidth: "0" })
+        }
+        Icon(workIcon("chevron"), { width: 12, height: 12 }).foregroundStyle(color.muted).frame(width: 12, height: 12).withProps({ "aria-hidden": "true" })
+      }
+      .frame(maxWidth: .infinity, minHeight: controlSide(), alignment: .leading)
+    })
+    .withProps({ className: "panel-action", "aria-haspopup": "dialog", ...interactProps("panel-action:" + label) })
+    .disabled(!connected())
+    .padding({ leading: 8, trailing: 8 })
+    .fontSize(12)
+    .style({ width: "calc(100% + 16px)", margin: (17 - controlSide()) / 2 + "px -8px" })
+    .modifier(surface(look("panel-action:" + label, { enabled: connected(), ink: color.text })))
+  }
+}
+
 struct SettingRow: View {
   let label: String
   let value: String
   let sheet: String
   var body: some View {
-    Button(action: { openSheet(sheet) }, label: {
-      HStack(spacing: 8) {
-        Text(label).foregroundStyle(color.muted)
-        Spacer()
-        if value {
-          Text(value).style({ textAlign: "right", overflowWrap: "anywhere", minWidth: "0" })
-        }
-        Icon(workIcon("chevron"), { width: 12, height: 12 }).withProps({ "aria-hidden": "true", className: "panel-action__chevron" })
-      }
-    }).withProps({ className: "panel-action", "aria-haspopup": "dialog" }).disabled(!connected())
+    PanelAction(label: label, value: value, action: () => { openSheet(sheet) })
+  }
+}
+
+/** A quiet text link: muted at rest, full ink on hover. */
+struct PanelLink: View {
+  let title: String
+  let enabled: Bool
+  let action: () => void
+  var body: some View {
+    Button(title, action: action)
+      .withProps({ className: "panel-link", ...interactProps("panel-link:" + title) })
+      .disabled(!enabled)
+      .fontSize(12)
+      .padding({ top: 5, bottom: 5 })
+      .foregroundStyle(isHovered("panel-link:" + title) && enabled ? color.text : color.muted)
+      .animation(interactive, value: isHovered("panel-link:" + title))
   }
 }
 
@@ -208,13 +247,7 @@ struct SessionStatus: View {
       SettingRow(label: "Sandbox & permissions", value: "", sheet: "permissions")
       SettingRow(label: "Capabilities", value: "", sheet: "capabilities")
       if remote.value.state.current_session_id {
-        Button(action: { manageCurrentSession() }, label: {
-          HStack(spacing: 8) {
-            Text("Manage session")
-            Spacer()
-            Icon(workIcon("chevron"), { width: 12, height: 12 }).withProps({ "aria-hidden": "true", className: "panel-action__chevron" })
-          }
-        }).withProps({ className: "panel-action", "aria-haspopup": "dialog" }).disabled(!connected())
+        PanelAction(label: "Manage session", value: "", action: () => { manageCurrentSession() })
       }
       if activeAgents() > 0 {
         StatusRow(label: "Agents", value: String(activeAgents()))
@@ -259,7 +292,7 @@ struct SessionStatus: View {
       } else {
         Text("Provider usage not reported for this model").withProps({ className: "status-caption" })
       }
-      Button("Manage providers & authentication") { openSheet("auth") }.withProps({ className: "panel-link" })
+      PanelLink(title: "Manage providers & authentication", enabled: true, action: () => { openSheet("auth") })
     }.withProps({ className: "session-status" }).style({ width: "100%", minWidth: "0" })
   }
 }

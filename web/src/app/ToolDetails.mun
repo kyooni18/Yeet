@@ -1,4 +1,10 @@
+import { Icon } from "@mun/core"
 import { remoteStore } from "@/store/remoteStore"
+import { workIcon } from "./workIcons"
+import { color } from "./theme"
+import { interactive } from "./motion"
+import { surface, look, interactProps } from "./surfaces"
+import { isTouch } from "./state"
 import { indexed, streamNote, diffStats, sourceRange, onCodeKeyDown } from "./toolPresentation"
 
 /** Literal text, never markdown/HTML. Generic tools and older records stay readable. */
@@ -156,8 +162,22 @@ struct RawDetails: View {
       // Keep the toggle in its own conditional branch: a sibling branch that
       // changes content must not rebuild the focused control.
       if trace.raw?.length {
-        Button(action: { remoteStore.sendConversationUi({ type: "toggle", value: trace.raw_id || "raw:" + trace.id }) }, label: { Text("Raw input and output") })
-          .withProps({ className: "tool-raw-toggle", "aria-expanded": !!trace.raw_expanded, "aria-controls": "raw-details-" + encodeURIComponent(trace.id) })
+        Button(action: { remoteStore.sendConversationUi({ type: "toggle", value: trace.raw_id || "raw:" + trace.id }) }, label: {
+          HStack(spacing: 6) {
+            Icon(workIcon("chevron"), { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor" })
+              .frame(width: 12, height: 12)
+              .rotationEffect(trace.raw_expanded ? 90 : 0)
+              .animation(interactive, value: !!trace.raw_expanded)
+              .withProps({ "aria-hidden": "true" })
+            Text("Raw input and output")
+          }
+          .frame(minHeight: isTouch.value ? 44 : 32)
+        })
+          .withProps({ className: "tool-raw-toggle", "aria-expanded": !!trace.raw_expanded, "aria-controls": "raw-details-" + encodeURIComponent(trace.id), ...interactProps("raw:" + trace.id) })
+          .padding({ leading: 8, trailing: 8 })
+          .fontSize(12)
+          .style({ marginLeft: "-8px", alignSelf: "flex-start" })
+          .modifier(surface(look("raw:" + trace.id, { ink: color.muted, radius: 6 })))
       }
       if trace.raw_expanded {
         VStack(alignment: .stretch, spacing: 12) {

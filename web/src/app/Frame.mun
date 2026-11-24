@@ -4,6 +4,7 @@ import { color } from "./theme"
 import { remoteStore } from "@/store/remoteStore"
 import { Spinner, IconButton, Segmented } from "./Common.mun"
 import { TopBarBlur } from "./Blur.mun"
+import { surface, look, interactProps } from "./surfaces"
 import {
   statusSnapshot, page, sidebarOpen, inspectorOpen, toggleSidebar, toggleInspector, workspaceFiles, workspaceChanges,
   displayPath, openPage, openSheet, manageSession, elapsed, isWorking, runtimeState,
@@ -110,9 +111,14 @@ export struct TitleBar: View {
             Spinner()
             Text(["Working", elapsed()].filter(Boolean).join(" · ")).withProps({ className: "titlebar-run-label" })
           }
+          .frame(minHeight: 28)
         })
         .accessibilityLabel("Session is working. Open conversation")
-        .withProps({ className: "titlebar-run", title: "Open conversation" })
+        .withProps({ className: "titlebar-run", title: "Open conversation", ...interactProps("titlebar-run") })
+        .padding({ leading: 8, trailing: 8 })
+        .fontSize(12)
+        .style({ flex: "none", fontVariantNumeric: "tabular-nums" })
+        .modifier(surface(look("titlebar-run", { ink: color.muted })))
       }
       if page.value === "diff" && workspaceChanges.value?.selected {
         Segmented(label: "Diff content", options: DIFF_MODES, value: workspaceChanges.value.full ? "full" : "changes", onChange: chooseDiffMode)
@@ -159,9 +165,13 @@ export struct StatusBar: View {
             Icon(workIcon("diff"), { width: 13, height: 13 })
             Text(changeTotals())
           }
+          .frame(minHeight: 24)
         })
         .accessibilityLabel("Open changes: " + changeTotals())
-        .withProps({ className: "statusbar-item statusbar-action", title: "Review uncommitted changes" })
+        .withProps({ className: "statusbar-item", title: "Review uncommitted changes", ...interactProps("statusbar-changes") })
+        .padding({ leading: 6, trailing: 6 })
+        .style({ margin: "0 -6px" })
+        .modifier(surface(look("statusbar-changes", { ink: "inherit", radius: 6 })))
       }
       Spacer()
     }

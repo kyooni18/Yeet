@@ -6,7 +6,7 @@ import {
   remote, isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
 } from "./state"
 import { snappy, breathe, interactive } from "./motion"
-import { fill, motionKey, interactProps, isHovered, look } from "./surfaces"
+import { fill, motionKey, interactProps, isHovered, look, surface, controlSide } from "./surfaces"
 import {
   text, attachments, canAttach, setText, primary, primaryEnabled, cancelEdit, chooseSuggestion, suggestions, onKeyDown,
   suggestionIndex, suggestionId, highlighted, fieldRef, dropHandlers,
@@ -391,10 +391,8 @@ struct Suggestions: View {
     VStack(alignment: .stretch, spacing: 0) {
       ForEach(suggestions(), { id: item => item.command }) { item in
         Button(action: { chooseSuggestion(item) }, label: {
-          HStack(spacing: 12) {
-            Text(item.command).fontSize(13).style({ fontFamily: mono })
-            Spacer()
-          }
+          Text(item.command).fontSize(13).style({ fontFamily: mono })
+            .frame(maxWidth: .infinity, alignment: .leading)
         })
         .withProps({
           id: suggestionId(suggestions().indexOf(item)), role: "option", tabindex: "-1",
@@ -405,6 +403,8 @@ struct Suggestions: View {
           onMouseEnter: () => { suggestionIndex.value = suggestions().indexOf(item) },
         })
         .padding({ top: 7, bottom: 7, leading: 14, trailing: 14 })
+        .background(suggestions()[highlighted(suggestions())]?.command === item.command ? color.hover : "transparent")
+        .style({ width: "100%" })
       }
     }
     .withProps({ role: "listbox", id: "composer-suggestions", "aria-label": "Commands" })
@@ -500,17 +500,30 @@ struct Composer: View {
             HStack(spacing: 4) {
               Text(shortModel(remote.value.state.active_model) || "Model").lineLimit(1).style({ minWidth: "0" })
               if reasoningLabel() !== "" {
-                Text(reasoningLabel()).lineLimit(1).withProps({ className: "model-trigger__reasoning" })
+                Text("·").foregroundStyle(color.faint)
+                Text(reasoningLabel()).lineLimit(1).style({ flex: "none" })
               }
-              Icon(workIcon("selector"), { width: 12, height: 12 }).withProps({ className: "model-trigger__chevron" })
+              Icon(workIcon("selector"), { width: 12, height: 12 })
+                .frame(width: 12, height: 12)
+                .foregroundStyle(isHovered("model-trigger") && connected() ? color.muted : color.faint)
+                .padding({ leading: 2 })
             }
-          }).withProps({ className: "model-trigger", "aria-haspopup": "dialog", "aria-label": "Model and reasoning", title: [remote.value.state.active_model, reasoningLabel()].filter(Boolean).join(" · ") || "Choose model and reasoning" }).disabled(!connected())
+            .frame(minHeight: controlSide())
+          })
+          .withProps({ className: "model-trigger", "aria-haspopup": "dialog", "aria-label": "Model and reasoning", title: [remote.value.state.active_model, reasoningLabel()].filter(Boolean).join(" · ") || "Choose model and reasoning", ...interactProps("model-trigger") })
+          .disabled(!connected())
+          .padding({ leading: 8, trailing: 8 })
+          .fontSize(12)
+          .opacity(connected() ? 1 : 0.5)
+          .modifier(surface(look("model-trigger", { enabled: connected(), ink: color.muted })))
           Spacer()
-          HStack(spacing: 0) {
+          HStack(spacing: 6) {
             if (contextPercentLabel() !== "") {
               Element("span").withProps({ className: "context-ring", "aria-hidden": "true" }).style({ background: contextRing() })
-              Text(contextPercentLabel())
-              Text(" context").withProps({ className: "composer-context__word" })
+              HStack(spacing: 0) {
+                Text(contextPercentLabel())
+                Text(" context").style({ whiteSpace: "pre" }).withProps({ className: "composer-context__word" })
+              }
             } else {
               Text("Context —")
             }

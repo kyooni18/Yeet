@@ -22,6 +22,8 @@ export const color = {
   line: 'var(--line)',
   hover: 'var(--hover)',
   accent: 'var(--accent)',
+  /** Selected row in a picker: a light accent wash. */
+  accentWash: 'color-mix(in srgb, var(--accent) 9%, transparent)',
   accentHover: 'var(--accent-hover)',
   accentInk: 'var(--accent-ink)',
   add: 'var(--add)',

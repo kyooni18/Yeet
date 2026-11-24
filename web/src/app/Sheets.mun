@@ -4,8 +4,9 @@ import { workIcon } from "./workIcons"
 import { SheetBlur } from "./Blur.mun"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
-import { remote, sheet, connected, openSheet, shortModel, settingsEditorValue, toolbarControl } from "./state"
+import { remote, sheet, connected, openSheet, shortModel, settingsEditorValue, toolbarControl, isTouch } from "./state"
 import { snappy } from "./motion"
+import { surface, look, interactProps } from "./surfaces"
 import { FeatureSheet, sheetTitle } from "./FeatureSheets.mun"
 import { modalRef } from "./modal"
 
@@ -36,12 +37,16 @@ struct ListRow: View {
         Text(detail).fontSize(12).foregroundStyle(color.faint).lineLimit(1).style({ maxWidth: "35%" })
         Group() {
           if selected {
-            Icon(workIcon("check"), { width: 14, height: 14 })
+            Icon(workIcon("check"), { width: 14, height: 14 }).foregroundStyle(color.accent)
           }
         }.frame(width: 14)
-      }.style({ width: "100%" })
+      }
+      .style({ width: "100%" })
     })
-    .withProps({ className: "model-row", "aria-pressed": selected, title: title + (detail ? " · " + detail : "") })
+    .withProps({ className: "model-row", "aria-pressed": selected, title: title + (detail ? " · " + detail : ""), ...interactProps("model-row:" + title) })
+    .padding({ top: isTouch.value ? 12 : 8, bottom: isTouch.value ? 12 : 8, leading: 10, trailing: 10 })
+    .style({ width: "100%", minWidth: "0", textAlign: "left" })
+    .modifier(surface(look("model-row:" + title, { selected: selected, selectedFill: color.accentWash, ink: color.text })))
   }
 }
 
@@ -133,7 +138,6 @@ struct SettingControl: View {
               }
             }
             .style({ flex: "1", minWidth: "0", overflowWrap: "anywhere" })
-            Spacer()
             if control.kind === "toggle" {
               Switch(on: !!control.checked)
             } else {
@@ -157,9 +161,13 @@ struct SettingControl: View {
               }
             }
           }
+          .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
         })
-        .withProps({ className: "setting-row", role: control.kind === "toggle" ? "switch" : "button", "aria-label": control.label, "aria-checked": control.kind === "toggle" ? !!control.checked : undefined })
+        .withProps({ className: "setting-row", role: control.kind === "toggle" ? "switch" : "button", "aria-label": control.label, "aria-checked": control.kind === "toggle" ? !!control.checked : undefined, ...interactProps("setting:" + control.id) })
         .disabled(!connected() || !control.enabled)
+        .padding({ top: 8, bottom: 8, leading: 10, trailing: 10 })
+        .style({ margin: "0 -10px", textAlign: "left" })
+        .modifier(surface(look("setting:" + control.id, { enabled: connected() && control.enabled, ink: color.text })))
       }
     }
     .style({ width: "100%", minWidth: "0" })
