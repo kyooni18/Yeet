@@ -196,8 +196,14 @@ struct Message: View {
   }
 }
 
+/** Reasoning without output is marked by the chat background, not a row. */
+function thinking(): boolean {
+  return !!conversationView.value?.thinking
+}
+
 function showWorking(): boolean {
   const view = conversationView.value
+  if (view?.thinking) return false
   return !!view?.preparing || !!(streaming.value && !view?.streaming_text && !view?.items.some(item =>
     item.type === "activity" ? item.group.active || item.group.awaits_permission : item.type === "reasoning" && item.trace.active))
 }
@@ -497,7 +503,7 @@ export struct Chat: View {
       ScrollView() {
         Thread()
       }
-      .withProps({ className: "thread-scroll", role: "region", "aria-label": "Conversation", tabindex: "0", ref: conversationRef })
+      .withProps({ className: "thread-scroll", role: "region", "aria-label": thinking() ? "Conversation, thinking" : "Conversation", "aria-busy": thinking() ? "true" : "false", tabindex: "0", ref: conversationRef })
       .style({ flex: "1", minHeight: "0", width: "100%" })
       if showJumpToLatest.value {
         HStack(spacing: 0) {
@@ -511,7 +517,7 @@ export struct Chat: View {
       ComposerBlur()
       Composer()
     }
-    .withProps({ className: "chat-surface" })
+    .withProps({ className: "chat-surface", "data-thinking": thinking() ? "true" : "false" })
     .style({ flex: "1", minHeight: "0" })
   }
 }

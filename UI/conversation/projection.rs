@@ -41,6 +41,11 @@ pub fn should_display_activity(activity: &ModelActivity) -> bool {
 /// The mutable run activity mirrors a real tool call, not a separate action.
 /// Its failure echo is redundant too: the actual call retains its error/status.
 /// Keep suppression notices because suppressed calls themselves are hidden.
+/// "Thinking" is run state, not work: summaries the model writes arrive as
+/// reasoning items, so the placeholder phase never becomes a transcript row.
+fn thinking_phase(activity: &ModelActivity) -> bool {
+    matches!(activity.phase.as_str(), Some("thinking" | "reasoning"))
+}
 fn routine_tool_phase(activity: &ModelActivity) -> bool {
     matches!(
         activity.phase.as_str(),
@@ -323,6 +328,7 @@ pub fn project(
             }
             ConversationKind::Activity { activity }
                 if should_display_activity(activity)
+                    && !thinking_phase(activity)
                     && !(routine_tool_phase(activity) && tool_backed_turn[index]) =>
             {
                 let key = format!("activity:{}", entry.id);
@@ -488,12 +494,22 @@ pub fn project(
             DisplayItem::Entry { .. } => {}
         }
     }
+    let preparing = harness.is_streaming && streaming_text.is_empty() && !has_streaming_activity;
+    let thinking = preparing
+        && harness
+            .active_activity_entry_id
+            .as_deref()
+            .and_then(|id| entries.iter().find(|entry| entry.id == id))
+            .is_some_and(|entry| {
+                matches!(&entry.kind, ConversationKind::Activity { activity } if thinking_phase(activity))
+            });
     ConversationView {
         items,
         last_user_id,
         last_assistant_id,
-        preparing: harness.is_streaming && streaming_text.is_empty() && !has_streaming_activity,
-        preparing_label: "Preparing response".into(),
+        preparing,
+        preparing_label: if thinking { "Thinking" } else { "Preparing response" }.into(),
+        thinking,
         streaming_text,
         streaming: harness.is_streaming,
         error: harness.error_message.clone(),

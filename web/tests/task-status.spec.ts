@@ -163,11 +163,13 @@ test('hidden reasoning and provider-managed tools show the live phase without in
   await emit(page, { type: 'state_update', version: 1, sequence: 3, revision: 3,
     patch: { is_streaming: true, active_activity_entry_id: 'provider-phase' },
   })
-  const header = page.locator('.activity-group__header').last()
-  await expect(header).toContainText('Thinking')
-  await expect(page.locator('.activity-group__summary').last()).toHaveClass(/is-active/)
+  // Thinking is a background treatment, never a transcript row or label.
+  await expect(page.locator('.chat-surface')).toHaveAttribute('data-thinking', 'true')
+  await expect(page.locator('.conversation-content')).not.toContainText('Waiting for a model summary')
+  await expect(page.locator('.conversation-content')).not.toContainText('Thinking')
   await emit(page, { type: 'conversation_entry', version: 1, sequence: 4, revision: 4,
     entry: { id: 'provider-phase', kind: { type: 'activity', activity: { phase: 'provider-tool', title: 'Searching web', detail: 'Provider-managed tool' } } },
   })
-  await expect(header).toContainText('Searching web')
+  await expect(page.locator('.conversation-content')).toContainText('Searching web')
+  await expect(page.locator('.chat-surface')).toHaveAttribute('data-thinking', 'false')
 })

@@ -240,6 +240,12 @@ textarea.form-field { resize: vertical; min-height: 96px; }
    composer float over its edges on a progressive blur, so text scrolls beneath
    them instead of being cut by a rule. */
 .chat-surface { position: relative; margin-top: calc(-1 * var(--bar-h)); z-index: var(--z-main); }
+/* Thinking: a faint accent wash rising behind the transcript, no row or label. */
+.chat-surface { isolation: isolate; }
+.chat-surface::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity 600ms ease;
+  background: radial-gradient(120% 55% at 50% 100%, color-mix(in srgb, var(--accent) 9%, transparent) 0, transparent 70%); }
+.chat-surface[data-thinking="true"]::before { opacity: 1; animation: thinking-breathe 2.8s ease-in-out infinite alternate; }
+@keyframes thinking-breathe { from { opacity: 0.45; } to { opacity: 1; } }
 .thread-scroll { position: absolute !important; inset: 0; overscroll-behavior: contain; padding-top: var(--bar-h); padding-bottom: var(--composer-h); scroll-padding: calc(var(--bar-h) + 24px) 24px calc(var(--composer-h) + 24px); }
 .topbar { position: relative; z-index: var(--z-bar); }
 .topbar--floating { background: transparent; border-bottom-color: transparent; }

@@ -559,6 +559,10 @@ pub struct ConversationView {
     pub streaming: bool,
     pub preparing: bool,
     pub preparing_label: String,
+    /// The model is reasoning without visible output; hosts mark it with a quiet
+    /// background treatment instead of a transcript row.
+    #[serde(default)]
+    pub thinking: bool,
     pub error: Option<String>,
     pub selected: Option<String>,
 }

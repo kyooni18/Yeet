@@ -58,13 +58,10 @@ pub(super) fn prepare_title_request(state: &mut SharedSession) -> Option<TitleRe
                 None
             }
         })?;
-    let compact = user_text.split_whitespace().collect::<Vec<_>>().join(" ");
     state.meta.title_generation_attempted = true;
-    if compact.chars().count() <= TITLE_MAX_CHARS
-        && compact.split_whitespace().count() <= TITLE_MAX_WORDS
-        && !compact.contains('{')
-        && !compact.contains(';')
-    {
+    // Short prompts are still requests ("find issues and fix"), not labels, so
+    // they are named too; the fallback only covers a failed generation.
+    if user_text.is_empty() {
         return None;
     }
     let model = state.state.active_model.trim().to_owned();
@@ -99,8 +96,10 @@ pub(super) fn generate_session_title(
     // Title generation is deliberately one-shot; never pay a cache-write
     // premium for a prefix that will not be reused.
     request.prompt_cache = Some(false);
-    request.temperature = Some(0.2);
-    request.max_tokens = Some(64);
+    // No temperature: current Claude models reject it with HTTP 400. The budget
+    // leaves room for adaptive thinking, which some routes enable regardless;
+    // 64 tokens ended those calls at `max_tokens` with empty text.
+    request.max_tokens = Some(1_024);
     request.timeout_ms = Some(15_000);
     request.metadata = Some(HashMap::from([("purpose".into(), "session-title".into())]));
     request.attached_capabilities = Some(Vec::new());

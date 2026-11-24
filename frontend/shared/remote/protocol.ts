@@ -789,7 +789,7 @@ export type ConversationDisplayItem =
   | { type: 'entry'; id: string; entry: ConversationEntry; controls: ConversationControl[]; prompt?: { preview: string; expanded: boolean } }
   | { type: 'activity'; id: string; group: ConversationActivityGroup }
   | { type: 'reasoning'; id: string; content: string; summary: string | null; is_active: boolean; trace: ConversationTrace }
-export interface ConversationView { items: ConversationDisplayItem[]; last_user_id: string | null; last_assistant_id: string | null; streaming_text: string; streaming: boolean; preparing: boolean; preparing_label: string; error: string | null; selected: string | null }
+export interface ConversationView { items: ConversationDisplayItem[]; last_user_id: string | null; last_assistant_id: string | null; streaming_text: string; streaming: boolean; preparing: boolean; preparing_label: string; thinking?: boolean; error: string | null; selected: string | null }
 export interface ConversationUiEffect { copy: { entry_id: string; text: string } | null; edit_draft: string | null }
 
 export interface ComposerContext { workspace: string; session_id: string | null; unsaved_generation: number }
