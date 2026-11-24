@@ -3,9 +3,10 @@ import { workIcon } from "./workIcons"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
 import {
-  remote, isWide, connected, openSheet, contextPercentLabel, shortModel, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
+  remote, isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
 } from "./state"
-import { snappy, breathe } from "./motion"
+import { snappy, breathe, interactive } from "./motion"
+import { fill, motionKey, interactProps, isHovered, look } from "./surfaces"
 import {
   text, attachments, canAttach, setText, primary, primaryEnabled, cancelEdit, chooseSuggestion, suggestions, onKeyDown,
   suggestionIndex, suggestionId, highlighted, fieldRef, dropHandlers,
@@ -43,39 +44,59 @@ function traceRegion(id: string): string {
 struct TraceLabel: View {
   let trace: Any
   let disclosure: Bool
+  let expanded: Bool
   var body: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 8) {
       // Stroke geometry goes through CSS: Mün writes SVG attributes in camelCase, which browsers ignore.
       Icon(workIcon(trace.icon), { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor" })
         .frame(width: 14, height: 14)
         .foregroundStyle(color.faint)
         .withProps({ "aria-hidden": "true", className: "trace-disclosure__icon" })
         .style({ flex: "none", strokeWidth: "var(--icon-stroke)", strokeLinecap: "round", strokeLinejoin: "round" })
-      VStack(alignment: .stretch, spacing: 2) {
+      VStack(alignment: .stretch, spacing: 0) {
         HStack(spacing: 6) {
           Text(trace.label || trace.title)
+            .foregroundStyle(color.text2)
+            .fontWeight(.regular)
             .withProps({ className: "trace-disclosure__title" })
+            .style({ minWidth: "0", overflowWrap: "anywhere" })
           if trace.context {
-            Text(trace.context).withProps({ className: "trace-disclosure__context" })
+            Text(trace.context)
+              .fontSize(12)
+              .monospaced()
+              .foregroundStyle(color.muted)
+              .lineLimit(1)
+              .withProps({ className: "trace-disclosure__context" })
+              .style({ flex: "0 1 auto", minWidth: "0", lineHeight: "1.7" })
           }
-        }.withProps({ className: "trace-disclosure__caption" })
+        }
+        .withProps({ className: "trace-disclosure__caption" })
+        .style({ flexWrap: "wrap", rowGap: "0", minWidth: "0" })
         if trace.attention {
           Text(trace.attention.label)
+            .fontSize(12)
             .foregroundStyle(trace.attention.kind === "approval" ? color.text2 : color.del)
             .withProps({ className: "trace-disclosure__status", "data-attention": trace.attention.kind })
         }
       }
       .withProps({ className: "trace-disclosure__label", title: traceLabel(trace) })
+      .style({ flex: "0 1 auto", minWidth: "0", textAlign: "left" })
       if trace.active && trace.attention?.kind !== "approval" {
         Spinner().withProps({ role: "img", "aria-label": "Running" })
       }
       if disclosure {
         Icon(workIcon("chevron"), { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor" })
+          .frame(width: 12, height: 12)
+          .foregroundStyle(color.muted)
+          .rotationEffect(expanded ? 90 : 0)
+          .animation(interactive, value: expanded)
           .withProps({ className: "trace-disclosure__chevron", "aria-hidden": "true" })
       }
     }
+    .fontSize(13)
+    .foregroundStyle(color.muted)
     .withProps({ className: "trace-disclosure__summary" })
-    .style({ minWidth: "0", width: "100%" })
+    .style({ minWidth: "0", width: "100%", lineHeight: "1.55" })
   }
 }
 
@@ -84,26 +105,40 @@ struct Trace: View {
   var body: some View {
     VStack(alignment: .stretch, spacing: 4) {
       if trace.has_details {
-        Button(action: { remoteStore.sendConversationUi({ type: "toggle", value: trace.id }) }, label: {
-          TraceLabel(trace: trace, disclosure: true)
+        Button(action: () => { remoteStore.sendConversationUi({ type: "toggle", value: trace.id }) }, label: {
+          TraceLabel(trace: trace, disclosure: true, expanded: !!trace.expanded)
         })
-        .withProps({ className: "trace-disclosure__row", "aria-expanded": trace.expanded, "aria-controls": traceRegion(trace.id) })
+        .withProps({ className: "trace-disclosure__row", "aria-expanded": trace.expanded, "aria-controls": traceRegion(trace.id), ...interactProps("trace:" + trace.id) })
+        .padding(8)
+        .background(fill(look("trace:" + trace.id)))
+        .cornerRadius(6)
+        .animation(interactive, value: motionKey(look("trace:" + trace.id)))
+        .style({ width: "100%", minHeight: isTouch.value ? "44px" : "36px" })
       } else {
-        TraceLabel(trace: trace, disclosure: false)
-          .withProps({ className: "trace-disclosure__summary trace-disclosure__row" })
+        TraceLabel(trace: trace, disclosure: false, expanded: false)
+          .padding(8)
+          .withProps({ className: "trace-disclosure__row" })
+          .style({ minHeight: isTouch.value ? "44px" : "36px" })
       }
       if trace.expanded {
         VStack(alignment: .stretch, spacing: 10) {
           ToolDetails(trace: trace)
           if trace.metadata {
-            Text("Duration: " + trace.metadata).withProps({ className: "trace-disclosure__timing" })
+            Text("Duration: " + trace.metadata)
+              .fontSize(12)
+              .foregroundStyle(color.muted)
+              .monospacedDigit()
           }
         }
+        .foregroundStyle(color.muted)
+        .padding({ top: 8, bottom: 8, leading: isRoomy() ? 8 : 14 })
         .withProps({ className: "trace-disclosure__details", id: traceRegion(trace.id), role: "region", "aria-label": traceLabel(trace) + " details" })
+        .style({ width: "auto", minWidth: "0", margin: isRoomy() ? "0 0 8px 15px" : "0 8px 8px 15px", borderLeft: "1px solid " + color.line })
         .transition(Transition.opacity.combined(Transition.move("top", 4)))
       }
     }
     .withProps({ className: "trace-disclosure" })
+    .style({ width: "100%", minWidth: "0" })
   }
 }
 
@@ -164,7 +199,6 @@ struct MessageControls: View {
 
 struct Message: View {
   let item: Any
-  @State var hovering: Bool = false
   var body: some View {
     VStack(alignment: .stretch, spacing: 4) {
       if item.entry.kind.type === "user" {
@@ -186,11 +220,11 @@ struct Message: View {
         Chip(title: item.prompt.expanded ? "Show less" : "Show full prompt", action: { remoteStore.sendConversationUi({ type: "toggle", value: item.id }) }, aria: item.prompt.expanded ? "Collapse prompt" : "Expand prompt")
       }
       MessageControls(controls: item.controls, trailing: item.entry.kind.type === "user")
-        .opacity(hovering.value || !isWide.value ? 1 : 0)
-        .animation(snappy, value: hovering.value)
+        .opacity(isHovered("message:" + item.id) || !isWide.value ? 1 : 0)
+        .animation(interactive, value: isHovered("message:" + item.id))
     }
+    .withProps(interactProps("message:" + item.id))
     .style({ alignItems: item.entry.kind.type === "user" ? "flex-end" : "stretch" })
-    .onHover(inside => { hovering.value = inside })
   }
 }
 

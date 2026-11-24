@@ -2,7 +2,8 @@ import { Icon, Transition } from "@mun/core"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
 import { workspaceFiles, workspaceChanges, openPage, connected } from "./state"
-import { snappy } from "./motion"
+import { snappy, interactive } from "./motion"
+import { fill, ink, look, motionKey, interactProps } from "./surfaces"
 import { workIcon } from "./workIcons"
 import { onCodeKeyDown, unifiedRows } from "./toolPresentation"
 import { Chip } from "./Common.mun"
@@ -29,7 +30,6 @@ struct ListRow: View {
   let mono: Bool
   let icon: String
   let action: () => void
-  @State var hovering: Bool = false
   var body: some View {
     Button(action: action, label: {
       HStack(spacing: 8) {
@@ -39,13 +39,14 @@ struct ListRow: View {
         Text(detail).fontSize(12).foregroundStyle(color.muted).style({ whiteSpace: "nowrap" })
       }
     })
-    .padding({ top: 5, bottom: 5, leading: 8, trailing: 8 })
-    .background(selected ? color.rowSelect : hovering.value ? color.rowHover : "transparent")
-    .withProps({ className: "resource-row", title, "aria-pressed": selected })
+    .withProps({ className: "resource-row", title, "aria-pressed": selected, ...interactProps("resource:" + title) })
     .disabled(!connected())
-    .style({ borderRadius: "var(--r-inline)", width: "100%", minWidth: "0" })
-    .animation(snappy, value: hovering.value || selected)
-    .onHover(inside => { hovering.value = inside })
+    .padding({ top: 5, bottom: 5, leading: 8, trailing: 8 })
+    .foregroundStyle(ink(look("resource:" + title, { selected: selected })))
+    .background(fill(look("resource:" + title, { selected: selected })))
+    .cornerRadius(6)
+    .style({ width: "100%", minWidth: "0", textAlign: "left", fontSize: "12px" })
+    .animation(interactive, value: motionKey(look("resource:" + title, { selected: selected })))
   }
 }
 

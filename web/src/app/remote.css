@@ -143,9 +143,6 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 ::selection { background: color-mix(in srgb, var(--focus) 25%, transparent); }
 #main, #sidebar, #workspace-panel { min-height: 0; }
 #main { isolation: isolate; }
-.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; color: var(--muted); border-radius: var(--r-control); transition: background var(--motion-fast), color var(--motion-fast), transform var(--motion-fast); }
-.icon-button:hover:not(:disabled), .icon-button[aria-expanded="true"] { background: var(--hover); color: var(--text); }
-.icon-button:active:not(:disabled) { transform: scale(0.94); }
 .section-label { font-size: 12px; font-weight: var(--w-emphasis); color: var(--muted); padding: 0 10px; }
 .section-heading { font-size: 14px; font-weight: var(--w-emphasis); }
 
@@ -168,8 +165,7 @@ textarea.form-field { resize: vertical; min-height: 96px; }
 .feature-actions { flex-wrap: wrap; width: 100% !important; }
 
 /* Pressed is distinct from hover and selected (CONTROL-02). */
-.nav-item:active:not(:disabled), .session-row:active:not(:disabled), .panel-row:active:not(:disabled),
-.trace-disclosure__row:active { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.panel-row:active:not(:disabled) { background: color-mix(in srgb, var(--text) 10%, transparent); }
 
 /* Navigation: a source list. The header shares the title bar's height so the
    window reads as one toolbar line; only the list between header and footer scrolls. */
@@ -182,29 +178,17 @@ textarea.form-field { resize: vertical; min-height: 96px; }
 .sidebar-header { width: 100% !important; min-width: 0; min-height: var(--titlebar-height); padding: 0 0 0 8px; }
 .sidebar-header img { flex: none; display: block; object-fit: contain; }
 .brand-tag { font-size: 12px; color: var(--muted); }
-.nav-item, .session-row, .panel-row { width: 100%; border-radius: var(--r-control); color: var(--text2); transition: background var(--motion-fast), color var(--motion-fast); }
+.panel-row { width: 100%; border-radius: var(--r-control); color: var(--text2); transition: background var(--motion-fast), color var(--motion-fast); }
 .sidebar-nav { padding: 8px 0 12px; }
-.nav-item { padding: 0 8px; min-height: var(--row-height); }
-.nav-item:hover, .session-row:hover:not(:disabled), .panel-row:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.panel-row:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 /* Selection is a fill plus weight, so it does not depend on hue alone. */
-.nav-item[aria-current="page"] { background: var(--nav-select); color: var(--text); font-weight: var(--w-emphasis); }
-.nav-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; font-size: 12px; font-weight: var(--w-base); font-variant-numeric: tabular-nums; color: var(--muted); border-radius: var(--r-inline); background: var(--hover); }
 .sidebar-scroll { overscroll-behavior: contain; padding: 0 2px 12px; margin: 4px -2px 0; }
 .search-field { border-radius: var(--r-control); padding: 0 8px; background: var(--well); border: 0; box-shadow: inset 0 1px 3px var(--well-shadow), inset 0 0 0 0.5px var(--btn-edge), 0 1px 0 var(--btn-hi); min-height: 28px; transition: box-shadow var(--motion-fast); }
 .search-field:focus-within { box-shadow: inset 0 1px 3px var(--well-shadow), 0 0 0 2px var(--focus); }
 .session-search { min-width: 0; width: 100%; border: 0; padding: 0; background: none; outline: none; font-size: 13px; }
 .sidebar-section { padding: 14px 8px 4px; }
 .sidebar-empty { padding: 6px 8px; }
-.session-row { padding: 0 8px; min-height: var(--row-height); }
-.session-row[aria-current="true"] { background: var(--session-select); color: var(--text); font-weight: var(--w-emphasis); }
-.session-item { width: 100% !important; min-width: 0; border-radius: var(--r-control); }
-.session-item:has([aria-current="true"]) { background: var(--session-select); }
-.session-item .session-row { background: none; }
-.session-menu { opacity: 0; transition: opacity var(--motion-fast); }
-.session-item:hover .session-menu, .session-item:focus-within .session-menu { opacity: 1; }
 .sidebar-footer { padding: 8px 4px 0 0; border-top: 1px solid var(--line); }
-.sidebar-settings { display: flex; align-items: center; padding: 0 8px; min-height: var(--row-height); border-radius: var(--r-control); color: var(--text2); }
-.sidebar-settings:hover { color: var(--text); background: var(--hover); }
 
 /* App frame. Chrome (title bar, footer, navigation) is compact and not
    selectable; only the panes inside it scroll. */
@@ -305,22 +289,8 @@ meter::-moz-meter-bar { background: var(--muted); border-radius: 4px; }
 .pane-slot--trailing[data-open="true"] { width: 328px; }
 
 /* Flat, scannable work history. The action, object and disclosure have distinct roles. */
-.activity-group, .trace-disclosure { width: 100%; min-width: 0; }
-.trace-disclosure__row { min-height: 36px; width: 100%; padding: 8px; border-radius: var(--r-inline); transition: background var(--motion-fast); }
-.trace-disclosure__row > * { min-width: 0; }
-button.trace-disclosure__row:hover { background: var(--hover); }
-.trace-disclosure__summary { gap: 8px !important; color: var(--muted); font-size: 13px; line-height: 1.55; }
-.trace-disclosure__icon { width: 14px !important; height: 14px !important; }
-.trace-disclosure__label { flex: 1; min-width: 0; text-align: left; }
-.trace-disclosure__caption { width: 100% !important; min-width: 0; flex-wrap: wrap; row-gap: 0 !important; }
-.trace-disclosure__title { min-width: 0; max-width: 100%; color: var(--text2); font-weight: var(--w-emphasis); overflow-wrap: anywhere; }
-.trace-disclosure__context { flex: 1 1 100px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.7 var(--mono); color: var(--muted); }
-.trace-disclosure__status { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.trace-disclosure__chevron { width: 12px !important; height: 12px !important; color: var(--muted); stroke-width: var(--icon-stroke); stroke-linecap: round; stroke-linejoin: round; transition: rotate var(--motion-fast); }
-[aria-expanded="true"] > .trace-disclosure__summary > .trace-disclosure__chevron { rotate: 90deg; }
+.activity-group { width: 100%; min-width: 0; }
 .activity-group__events { margin: 0; padding: 0; min-width: 0; }
-.trace-disclosure__details { min-width: 0; margin: 0 8px 8px 15px; padding: 8px 0 8px 14px; border-left: 1px solid var(--line); color: var(--muted); }
-.trace-disclosure__timing { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tool-details, .trace-detail { width: 100%; min-width: 0; }
 .trace-detail__heading { font: var(--w-emphasis) 12px/1.5 var(--sans); color: var(--muted); }
 .tool-embed { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; background: var(--bg); color: var(--text); }
@@ -362,12 +332,9 @@ button.trace-disclosure__row:hover { background: var(--hover); }
   body { font-size: 15px; }
   input, textarea, select { font-size: 16px !important; }
   button { min-height: 44px; }
-  .icon-button { width: 44px; height: 44px; }
-  .nav-item, .session-row, .panel-row, .new-session, .sidebar-settings { min-height: 44px; }
+  .panel-row { min-height: 44px; }
   .search-field { min-height: 44px; }
-  .trace-disclosure__row { min-height: 44px; }
   .message-actions { opacity: 1 !important; }
-  .session-menu { opacity: 1; }
   .composer-hint { display: none; }
   .session-search { font-size: 16px; }
   /* Touch-sized composer: the field, the pickers and the row all reach 44px. */
@@ -383,7 +350,6 @@ button.trace-disclosure__row:hover { background: var(--hover); }
   .composer-surface { padding-left: 12px !important; }
   .model-trigger { max-width: 36%; }
   .empty-conversation { overflow-wrap: anywhere; }
-  .trace-disclosure__details { margin-right: 0; padding-left: 8px; }
   .tool-embed__header { padding: 8px 10px; }
 }
 @media (max-width: 699px) {
@@ -404,7 +370,6 @@ button.trace-disclosure__row:hover { background: var(--hover); }
 /* Mün passes camel-case stroke attributes through; CSS is reliable across hosts. */
 svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-stroke); }
 
-.resource-row { text-align: left; font-size: 12px; }
 .resource-row > * { min-width: 0; width: 100% !important; }
 .resource-row span { font-size: 12px !important; }
 /* ScrollView sets an inline 100% width; the tree is a fixed rail beside the preview. */
@@ -423,8 +388,6 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
   .diff-files { min-height: 80px; border-right: 0; border-bottom: 1px solid var(--line); }
 }
 
-/* One session list: the workspace reads as a row label, not a divider. */
-.session-workspace { flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
 
 @media (max-width: 599px) { .composer-surface { padding-right: 8px !important; } }
 
@@ -446,12 +409,7 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
    prose share one left edge. Detail blocks fill the rail instead of each
    shrinking to its own text width. */
 .activity-group__events { margin-left: -8px; margin-right: -8px; width: calc(100% + 16px) !important; max-width: none !important; }
-.activity-group__events .trace-disclosure, .activity-group__events .trace-disclosure__row { width: 100% !important; }
-.trace-disclosure__details { width: auto !important; }
 .trace-disclosure__row:focus-visible, .tool-raw-toggle:focus-visible { outline-offset: -2px; }
-/* The chevron belongs to its label, not to the far edge of the column. */
-.trace-disclosure__label { flex: 0 1 auto; }
-.trace-disclosure__context { flex: 0 1 auto; }
 .reasoning-trace > yeet-markdown { padding: 4px 0 !important; }
 /* Inspector: labels, rows and the header share one 16px edge. */
 .panel-content { padding: 4px 16px 16px; }
@@ -460,11 +418,9 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 
 /* Composer controls are secondary to the message: small, quiet, one row. */
 .composer-controls { margin-left: -6px; width: calc(100% + 6px) !important; }
-.composer-controls .icon-button { width: 28px; height: 28px; }
 .composer-controls .model-trigger, .composer-controls select { font-size: 12px !important; color: var(--muted); }
 .composer-controls select { appearance: none; padding: 5px 8px; border-radius: var(--r-control); cursor: pointer; transition: background var(--motion-fast), color var(--motion-fast); }
 .composer-controls select:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-@media (hover: none), (pointer: coarse) { .composer-controls .icon-button { width: 44px; height: 44px; } }
 /* Settings: a label and its explanation on the left, the control on the right,
    every row the same width and rhythm. */
 .setting-section { padding: 14px 0 4px; }
@@ -491,10 +447,8 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 .topbar--floating { border-bottom-width: 0; }
 /* Composer row: every control is centred on one line and the send key is a true square. */
 .composer-controls { align-items: center; }
-.send-button { box-sizing: border-box; width: 28px; height: 28px; padding: 0 !important; }
 @media (hover: hover) and (pointer: fine) { .composer-controls .model-trigger { min-height: 28px; } }
 @media (hover: none), (pointer: coarse) {
-  .send-button { width: 44px; height: 44px; }
   /* Fields and disclosures all reach the 44px touch target. */
   .form-field:not(textarea), .model-search, .auth-input { min-height: 44px; }
   .tool-raw-toggle { min-height: 44px; }
@@ -508,11 +462,11 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
   .composer-controls { display: grid !important; grid-template-columns: 44px minmax(0, 1fr) auto auto 44px; grid-template-rows: auto; gap: 2px !important; margin-left: 0; width: 100% !important; }
   .composer-controls > [data-mun="Spacer"] { display: none; }
   .composer-controls > * { grid-row: 1; }
-  .composer-controls > .icon-button { grid-column: 1; }
+  .composer-controls > :first-child { grid-column: 1; }
   .composer-controls > .model-trigger { grid-column: 2; max-width: none; width: 100%; min-width: 0; }
   .composer-controls > select { grid-column: 3; width: auto; max-width: 84px !important; }
   .composer-controls > .composer-context { grid-column: 4; align-self: center; text-align: right; padding: 0 6px; }
-  .composer-controls > .send-button, .composer-controls > div:last-child { grid-column: 5; }
+  .composer-controls > :last-child { grid-column: 5; }
   .composer-context__word { display: none; }
 }
 
@@ -526,15 +480,9 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 .composer-controls select { padding-right: 22px; background: no-repeat right 7px center / 10px 10px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%23888' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5'/%3E%3C/svg%3E"); }
 /* The remove button is 44px on touch; it must not stretch its chip. */
 .attachment-chip { align-items: center; }
-.attachment-chip .icon-button { width: 28px; height: 28px; margin: -8px -2px -8px 0; }
-@media (hover: none), (pointer: coarse) { .attachment-chip .icon-button { width: 44px; height: 44px; margin: -8px -8px -8px -6px; } }
+.attachment-chip .icon-button { margin: -8px -2px -8px 0; }
+@media (hover: none), (pointer: coarse) { .attachment-chip .icon-button { margin: -8px -8px -8px -6px; } }
 
-/* Send key: one flat key, concentric with the composer (16px surface, 8px inset, 8px key). */
-.send-button { display: inline-flex; align-items: center; justify-content: center; flex: none; border: 0; border-radius: var(--r-control); background: var(--accent); color: var(--accent-ink); transition: background var(--motion-fast), color var(--motion-fast), transform var(--motion-fast); }
-.send-button:hover:not(:disabled) { background: var(--accent-hover); }
-.send-button:active:not(:disabled) { transform: scale(0.94); }
-.send-button[data-mode="stop"] { background: var(--text); color: var(--bg); }
-.send-button:disabled { background: var(--hover); color: var(--faint); }
 
 /* Model and reasoning share one trigger; the level reads quieter than the model name. */
 .model-trigger__reasoning { flex: none; color: var(--muted); }
@@ -577,11 +525,9 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 .model-trigger { gap: 4px; }
 .model-trigger:active:not(:disabled) { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .model-trigger:disabled { opacity: 0.5; }
-.model-trigger:focus-visible, .send-button:focus-visible, .workspace-chooser__field:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+.model-trigger:focus-visible, .workspace-chooser__field:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .model-trigger__chevron { flex: none; margin-left: 2px; color: var(--faint); transition: color var(--motion-fast); }
 .model-trigger:hover:not(:disabled) .model-trigger__chevron { color: var(--muted); }
-.send-button svg { transition: transform var(--motion-base); }
-.send-button:hover:not(:disabled) svg { transform: translateY(-1px); }
 .composer-context { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
 .context-ring { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 50%; -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.5px); mask: radial-gradient(circle, transparent 4px, #000 4.5px); }
 .workspace-chooser__field { transition: background var(--motion-fast); }
