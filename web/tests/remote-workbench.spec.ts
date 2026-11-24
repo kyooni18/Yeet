@@ -131,6 +131,9 @@ test('transcript follows growing output but preserves a reader’s scroll positi
   await thread.evaluate(el => { el.scrollTop = 0 })
   const jump = page.getByRole('button', { name: 'Jump to latest' })
   await expect(jump).toBeVisible()
+  // The chip stands above the composer, never across its edge.
+  const jumpBox = await jump.boundingBox(), composerBox = await page.locator('.composer-surface').boundingBox()
+  expect(jumpBox!.y + jumpBox!.height).toBeLessThanOrEqual(composerBox!.y)
   // Same custom markdown element: ResizeObserver must see shadow-DOM growth.
   await emit(page, { conversation: entries(content + '\n\nNew output at the bottom.') }, 3)
   await expect.poll(() => thread.evaluate(el => el.scrollTop)).toBeLessThan(3)

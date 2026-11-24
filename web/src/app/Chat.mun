@@ -571,7 +571,8 @@ export struct Chat: View {
       .withProps({ className: "thread-scroll", role: "region", "aria-label": thinking() ? "Conversation, thinking" : "Conversation", "aria-busy": thinking() ? "true" : "false", tabindex: "0", ref: conversationRef })
       .style({ flex: "1", minHeight: "0", width: "100%" })
       if showJumpToLatest.value {
-        HStack(spacing: 0) {
+        // A zero-height line at the composer's top edge; the chip stands on it, never across it.
+        HStack(alignment: .bottom, spacing: 0) {
           Spacer()
           ActionButton(title: "Jump to latest", kind: "glass", small: true, enabled: true, action: () => { jumpToLatest() }, icon: "arrow-down", pill: true)
           Spacer()

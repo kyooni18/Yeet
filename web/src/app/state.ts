@@ -534,6 +534,21 @@ export function startRemote(onEditDraft: (text: string) => void) {
     root.style.setProperty('--app-width', `${viewport?.width ?? window.innerWidth}px`)
     root.style.setProperty('--app-top', `${viewport?.pageTop ?? window.scrollY}px`)
     root.style.setProperty('--app-left', `${viewport?.pageLeft ?? window.scrollX}px`)
+    if (debugViewport) {
+      const composer = document.querySelector('.composer')?.getBoundingClientRect()
+      debugViewport.textContent = [
+        `inner ${window.innerWidth}×${window.innerHeight}  outer ${window.outerHeight}`,
+        `vv ${viewport?.width.toFixed(1)}×${viewport?.height.toFixed(1)} off ${viewport?.offsetTop.toFixed(1)} page ${viewport?.pageTop.toFixed(1)} scale ${viewport?.scale}`,
+        `scrollY ${window.scrollY}  resting ${restingHeight}  kb ${keyboardOpen}  editing ${editing}`,
+        `composer bottom ${composer?.bottom.toFixed(1)}  doc ${document.documentElement.clientHeight}`,
+      ].join('\n')
+    }
+  }
+  // Opt-in readout for diagnosing mobile keyboard geometry on a real device: add ?viewport-debug to the URL.
+  const debugViewport = new URLSearchParams(location.search).has('viewport-debug') ? document.createElement('pre') : null
+  if (debugViewport) {
+    Object.assign(debugViewport.style, { position: 'fixed', top: 'env(safe-area-inset-top)', left: '4px', zIndex: '99', margin: '0', padding: '4px 6px', font: '10px/1.3 ui-monospace, monospace', background: 'rgba(0,0,0,.75)', color: '#7f7', pointerEvents: 'none', whiteSpace: 'pre' })
+    document.body.appendChild(debugViewport)
   }
   viewport?.addEventListener('resize', sizeViewport)
   viewport?.addEventListener('scroll', sizeViewport)
