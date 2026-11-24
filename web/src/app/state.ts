@@ -518,6 +518,14 @@ function consumeEffects(onEditDraft: (text: string) => void) {
   }
 }
 
+const writtenVars = new Map<string, string>()
+/** Set a root variable only when its value changes, so polling the viewport costs no style work. */
+function setVar(root: HTMLElement, name: string, value: string) {
+  if (writtenVars.get(name) === value) return
+  writtenVars.set(name, value)
+  root.style.setProperty(name, value)
+}
+
 export function startRemote(onEditDraft: (text: string) => void) {
   // Safari can scroll the document as well as pan the visual viewport.
   // Anchor the shell in document coordinates rather than fighting caret scroll.
@@ -529,11 +537,12 @@ export function startRemote(onEditDraft: (text: string) => void) {
     const editing = document.activeElement?.matches('.composer textarea') ?? false
     if (!editing && !keyboardOpen) restingHeight = window.innerHeight
     keyboardOpen = (editing || keyboardOpen) && Math.max(restingHeight, window.innerHeight) - (viewport?.height ?? window.innerHeight) > 80
-    root.dataset.keyboardOpen = keyboardOpen ? 'true' : 'false'
-    root.style.setProperty('--app-height', `${viewport?.height ?? window.innerHeight}px`)
-    root.style.setProperty('--app-width', `${viewport?.width ?? window.innerWidth}px`)
-    root.style.setProperty('--app-top', `${viewport?.pageTop ?? window.scrollY}px`)
-    root.style.setProperty('--app-left', `${viewport?.pageLeft ?? window.scrollX}px`)
+    const keyboardState = keyboardOpen ? 'true' : 'false'
+    if (root.dataset.keyboardOpen !== keyboardState) root.dataset.keyboardOpen = keyboardState
+    setVar(root, '--app-height', `${viewport?.height ?? window.innerHeight}px`)
+    setVar(root, '--app-width', `${viewport?.width ?? window.innerWidth}px`)
+    setVar(root, '--app-top', `${viewport?.pageTop ?? window.scrollY}px`)
+    setVar(root, '--app-left', `${viewport?.pageLeft ?? window.scrollX}px`)
     if (debugViewport) {
       const composer = document.querySelector('.composer')?.getBoundingClientRect()
       debugViewport.textContent = [
@@ -567,6 +576,20 @@ export function startRemote(onEditDraft: (text: string) => void) {
   }
   document.addEventListener('focusin', settleViewport)
   document.addEventListener('focusout', settleViewport)
+  // iOS Safari can settle the keyboard and its floating address bar without firing a
+  // resize, leaving the composer parked high above the keyboard. While the message field
+  // has focus, re-read the (cheap) viewport geometry a few times a second; sizeViewport
+  // only writes when it runs, and the variables it sets are compared by the browser.
+  let editingPoll = 0
+  document.addEventListener('focusin', event => {
+    if (!(event.target as Element | null)?.matches?.('.composer textarea') || editingPoll) return
+    editingPoll = window.setInterval(sizeViewport, 250)
+  })
+  document.addEventListener('focusout', event => {
+    if (!(event.target as Element | null)?.matches?.('.composer textarea')) return
+    clearInterval(editingPoll)
+    editingPoll = 0
+  })
   sizeViewport()
   let lastWorkspace = remote.value.state.workspace_root
   let wasStreaming = remote.value.state.is_streaming
