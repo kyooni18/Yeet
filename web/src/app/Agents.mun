@@ -2,7 +2,8 @@ import { Transition } from "@mun/core"
 import { remoteStore } from "@/store/remoteStore"
 import { color } from "./theme"
 import { Spinner, PrimaryButton, ActionButton, SectionHeading } from "./Common.mun"
-import { remote, spring, connected, openSheet } from "./state"
+import { remote, connected, openSheet } from "./state"
+import { snappy } from "./motion"
 
 const objective = State("")
 let handledEffect = -1
@@ -57,7 +58,7 @@ struct Member: View {
     .padding({ top: 8, bottom: 8, leading: 10, trailing: 10 })
     .background(row.selected ? color.rowSelect : "transparent")
     .style({ borderRadius: "var(--r-control)" })
-    .animation(spring, value: row.selected)
+    .animation(snappy, value: row.selected)
   }
 }
 

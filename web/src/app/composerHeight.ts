@@ -6,9 +6,14 @@ import { bindElement } from './dom'
  */
 export const composerRef = bindElement(element => {
   const root = document.documentElement
-  const publish = () => root.style.setProperty('--composer-h', `${Math.ceil(element.getBoundingClientRect().height)}px`)
+  // A root custom property restyles the whole document: write it only when it changes.
+  let published = ''
+  const publish = () => {
+    const height = `${Math.ceil(element.getBoundingClientRect().height)}px`
+    if (height !== published) root.style.setProperty('--composer-h', published = height)
+  }
   publish()
   const observer = new ResizeObserver(publish)
   observer.observe(element)
-  return () => { observer.disconnect(); root.style.removeProperty('--composer-h') }
+  return () => { observer.disconnect(); root.style.removeProperty('--composer-h'); published = '' }
 })

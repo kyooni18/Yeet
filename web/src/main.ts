@@ -3,6 +3,7 @@ import { remoteStore } from '@/store/remoteStore'
 import { remote, startRemote } from '@/app/state'
 import { beginEdit } from '@/app/composer'
 import { applyTheme } from '@/app/theme'
+import { publishMotionTokens } from '@/app/motion'
 import '@/app/markdown'
 import '@/app/shellJob'
 import App from '@/app/App.mun'
@@ -11,6 +12,7 @@ import '@/app/remote.css'
 const root = document.getElementById('root')
 if (!root) throw new Error('Yeet Remote root element is missing.')
 
+publishMotionTokens()
 startRemote(beginEdit)
 mount(App, root)
 

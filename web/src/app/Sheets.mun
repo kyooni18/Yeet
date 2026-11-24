@@ -4,7 +4,8 @@ import { workIcon } from "./workIcons"
 import { SheetBlur } from "./Blur.mun"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
-import { remote, sheet, spring, connected, openSheet, shortModel, settingsEditorValue, toolbarControl } from "./state"
+import { remote, sheet, connected, openSheet, shortModel, settingsEditorValue, toolbarControl } from "./state"
+import { snappy } from "./motion"
 import { FeatureSheet, sheetTitle } from "./FeatureSheets.mun"
 import { modalRef } from "./modal"
 
@@ -85,12 +86,12 @@ struct Switch: View {
         .style({ borderRadius: "50%", flex: "none" })
         .background(on ? color.accentInk : color.muted)
         .offset(on ? 14 : 0, 0)
-        .animation(spring, value: on)
+        .animation(snappy, value: on)
       Spacer()
     }
     .padding(2)
     .background(on ? color.accent : color.raised)
-    .animation(spring, value: on)
+    .animation(snappy, value: on)
     .style({ width: "34px", height: "20px", borderRadius: "999px", flex: "none" })
   }
 }

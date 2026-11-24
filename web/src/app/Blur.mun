@@ -1,4 +1,5 @@
 import { BlurProfile, ProgressiveBlur } from "@mun-ui/progressive-blur"
+import { materialMs } from "./motion"
 
 // The interface's blur material. These are the only recipes in use: a blur says
 // "this surface sits above what scrolls or sits beneath it", so it appears at the floating
@@ -10,7 +11,7 @@ import { BlurProfile, ProgressiveBlur } from "@mun-ui/progressive-blur"
 export struct TopBarBlur: View {
   var body: some View {
     Element("div", {}) {
-      ProgressiveBlur(BlurProfile.edge("top", 72).easing("smooth"), { radius: 14 })
+      ProgressiveBlur(BlurProfile.edge("top", 72).easing("smooth"), { radius: 8 })
     }.withProps({ className: "bar-blur", "aria-hidden": "true" })
   }
 }
@@ -19,7 +20,7 @@ export struct TopBarBlur: View {
 export struct ComposerBlur: View {
   var body: some View {
     Element("div", {}) {
-      ProgressiveBlur(BlurProfile.edge("bottom", 96).easing("smooth"), { radius: 14 })
+      ProgressiveBlur(BlurProfile.edge("bottom", 96).easing("smooth"), { radius: 8 })
     }.withProps({ className: "composer-blur", "aria-hidden": "true" })
   }
 }
@@ -61,12 +62,17 @@ export struct GlassIf: View {
 }
 
 /** Behind a centered sheet: an even, light blur. Always mounted, so opening and closing
- * ease the amount instead of switching the layer on and off. */
+ * ease the amount instead of switching the layer on and off. A closed layer is hidden once
+ * its fade ends: a full-window backdrop filter at amount 0 is still filtered on every
+ * paint, which made every click and keystroke behind it slower. */
 export struct SheetBlur: View {
   let open: Bool
   var body: some View {
     Element("div", {}) {
-      ProgressiveBlur(BlurProfile.uniform(), { radius: 6, amount: open ? 1 : 0 })
-    }.withProps({ className: "sheet-blur-layer", "aria-hidden": "true" })
+      ProgressiveBlur(BlurProfile.uniform(), { radius: 6, amount: open ? 1 : 0, fadeMs: materialMs })
+    }
+    .allowsHitTesting(false)
+    .style({ position: "fixed", inset: "0px", zIndex: "calc(var(--z-sheet) - 1)", visibility: open ? "visible" : "hidden", transition: open ? "visibility 0s" : "visibility 0s linear " + materialMs + "ms" })
+    .withProps({ "aria-hidden": "true" })
   }
 }

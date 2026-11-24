@@ -1,4 +1,5 @@
-import { Animation, State, withAnimation } from '@mun/core'
+import { State, withAnimation } from '@mun/core'
+import { snappy } from './motion'
 import type { ToolbarControl } from '@/remote/protocol'
 import { remoteStore } from '@/store/remoteStore'
 import { bindElement } from './dom'
@@ -185,8 +186,7 @@ export function navigateDestination(destination: string) {
   else if (['settings', 'reasoning', 'permissions', 'auth', 'providers', 'capabilities'].includes(destination)) openSheet(destination as Sheet)
 }
 
-/** Spinner frames shared with the TUI (`| / - \` every 180 ms). */
-const FRAMES = ['|', '/', '-', '\\']
+/** Run clock: one tick per second while work is running, read by `elapsed()`. */
 export const tick = State(0)
 let runStartedAt = 0
 
@@ -195,11 +195,8 @@ export function isWorking(): boolean {
   return snapshot.state.is_streaming || !!snapshot.conversation?.preparing || (snapshot.agents?.active_count ?? 0) > 0
 }
 
-export function spinnerFrame(): string {
-  return FRAMES[tick.value % FRAMES.length]
-}
-
 export function elapsed(): string {
+  void tick.value // re-render the label each second, and only the label
   if (!runStartedAt) return ''
   const seconds = Math.max(0, Math.floor((Date.now() - runStartedAt) / 1000))
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
@@ -210,19 +207,13 @@ window.setInterval(() => {
   if (working && !runStartedAt) runStartedAt = Date.now()
   if (!working) runStartedAt = 0
   if (working) tick.value += 1
-}, 180)
+}, 1000)
 
-// One spring for everything that appears, disappears or moves: quick to start, a barely
-// perceptible overshoot, settled in about 0.55s. CSS-driven motion uses the same curve
-// (--spring in remote.css, generated from this exact spring).
-export const spring = Animation.spring(0.4, 0.88)
-/** Hover and press feedback: short, no overshoot. */
-export const quick = Animation.easeOut(0.12)
 
 export const connected = () => connection.value === 'connected'
 
 export function toggleSidebar(open = !sidebarOpen.value) {
-  withAnimation(spring, () => {
+  withAnimation(snappy, () => {
     sidebarOpen.value = open
     if (open && !isWide.value) inspectorOpen.value = false
   })
@@ -238,7 +229,7 @@ export function refreshInspector() {
 export function toggleInspector(open = !inspectorOpen.value) {
   preferredInspector = open
   try { localStorage.setItem('yeet.remote.inspector', open ? 'open' : 'closed') } catch { /* Private browsing. */ }
-  withAnimation(spring, () => {
+  withAnimation(snappy, () => {
     inspectorOpen.value = open
     if (open && !isWide.value) sidebarOpen.value = false
   })
@@ -270,13 +261,13 @@ export function openSheet(next: Sheet) {
     if (!isWide.value) toggleSidebar(false)
     if (!isDesktop.value && inspectorOpen.value) toggleInspector(false)
   }
-  withAnimation(spring, () => { sheet.value = next })
+  withAnimation(snappy, () => { sheet.value = next })
 }
 
 export function showToast(message: string) {
-  withAnimation(spring, () => { toast.value = message })
+  withAnimation(snappy, () => { toast.value = message })
   window.setTimeout(() => {
-    if (toast.value === message) withAnimation(spring, () => { toast.value = '' })
+    if (toast.value === message) withAnimation(snappy, () => { toast.value = '' })
   }, 1800)
 }
 
@@ -596,7 +587,7 @@ export function startRemote(onEditDraft: (text: string) => void) {
   const desktopMedia = window.matchMedia('(min-width: 1280px)')
   desktopMedia.addEventListener('change', () => {
     isDesktop.value = desktopMedia.matches
-    withAnimation(spring, () => { inspectorOpen.value = desktopMedia.matches && (preferredInspector ?? true) })
+    withAnimation(snappy, () => { inspectorOpen.value = desktopMedia.matches && (preferredInspector ?? true) })
     if (inspectorOpen.value) refreshInspector()
   })
   window.addEventListener('keydown', event => {

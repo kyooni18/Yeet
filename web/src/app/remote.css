@@ -52,21 +52,11 @@
   --w-base: 300;
   --w-emphasis: 400;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  /* Motion scale: one curve, two durations. Fast for state changes on a control,
-     base for something entering or leaving. Nothing in the UI is slower than base. */
-  --ease-out: cubic-bezier(.2, 0, 0, 1);
-  /* Appear/disappear motion is one spring: this is `Animation.spring(0.4, 0.88)` from
-     state.ts as the damped step response Mün itself plays (so CSS-driven pieces settle in
-     step with Mün-driven ones). Hover and press stay on the short ease-out tokens. */
-  --spring-duration: 0.553s;
-  /* Blur is a material, not a mover: it follows its surface with a much shorter spring
-     (`Animation.spring(0.2, 0.9)`, front-loaded and without visible overshoot) so it never
-     lingers behind the thing it belongs to. */
-  --blur-duration: 0.267s;
-  --blur-spring: linear(0, 0.0193, 0.0683, 0.1358, 0.2136, 0.2956, 0.3775, 0.4563, 0.5302, 0.598, 0.6591, 0.7134, 0.7611, 0.8026, 0.8382, 0.8685, 0.8941, 0.9155, 0.9332, 0.9478, 0.9598, 0.9694, 0.9771, 0.9833, 0.9881, 0.9918, 0.9947, 0.9968, 0.9984, 0.9996, 1.0004, 1.0009, 1.0013, 1.0014, 1.0015, 1.0015, 1.0015, 1.0014, 1.0012, 1.0011, 1);
-  --spring: linear(0, 0.0208, 0.0732, 0.1452, 0.2278, 0.3142, 0.4, 0.482, 0.5582, 0.6274, 0.6892, 0.7435, 0.7906, 0.8309, 0.865, 0.8935, 0.9171, 0.9365, 0.9522, 0.9648, 0.9747, 0.9825, 0.9885, 0.993, 0.9964, 0.9988, 1.0005, 1.0017, 1.0024, 1.0028, 1.003, 1.0029, 1.0028, 1.0026, 1.0024, 1.0021, 1.0019, 1.0016, 1.0014, 1.0012, 1);
-  --motion-fast: 120ms var(--ease-out);
-  --motion-base: 200ms var(--ease-out);
+  /* Motion: the springs are Mün Animation values in app/motion.ts. publishMotionTokens()
+     writes them here as --spring, --interactive and --material (timing + -duration), so the
+     few CSS transitions left (pseudo-elements, third-party DOM) move on the same curves. */
+  --motion-fast: var(--interactive-duration, 0.15s) var(--interactive, ease-out);
+  --motion-base: var(--spring-duration, 0.3s) var(--spring, ease-out);
   /* Corners by role: inline chips and code, controls and rows, standalone surfaces. */
   --r-inline: 6px;
   --r-control: 8px; /* also the radius of a row inset 8px inside a 16px surface */
@@ -240,12 +230,6 @@ textarea.form-field { resize: vertical; min-height: 96px; }
    composer float over its edges on a progressive blur, so text scrolls beneath
    them instead of being cut by a rule. */
 .chat-surface { position: relative; margin-top: calc(-1 * var(--bar-h)); z-index: var(--z-main); }
-/* Thinking: a faint accent wash rising behind the transcript, no row or label. */
-.chat-surface { isolation: isolate; }
-.chat-surface::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity 600ms ease;
-  background: radial-gradient(120% 55% at 50% 100%, color-mix(in srgb, var(--accent) 9%, transparent) 0, transparent 70%); }
-.chat-surface[data-thinking="true"]::before { opacity: 1; animation: thinking-breathe 2.8s ease-in-out infinite alternate; }
-@keyframes thinking-breathe { from { opacity: 0.45; } to { opacity: 1; } }
 .thread-scroll { position: absolute !important; inset: 0; overscroll-behavior: contain; padding-top: var(--bar-h); padding-bottom: var(--composer-h); scroll-padding: calc(var(--bar-h) + 24px) 24px calc(var(--composer-h) + 24px); }
 .topbar { position: relative; z-index: var(--z-bar); }
 .topbar--floating { background: transparent; border-bottom-color: transparent; }
@@ -311,7 +295,7 @@ meter { appearance: none; border: 0; border-radius: 4px; background: var(--field
 meter::-webkit-meter-bar { background: var(--field); border: 0; height: 4px; }
 meter::-webkit-meter-optimum-value { background: var(--muted); border-radius: 4px; }
 meter::-moz-meter-bar { background: var(--muted); border-radius: 4px; }
-.drawer-scrim-layer { position: fixed; inset: 0; z-index: var(--z-scrim); width: 100%; height: 100%; background-color: transparent; pointer-events: none; transition: background-color var(--blur-duration) var(--blur-spring); }
+.drawer-scrim-layer { position: fixed; inset: 0; z-index: var(--z-scrim); width: 100%; height: 100%; background-color: transparent; pointer-events: none; transition: background-color var(--material-duration) var(--material); }
 .drawer-scrim-layer[data-open="true"] { background-color: var(--scrim); pointer-events: auto; }
 .drawer-scrim { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; cursor: default; }
 /* A pane's space in the layout. The pane slides by transform alone; this slot eases the
@@ -408,7 +392,6 @@ button.trace-disclosure__row:hover { background: var(--hover); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
-  .activity-spinner { rotate: none !important; }
 }
 
 /* Status belongs beside the conversation; workspace choice belongs to its draft. */
@@ -452,9 +435,6 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 
 /* Long transcripts: older rows load on request; off-screen rows skip layout and paint. */
 .conversation-content > .message-block, .conversation-content > .activity-group, .conversation-content > .reasoning-trace { content-visibility: auto; contain-intrinsic-size: auto 120px; }
-@keyframes activity-spin { from { rotate: 0deg; } to { rotate: 360deg; } }
-.activity-spinner { animation: activity-spin 0.9s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .activity-spinner { animation: none; } }
 
 /* Transcript rhythm. Message actions appear on hover, so on pointer devices
    their row overlaps the gap before the next item instead of adding a blank
@@ -505,9 +485,6 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 .panel-action__chevron { width: 12px !important; height: 12px !important; flex: none; color: var(--muted); }
 @media (hover: none), (pointer: coarse) { .panel-action { min-height: 44px; margin-top: -13.5px; margin-bottom: -13.5px; } }
 
-/* Every progressive blur fades on the blur spring (the library fades with a fixed ease). */
-[data-pb-amount] > div { transition: opacity var(--blur-duration) var(--blur-spring) !important; }
-.sheet-blur-layer { position: fixed; inset: 0; z-index: calc(var(--z-sheet) - 1); pointer-events: none; }
 
 /* Phone and touch polish. Everything here refines a rule above; nothing re-declares layout. */
 /* The floating title bar owns no rule, so it is exactly one bar tall and the transcript starts at the top edge. */
