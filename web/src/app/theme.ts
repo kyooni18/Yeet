@@ -67,9 +67,11 @@ export function applyTheme(settings: RuntimeSettingsState | null | undefined) {
   // The Rust palette is authoritative for the default theme too.
   if (!palette || !name) return
   const mapping: Record<string, keyof ThemePaletteState> = {
+    // Light mode keeps the neutral --bubble from remote.css; palette user surfaces can be tinted (e.g. green).
+    ...(dark ? { bubble: 'userSurface' } : {}),
     bg: 'background', sidebar: 'surface', inspector: 'surface', composer: 'surface', panel: 'surface',
     field: 'surfaceRaised', raised: 'surfaceRaised', 'nav-hover': 'surfaceRaised', 'row-hover': 'surfaceRaised',
-    'nav-select': 'selected', 'row-select': 'selected', 'session-select': 'selected', bubble: 'userSurface',
+    'nav-select': 'selected', 'row-select': 'selected', 'session-select': 'selected',
     text: 'text', text2: 'textDim', muted: 'textDim', faint: 'muted', rule: 'border', line: 'borderDim',
     accent: 'accent', 'accent-hover': 'accentHot', focus: 'accent', add: 'success', del: 'error',
   }
