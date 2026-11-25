@@ -93,6 +93,7 @@ struct Shell: View {
         }
       }
       .style({ width: inspectorOpen.value && isDesktop.value ? "328px" : "0px" })
+      .animation(null, inspectorOpen.value && isDesktop.value)
       .withProps({ className: "pane-slot pane-slot--trailing" })
       SheetBlur(open: sheet.value !== "none").id("sheet-blur")
       if sheet.value !== "none" {
