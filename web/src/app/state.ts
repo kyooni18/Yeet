@@ -407,11 +407,14 @@ export function contextPercentLabel(): string {
   return percent == null ? '' : `${Math.round(percent)}%`
 }
 
+/** One formatter for the whole session: `toLocaleString` builds one per call, on every render. */
+const tokenCount = new Intl.NumberFormat()
+
 export function contextDescription(): string {
   const state = runtimeState.value
   return state.current_context_tokens == null || state.active_model_context_length == null
     ? 'Context usage not reported'
-    : `${state.current_context_tokens.toLocaleString()} / ${state.active_model_context_length.toLocaleString()} context tokens`
+    : `${tokenCount.format(state.current_context_tokens)} / ${tokenCount.format(state.active_model_context_length)} context tokens`
 }
 
 export function isNewChat(): boolean {

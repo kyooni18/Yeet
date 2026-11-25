@@ -21,14 +21,57 @@ style.replaceSync(`
   tr:last-child > td { border-bottom: 0; }
 `)
 
+const listItem = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
+const fenceOpen = /^ {0,3}(`{3,}|~{3,})/
+
+/**
+ * The furthest point at or after `from` (itself such a point) where `source` can be cut so
+ * the parts render to exactly the HTML of the whole: the start of a complete line that
+ * follows a blank line outside a code fence and begins a new top-level block, so it is not
+ * indented (a continuation or indented code) and is not a list item (which could join the
+ * list above). A cut never splits a block, so settled blocks never change as text streams in.
+ */
+function settledEnd(source: string, from: number): number {
+  let cut = from
+  let fence: { char: string; length: number } | undefined
+  let blankBefore = false
+  for (let start = from; start < source.length;) {
+    const end = source.indexOf('\n', start)
+    if (end < 0) break // the last line is still arriving
+    const line = source.slice(start, end)
+    const blank = line.trim() === ''
+    if (!fence && blankBefore && !blank && !/^\s/.test(line) && !listItem.test(line)) cut = start
+    const marker = line.match(fenceOpen)?.[1]
+    if (fence) {
+      if (marker && marker[0] === fence.char && marker.length >= fence.length && line.trim() === marker) fence = undefined
+    } else if (marker) {
+      fence = { char: marker[0], length: marker.length }
+    }
+    blankBefore = blank
+    start = end + 1
+  }
+  return cut
+}
+
+const render = (source: string): DocumentFragment => DOMPurify.sanitize(md.render(source), { RETURN_DOM_FRAGMENT: true })
+
 /**
  * `<yeet-markdown source="…">`. Mün owns an element's light-DOM children and
  * cannot set innerHTML, so the rendered markdown lives in a shadow root.
+ *
+ * Streaming replaces the source many times a second, each time with a longer copy of the
+ * same text. Blocks that can no longer change are rendered once and kept; only the
+ * unsettled tail is parsed, sanitized and replaced. Re-rendering the whole message per
+ * update made every reply cost quadratic work in its length.
  */
 class YeetMarkdown extends HTMLElement {
   static observedAttributes = ['source']
   private readonly body: HTMLDivElement
   private text: string | null = null
+  /** Length of the source prefix rendered as settled blocks. */
+  private settled = 0
+  /** The nodes rendered from the unsettled tail, replaced on every update. */
+  private tail: ChildNode[] = []
 
   constructor() {
     super()
@@ -41,9 +84,24 @@ class YeetMarkdown extends HTMLElement {
 
   get source() { return this.text ?? '' }
   set source(value: string) {
+    value = value ?? ''
     if (value === this.text) return
-    this.text = value ?? ''
-    this.body.innerHTML = DOMPurify.sanitize(md.render(this.text))
+    const previous = this.text ?? ''
+    this.text = value
+    if (!value.startsWith(previous.slice(0, this.settled))) {
+      this.body.replaceChildren()
+      this.settled = 0
+    } else {
+      for (const node of this.tail) node.remove()
+    }
+    const cut = settledEnd(value, this.settled)
+    if (cut > this.settled) {
+      this.body.append(render(value.slice(this.settled, cut)))
+      this.settled = cut
+    }
+    const tail = render(value.slice(this.settled))
+    this.tail = [...tail.childNodes]
+    this.body.append(tail)
   }
 
   attributeChangedCallback(_name: string, _old: string | null, value: string | null) { this.source = value ?? '' }
