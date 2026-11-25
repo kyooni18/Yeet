@@ -610,7 +610,8 @@ impl ToolRegistry {
         let (revision, lines) = match super::io::local_snapshot_for_path(Path::new(path)) {
             Ok(found) => found,
             Err(_) if !Path::new(path).exists() => bail!(
-                "{path} does not exist. Create it with fileOp:{{kind:\"create\",text:\"...\"}}."
+                "{path} does not exist. Relative paths resolve from the session directory {}; pass the absolute path if the file belongs to another project. To make a new file use fileOp:{{kind:\"create\",text:\"...\"}}.",
+                self.context.working_directory.display()
             ),
             Err(error) => return Err(error),
         };
