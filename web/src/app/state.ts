@@ -366,6 +366,16 @@ export function filteredSessions() {
     .some(value => (value || '').toLowerCase().includes(needle)))
 }
 
+/** The sidebar mounts only this many rows until the user expands the list. */
+export const SESSION_PREVIEW_COUNT = 30
+export const sessionsExpanded = State(false)
+
+/** Rows actually mounted in the sidebar: the first 30 unless expanded. */
+export function visibleSessions() {
+  const sessions = filteredSessions()
+  return sessionsExpanded.value ? sessions : sessions.slice(0, SESSION_PREVIEW_COUNT)
+}
+
 export function shortModel(model: string): string {
   return model.split('/').pop() || model
 }

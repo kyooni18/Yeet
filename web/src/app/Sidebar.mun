@@ -6,7 +6,7 @@ import { Spinner, IconButton, ActionButton } from "./Common.mun"
 import { interactProps, look, surface, rowHeight } from "./surfaces"
 import { material } from "./motion"
 import {
-  runtimeState, workspaceChanges, activeAgents, connection, page, isWide, connected, openPage, openSheet, newSession, openSession, toggleSidebar, age, sessionQuery, filteredSessions, manageSession, spansWorkspaces,
+  runtimeState, workspaceChanges, activeAgents, connection, page, isWide, connected, openPage, openSheet, newSession, openSession, toggleSidebar, age, sessionQuery, filteredSessions, visibleSessions, sessionsExpanded, SESSION_PREVIEW_COUNT, manageSession, spansWorkspaces,
 } from "./state"
 
 /** One source-list row: icon, title, optional count. Selection is a fill plus weight. */
@@ -157,8 +157,11 @@ struct Sessions: View {
       .withProps({ className: "search-field" })
       Text(sessionQuery.value ? "Search results" : "Recent sessions")
         .withProps({ className: "section-label sidebar-section" })
-      ForEach(filteredSessions(), { id: session => session.id }) { session in
+      ForEach(visibleSessions(), { id: session => session.id }) { session in
         SessionRow(session: session, showWorkspace: spansWorkspaces())
+      }
+      if filteredSessions().length > SESSION_PREVIEW_COUNT {
+        ActionButton(title: sessionsExpanded.value ? "Show fewer sessions" : "Show all " + filteredSessions().length + " sessions", kind: "quiet", small: true, enabled: true, action: () => { sessionsExpanded.value = !sessionsExpanded.value }, block: true)
       }
       if filteredSessions().length === 0 {
         Text(sessionQuery.value ? "No matching sessions" : "Your sessions will appear here")
