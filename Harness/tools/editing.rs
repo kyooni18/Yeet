@@ -231,12 +231,11 @@ impl ToolRegistry {
                 if !is_create
                     && anchor_binding.is_none()
                     && let Some(provided) = object.get("snapshot").and_then(Value::as_str)
+                    && self.cached_snapshot(&cache_path).as_deref() != Some(provided)
                 {
-                    if self.cached_snapshot(&cache_path).as_deref() != Some(provided) {
-                        bail!(
-                            "Snapshot {provided} is not the retained read revision for {path}; call read_file again before editing."
-                        );
-                    }
+                    bail!(
+                        "Snapshot {provided} is not the retained read revision for {path}; call read_file again before editing."
+                    );
                 }
                 if !is_create
                     && object.get("snapshot").is_none()

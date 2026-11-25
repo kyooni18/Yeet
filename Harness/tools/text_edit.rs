@@ -35,16 +35,40 @@ pub(super) fn concretize_text_edits(
         return Ok(Vec::new());
     }
     let source = source.replace("\r\n", "\n");
+    let original = edits.clone();
+    let all_replacements = original
+        .iter()
+        .all(|edit| edit.get("kind").and_then(Value::as_str) == Some("replaceText"));
     let lines = line_starts(&source);
     let mut spans = Vec::new();
     let mut kept = Vec::new();
     let mut match_modes = Vec::new();
     // Patch hunks apply in order, each searching after the previous one.
     let mut cursor = 0usize;
-    for (edit_index, edit) in edits.drain(..).enumerate() {
+    for (edit_index, edit) in std::mem::take(edits).into_iter().enumerate() {
         match edit.get("kind").and_then(Value::as_str) {
             Some("replaceText") => {
-                let (resolved, mode) = replace_text_spans(path, &source, &edit)?;
+                let (resolved, mode) = match replace_text_spans(path, &source, &edit) {
+                    Ok(found) => found,
+                    // A later replacement may target text an earlier one
+                    // introduces; retry them in order before giving up.
+                    Err(error) if all_replacements && original.len() > 1 => {
+                        let mut sequential = original.clone();
+                        return match sequential_replacements(
+                            path,
+                            &source,
+                            &original,
+                            &mut sequential,
+                        ) {
+                            Ok(modes) => {
+                                *edits = sequential;
+                                Ok(modes)
+                            }
+                            Err(_) => Err(error),
+                        };
+                    }
+                    Err(error) => return Err(error),
+                };
                 spans.extend(resolved);
                 match_modes.push(json!({"editIndex": edit_index, "mode": mode}));
             }
@@ -58,10 +82,13 @@ pub(super) fn concretize_text_edits(
         }
     }
     spans.sort_by_key(|span| (span.start, span.end));
-    for pair in spans.windows(2) {
-        if pair[1].start < pair[0].end {
+    if spans.windows(2).any(|pair| pair[1].start < pair[0].end) {
+        if !all_replacements {
             bail!("Text edits in {path} overlap; combine them into one replacement.");
         }
+        // Overlapping replacements apply in order, each against the result
+        // of the previous one, and lower to one edit over the changed lines.
+        return sequential_replacements(path, &source, &original, edits);
     }
     kept.extend(line_edits(&source, &spans));
     *edits = kept;
@@ -413,6 +440,63 @@ fn hunk_span(
     }))
 }
 
+fn sequential_replacements(
+    path: &str,
+    source: &str,
+    original: &[Value],
+    edits: &mut Vec<Value>,
+) -> Result<Vec<Value>> {
+    let mut text = source.to_owned();
+    let mut match_modes = Vec::new();
+    for (edit_index, edit) in original.iter().enumerate() {
+        let (mut spans, mode) = replace_text_spans(path, &text, edit).map_err(|error| {
+            anyhow!("{error} (replaceText edits overlap, so edit {edit_index} was matched against the result of the edits before it)")
+        })?;
+        spans.sort_by_key(|span| std::cmp::Reverse(span.start));
+        for span in spans {
+            text.replace_range(span.start..span.end, &span.text);
+        }
+        match_modes.push(json!({"editIndex": edit_index, "mode": mode, "sequential": true}));
+    }
+    let before = addressable(source);
+    let after = addressable(&text);
+    let prefix = before
+        .iter()
+        .zip(&after)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let suffix = before[prefix..]
+        .iter()
+        .rev()
+        .zip(after[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let removed = &before[prefix..before.len() - suffix];
+    let added = after[prefix..after.len() - suffix].join("\n");
+    let range = json!({"start": prefix + 1, "end": prefix + removed.len()});
+    *edits = vec![match (removed.is_empty(), prefix + suffix == after.len()) {
+        (true, true) => bail!("Text edits to {path} produce no change."),
+        (false, true) => json!({"kind": "delete", "range": range}),
+        (false, false) => json!({"kind": "replace", "range": range, "text": added}),
+        (true, false) if prefix < before.len() => {
+            json!({"kind": "insert", "at": {"kind": "before", "line": prefix + 1}, "text": added})
+        }
+        (true, false) => json!({"kind": "insert", "at": {"kind": "end"}, "text": added}),
+    }];
+    Ok(match_modes)
+}
+
+/// Lines as the edit daemon addresses them: a final newline ends the last
+/// line rather than starting an empty one.
+fn addressable(text: &str) -> Vec<&str> {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    if body.is_empty() && text.is_empty() {
+        Vec::new()
+    } else {
+        body.split('\n').collect()
+    }
+}
+
 /// Expands byte spans to whole lines, merging spans that share a line.
 fn line_edits(source: &str, spans: &[Span]) -> Vec<Value> {
     let line_end_after = |end: usize| {
@@ -602,6 +686,35 @@ mod contract_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn overlapping_replacements_apply_in_order() {
+        let source = "a\nfn f() {\n    one();\n}\nz\n";
+        let replace =
+            |old: &str, new: &str| json!({"kind":"replaceText","oldText":old,"newText":new});
+        // The second edit targets text the first one introduced.
+        let mut edits = vec![
+            replace("    one();\n", "    one();\n    two();\n"),
+            replace("two();", "deux();"),
+        ];
+        concretize_text_edits("f.rs", source, &mut edits).unwrap();
+        assert_eq!(
+            edits,
+            vec![json!({"kind":"insert","at":{"kind":"before","line":4},"text":"    deux();"})]
+        );
+        // Nested rewrites lower to one replacement over the changed lines.
+        let mut edits = vec![
+            replace("fn f() {\n    one();\n}", "fn g() {\n    one();\n}"),
+            replace("one", "uno"),
+        ];
+        concretize_text_edits("f.rs", source, &mut edits).unwrap();
+        assert_eq!(
+            edits,
+            vec![
+                json!({"kind":"replace","range":{"start":2,"end":3},"text":"fn g() {\n    uno();"})
+            ]
+        );
     }
 
     #[test]
