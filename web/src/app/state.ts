@@ -149,17 +149,24 @@ export type Sheet = 'none' | 'settings' | 'model' | 'reasoning' | 'permissions' 
 const wide = () => window.matchMedia('(min-width: 900px)').matches
 const desktop = () => window.matchMedia('(min-width: 1280px)').matches
 const touch = () => window.matchMedia('(hover: none), (pointer: coarse)').matches
-function panelPreference(): boolean | null {
+/** A pane's last explicit open/closed choice on a layout where it docks; null until made. */
+function panePreference(key: string): boolean | null {
   try {
-    const saved = localStorage.getItem('yeet.remote.inspector')
+    const saved = localStorage.getItem(key)
     return saved == null ? null : saved === 'open'
   } catch { return null }
 }
-let preferredInspector = panelPreference()
+function savePanePreference(key: string, open: boolean) {
+  try { localStorage.setItem(key, open ? 'open' : 'closed') } catch { /* Private browsing. */ }
+}
+const SIDEBAR_KEY = 'yeet.remote.sidebar'
+const INSPECTOR_KEY = 'yeet.remote.inspector'
+let preferredSidebar = panePreference(SIDEBAR_KEY)
+let preferredInspector = panePreference(INSPECTOR_KEY)
 
 export const page = State<Page>('chat')
 export const sheet = State<Sheet>('none')
-export const sidebarOpen = State(wide())
+export const sidebarOpen = State(wide() && (preferredSidebar ?? true))
 export const isWide = State(wide())
 export const isDesktop = State(desktop())
 /** Coarse or hover-less pointer: controls grow to 44px targets. */
@@ -230,6 +237,11 @@ window.setInterval(() => {
 export const connected = () => connection.value === 'connected'
 
 export function toggleSidebar(open = !sidebarOpen.value) {
+  // Only the docked sidebar's state is a preference; the narrow drawer always starts closed.
+  if (isWide.value && open !== sidebarOpen.value) {
+    preferredSidebar = open
+    savePanePreference(SIDEBAR_KEY, open)
+  }
   withAnimation(snappy, () => {
     sidebarOpen.value = open
     if (open && !isWide.value) inspectorOpen.value = false
@@ -245,7 +257,7 @@ export function refreshInspector() {
 
 export function toggleInspector(open = !inspectorOpen.value) {
   preferredInspector = open
-  try { localStorage.setItem('yeet.remote.inspector', open ? 'open' : 'closed') } catch { /* Private browsing. */ }
+  savePanePreference(INSPECTOR_KEY, open)
   withAnimation(snappy, () => {
     inspectorOpen.value = open
     if (open && !isWide.value) sidebarOpen.value = false
@@ -735,7 +747,8 @@ export function startRemote(onEditDraft: (text: string) => void) {
   const media = window.matchMedia('(min-width: 900px)')
   media.addEventListener('change', () => {
     isWide.value = media.matches
-    toggleSidebar(media.matches)
+    // Crossing into a wide layout restores the user's choice instead of forcing the sidebar open.
+    withAnimation(snappy, () => { sidebarOpen.value = media.matches && (preferredSidebar ?? true) })
   })
   const touchMedia = window.matchMedia('(hover: none), (pointer: coarse)')
   touchMedia.addEventListener('change', () => { isTouch.value = touchMedia.matches })
