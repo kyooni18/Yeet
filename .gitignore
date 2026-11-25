@@ -65,3 +65,7 @@ frontend/react-native/test-results/
 frontend/react-native/playwright-report/
 RuntimeSource/yeet-runtime
 RuntimeSource/yeet-runtime.exe
+native/node_modules/
+native/dist/
+native/src-tauri/target/
+native/src-tauri/gen/

@@ -1584,7 +1584,7 @@ fn sanitize_remote_attachment_name(name: Option<&str>) -> String {
 }
 
 mod socket;
-pub(crate) use socket::serve_socket;
+pub(crate) use socket::{GatewaySocket, serve_socket};
 
 #[cfg(test)]
 mod tests {

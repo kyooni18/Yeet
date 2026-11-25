@@ -1,4 +1,5 @@
 mod assets;
+pub mod embedded;
 pub mod protocol;
 mod render;
 mod server;
