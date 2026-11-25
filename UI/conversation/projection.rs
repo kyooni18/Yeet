@@ -190,14 +190,66 @@ fn append_tool(
         trace,
     });
 }
+struct PendingNarration {
+    entry_id: String,
+    content: String,
+    summary: String,
+}
+
 fn flush(
     pending: &mut Vec<ActivityEvent>,
+    pending_narration: &mut Option<PendingNarration>,
     items: &mut Vec<DisplayItem>,
     state: &ConversationState,
 ) {
     let Some(first) = pending.first() else {
+        if let Some(narration) = pending_narration.take() {
+            append_reasoning(
+                items,
+                &narration.entry_id,
+                &narration.content,
+                Some(&narration.summary),
+                false,
+                state,
+            );
+        }
         return;
     };
+    if let Some(narration) = pending_narration.take() {
+        let id = format!("narration:{}", narration.entry_id);
+        let active = pending.iter().any(|event| event.trace().active);
+        let failed = pending.iter().any(ActivityEvent::failed);
+        let awaits_permission = pending.iter().any(ActivityEvent::awaits_permission);
+        let expanded = state.expanded_for(&id, awaits_permission);
+        let mut labels = Vec::new();
+        if awaits_permission {
+            labels.push("Awaiting approval");
+        }
+        for event in pending.iter() {
+            if let Some(label) = event.trace().attention_label()
+                && !labels.contains(&label)
+            {
+                labels.push(label);
+            }
+        }
+        let status_label = (!labels.is_empty()).then(|| labels.join(" · "));
+        let events = std::mem::take(pending);
+        items.push(DisplayItem::Activity {
+            id: id.clone(),
+            group: ActivityGroup {
+                id,
+                events,
+                summary: narration.summary.clone(),
+                narration: Some(narration.summary),
+                status_label,
+                active,
+                failed,
+                awaits_permission,
+                expanded,
+            },
+        });
+        return;
+    }
     if state.individual_work_rows {
         for event in pending.drain(..) {
             let id = event.key().to_owned();
@@ -220,6 +272,7 @@ fn flush(
                     id,
                     events: vec![event],
                     summary,
+                    narration: None,
                     status_label,
                     active,
                     failed,
@@ -275,6 +328,7 @@ fn flush(
             id,
             events,
             summary,
+            narration: None,
             status_label,
             active,
             failed,
@@ -300,6 +354,7 @@ pub fn project(
         .map(|entry| entry.id.clone());
     let mut items = Vec::new();
     let mut pending = Vec::new();
+    let mut pending_narration: Option<PendingNarration> = None;
     let mut seen = HashSet::new();
     let tool_backed_turn = turns_with_visible_tools(entries);
     for (index, entry) in entries.iter().enumerate() {
@@ -311,16 +366,18 @@ pub fn project(
         }
         match &entry.kind {
             ConversationKind::Reasoning { content, summary } => {
-                flush(&mut pending, &mut items, state);
-                if should_display_reasoning(content, summary.as_deref()) {
-                    append_reasoning(
-                        &mut items,
-                        &entry.id,
-                        content,
-                        summary.as_deref(),
-                        false,
-                        state,
-                    );
+                flush(&mut pending, &mut pending_narration, &mut items, state);
+                if should_display_reasoning(content, summary.as_deref())
+                    && let Some(summary_text) = summary
+                        .as_deref()
+                        .map(readable)
+                        .filter(|value| !value.is_empty())
+                {
+                    pending_narration = Some(PendingNarration {
+                        entry_id: entry.id.clone(),
+                        content: content.clone(),
+                        summary: summary_text,
+                    });
                 }
             }
             ConversationKind::ToolCall { tool_call } => {
@@ -422,7 +479,7 @@ pub fn project(
                     append_tool(&mut pending, &mut seen, tool, state);
                 }
                 if !content.is_empty() {
-                    flush(&mut pending, &mut items, state);
+                    flush(&mut pending, &mut pending_narration, &mut items, state);
                     append_entry(
                         &mut items,
                         entry,
@@ -432,11 +489,11 @@ pub fn project(
                         last_assistant_id.as_deref(),
                     );
                 } else if tool_calls.is_empty() {
-                    flush(&mut pending, &mut items, state);
+                    flush(&mut pending, &mut pending_narration, &mut items, state);
                 }
             }
             ConversationKind::User { .. } | ConversationKind::System { .. } => {
-                flush(&mut pending, &mut items, state);
+                flush(&mut pending, &mut pending_narration, &mut items, state);
                 append_entry(
                     &mut items,
                     entry,
@@ -453,7 +510,7 @@ pub fn project(
         && (!harness.active_reasoning_text.trim().is_empty()
             || !harness.active_reasoning_summary.trim().is_empty())
     {
-        flush(&mut pending, &mut items, state);
+        flush(&mut pending, &mut pending_narration, &mut items, state);
         append_reasoning(
             &mut items,
             harness
@@ -466,7 +523,7 @@ pub fn project(
             state,
         );
     }
-    flush(&mut pending, &mut items, state);
+    flush(&mut pending, &mut pending_narration, &mut items, state);
     let has_streaming_activity = items.last().is_some_and(|item| {
         matches!(item,DisplayItem::Activity{group,..} if !group.events.is_empty())
             || matches!(
@@ -508,7 +565,12 @@ pub fn project(
         last_user_id,
         last_assistant_id,
         preparing,
-        preparing_label: if thinking { "Thinking" } else { "Preparing response" }.into(),
+        preparing_label: if thinking {
+            "Thinking"
+        } else {
+            "Preparing response"
+        }
+        .into(),
         thinking,
         streaming_text,
         streaming: harness.is_streaming,

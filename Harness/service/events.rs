@@ -53,6 +53,9 @@ pub(super) fn agent_event_log_value(event: &AgentEvent) -> Option<Value> {
         | AgentEvent::ReasoningSummaryDelta(_)
         | AgentEvent::TextDelta(_)
         | AgentEvent::ToolCallDelta { .. } => None,
+        AgentEvent::PromoteAssistantText(text) => {
+            Some(json!({"type":"agent-text-promoted", "chars":text.chars().count()}))
+        }
         AgentEvent::DiscardAssistantText(text) => {
             Some(json!({"type":"agent-text-discarded", "chars":text.chars().count()}))
         }
@@ -144,6 +147,7 @@ pub(super) fn apply_agent_event(state: &mut SharedSession, event: AgentEvent) {
             }
             state.append_assistant_text(&delta);
         }
+        AgentEvent::PromoteAssistantText(text) => state.promote_assistant_text(&text),
         AgentEvent::DiscardAssistantText(text) => state.discard_assistant_text(&text),
         AgentEvent::ToolCallDelta {
             index,
@@ -451,5 +455,39 @@ mod tests {
         assert_eq!(state.credit_usage, 2);
         assert_eq!(state.token_usage.input_tokens, Some(200));
         assert_eq!(state.token_usage.output_tokens, Some(40));
+    }
+
+    #[test]
+    fn pre_tool_assistant_text_is_promoted_to_narration_before_tool_calls() {
+        let mut session = SharedSession::new("codex-cli/gpt-5".into(), "auto".into());
+        apply_agent_event(&mut session, AgentEvent::TextDelta("— 하는 중..".into()));
+        assert!(session.state.active_assistant_entry_id.is_some());
+        apply_agent_event(
+            &mut session,
+            AgentEvent::PromoteAssistantText("— 하는 중..".into()),
+        );
+        assert!(session.state.active_assistant_entry_id.is_none());
+        assert!(session.state.active_assistant_text.is_empty());
+        apply_agent_event(
+            &mut session,
+            AgentEvent::ToolCall {
+                index: 0,
+                call: crate::core::ToolCall {
+                    id: "call_1".into(),
+                    name: "read_file".into(),
+                    arguments: json!({"path": "src/lib.rs"}),
+                },
+            },
+        );
+        let entries = session.conversation_mut();
+        assert_eq!(entries.len(), 3);
+        assert!(matches!(
+            &entries[1].kind,
+            ConversationKind::Reasoning { summary: Some(summary), .. } if summary == "— 하는 중.."
+        ));
+        assert!(matches!(
+            &entries[2].kind,
+            ConversationKind::ToolCall { tool_call } if tool_call.name == "read_file"
+        ));
     }
 }

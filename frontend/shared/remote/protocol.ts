@@ -783,7 +783,7 @@ export interface ConversationTrace {
   label?: string; context?: string; attention?: { label: string; kind: 'approval' | 'problem' }; has_details?: boolean
 }
 export interface ConversationActivityEvent { type: 'activity' | 'tool' | 'skill' | 'mcp'; key: string; trace: ConversationTrace }
-export interface ConversationActivityGroup { id: string; events: ConversationActivityEvent[]; summary: string; status_label?: string | null; active: boolean; failed: boolean; awaits_permission: boolean; expanded: boolean }
+export interface ConversationActivityGroup { id: string; events: ConversationActivityEvent[]; summary: string; narration?: string | null; status_label?: string | null; active: boolean; failed: boolean; awaits_permission: boolean; expanded: boolean }
 export interface ConversationControl { label: string; icon: ConversationIcon; action: ConversationAction; enabled: boolean }
 export type ConversationDisplayItem =
   | { type: 'entry'; id: string; entry: ConversationEntry; controls: ConversationControl[]; prompt?: { preview: string; expanded: boolean } }

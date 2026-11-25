@@ -473,6 +473,9 @@ pub struct ActivityGroup {
     pub id: String,
     pub events: Vec<ActivityEvent>,
     pub summary: String,
+    /// Mid-work narration text from the model that fronts this tool group as a dropdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narration: Option<String>,
     /// Compact exceptional-state copy, projected once for all adapters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_label: Option<String>,
@@ -485,7 +488,7 @@ impl ActivityGroup {
     /// A singleton is one disclosure, not a group wrapped around the same row.
     /// Keep the group's stable ID so expansion survives appended tool events.
     pub fn single_trace(&self) -> Option<TraceView> {
-        if self.events.len() != 1 {
+        if self.narration.is_some() || self.events.len() != 1 {
             return None;
         }
         let mut trace = self.events[0].trace().clone();
@@ -580,9 +583,22 @@ impl ConversationView {
                 DisplayItem::Entry { .. } => {}
                 DisplayItem::Reasoning { .. } => {}
                 DisplayItem::Activity { id, group } => {
-                    // Headerless groups expose each call regardless of the
-                    // legacy aggregate expansion flag.
-                    if group.events.len() > 1 {
+                    if group.narration.is_some() {
+                        ids.push(id.clone());
+                        if group.expanded {
+                            for event in group.events.iter().filter(|event| {
+                                let t = event.trace();
+                                !t.details.is_empty() || t.metadata.is_some() || !t.rich.is_empty()
+                            }) {
+                                ids.push(event.key().to_owned());
+                                if event.trace().expanded {
+                                    ids.extend(event.trace().raw_id());
+                                }
+                            }
+                        }
+                    } else if group.events.len() > 1 {
+                        // Headerless groups expose each call regardless of the
+                        // legacy aggregate expansion flag.
                         for event in group.events.iter().filter(|event| {
                             !event.trace().details.is_empty() || event.trace().metadata.is_some()
                         }) {

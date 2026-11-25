@@ -594,3 +594,83 @@ fn traces_serialize_label_context_and_attention_so_hosts_do_not_parse_status_cop
     assert_eq!(opaque.label, "Working");
     assert_eq!(opaque.context, None);
 }
+
+#[test]
+fn narration_groups_tools_behind_a_collapsible_dropdown_and_auto_expands_approvals() {
+    let harness = HarnessState::default();
+    let mut running_tool = tool("running");
+    running_tool.name = "read_file".into();
+    running_tool.arguments = r#"{"path":"src/lib.rs"}"#.into();
+    let entries = vec![
+        entry(
+            "r1",
+            ConversationKind::Reasoning {
+                content: String::new(),
+                summary: Some("— 하는 중..".into()),
+            },
+        ),
+        entry(
+            "t1",
+            ConversationKind::ToolCall {
+                tool_call: running_tool,
+            },
+        ),
+        entry(
+            "r2",
+            ConversationKind::Reasoning {
+                content: String::new(),
+                summary: Some("Wrapping up".into()),
+            },
+        ),
+    ];
+    for individual_work_rows in [false, true] {
+        let mut state = ConversationState::default();
+        state.individual_work_rows = individual_work_rows;
+        let view = state.project(&entries, &harness);
+        assert_eq!(view.items.len(), 2);
+        let DisplayItem::Activity { id, group } = &view.items[0] else {
+            panic!("expected narration activity group")
+        };
+        assert_eq!(id, "narration:r1");
+        assert_eq!(group.narration.as_deref(), Some("— 하는 중.."));
+        assert!(!group.expanded);
+        assert!(group.active);
+        assert_eq!(view.work_ids(), ["narration:r1"]);
+        // Standalone reasoning with no trailing tools stays plain text, not an empty dropdown.
+        assert!(
+            matches!(&view.items[1], DisplayItem::Reasoning { summary: Some(s), .. } if s == "Wrapping up")
+        );
+
+        state.apply(ConversationAction::Toggle(id.clone()), &view, &harness);
+        let expanded = state.project(&entries, &harness);
+        assert_eq!(expanded.work_ids(), ["narration:r1", "tool:call-1"]);
+    }
+
+    // Approval inside a narration dropdown auto-expands so the user sees it immediately.
+    let mut waiting_tool = tool("awaiting_permission");
+    waiting_tool.name = "run_shell".into();
+    waiting_tool.arguments = r#"{"command":"cargo check"}"#.into();
+    let approval_entries = vec![
+        entry(
+            "r-wait",
+            ConversationKind::Reasoning {
+                content: String::new(),
+                summary: Some("Running check".into()),
+            },
+        ),
+        entry(
+            "t-wait",
+            ConversationKind::ToolCall {
+                tool_call: waiting_tool,
+            },
+        ),
+    ];
+    let mut state = ConversationState::default();
+    let view = state.project(&approval_entries, &harness);
+    let DisplayItem::Activity { group, .. } = &view.items[0] else {
+        panic!("expected narration activity group")
+    };
+    assert!(group.awaits_permission);
+    assert!(group.expanded);
+    assert_eq!(view.work_ids(), ["narration:r-wait", "tool:call-1"]);
+}

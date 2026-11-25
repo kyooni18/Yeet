@@ -164,8 +164,9 @@ fn disclosure_expanded(view: &ConversationView, id: &str) -> Option<bool> {
                     return Some(group.expanded);
                 }
                 if let Some(event) = group.events.iter().find(|event| {
+                    let t = event.trace();
                     event.key() == id
-                        && (!event.trace().details.is_empty() || event.trace().metadata.is_some())
+                        && (!t.details.is_empty() || t.metadata.is_some() || !t.rich.is_empty())
                 }) {
                     return Some(event.trace().expanded);
                 }

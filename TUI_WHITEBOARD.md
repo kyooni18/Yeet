@@ -1,16 +1,20 @@
 # TUI tool-call presentation
 
-Tool usage reads top-to-bottom in backend order, with no aggregate header,
-action count or group disclosure. Every call remains visible; its own disclosure
-opens details without hiding neighboring calls. Align sibling icons and action
-text at the same column (no extra group nesting). Detail bodies use a quiet
-inset rail and vertical breathing room; routine rows stay compact. Navigation
-and pointer hit rows follow these visible individual disclosures, including raw
-inspection toggles. Preserve lifecycle/exception labels and bounded live previews.
-Do not echo the latest tool in the mutable run-activity row beneath the user's
-message, including failed tools. The real chronological call owns its status and
-error. Keep standalone progress before calls arrive and suppression notices for
-calls whose own records are hidden.
+Tool usage reads top-to-bottom in backend order. When no mid-work model
+narration precedes calls, there is no aggregate header, action count or group
+disclosure: every call remains visible, its own disclosure opens details
+without hiding neighboring calls, and sibling icons align at the same column.
+When a provider emits mid-work narration or progress updates before tool calls,
+that narration text serves as the collapsed dropdown row with its own toggle,
+expanding to reveal the tool call list inside (and auto-expanding when a tool
+requires approval). Detail bodies use a quiet inset rail and vertical breathing
+room; routine rows stay compact. Navigation and pointer hit rows follow visible
+disclosures, including narration toggles and raw inspection toggles. Preserve
+lifecycle/exception labels and bounded live previews. Do not echo the latest
+tool in the mutable run-activity row beneath the user's message, including
+failed tools. The real chronological call owns its status and error. Keep
+standalone progress before calls arrive and suppression notices for calls whose
+own records are hidden.
 
 # TUI scheduled tasks
 

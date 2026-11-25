@@ -469,7 +469,7 @@ impl AgentCoordinator {
             }
 
             self.history.push(
-                Message::assistant("", Some(calls.clone()))
+                Message::assistant(text, Some(calls.clone()))
                     .with_provider_state(finish_provider_state.clone()),
             );
             emit(AgentEvent::Finished {

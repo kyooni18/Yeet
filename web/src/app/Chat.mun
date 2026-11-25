@@ -159,21 +159,77 @@ function singleTrace(group: Any): Any {
   return { ...trace, raw_id: "raw:" + trace.id, id: group.id, expanded: group.expanded }
 }
 
-/** Calls stay visible in backend order; only their individual details collapse. */
+/** Calls stay visible in backend order; when narration precedes them, that text fronts a dropdown. */
 struct Activity: View {
   let group: Any
   var body: some View {
-    VStack(alignment: .stretch, spacing: 4) {
-      if group.events.length === 1 {
-        Trace(trace: singleTrace(group))
-      } else {
-        ForEach(group.events, { id: event => event.key }) { event in
-          Trace(trace: event.trace)
-            .withProps({ className: "trace-disclosure activity-group__event" })
+    if group.narration {
+      VStack(alignment: .stretch, spacing: 4) {
+        Button(action: () => { remoteStore.sendConversationUi({ type: "toggle", value: group.id }) }, label: {
+          HStack(spacing: 8) {
+            VStack(alignment: .stretch, spacing: 0) {
+              Text(group.narration)
+                .foregroundStyle(group.active ? color.text2 : color.muted)
+                .fontWeight(.regular)
+                .withProps({ className: "activity-group__narration-text" })
+                .style({ minWidth: "0", textAlign: "left", whiteSpace: "pre-wrap", overflowWrap: "anywhere" })
+              if group.status_label {
+                Text(group.status_label)
+                  .fontSize(12)
+                  .foregroundStyle(group.awaits_permission ? color.text2 : color.del)
+                  .withProps({ className: "trace-disclosure__status", "data-attention": group.awaits_permission ? "approval" : "problem" })
+              }
+            }
+            .style({ flex: "0 1 auto", minWidth: "0", textAlign: "left" })
+            if group.active && !group.awaits_permission {
+              Spinner().withProps({ role: "img", "aria-label": "Running" })
+            }
+            Icon(workIcon("chevron"), { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor" })
+              .frame(width: 12, height: 12)
+              .foregroundStyle(color.muted)
+              .rotationEffect(group.expanded ? 90 : 0)
+              .animation(interactive, value: group.expanded)
+              .withProps({ className: "trace-disclosure__chevron", "aria-hidden": "true" })
+          }
+          .fontSize(13)
+          .withProps({ className: "trace-disclosure__summary" })
+          .style({ minWidth: "0", width: "100%", lineHeight: "1.55" })
+        })
+        .withProps({ className: "trace-disclosure__row activity-group__header", "aria-expanded": group.expanded, "aria-controls": traceRegion(group.id), ...interactProps("group:" + group.id) })
+        .padding(8)
+        .background(fill(look("group:" + group.id)))
+        .cornerRadius(6)
+        .animation(interactive, value: motionKey(look("group:" + group.id)))
+        .style({ width: "100%", minHeight: isTouch.value ? "44px" : "36px" })
+
+        if group.expanded {
+          VStack(alignment: .stretch, spacing: 4) {
+            ForEach(group.events, { id: event => event.key }) { event in
+              Trace(trace: event.trace)
+                .withProps({ className: "trace-disclosure activity-group__event" })
+            }
+          }
+          .padding({ top: 2, bottom: 2, leading: 10 })
+          .withProps({ id: traceRegion(group.id), className: "activity-group__events activity-group__events--nested", role: "group", "aria-label": "Tool calls" })
+          .style({ width: "auto", minWidth: "0", margin: "0 0 4px 12px", borderLeft: "1px solid " + color.line })
+          .transition(Transition.opacity.combined(Transition.move("top", 4)))
         }
       }
+      .withProps({ className: "activity-group__narration" })
+      .style({ width: "100%", minWidth: "0" })
+    } else {
+      VStack(alignment: .stretch, spacing: 4) {
+        if group.events.length === 1 {
+          Trace(trace: singleTrace(group))
+        } else {
+          ForEach(group.events, { id: event => event.key }) { event in
+            Trace(trace: event.trace)
+              .withProps({ className: "trace-disclosure activity-group__event" })
+          }
+        }
+      }
+      .withProps({ className: "activity-group__events", role: "group", "aria-label": "Tool calls" })
     }
-    .withProps({ className: "activity-group__events", role: "group", "aria-label": "Tool calls" })
   }
 }
 

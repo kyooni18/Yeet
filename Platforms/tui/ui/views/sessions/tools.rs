@@ -21,13 +21,17 @@ pub(in crate::platforms::tui::ui) fn spinner() -> &'static str {
     FRAMES[(tick % FRAMES.len() as u128) as usize]
 }
 
-/// Calls are always visible in backend order, without an aggregate title row.
-/// Each call owns its disclosure and exact keyboard/pointer hit geometry.
+/// Calls are always visible in backend order unless fronted by a provider
+/// narration dropdown; each call still owns its own disclosure and exact
+/// keyboard/pointer hit geometry.
 pub(super) fn activity_group_lines(
     group: &crate::shared_ui::conversation::ActivityGroup,
     width: u16,
     selected: Option<&str>,
 ) -> (Vec<Line<'static>>, Vec<(usize, String)>) {
+    if let Some(narration) = group.narration.as_deref() {
+        return narration_group_lines(group, narration, width, selected);
+    }
     let mut lines = Vec::new();
     let mut rows = Vec::new();
     let singleton = group.single_trace();
@@ -51,6 +55,78 @@ pub(super) fn activity_group_lines(
             rows.push((lines.len() + row, id));
         }
         lines.extend(rendered.lines);
+    }
+    (lines, rows)
+}
+
+fn narration_group_lines(
+    group: &crate::shared_ui::conversation::ActivityGroup,
+    narration: &str,
+    width: u16,
+    selected: Option<&str>,
+) -> (Vec<Line<'static>>, Vec<(usize, String)>) {
+    let mut lines = Vec::new();
+    let mut rows = Vec::new();
+    let mut narration_lines = narration
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first_line = narration_lines.next().unwrap_or_else(|| narration.trim());
+    rows.push((lines.len(), group.id.clone()));
+    let header_title = if group.active && !group.awaits_permission {
+        format!("  {} {}", spinner(), first_line)
+    } else {
+        format!("  {first_line}")
+    };
+    lines.push(work_row(
+        &header_title,
+        group.active && !group.awaits_permission,
+        group.status_label.as_deref(),
+        Some(group.expanded),
+        width,
+        selected == Some(group.id.as_str()),
+    ));
+    let extra_style = Style::default().fg(theme::muted());
+    for extra in narration_lines {
+        lines.extend(prefixed_wrapped_line(
+            Span::raw("  "),
+            Line::styled(extra.to_owned(), extra_style),
+            width,
+        ));
+    }
+    if group.expanded {
+        let rail_width = width.min(2);
+        let child_width = width.saturating_sub(rail_width);
+        let rail = task::fit("│ ", usize::from(rail_width));
+        for event in &group.events {
+            let trace = event.trace();
+            let expandable =
+                !trace.details.is_empty() || trace.metadata.is_some() || !trace.rich.is_empty();
+            if expandable {
+                rows.push((lines.len(), trace.id.clone()));
+            }
+            let raw_selected = trace
+                .raw_id()
+                .is_some_and(|id| selected == Some(id.as_str()));
+            let rendered = trace_lines(
+                trace,
+                child_width,
+                selected == Some(trace.id.as_str()),
+                raw_selected,
+            );
+            if let (Some(row), Some(id)) = (rendered.raw_row, trace.raw_id()) {
+                rows.push((lines.len() + row, id));
+            }
+            for mut line in rendered.lines {
+                if rail_width > 0 {
+                    line.spans.insert(
+                        0,
+                        Span::styled(rail.clone(), Style::default().fg(theme::muted())),
+                    );
+                }
+                lines.push(line);
+            }
+        }
     }
     (lines, rows)
 }
@@ -611,9 +687,38 @@ mod tool_summary_layout_tests {
         };
         let mut done = call("run_shell", ToolCallStatus::Completed);
         done.duration_ms = Some(1200);
-        let lines = render(vec![reasoning, tool_entry(&done)], 80, false);
-        assert_eq!(lines.len(), 3);
-        let text = lines
+        // Collapsed narration hides the tool list behind the dropdown row.
+        let collapsed = render(vec![reasoning.clone(), tool_entry(&done)], 80, false);
+        assert_eq!(collapsed.len(), 1);
+        let collapsed_text = collapsed[0].to_string();
+        assert!(
+            collapsed_text.contains("Checking sources"),
+            "{collapsed_text}"
+        );
+        assert!(!collapsed_text.contains("cargo check"), "{collapsed_text}");
+        for noise in ["Thinking", "Reasoning", "Activity", "✓", "1.2 s"] {
+            assert!(!collapsed_text.contains(noise), "{collapsed_text}");
+        }
+        // Expanded narration reveals the nested tool list without noise.
+        let mut state = crate::shared_ui::conversation::ConversationState::default();
+        state.individual_work_rows = true;
+        let entries = vec![reasoning, tool_entry(&done)];
+        let harness = crate::model::HarnessState::default();
+        let view = state.project(&entries, &harness);
+        state.apply(
+            crate::shared_ui::conversation::ConversationAction::Toggle(
+                view.items[0].id().to_owned(),
+            ),
+            &view,
+            &harness,
+        );
+        let view = state.project(&entries, &harness);
+        let crate::shared_ui::conversation::DisplayItem::Activity { group, .. } = &view.items[0]
+        else {
+            panic!("narration group")
+        };
+        let (expanded, _) = activity_group_lines(group, 80, None);
+        let text = expanded
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
@@ -634,5 +739,60 @@ mod tool_summary_layout_tests {
             text.lines().next().unwrap().contains("Awaiting approval"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn narration_dropdown_fits_narrow_widths_and_matches_work_ids() {
+        use crate::shared_ui::conversation::{ConversationAction, ConversationState, DisplayItem};
+        let reasoning = ConversationEntry {
+            id: "nar".into(),
+            kind: ConversationKind::Reasoning {
+                content: String::new(),
+                summary: Some("— 하는 중..".into()),
+            },
+        };
+        let mut running = call("run_shell", ToolCallStatus::Running);
+        running.result = Some("output".into());
+        let entries = vec![reasoning, tool_entry(&running)];
+        let harness = crate::model::HarnessState::default();
+        let mut state = ConversationState::default();
+        state.individual_work_rows = true;
+        let view = state.project(&entries, &harness);
+        let DisplayItem::Activity { group, .. } = &view.items[0] else {
+            panic!("narration group")
+        };
+        assert_eq!(group.narration.as_deref(), Some("— 하는 중.."));
+        assert!(!group.expanded);
+        assert!(group.active);
+        let (lines, rows) = activity_group_lines(group, 80, None);
+        assert_eq!(
+            rows.iter().map(|(_, id)| id.clone()).collect::<Vec<_>>(),
+            view.work_ids()
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].to_string().contains("— 하는 중.."));
+
+        state.apply(
+            ConversationAction::Toggle(group.id.clone()),
+            &view,
+            &harness,
+        );
+        let view = state.project(&entries, &harness);
+        let DisplayItem::Activity { group, .. } = &view.items[0] else {
+            panic!("narration group")
+        };
+        assert!(group.expanded);
+        for width in [0, 1, 2, 8, 24, 40, 80] {
+            let (lines, rows) = activity_group_lines(group, width, None);
+            assert!(
+                lines.iter().all(|line| line.width() <= usize::from(width)),
+                "width {width}: {lines:?}"
+            );
+            assert_eq!(
+                rows.iter().map(|(_, id)| id.clone()).collect::<Vec<_>>(),
+                view.work_ids()
+            );
+            assert!(rows.iter().all(|(row, _)| *row < lines.len()));
+        }
     }
 }

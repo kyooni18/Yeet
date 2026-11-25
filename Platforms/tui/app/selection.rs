@@ -361,7 +361,7 @@ impl App {
                             .iter()
                             .position(|row| *row == clicked_row)
                             .and_then(|index| self.work_ids.get(index))
-                            .filter(|id| id.starts_with("entry:"))
+                            .filter(|id| id.starts_with("entry:") || id.starts_with("narration:"))
                             .cloned()
                         {
                             self.apply_conversation_action(

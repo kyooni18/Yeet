@@ -360,6 +360,72 @@ impl SharedSession {
         self.state.conversation_revision = self.state.conversation_revision.wrapping_add(1);
     }
 
+    /// Promotes provisional pre-tool assistant text into a reasoning narration summary.
+    pub(super) fn promote_assistant_text(&mut self, text: &str) {
+        let id = self.state.active_assistant_entry_id.take();
+        let active_text = std::mem::take(&mut self.state.active_assistant_text);
+        let source = if active_text.trim().is_empty() {
+            text.trim()
+        } else {
+            active_text.trim()
+        };
+        if source.is_empty() {
+            if let Some(id) = id {
+                self.conversation_mut().retain(|entry| entry.id != id);
+                self.state.conversation_revision = self.state.conversation_revision.wrapping_add(1);
+            }
+            return;
+        }
+        let promoted = source.to_owned();
+        if let Some(reasoning_id) = self.state.active_reasoning_entry_id.clone() {
+            if let Some(id) = id {
+                self.conversation_mut().retain(|entry| entry.id != id);
+            }
+            if !self.state.active_reasoning_summary.is_empty() {
+                self.state.active_reasoning_summary.push_str("\n\n");
+            }
+            self.state.active_reasoning_summary.push_str(&promoted);
+            let summary = Some(self.state.active_reasoning_summary.clone());
+            let content = if !self.state.active_reasoning_text.trim().is_empty()
+                && !reasoning_titles_only(&self.state.active_reasoning_text)
+            {
+                self.state.active_reasoning_text.replace("****", "**\n\n**")
+            } else {
+                String::new()
+            };
+            if let Some(entry) = self
+                .conversation_mut()
+                .iter_mut()
+                .find(|entry| entry.id == reasoning_id)
+            {
+                entry.kind = ConversationKind::Reasoning { content, summary };
+            }
+            self.state.conversation_revision = self.state.conversation_revision.wrapping_add(1);
+            return;
+        }
+        let entry_id = if let Some(id) = id {
+            if let Some(entry) = self
+                .conversation_mut()
+                .iter_mut()
+                .find(|entry| entry.id == id)
+            {
+                entry.kind = ConversationKind::Reasoning {
+                    content: String::new(),
+                    summary: Some(promoted.clone()),
+                };
+            }
+            id
+        } else {
+            self.append(ConversationKind::Reasoning {
+                content: String::new(),
+                summary: Some(promoted.clone()),
+            })
+        };
+        self.state.active_reasoning_entry_id = Some(entry_id);
+        self.state.active_reasoning_summary = promoted;
+        self.state.conversation_revision = self.state.conversation_revision.wrapping_add(1);
+    }
+
     /// Removes a just-emitted assistant suffix when a retry invalidates it.
     pub(super) fn discard_assistant_text(&mut self, text: &str) {
         if self.state.active_assistant_text.ends_with(text) {

@@ -36,6 +36,7 @@ pub enum AgentEvent {
     ReasoningDelta(String),
     ReasoningSummaryDelta(String),
     TextDelta(String),
+    PromoteAssistantText(String),
     DiscardAssistantText(String),
     ToolCallDelta {
         index: usize,

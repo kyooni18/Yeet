@@ -130,7 +130,7 @@ fn copying_user_bubbles_preserves_empty_paragraph_lines() {
 }
 
 #[test]
-fn reasoning_summary_stays_visible_separate_from_its_tool_dropdown() {
+fn narration_summary_fronts_a_collapsible_tool_dropdown() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let mut app = App::default();
     app.activate_workbench_tab(crate::app::WorkbenchTab::Session);
@@ -155,12 +155,19 @@ fn reasoning_summary_stays_visible_separate_from_its_tool_dropdown() {
             },
         },
     ];
-    let (separate, headers) = transcript_content(&app, 90);
-    assert_eq!(headers.len(), 1, "only tool work has selectable rows");
-    let text = separate.to_string();
+    let (collapsed_view, headers) = transcript_content(&app, 90);
+    assert_eq!(
+        headers.len(),
+        1,
+        "collapsed narration dropdown exposes its toggle row"
+    );
+    let text = collapsed_view.to_string();
     assert!(text.contains("Inspect the source"));
     assert!(text.contains("Check the implementation"));
-    assert!(text.contains("src/example.rs"));
+    assert!(
+        !text.contains("src/example.rs"),
+        "tools stay hidden until expanded: {text}"
+    );
 
     app.work_rows = headers.iter().map(|row| *row as u16).collect();
     let view = app
@@ -168,22 +175,44 @@ fn reasoning_summary_stays_visible_separate_from_its_tool_dropdown() {
         .conversation_state()
         .view(&app.conversation, &app.state);
     app.work_ids = view.work_ids();
-    app.selected_work = Some(0); // Only the tool row is interactive.
+    assert_eq!(app.work_ids, ["narration:summary"]);
+    app.selected_work = Some(0);
     for key in [KeyCode::Char(' '), KeyCode::Enter] {
         assert!(app.handle_work_selection_key(&KeyEvent::new(key, KeyModifiers::NONE)));
-        let toggled = transcript_content(&app, 90).0.to_string();
-        assert!(toggled.contains("src/example.rs"));
-        // Rich view first; raw arguments stay behind their own disclosure.
-        assert!(toggled.contains("no source lines recorded"));
-        assert!(toggled.contains("Raw input and output"));
-        assert!(!toggled.contains("\"path\""));
+        let (expanded_view, expanded_headers) = transcript_content(&app, 90);
+        let toggled = expanded_view.to_string();
+        assert!(
+            toggled.contains("src/example.rs"),
+            "expanding reveals tool list: {toggled}"
+        );
         assert!(toggled.contains("Check the implementation"));
         assert!(!app.input_focused);
         assert_eq!(app.input, "keep draft");
+
+        // Navigating to the nested tool row opens its rich details without hiding siblings.
+        app.work_rows = expanded_headers.iter().map(|row| *row as u16).collect();
+        app.work_ids = app
+            .application
+            .conversation_state()
+            .view(&app.conversation, &app.state)
+            .work_ids();
+        assert_eq!(app.work_ids, ["narration:summary", "tool:tool"]);
+        assert!(app.handle_work_selection_key(&KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
+        assert!(app.handle_work_selection_key(&KeyEvent::new(key, KeyModifiers::NONE)));
+        let tool_expanded = transcript_content(&app, 90).0.to_string();
+        assert!(tool_expanded.contains("no source lines recorded"));
+        assert!(tool_expanded.contains("Raw input and output"));
+        assert!(!tool_expanded.contains("\"path\""));
+
+        // Collapse the tool, then move back up to the narration dropdown and collapse it.
+        assert!(app.handle_work_selection_key(&KeyEvent::new(key, KeyModifiers::NONE)));
+        assert!(app.handle_work_selection_key(&KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)));
         assert!(app.handle_work_selection_key(&KeyEvent::new(key, KeyModifiers::NONE)));
         let collapsed = transcript_content(&app, 90).0.to_string();
-        assert!(collapsed.contains("src/example.rs"));
-        assert!(!collapsed.contains("\"path\""));
+        assert!(!collapsed.contains("src/example.rs"));
         assert!(collapsed.contains("Check the implementation"));
+        app.work_rows = headers.iter().map(|row| *row as u16).collect();
+        app.work_ids = vec!["narration:summary".into()];
+        app.selected_work = Some(0);
     }
 }

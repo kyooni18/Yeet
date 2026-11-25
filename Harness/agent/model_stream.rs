@@ -3,9 +3,10 @@
 //! Forwards provider events to the agent event stream and accumulates the
 //! attempt's text, tool calls and finish metadata. Once a response turns into
 //! a tool round, provisional assistant prose already shown to the user is
-//! retracted (`DiscardAssistantText`) and later text deltas are ignored, so a
-//! tool round never also commits prose. Cancellation is observed between
-//! polls and cancels the provider request.
+//! promoted to a pre-tool narration (`PromoteAssistantText`) when non-empty
+//! (or retracted if blank) and later text deltas are ignored, so a tool round
+//! keeps its work narration without emitting a separate final reply. Cancellation
+//! is observed between polls and cancels the provider request.
 
 use std::{
     collections::HashMap,
@@ -136,7 +137,7 @@ where
 }
 
 /// Switches the attempt into a tool round on its first tool-call event,
-/// retracting provisional prose already shown to the user.
+/// promoting non-empty provisional prose into pre-tool narration.
 fn enter_tool_round<F>(tool_call_seen: &mut bool, attempt: &mut StreamedAttempt, emit: &mut F)
 where
     F: FnMut(AgentEvent),
@@ -146,9 +147,12 @@ where
     }
     *tool_call_seen = true;
     if !attempt.emitted_text.is_empty() {
-        emit(AgentEvent::DiscardAssistantText(std::mem::take(
-            &mut attempt.emitted_text,
-        )));
-        attempt.text.clear();
+        let text = std::mem::take(&mut attempt.emitted_text);
+        if text.trim().is_empty() {
+            attempt.text.clear();
+            emit(AgentEvent::DiscardAssistantText(text));
+        } else {
+            emit(AgentEvent::PromoteAssistantText(text));
+        }
     }
 }

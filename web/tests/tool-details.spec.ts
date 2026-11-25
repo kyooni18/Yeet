@@ -168,3 +168,41 @@ test('grouped tools preserve partial-output notices and readable generic errors'
   await expect(page.getByRole('button', { name: 'Raw input and output' })).toHaveCount(3)
   await noOverflow(page)
 })
+
+test('mid-work narration fronts a collapsible dropdown that reveals tool calls only when expanded', async ({ page }) => {
+  await page.evaluate(conversation => {
+    (window as any).__yeetEmit({ type: 'conversation_reset', version: 1, sequence: 2, revision: 2, conversation })
+  }, [
+    { id: 'n1', kind: { type: 'reasoning', content: 'hidden internal reasoning', summary: '— 하는 중..' } },
+    tool('t1', 'read_file', { path: 'src/auth.rs' }, { path: 'src/auth.rs', lines: ['fn refresh() {}'] }, 'running'),
+    tool('t2', 'run_shell', { command: 'cargo test' }, undefined, 'completed'),
+    { id: 'n2', kind: { type: 'reasoning', content: '', summary: 'Standalone summary without tools' } },
+  ])
+
+  const narration = page.locator('.activity-group__narration')
+  await expect(narration).toHaveCount(1)
+  const dropdown = narration.locator('.activity-group__header')
+  await expect(dropdown).toContainText('— 하는 중..')
+  await expect(dropdown).toHaveAttribute('aria-expanded', 'false')
+  await expect(dropdown.getByRole('img', { name: 'Running' })).toBeVisible()
+  await expect(narration.locator('.activity-group__events')).toHaveCount(0)
+  await expect(narration).not.toContainText('src/auth.rs')
+
+  // Standalone reasoning without following tools stays plain text, not a dropdown.
+  const standalone = page.locator('.reasoning-trace')
+  await expect(standalone).toContainText('Standalone summary without tools')
+  await expect(standalone.getByRole('button')).toHaveCount(0)
+
+  // Expand the narration dropdown to reveal its tool list, then expand a tool inside.
+  await dropdown.click()
+  await expect(dropdown).toHaveAttribute('aria-expanded', 'true')
+  const nestedEvents = narration.locator('.activity-group__events--nested .trace-disclosure__row')
+  await expect(nestedEvents).toHaveCount(2)
+  await expect(nestedEvents.nth(0)).toContainText('src/auth.rs')
+  await expect(nestedEvents.nth(1)).toContainText('cargo test')
+
+  await nestedEvents.nth(1).click()
+  await expect(nestedEvents.nth(1)).toHaveAttribute('aria-expanded', 'true')
+  await expect(dropdown).toHaveAttribute('aria-expanded', 'true')
+  await noOverflow(page)
+})

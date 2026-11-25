@@ -389,7 +389,8 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 /* Tool rows hang their hover padding outside the reading column, so icons and
    prose share one left edge. Detail blocks fill the rail instead of each
    shrinking to its own text width. */
-.activity-group__events { margin-left: -8px; margin-right: -8px; width: calc(100% + 16px) !important; max-width: none !important; }
+.activity-group__events, .activity-group__narration { margin-left: -8px; margin-right: -8px; width: calc(100% + 16px) !important; max-width: none !important; }
+.activity-group__events--nested { margin-left: 12px !important; margin-right: 0 !important; width: auto !important; }
 .trace-disclosure__row:focus-visible { outline-offset: -2px; }
 .reasoning-trace > yeet-markdown { padding: 4px 0 !important; }
 /* Inspector: labels, rows and the header share one 16px edge. */
