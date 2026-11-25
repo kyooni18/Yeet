@@ -65,9 +65,9 @@ struct Shell: View {
             .transition(Transition.move("leading", 280).animation(snappy))
         }
       }
-      // The slot eases the width the pane occupies, so the main area follows the pane's slide.
+      // The slot's width changes at once: animating it re-lays out the main area every frame.
+      // The pane itself still slides by transform.
       .style({ width: sidebarOpen.value && isWide.value ? "272px" : "0px" })
-      .animation(snappy, value: sidebarOpen.value && isWide.value)
       .withProps({ className: "pane-slot pane-slot--leading" })
       if !isWide.value {
         Scrim(open: sidebarOpen.value).id("scrim")
@@ -91,7 +91,6 @@ struct Shell: View {
         }
       }
       .style({ width: inspectorOpen.value && isDesktop.value ? "328px" : "0px" })
-      .animation(snappy, value: inspectorOpen.value && isDesktop.value)
       .withProps({ className: "pane-slot pane-slot--trailing" })
       SheetBlur(open: sheet.value !== "none").id("sheet-blur")
       if sheet.value !== "none" {
