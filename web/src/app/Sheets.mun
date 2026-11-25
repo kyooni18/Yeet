@@ -161,6 +161,9 @@ struct SettingControl: View {
               }
             }
           }
+          // The row's own width: the frame below centres a fitted child, which would leave the
+          // control beside its label instead of at the row's trailing edge.
+          .style({ width: "100%", minWidth: "0" })
           .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
         })
         .withProps({ className: "setting-row", role: control.kind === "toggle" ? "switch" : "button", "aria-label": control.label, "aria-checked": control.kind === "toggle" ? !!control.checked : undefined, ...interactProps("setting:" + control.id) })
