@@ -1,7 +1,0 @@
-{
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "main",
-  "description": "The bundled launcher only. The Yeet Remote page it opens is a remote origin and receives no IPC.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
-}

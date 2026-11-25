@@ -57,8 +57,7 @@ YEET.md
 # Expo frontend build outputs
 frontend/**/node_modules/
 frontend/react-native/.expo/
-frontend/react-native/dist/
-frontend/react-native/ios/
+frontend/react-frontend/react-native/ios/
 frontend/react-native/android/
 frontend/react-native/dist-native/
 frontend/react-native/test-results/
@@ -66,6 +65,5 @@ frontend/react-native/playwright-report/
 RuntimeSource/yeet-runtime
 RuntimeSource/yeet-runtime.exe
 native/node_modules/
-native/dist/
 native/src-tauri/target/
 native/src-tauri/gen/

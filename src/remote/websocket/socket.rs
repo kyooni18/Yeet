@@ -2,34 +2,14 @@
 
 use super::*;
 
-/// The two halves of a semantic gateway connection. A browser WebSocket and the native
-/// app's in-process channel both implement it, so the gateway has one code path.
-pub(crate) trait GatewaySocket: Send {
-    fn recv(&mut self) -> impl Future<Output = Option<Result<Message>>> + Send;
-    fn send(&mut self, message: Message) -> impl Future<Output = Result<()>> + Send;
-}
-
-impl GatewaySocket for WebSocket {
-    async fn recv(&mut self) -> Option<Result<Message>> {
-        WebSocket::recv(self)
-            .await
-            .map(|result| result.map_err(|error| anyhow!(error.to_string())))
-    }
-
-    async fn send(&mut self, message: Message) -> Result<()> {
-        WebSocket::send(self, message)
-            .await
-            .map_err(|error| anyhow!(error.to_string()))
-    }
-}
-
-async fn send_ws<S: GatewaySocket>(socket: &mut S, message: Message) -> Result<()> {
+async fn send_ws(socket: &mut WebSocket, message: Message) -> Result<()> {
     tokio::time::timeout(WEBSOCKET_SEND_TIMEOUT, socket.send(message))
         .await
         .map_err(|_| anyhow!("Remote WebSocket send timed out"))?
+        .map_err(|error| anyhow!(error.to_string()))
 }
 
-async fn send_json<S: GatewaySocket>(socket: &mut S, message: &ServerMessage) -> Result<()> {
+async fn send_json(socket: &mut WebSocket, message: &ServerMessage) -> Result<()> {
     let fatal = matches!(message, ServerMessage::Error { fatal: true, .. });
     let text = serde_json::to_string(message)?;
     send_ws(socket, Message::Text(text.into())).await?;
@@ -39,7 +19,7 @@ async fn send_json<S: GatewaySocket>(socket: &mut S, message: &ServerMessage) ->
     Ok(())
 }
 
-pub(crate) async fn serve_socket<S: GatewaySocket>(mut socket: S, hub: Arc<RemoteHub>) {
+pub(crate) async fn serve_socket(mut socket: WebSocket, hub: Arc<RemoteHub>) {
     let first = match tokio::time::timeout(CLIENT_HELLO_TIMEOUT, socket.recv()).await {
         Ok(Some(Ok(Message::Text(first)))) => first,
         Ok(_) => return,

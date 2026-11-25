@@ -2,9 +2,9 @@ name: Native app
 
 on:
   push:
-    paths: ["native/**", "web/src/**", "frontend/shared/**", "src/remote/**", "RuntimeSource/**", ".github/workflows/native.yml"]
+    paths: ["native/**", "web/src/**", "src/remote/**", "RuntimeSource/**", ".github/workflows/native.yml"]
   pull_request:
-    paths: ["native/**", "web/src/**", "frontend/shared/**", "src/remote/**", "RuntimeSource/**", ".github/workflows/native.yml"]
+    paths: ["native/**", "web/src/**", "src/remote/**", "RuntimeSource/**", ".github/workflows/native.yml"]
 
 jobs:
   bundle:
@@ -32,9 +32,10 @@ jobs:
       - run: npm --prefix RuntimeSource ci
       - run: npm --prefix RuntimeSource run build
       - run: npm --prefix native ci
-      - run: npm --prefix native run typecheck
       - run: cargo test --manifest-path native/src-tauri/Cargo.toml
       - run: npm --prefix native run build
+        env:
+          YEET_EXPERIMENTAL_WEBUI: "1"
       - uses: actions/upload-artifact@v4
         with:
           name: yeet-native-${{ matrix.os }}

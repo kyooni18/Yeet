@@ -2,20 +2,15 @@
   "name": "yeet-native",
   "private": true,
   "version": "0.1.15",
-  "description": "Yeet as a native desktop app: the Mün UI from ../web, the Yeet gateway embedded in the process.",
+  "description": "Yeet as a native desktop app: the Remote WebUI in a native window, served by the Yeet Remote server in the same process.",
   "type": "module",
   "scripts": {
-    "link:mun": "npm --prefix ../web run link:mun",
+    "build:web": "npm --prefix ../web run build",
     "dev": "tauri dev",
-    "dev:ui": "vite",
-    "build:ui": "vite build",
-    "typecheck": "tsc --noEmit",
-    "build": "tauri build",
+    "build": "npm run build:web && YEET_EXPERIMENTAL_WEBUI=1 tauri build",
     "tauri": "tauri"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.0",
-    "typescript": "^5.9.3",
-    "vite": "^8.2.1"
+    "@tauri-apps/cli": "^2.12.0"
   }
 }
