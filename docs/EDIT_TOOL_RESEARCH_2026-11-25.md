@@ -180,3 +180,19 @@ Turn these 3,517 real calls into a replay set: arguments plus the file state at 
 Projected from the session replay: 176 of 409 historical failures (43%) would not occur, taking the failure rate from 11.6% to about 6.6% before counting overlap and retry improvements. This is an estimate from argument shapes; anchors that would not have matched current contents are not modeled.
 
 Not done, needs a decision: exposing line hashes in read output (hashline-style self-verifying range edits) costs tokens on every read; `tool_protocol.rs` strips them deliberately. Per-model dialect routing (R3) and shell-write snapshot refresh (R6) remain open, and R7 telemetry (`failureClass`, dialect) would make the next audit cheaper.
+
+## Line anchors (fa82a86)
+
+read_file now shows `57qk|code`: the line number, a two-letter content mark (sha256 of the line, letters `a-z` without `l`/`o`), then `|`. Range and insert edits may cite anchors; a verified anchor makes the edit self-verifying (no read coverage, fresh snapshot, daemon re-checks the line hash). Anchors resolve leniently (`57qk`, `57qk|code`, `57|qk`, `57|code`, `qk|code`) but every part present must agree on exactly one line.
+
+Evaluation (scripts in /tmp/hashstudy, not committed): a 665-line Rust file, 10 single-call edit tasks, scored with the lenient resolver. Claude Sonnet 5.5 and Gemma 4 runs excluded (Sonnet by request; Gemma rate-limited).
+
+| Marker | Correct edits, 5 models × 10 | Extra tokens/line, Claude | Extra tokens/line, GPT/DeepSeek/Qwen |
+|---|---|---|---|
+| none (numbers only) | 50/50 | 0 | 0 |
+| two letters `57qk` | 50/50 | 1.9 | ~1.1 |
+| common CJK `57地` | 46/50 | 1.0 | ~1.4 (rare-block CJK on DeepSeek) |
+| common Hangul `57발` | 46/50 | 1.0 | not measured |
+| 4 hex `57:af16` | 41/50 | 4.0 | 3.4 |
+
+Models: Claude Haiku 5.5, Gemini 3.8 Flash, gpt-6.1-sol, gpt-6-luna, gpt-6.1-terra. All failures were miscopied marks that the resolver rejects safely. Full-range Hangul syllables (13 bits) cost 2.35 tokens/line and jamo pairs 8.0; only common syllables are single tokens. Baseline is about 17 tokens per code line on Claude.
