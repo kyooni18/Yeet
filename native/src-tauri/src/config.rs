@@ -54,10 +54,9 @@ impl Default for WindowState {
 #[serde(default, rename_all = "camelCase")]
 pub struct NativeConfig {
     pub version: u32,
-    /// Address the in-process Remote server binds (default `127.0.0.1:7331`). A fixed port keeps
-    /// the WebView's stored state (workspace, layout) stable between launches. Loopback only
-    /// unless a Remote access key or passkey is set.
-    pub bind: Option<String>,
+    /// Workspace a fresh window opens (absolute path or `~/...`); otherwise the home directory,
+    /// exactly like a Remote client that has not chosen a project yet.
+    pub workspace: Option<String>,
     pub window: WindowState,
     /// Keys this version does not know are kept when the file is rewritten.
     #[serde(flatten)]
@@ -66,7 +65,7 @@ pub struct NativeConfig {
 
 impl Default for NativeConfig {
     fn default() -> Self {
-        Self { version: 1, bind: None, window: WindowState::default(), extra: Map::new() }
+        Self { version: 1, workspace: None, window: WindowState::default(), extra: Map::new() }
     }
 }
 
@@ -112,9 +111,9 @@ mod tests {
     #[test]
     fn unknown_keys_survive_a_rewrite() {
         let directory = tempfile::tempdir().unwrap();
-        fs::write(NativeConfig::path(directory.path()), r#"{"bind":"127.0.0.1:9000","future":{"a":1}}"#).unwrap();
+        fs::write(NativeConfig::path(directory.path()), r#"{"workspace":"~/Code","future":{"a":1}}"#).unwrap();
         let mut config = NativeConfig::load(directory.path()).unwrap();
-        assert_eq!(config.bind.as_deref(), Some("127.0.0.1:9000"));
+        assert_eq!(config.workspace.as_deref(), Some("~/Code"));
         config.window.maximized = true;
         config.save(directory.path()).unwrap();
         let saved: Value = serde_json::from_str(&fs::read_to_string(NativeConfig::path(directory.path())).unwrap()).unwrap();

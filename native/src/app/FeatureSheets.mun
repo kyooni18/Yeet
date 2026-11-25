@@ -1,0 +1,239 @@
+import { remoteStore } from "@/store/remoteStore"
+import { remote, sheet, connected, openSheet, openPage, managedSession, sessionTitle, sessionWorkspace, sessionConfirming, toolbarControl } from "./state"
+import { color } from "./theme"
+import { PrimaryButton, Chip, ActionButton, FieldLabel, StopSlider } from "./Common.mun"
+import { SandboxSheet } from "./Sandbox.mun"
+
+export function sheetTitle() {
+  return ({ model: "Model & reasoning", settings: "Settings", reasoning: "Response controls", permissions: "Sandbox & permissions", auth: "Authentication", providers: "Custom providers", capabilities: "Capabilities", "agent-settings": "Agent Group settings", session: "Manage session", workspace: "Open workspace" })[sheet.value] || "Settings"
+}
+
+/** Native labelled controls; values always come back from the Rust projection. */
+export struct ResponseControls: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 14) {
+      ForEach(["reasoning", "goal"], { id: id => id }) { id in
+        if toolbarControl(id) {
+          VStack(alignment: .stretch, spacing: 6) {
+            if !(id === "reasoning" && toolbarControl(id).options.length > 1) {
+              Text(toolbarControl(id).label).fontSize(13)
+            }
+            if id === "reasoning" && toolbarControl(id).options.length > 1 {
+              StopSlider(label: toolbarControl(id).label, options: toolbarControl(id).options, value: toolbarControl(id).value, onChange: value => { remoteStore.sendToolbarUi({ type: "choose", value: { id, value } }) }, enabled: connected() && toolbarControl(id).enabled)
+            } else if toolbarControl(id).options.length {
+              Picker(Binding(() => toolbarControl(id).value, value => remoteStore.sendToolbarUi({ type: "choose", value: { id, value } })), toolbarControl(id).options.map(option => ({ value: option.value, label: option.label })))
+                .accessibilityLabel(toolbarControl(id).label).withProps({ className: "form-field" })
+                .disabled(!connected() || !toolbarControl(id).enabled)
+            } else {
+              ActionButton(title: toolbarControl(id).pressed ? "Enabled" : "Disabled", kind: "secondary", small: false, enabled: connected() && toolbarControl(id).enabled, action: () => { remoteStore.sendToolbarUi({ type: "activate", value: id }) }, aria: toolbarControl(id).label, role: "switch", checked: !!toolbarControl(id).pressed)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+struct ProviderAuth: View {
+  let provider: Any
+  @State var apiKey: String = ""
+  @State var confirmLogout: Bool = false
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 8) {
+      HStack(spacing: 8) {
+        Text(provider.provider).style({ fontWeight: "var(--w-emphasis)" })
+        Spacer()
+        if provider.authenticated {
+          ActionButton(title: confirmLogout.value ? "Confirm log out" : "Log out", kind: "danger", small: false, enabled: !(!connected() || remote.value.state.auth_working), action: () => {
+            if confirmLogout.value { remoteStore.authLogout(provider.provider); confirmLogout.value = false }
+            else { confirmLogout.value = true }
+          })
+        } else {
+          ActionButton(title: "Log in", kind: "secondary", small: false, enabled: !(!connected() || remote.value.state.auth_working), action: () => { remoteStore.authLogin(provider.provider) })
+        }
+      }
+      if provider.error || provider.authenticated {
+        Text(provider.error || "Signed in with " + provider.method).withProps({ className: "form-help" })
+      }
+      ForEach(provider.usage?.windows ?? [], { id: window => window.id }) { window in
+        Text(window.label + ": " + Math.round(window.remainingPercent) + "% remaining" + (window.resetsAt ? " · resets " + new Date(window.resetsAt).toLocaleString() : "")).withProps({ className: "form-help" })
+      }
+      HStack(spacing: 8) {
+        TextField(Binding(apiKey), "API key")
+          .accessibilityLabel(provider.provider + " API key")
+          .withProps({ className: "form-field", type: "password", autocomplete: "off", spellcheck: false })
+          .style({ flex: "1", minWidth: "0" })
+        ActionButton(title: "Save key", kind: "secondary", small: false, enabled: !(!connected() || !apiKey.value.trim() || remote.value.state.auth_working), action: () => {
+          if (remoteStore.authSetApiKey(provider.provider, apiKey.value.trim())) { apiKey.value = "" }
+        })
+      }
+    }.withProps({ className: "feature-card" }).style({ width: "100%" })
+  }
+}
+
+struct AuthenticationSheet: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 14) {
+      if remote.value.state.auth_notice {
+        Text(remote.value.state.auth_notice).withProps({ role: "status", className: "form-notice" })
+      }
+      ForEach(remote.value.state.auth_providers, { id: provider => provider.provider }) { provider in
+        ProviderAuth(provider: provider)
+      }
+      if !remote.value.state.auth_providers.length {
+        Text("No providers returned yet. Refresh after connecting.").withProps({ className: "form-help" })
+      }
+      ActionButton(title: "Refresh providers & usage", kind: "secondary", small: false, enabled: !(!connected() || remote.value.state.auth_working), action: () => { remoteStore.send({ type: "request_auth" }); remoteStore.refreshProviderUsage() })
+    }
+  }
+}
+
+struct ProvidersSheet: View {
+  @State var id: String = ""
+  @State var url: String = ""
+  @State var requireKey: Bool = true
+  @State var removing: String = ""
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 12) {
+      if remote.value.state.providers_notice {
+        Text(remote.value.state.providers_notice).withProps({ role: "status", className: "form-notice" })
+      }
+      ForEach(remote.value.state.provider_configurations, { id: provider => provider.id }) { provider in
+        VStack(alignment: .stretch, spacing: 6) {
+          Text(provider.id).style({ fontWeight: "var(--w-emphasis)" })
+          Text(provider.base_url).withProps({ className: "form-help" })
+          HStack(spacing: 8) {
+            ActionButton(title: "Edit", kind: "secondary", small: false, enabled: true, action: () => { id.value = provider.id; url.value = provider.base_url; requireKey.value = provider.require_api_key })
+            ActionButton(title: removing.value === provider.id ? "Confirm remove" : "Remove", kind: "danger", small: false, enabled: !(!connected() || remote.value.state.providers_working), action: () => {
+              if removing.value === provider.id { remoteStore.send({ type: "remove_provider", id: provider.id }); removing.value = "" }
+              else { removing.value = provider.id }
+            })
+          }
+        }.withProps({ className: "feature-card" }).style({ width: "100%" })
+      }
+      Text("Provider ID").fontSize(13)
+      TextField(Binding(id), "e.g. local")
+        .accessibilityLabel("Provider ID").withProps({ className: "form-field", autocapitalize: "none", spellcheck: false })
+      Text("Base URL").fontSize(13)
+      TextField(Binding(url), "https://example.com/v1")
+        .accessibilityLabel("Base URL").withProps({ className: "form-field", type: "url", autocapitalize: "none", spellcheck: false })
+      Toggle("Requires API key", Binding(requireKey))
+      PrimaryButton(title: "Save provider", enabled: connected() && !remote.value.state.providers_working && !!id.value.trim() && !!url.value.trim(), action: {
+        remoteStore.send({ type: "save_provider", id: id.value.trim(), base_url: url.value.trim(), require_api_key: requireKey.value })
+      })
+      Chip(title: "Manage credentials", action: { openSheet("auth") })
+    }
+  }
+}
+
+struct CapabilitiesSheet: View {
+  @State var query: String = ""
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 12) {
+      TextField(Binding(query), "Search tools, skills, MCP servers")
+        .accessibilityLabel("Search capabilities").withProps({ className: "form-field", type: "search" })
+      if remote.value.state.is_loading_capabilities { Text("Loading capabilities…").withProps({ className: "form-help" }) }
+      ForEach(remote.value.state.available_capabilities.filter(item => (item.name + " " + item.description + " " + item.kind).toLowerCase().includes(query.value.toLowerCase())), { id: item => item.id }) { item in
+        HStack(spacing: 10) {
+          Toggle(item.name, Binding(() => item.enabled, value => { if (value !== item.enabled) remoteStore.toggleCapability(item.id) }))
+            .disabled(!connected() || remote.value.state.is_loading_capabilities)
+          Spacer()
+          Text(item.kind).fontSize(12).foregroundStyle(color.muted)
+        }
+        .padding({ top: 4, bottom: 4, leading: 12, trailing: 12 })
+        .background(color.field)
+        .cornerRadius(10)
+        .style({ width: "100%" })
+      }
+      if !remote.value.state.available_capabilities.length {
+        Text("No optional capabilities were returned by this server.").withProps({ className: "form-help" })
+      }
+    }
+  }
+}
+
+struct AgentSettingsSheet: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 14) {
+      Text("Session behavior").fontSize(13).style({ fontWeight: "var(--w-emphasis)" })
+      Text("Agent mode").fontSize(13)
+      Picker(Binding(() => remote.value.state.agent_mode, mode => remoteStore.send({ type: "set_agent_mode", mode })), [{ value: "single", label: "Single agent" }, { value: "adaptive", label: "Adaptive group" }])
+        .accessibilityLabel("Agent mode").withProps({ className: "form-field" }).disabled(!connected() || remote.value.state.is_streaming)
+      Text("Autonomy").fontSize(13)
+      Picker(Binding(() => remote.value.state.autonomy_mode, mode => remoteStore.send({ type: "set_autonomy_mode", mode })), [{ value: "manual", label: "Manual" }, { value: "goal", label: "Goal" }, { value: "infinite", label: "Infinite goal" }, { value: "autonomous", label: "Autonomous" }])
+        .accessibilityLabel("Autonomy").withProps({ className: "form-field" }).disabled(!connected() || remote.value.state.is_streaming)
+      if remote.value.state.runtime_settings?.agentGroup {
+        Text("Defaults for new sessions").fontSize(13).style({ fontWeight: "var(--w-emphasis)" })
+        Toggle("Automatically deploy Group Agent", Binding(() => remote.value.state.runtime_settings.agentGroup.autoDeploy, autoDeploy => remoteStore.send({ type: "set_agent_group_settings", settings: { ...remote.value.state.runtime_settings.agentGroup, autoDeploy } })))
+          .disabled(!connected() || remote.value.state.settings_working)
+        Text("Write policy").fontSize(13)
+        Picker(Binding(() => remote.value.state.runtime_settings.agentGroup.writePolicy, writePolicy => remoteStore.send({ type: "set_agent_group_settings", settings: { ...remote.value.state.runtime_settings.agentGroup, writePolicy } })), [{ value: "single_writer", label: "One group writer" }, { value: "primary_only", label: "Only the main agent writes" }])
+          .accessibilityLabel("Write policy").withProps({ className: "form-field" }).disabled(!connected() || remote.value.state.settings_working)
+      }
+      if remote.value.state.settings_notice { Text(remote.value.state.settings_notice).withProps({ role: "status", className: "form-notice" }) }
+    }
+  }
+}
+
+struct SessionSheet: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 12) {
+      FieldLabel(text: "Session title")
+      TextField(Binding(sessionTitle), "Session title").accessibilityLabel("Session title").withProps({ className: "form-field" })
+      ActionButton(title: "Rename session", kind: "secondary", small: false, enabled: !(!connected() || !sessionTitle.value.trim()), action: () => {
+        remoteStore.send({ type: "rename_session", session_id: managedSession.value.id, title: sessionTitle.value.trim() })
+      })
+      FieldLabel(text: "Move to workspace")
+      TextField(Binding(sessionWorkspace), "Absolute path on the Yeet server")
+        .accessibilityLabel("Destination workspace").withProps({ className: "form-field", autocapitalize: "none", spellcheck: false })
+      ActionButton(title: "Move session", kind: "secondary", small: false, enabled: !(!connected() || !sessionWorkspace.value.trim()), action: () => {
+        remoteStore.send({ type: "move_session", session_id: managedSession.value.id, workspace_path: sessionWorkspace.value.trim() })
+      })
+      Text("Deleting a session permanently removes its saved history.").withProps({ className: "form-help" })
+      if sessionConfirming.value {
+        HStack(spacing: 8) {
+          ActionButton(title: "Permanently delete", kind: "danger", small: false, enabled: !(!connected()), action: () => {
+            if (remoteStore.send({ type: "delete_session", session_id: managedSession.value.id })) { openSheet("none") }
+          })
+          ActionButton(title: "Keep session", kind: "secondary", small: false, enabled: true, action: () => { sessionConfirming.value = false })
+        }
+      } else {
+        ActionButton(title: "Delete session…", kind: "danger", small: false, enabled: !(!connected()), action: () => { sessionConfirming.value = true })
+      }
+      if remote.value.state.error_message { Text(remote.value.state.error_message).withProps({ role: "alert", className: "form-notice" }) }
+    }
+  }
+}
+
+struct WorkspaceSheet: View {
+  @State var path: String = ""
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 12) {
+      TextField(Binding(path), "Absolute workspace path on the server")
+        .accessibilityLabel("Workspace folder").withProps({ className: "form-field", autocapitalize: "none", spellcheck: false })
+      PrimaryButton(title: "Open workspace", enabled: connected() && !!path.value.trim(), action: {
+        remoteStore.switchWorkspace(path.value.trim())
+        openSheet("none")
+        openPage("chat")
+      })
+    }
+  }
+}
+
+export struct FeatureSheet: View {
+  var body: some View {
+    ScrollView() {
+      VStack(alignment: .stretch, spacing: 14) {
+        if sheet.value === "reasoning" { ResponseControls() }
+        else if sheet.value === "permissions" { SandboxSheet() }
+        else if sheet.value === "auth" { AuthenticationSheet() }
+        else if sheet.value === "providers" { ProvidersSheet() }
+        else if sheet.value === "capabilities" { CapabilitiesSheet() }
+        else if sheet.value === "agent-settings" { AgentSettingsSheet() }
+        else if sheet.value === "session" { SessionSheet() }
+        else if sheet.value === "workspace" { WorkspaceSheet() }
+        if remote.value.state.error_message { Text(remote.value.state.error_message).withProps({ role: "alert", className: "form-notice" }) }
+      }.style({ width: "100%", minWidth: "0" })
+    }.withProps({ className: "sheet-scroll" }).style({ minHeight: "0", flex: "1 1 auto" })
+  }
+}

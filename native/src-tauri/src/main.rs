@@ -1,10 +1,11 @@
-//! Yeet native app: the Remote WebUI in a native window. The Yeet Remote server runs inside this
-//! process on loopback (or an already running `yeet remote` is reused) and the window shows it,
-//! so the app and a browser are the same client of the same server. State is the shared Yeet
-//! directory the TUI uses, plus `native.json` for window geometry and the bind address.
+//! Yeet native app. The Mün UI is bundled and runs in the system WebView; the Yeet semantic
+//! gateway runs in this process and is reached over Tauri IPC. There is no Remote server: no
+//! port, no HTTP, no login. State is the shared Yeet directory (sessions, settings, daemon
+//! sockets), the same one the TUI uses, plus `native.json` for window geometry.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod gateway;
 
 use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -12,36 +13,6 @@ use config::{config_directory, NativeConfig};
 
 pub struct Shared {
     pub directory: std::path::PathBuf,
-}
-
-/// Keeps the in-process Remote server alive for the life of the app.
-#[allow(dead_code)]
-struct Hosted(std::sync::Mutex<(yeet::remote::RemoteServer, yeet::remote::RemoteControl)>);
-
-/// URL the window should show: an already running Remote is reused (the app never owns two),
-/// otherwise this process hosts one. The configured port is preferred for stable WebView storage.
-fn remote_url(app: &tauri::App, bind: Option<&str>) -> Result<tauri::Url, String> {
-    let address = match yeet::remote::remote_status().map_err(|error| format!("{error:#}"))? {
-        Some(status) => yeet::remote::remote_browser_url(&status).map_err(|error| format!("{error:#}"))?,
-        None => {
-            let preferred = bind.unwrap_or("127.0.0.1:7331");
-            let start = |bind: &str| {
-                let options = yeet::remote::RemoteOptions { bind: bind.into(), ..Default::default() };
-                yeet::remote::RemoteServer::start(&options)
-            };
-            let server = start(preferred).or_else(|first| {
-                // Port taken by something else: any free loopback port still works.
-                if preferred == "127.0.0.1:0" { Err(first) } else { start("127.0.0.1:0") }
-            });
-            let server = server.map_err(|error| format!("{error:#}"))?;
-            let control = yeet::remote::RemoteControl::start(server.address(), server.auth_handle(), false)
-                .map_err(|error| format!("{error:#}"))?;
-            let address = format!("http://{}", server.address());
-            app.manage(Hosted(std::sync::Mutex::new((server, control))));
-            address
-        }
-    };
-    address.parse().map_err(|error| format!("{address}: {error}"))
 }
 
 /// Yeet starts helper processes by re-running its own executable. Here that executable is this
@@ -110,6 +81,13 @@ fn position_visible(app: &tauri::AppHandle, x: f64, y: f64) -> bool {
     })
 }
 
+/// The window only ever shows the bundled UI.
+fn is_bundled(url: &tauri::Url, dev: &Option<tauri::Url>) -> bool {
+    (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+        || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
+        || dev.as_ref().is_some_and(|dev| url.origin() == dev.origin())
+}
+
 /// Points the Yeet core at the runtime shipped inside the app (a Tauri resource), unless the
 /// user already chose one with `YEET_RUNTIME_DIR`. An installed `yeet` runtime is the fallback.
 /// Set before any thread starts; the background daemon inherits it.
@@ -139,21 +117,28 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(Shared { directory })
+        .manage(gateway::Gateway::default())
+        .invoke_handler(tauri::generate_handler![
+            gateway::gateway_info,
+            gateway::gateway_open,
+            gateway::gateway_send,
+            gateway::gateway_close,
+            gateway::gateway_store_attachment,
+            gateway::gateway_remove_attachment,
+        ])
         .setup(|app| {
             configure_runtime(app);
             let handle = app.handle().clone();
             let shared = app.state::<Shared>();
             let saved = NativeConfig::load(&shared.directory).map(|config| config.window).unwrap_or_default();
-            let config = NativeConfig::load(&shared.directory).unwrap_or_default();
-            let url = remote_url(app, config.bind.as_deref())?;
-            let origin = url.origin();
+            let dev = if cfg!(debug_assertions) { app.config().build.dev_url.clone() } else { None };
 
-            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Yeet")
                 .inner_size(saved.width.max(640.0), saved.height.max(420.0))
                 .min_inner_size(480.0, 360.0)
                 .devtools(cfg!(debug_assertions))
-                .on_navigation(move |next| next.origin() == origin)
+                .on_navigation(move |url| is_bundled(url, &dev))
                 .on_new_window(|url, _| {
                     // Links that want a new window belong to the system browser.
                     if matches!(url.scheme(), "http" | "https" | "mailto") {

@@ -1,0 +1,222 @@
+import { Icon } from "@mun/core"
+import { color } from "./theme"
+import { workIcon } from "./workIcons"
+import { sidebarRef } from "./drawer"
+import { Spinner, IconButton, ActionButton, DrawerScrim } from "./Common.mun"
+import { interactProps, look, surface, rowHeight } from "./surfaces"
+import { SIDEBAR_WIDTH } from "./panes"
+import {
+  runtimeState, workspaceChanges, activeAgents, connection, page, isWide, connected, openPage, openSheet, newSession, openSession, toggleSidebar, age, sessionQuery, filteredSessions, visibleSessions, sessionsExpanded, SESSION_PREVIEW_COUNT, manageSession, spansWorkspaces,
+} from "./state"
+
+/** One source-list row: icon, title, optional count. Selection is a fill plus weight. */
+struct NavRow: View {
+  let title: String
+  let icon: String
+  let badge: String
+  let selected: Bool
+  let enabled: Bool
+  let opensSheet: Bool
+  let action: () => void
+  var body: some View {
+    Button(action: action, label: {
+      HStack(spacing: 8) {
+        Icon(workIcon(icon), { width: 16, height: 16, strokeWidth: 1.6 })
+        Text(title).lineLimit(1).style({ minWidth: "0" })
+        Spacer()
+        if badge {
+          Text(badge)
+            .fontSize(12)
+            .foregroundStyle(color.muted)
+            .frame(minWidth: 18, minHeight: 18)
+            .padding({ leading: 5, trailing: 5 })
+            .background(color.hover)
+            .cornerRadius(6)
+            .style({ display: "inline-flex", alignItems: "center", justifyContent: "center", fontVariantNumeric: "tabular-nums" })
+            .withProps({ className: "nav-count" })
+        }
+      }
+      .frame(maxWidth: .infinity, minHeight: rowHeight(), alignment: .leading)
+    })
+    .disabled(!enabled)
+    .withProps({ className: "nav-item", "aria-current": selected ? "page" : undefined, "aria-haspopup": opensSheet ? "dialog" : undefined, ...interactProps("nav:" + title) })
+    .padding({ leading: 8, trailing: 8 })
+    .style({ width: "100%" })
+    .modifier(surface(look("nav:" + title, { selected: selected, selectedFill: color.navSelect })))
+  }
+}
+
+struct NavItem: View {
+  let id: String
+  let title: String
+  let icon: String
+  let badge: String
+  var body: some View {
+    NavRow(title: title, icon: icon, badge: badge, selected: page.value === id, enabled: true, opensSheet: false, action: () => { openPage(id) })
+  }
+}
+
+/** An entry that opens a sheet rather than a page. */
+struct NavSheet: View {
+  let sheet: String
+  let title: String
+  let icon: String
+  var body: some View {
+    NavRow(title: title, icon: icon, badge: "", selected: false, enabled: connected(), opensSheet: true, action: () => { openSheet(sheet) })
+  }
+}
+
+function isCurrent(session: Any): boolean {
+  return session.id === runtimeState.value.current_session_id
+}
+
+/** The whole row lights on hover or keyboard focus; only the title button presses. */
+function sessionLook(session: Any, focused: boolean): Any {
+  const state = look("session:" + session.id, { selected: isCurrent(session), selectedFill: color.sessionSelect }, "session-open:" + session.id)
+  return { ...state, hovering: state.hovering || focused }
+}
+
+/** A saved session: title, optional workspace label, age, and a menu revealed on hover. */
+struct SessionRow: View {
+  let session: Any
+  let showWorkspace: Bool
+  @State var focused: Bool = false
+  var body: some View {
+    HStack(spacing: 0) {
+      Button(action: () => { openSession(session.id, session.workspace_path) }, label: {
+        HStack(spacing: 8) {
+          if session.id === runtimeState.value.current_session_id && runtimeState.value.is_streaming {
+            Spinner()
+          }
+          Text(session.title || "Untitled").lineLimit(1).style({ minWidth: "0" })
+          Spacer()
+          // One list, not one list per workspace: label the row instead.
+          if showWorkspace {
+            Text(session.workspace_label).fontSize(12).foregroundStyle(color.faint).lineLimit(1)
+              .style({ flex: "none", maxWidth: "96px" })
+              .withProps({ className: "session-workspace", title: session.workspace_path })
+          }
+          // Meta never shrinks or wraps ("4" over "m"); only the title truncates.
+          Text(age(session.updated_at)).fontSize(12).foregroundStyle(color.faint).lineLimit(1)
+            .style({ flex: "none", fontVariantNumeric: "tabular-nums" })
+        }
+        .frame(maxWidth: .infinity, minHeight: rowHeight(), alignment: .leading)
+      })
+      .disabled(!connected())
+      .withProps({ className: "session-row", title: session.title || "Untitled", "aria-current": isCurrent(session) ? "true" : undefined, ...interactProps("session-open:" + session.id) })
+      .padding({ leading: 8, trailing: 8 })
+      .style({ flex: "1", minWidth: "0" })
+      IconButton(icon: "more", label: "Manage " + (session.title || "Untitled"), action: { manageSession(session.id, session.title || "Untitled") }, revealed: sessionLook(session, focused.value).hovering)
+    }
+    .modifier(surface(sessionLook(session, focused.value)))
+    .style({ width: "100%", minWidth: "0" })
+    .withProps({ className: "session-item", ...interactProps("session:" + session.id), onFocusCapture: () => { focused.value = true }, onBlurCapture: () => { focused.value = false } })
+  }
+}
+
+struct Header: View {
+  var body: some View {
+    HStack(spacing: 8) {
+      Text("Yeet").fontSize(14).style({ fontWeight: "var(--w-emphasis)" })
+      Text("Remote").withProps({ className: "brand-tag" })
+      Spacer()
+      IconButton(icon: "sidebar", label: "Hide sidebar", action: { toggleSidebar(false) })
+        .withProps({ "data-pane-close": "true" })
+    }
+    .withProps({ className: "sidebar-header" })
+  }
+}
+
+struct Navigation: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 2) {
+      NavItem(id: "chat", title: "Sessions", icon: "chat", badge: "")
+      NavItem(id: "files", title: "Files", icon: "folder", badge: "")
+      NavItem(id: "diff", title: "Diff", icon: "diff", badge: workspaceChanges.value?.files.length ? String(workspaceChanges.value.files.length) : "")
+      NavItem(id: "agents", title: "Agents", icon: "agents", badge: activeAgents.value ? String(activeAgents.value) : "")
+      NavItem(id: "tasks", title: "Scheduled tasks", icon: "calendar", badge: "")
+      NavSheet(sheet: "capabilities", title: "Capabilities", icon: "extensions")
+      NavItem(id: "debate", title: "Debate", icon: "debate", badge: "")
+      if runtimeState.value.extension_commands?.length {
+        NavItem(id: "extensions", title: "Extensions", icon: "extensions", badge: "")
+      }
+    }
+    .withProps({ className: "sidebar-nav", role: "group", "aria-label": "Views" })
+  }
+}
+
+struct Sessions: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 4) {
+      HStack(spacing: 8) {
+        Icon(workIcon("search"), { width: 14, height: 14, strokeWidth: 1.6 })
+          .foregroundStyle(color.faint)
+        TextField(Binding(sessionQuery), "Search sessions")
+          .accessibilityLabel("Search sessions")
+          .withProps({ className: "session-search", type: "search" })
+      }
+      .withProps({ className: "search-field" })
+      Text(sessionQuery.value ? "Search results" : "Recent sessions")
+        .withProps({ className: "section-label sidebar-section" })
+      ForEach(visibleSessions(), { id: session => session.id }) { session in
+        SessionRow(session: session, showWorkspace: spansWorkspaces())
+      }
+      if filteredSessions().length > SESSION_PREVIEW_COUNT {
+        ActionButton(title: sessionsExpanded.value ? "Show fewer sessions" : "Show all " + filteredSessions().length + " sessions", kind: "quiet", small: true, enabled: true, action: () => { sessionsExpanded.value = !sessionsExpanded.value }, block: true)
+      }
+      if filteredSessions().length === 0 {
+        Text(sessionQuery.value ? "No matching sessions" : "Your sessions will appear here")
+          .foregroundStyle(color.muted)
+          .withProps({ className: "sidebar-empty" })
+      }
+    }
+  }
+}
+
+/** Sentence-case state, shown only while not connected. */
+function connectionState(): string {
+  const label = (connection.value || "offline").replace(/-/g, " ")
+  return label.charAt(0).toUpperCase() + label.slice(1)
+}
+
+struct Footer: View {
+  var body: some View {
+    HStack(spacing: 8) {
+      NavRow(title: "Settings", icon: "settings", badge: "", selected: false, enabled: true, opensSheet: true, action: () => { openSheet("settings") })
+        .style({ width: "auto" })
+      Spacer()
+      if !connected() {
+        Text(connectionState()).fontSize(12).foregroundStyle(color.muted)
+      }
+    }
+    .withProps({ className: "sidebar-footer" })
+  }
+}
+
+export struct Sidebar: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 0) {
+      Header()
+      ActionButton(title: "New session", kind: "secondary", small: false, enabled: connected(), action: () => { newSession() }, icon: "plus", block: true)
+      ScrollView() {
+        VStack(alignment: .stretch, spacing: 0) {
+          Navigation()
+          Sessions()
+        }
+      }
+      .withProps({ className: "sidebar-scroll", role: "region", "aria-label": "Sessions and navigation" })
+      .style({ flex: "1 1 0", minHeight: "0" })
+      Footer()
+    }
+    .withProps({ id: "sidebar", role: isWide.value ? "navigation" : "dialog", "aria-modal": isWide.value ? undefined : "true", "aria-label": "Workspace navigation", ref: sidebarRef })
+    .style({ width: SIDEBAR_WIDTH + "px", maxWidth: "calc(100vw - 40px)", flex: "none", position: isWide.value ? "relative" : "fixed", top: "0", left: "0", zIndex: "var(--z-pane)" })
+  }
+}
+
+/** The sidebar drawer's scrim; mounted for as long as the layout is narrow. */
+export struct Scrim: View {
+  let open: Bool
+  var body: some View {
+    DrawerScrim(open: open, label: "Close navigation", close: () => { toggleSidebar(false) })
+  }
+}

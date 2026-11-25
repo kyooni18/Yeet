@@ -1,0 +1,48 @@
+import { key, error, status, loading, busy, enrolling, authorize, loadStatus, authRef } from "./authState"
+import { ActionButton } from "./Common.mun"
+import { color } from "./theme"
+
+export struct AuthView: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 0) {
+      VStack(alignment: .stretch, spacing: 12) {
+        Text(enrolling ? "Register a passkey" : "Authorization required")
+          .withProps({ role: "heading", "aria-level": 1 }).fontSize(20).style({ fontWeight: "var(--w-emphasis)" })
+        if loading.value {
+          Text("Loading authentication methods…")
+            .withProps({ role: "status", "aria-label": "Loading authentication methods" })
+        } else if !status.value {
+          Text(enrolling ? "Yeet Remote could not verify this enrollment link." : "Yeet Remote could not load authentication methods.")
+          ActionButton(title: "Retry", kind: "secondary", small: false, enabled: true, action: () => { loadStatus() })
+        } else if enrolling {
+          Text(status.value.enrollmentValid ? "This enrollment was authorized from the local Yeet terminal." : "This enrollment link is invalid or has expired.")
+          if status.value.enrollmentValid {
+            ActionButton(title: "Register this device's passkey", kind: "primary", small: false, enabled: !(busy.value), action: () => { authorize("enroll") })
+          }
+        } else {
+          if status.value.key {
+            Text("Enter the access key printed by `yeet remote`.").foregroundStyle(color.muted)
+            TextField(Binding(key), "Access key")
+              .withProps({ type: "password", "aria-label": "Access key", autocomplete: "current-password", className: "auth-input", onKeyDown: event => { if (event.key === "Enter") authorize("key") } })
+              .disabled(busy.value)
+            ActionButton(title: "Authorize", kind: "primary", small: false, enabled: !(busy.value || !key.value.trim()), action: () => { authorize("key") })
+          }
+          if status.value.passkey {
+            ActionButton(title: "Use passkey", kind: "secondary", small: false, enabled: !(busy.value), action: () => { authorize("passkey") })
+          }
+          if !status.value.key && !status.value.passkey {
+            Text("No sign-in methods are available. Check the local Yeet terminal.")
+          }
+        }
+        if error.value {
+          Text(error.value).withProps({ role: "alert" }).foregroundStyle(color.del)
+        }
+      }
+      .padding(20)
+      .withProps({ className: "auth-card" })
+      .style({ width: "100%", maxWidth: "420px", margin: "auto", flexShrink: 0 })
+    }
+    .withProps({ role: "dialog", "aria-modal": "true", "aria-label": enrolling ? "Register a passkey" : "Authorization required", tabindex: -1, ref: authRef })
+    .style({ height: "var(--app-height, 100dvh)", overflowY: "auto", padding: "16px", color: "var(--text)", background: "var(--bg)" })
+  }
+}

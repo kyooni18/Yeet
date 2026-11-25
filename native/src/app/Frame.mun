@@ -1,0 +1,183 @@
+import { Icon, Transition } from "@mun/core"
+import { snappy, interactive } from "./motion"
+import { workIcon } from "./workIcons"
+import { color } from "./theme"
+import { remoteStore } from "@/store/remoteStore"
+import { Spinner, IconButton, Segmented } from "./Common.mun"
+import { TopBarBlur } from "./Blur.mun"
+import { surface, look, interactProps, isHovered } from "./surfaces"
+import {
+  statusSnapshot, page, sidebarOpen, inspectorOpen, toggleSidebar, toggleInspector, workspaceFiles, workspaceChanges,
+  displayPath, openPage, openSheet, manageSession, elapsed, isWorking, runtimeState,
+  chooseWorkspace, workspaces, isNewChat, connected, isWide,
+} from "./state"
+
+const PAGE_TITLES: Record<string, string> = {
+  files: "Files", diff: "Review changes", agents: "Agents", tasks: "Scheduled tasks", debate: "Debate", extensions: "Extensions",
+}
+
+const DIFF_MODES = [{ value: "changes", label: "Changes" }, { value: "full", label: "Full file" }]
+
+function chooseDiffMode(value: string) {
+  remoteStore.requestChanges(workspaceChanges.value?.selected ?? null, value === "full")
+}
+
+function pageTitle(): string {
+  return page.value === "chat" ? statusSnapshot.value.currentSession?.title || "New session" : PAGE_TITLES[page.value] || "Yeet"
+}
+
+function changeTotals(): string {
+  const files = workspaceChanges.value?.files ?? []
+  const added = files.reduce((sum, file) => sum + (file.added ?? 0), 0)
+  const removed = files.reduce((sum, file) => sum + (file.removed ?? 0), 0)
+  return files.length + (files.length === 1 ? " file" : " files") + " · +" + added + " −" + removed
+}
+
+/** Where the page is looking, beside its title: one line, never a second header. */
+function pageContext(): string {
+  if (page.value === "files") {
+    const files = workspaceFiles.value
+    return files ? displayPath(files.root) + (files.path ? "/" + files.path : "") : ""
+  }
+  if (page.value === "diff") {
+    const changes = workspaceChanges.value
+    return !changes ? "" : changes.message || (changes.files.length ? changeTotals() : "No uncommitted changes")
+  }
+  return ""
+}
+
+/** Shown only when the connection needs the reader's attention. */
+function connectionLabel(): string {
+  switch (statusSnapshot.value.connection) {
+    case "connected": return ""
+    case "failed": return statusSnapshot.value.connectionError || "Connection failed"
+    case "offline": return "Offline"
+    case "reconnecting": return "Reconnecting…"
+    default: return "Connecting…"
+  }
+}
+
+/** The transcript shows its own progress; other pages would hide a running session. */
+function workingElsewhere(): boolean {
+  return isWorking() && page.value !== "chat"
+}
+
+/** Workspace for an empty new chat, chosen at the top of the window; never offered once a conversation exists. */
+struct WorkspaceChooser: View {
+  var body: some View {
+    HStack(spacing: 2) {
+      HStack(spacing: 6) {
+        Icon(workIcon("folder"), { width: 15, height: 15 })
+        Picker(Binding(() => runtimeState.value.workspace_root || "", value => chooseWorkspace(value, workspaces().find(item => item.path === value)?.id || value)), workspaces().map(item => ({ value: item.path, label: item.label })))
+          .accessibilityLabel("Workspace for new chat")
+          .withProps({ className: "workspace-picker" })
+          .disabled(!connected())
+      }
+      .background(isHovered("workspace-chooser") ? "color-mix(in srgb, var(--text) 9%, transparent)" : color.hover)
+      .animation(interactive, value: isHovered("workspace-chooser"))
+      .withProps({ className: "workspace-chooser__field", ...interactProps("workspace-chooser") })
+      IconButton(icon: "plus", label: "Open another workspace path", action: { openSheet("workspace") })
+        .disabled(!connected())
+    }.withProps({ className: "workspace-chooser" })
+  }
+}
+
+/** Window title bar: navigation toggle, location, run and connection state when they matter, inspector toggle. */
+export struct TitleBar: View {
+  var body: some View {
+    HStack(spacing: 8) {
+      if page.value === "chat" {
+        TopBarBlur()
+      }
+      IconButton(icon: "sidebar", label: "Toggle sidebar", action: { toggleSidebar(true) })
+        .withProps({ "aria-controls": "sidebar", "aria-expanded": sidebarOpen.value, className: sidebarOpen.value ? "titlebar-sidebar-toggle is-open" : "titlebar-sidebar-toggle" })
+      HStack(spacing: 8) {
+        // On a narrow new chat the workspace chooser is the title: "New session" would only truncate beside it.
+        Text(pageTitle()).lineLimit(1)
+          .withProps({ className: "titlebar-title", role: "heading", "aria-level": "1" })
+          .style(page.value === "chat" && isNewChat() === true && !isWide.value ? { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)" } : {})
+        if pageContext() !== "" {
+          Text(pageContext()).lineLimit(1).withProps({ className: "titlebar-context", title: pageContext() })
+        }
+      }.withProps({ className: "titlebar-location" })
+      if page.value === "chat" && isNewChat() === true {
+        WorkspaceChooser()
+      }
+      if page.value === "chat" && runtimeState.value.current_session_id {
+        IconButton(icon: "sliders", label: "Session settings", action: { manageSession(runtimeState.value.current_session_id, pageTitle()) })
+          .withProps({ "aria-haspopup": "dialog" })
+      }
+      Spacer()
+      if workingElsewhere() === true {
+        Button(action: { openPage("chat") }, label: {
+          HStack(spacing: 6) {
+            Spinner()
+            Text(["Working", elapsed()].filter(Boolean).join(" · ")).withProps({ className: "titlebar-run-label" })
+          }
+          .frame(minHeight: 28)
+        })
+        .accessibilityLabel("Session is working. Open conversation")
+        .withProps({ className: "titlebar-run", title: "Open conversation", ...interactProps("titlebar-run") })
+        .padding({ leading: 8, trailing: 8 })
+        .fontSize(12)
+        .style({ flex: "none", fontVariantNumeric: "tabular-nums" })
+        .modifier(surface(look("titlebar-run", { ink: color.muted })))
+      }
+      if page.value === "diff" && workspaceChanges.value?.selected {
+        Segmented(label: "Diff content", options: DIFF_MODES, value: workspaceChanges.value.full ? "full" : "changes", onChange: chooseDiffMode)
+      }
+      Text(connectionLabel())
+        .foregroundStyle(statusSnapshot.value.connection === "failed" ? color.del : color.muted)
+        .withProps({ role: "status", className: "connection-label" })
+      IconButton(icon: "inspector", label: "Toggle workspace panel", action: { toggleInspector() })
+        .withProps({ "aria-controls": "workspace-panel", "aria-expanded": inspectorOpen.value, "aria-keyshortcuts": "Control+Shift+B Meta+Shift+B" })
+    }
+    .withProps({ className: page.value === "chat" ? "topbar titlebar topbar--floating" : "topbar titlebar" })
+  }
+}
+
+function branch(): string {
+  return workspaceChanges.value?.branch || workspaceFiles.value?.branch || ""
+}
+
+function changedCount(): number {
+  return workspaceChanges.value?.files.length ?? 0
+}
+
+/**
+ * Window footer for wide pointer layouts: the workspace and branch the agent
+ * acts on, and a way into its uncommitted changes. Nominal states (connected,
+ * idle, no changes) are deliberately absent.
+ */
+export struct StatusBar: View {
+  var body: some View {
+    HStack(spacing: 14) {
+      HStack(spacing: 5) {
+        Icon(workIcon("folder"), { width: 13, height: 13 })
+        Text(displayPath(runtimeState.value.workspace_root) || "No workspace").lineLimit(1)
+      }.withProps({ className: "statusbar-item statusbar-path", title: runtimeState.value.workspace_root || undefined })
+      if branch() !== "" {
+        HStack(spacing: 5) {
+          Icon(workIcon("branch"), { width: 13, height: 13 })
+          Text(branch()).lineLimit(1)
+        }.withProps({ className: "statusbar-item", title: "Branch " + branch() })
+      }
+      if changedCount() > 0 && page.value !== "diff" {
+        Button(action: { openPage("diff") }, label: {
+          HStack(spacing: 5) {
+            Icon(workIcon("diff"), { width: 13, height: 13 })
+            Text(changeTotals())
+          }
+          .frame(minHeight: 24)
+        })
+        .accessibilityLabel("Open changes: " + changeTotals())
+        .withProps({ className: "statusbar-item", title: "Review uncommitted changes", ...interactProps("statusbar-changes") })
+        .padding({ leading: 6, trailing: 6 })
+        .style({ margin: "0 -6px" })
+        .modifier(surface(look("statusbar-changes", { ink: "inherit", radius: 6 })))
+      }
+      Spacer()
+    }
+    .withProps({ className: "statusbar", role: "group", "aria-label": "Workspace status" })
+  }
+}

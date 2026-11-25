@@ -1,0 +1,500 @@
+/* Experimental browser client. Native UI design remains in OpenPencil. */
+:root {
+  --bg: #f5f4f2;
+  --sidebar: #ffffff;
+  --field: #efeeec;
+  --nav-hover: #efeeec;
+  --nav-select: #ebeae8;
+  --session-select: #ebeae8;
+  --row-hover: #efeeec;
+  --row-select: #ebeae8;
+  --bubble: #e9e7e4;
+  --rule: #c0bfbc;
+  --composer: #ffffff;
+  --panel: #ffffff;
+  --raised: #ebe9e6;
+  --text: #2e3436;
+  --text2: #5e5c64;
+  --muted: #5e5c64;
+  --faint: #5e5c64;
+  --line: #dad8d5;
+  --hover: rgba(46, 52, 54, 0.06);
+  --accent: #2349c9;
+  --accent-hover: #1c3ba6;
+  --accent-ink: #ffffff;
+  --add: #186735;
+  --add-bg: #eaf1e7;
+  --del: #c01c28;
+  --del-bg: #f8ebe7;
+  --scrim: rgba(24, 24, 22, 0.24);
+  --focus: #2349c9;
+  --inspector: #ffffff;
+  /* Button material: a sheen from a lit top to a shaded bottom, a bevel (light inside the
+     top edge, shade inside the bottom edge) and a soft cast shadow. Pressing flips the
+     sheen and sinks the button into its surface. */
+  --accent-top: color-mix(in srgb, var(--accent), #fff 18%);
+  --accent-bottom: color-mix(in srgb, var(--accent), #000 10%);
+  --accent-edge: color-mix(in srgb, var(--accent) 70%, #000);
+  --accent-glow: color-mix(in srgb, var(--accent) 38%, transparent);
+  --glass: color-mix(in srgb, var(--panel) 66%, transparent);
+  --glass-toast: color-mix(in srgb, #1d1f23 64%, transparent);
+  --glass-ink: #ffffff;
+  --btn-top: #ffffff; --btn-bottom: #efede9; --btn-edge: rgba(46, 52, 54, 0.08);
+  --btn-hi: rgba(255, 255, 255, 0.95); --btn-drop: rgba(40, 36, 30, 0.12);
+  --well: color-mix(in srgb, var(--text) 5%, var(--panel)); --well-shadow: rgba(40, 36, 30, 0.16);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.08);
+  /* Helvetica Neue where installed (Apple platforms), then Helvetica and its metric-compatible stand-ins. */
+  --sans: "Helvetica Neue", Helvetica, "Nimbus Sans", "Liberation Sans", Arial, sans-serif;
+  /* One weight family: Light everywhere, Regular only to mark emphasis. Hierarchy comes
+     from size, colour and position; bold would fight the Light letterforms. */
+  --icon-stroke: 1.6px;
+  --w-base: 300;
+  --w-emphasis: 400;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Motion: the springs are Mün Animation values in app/motion.ts. publishMotionTokens()
+     writes them here as --spring, --interactive and --material (timing + -duration), so the
+     few CSS transitions left (pseudo-elements, third-party DOM) move on the same curves. */
+  --motion-fast: var(--interactive-duration, 0.15s) var(--interactive, ease-out);
+  --motion-base: var(--spring-duration, 0.3s) var(--spring, ease-out);
+  /* Corners by role: inline chips and code, controls and rows, standalone surfaces. */
+  --r-inline: 6px;
+  --r-control: 8px; /* also the radius of a row inset 8px inside a 16px surface */
+  --r-surface: 16px;
+  --thread-width: 800px;
+  /* Layers, lowest to highest. Panes sit above the main area; nothing else is allowed an ad-hoc value. */
+  --z-main: 1;
+  --z-bar: 3;
+  --z-scrim: 20;
+  --z-pane: 21;
+  --z-sheet: 30;
+  --z-toast: 40;
+  /* Top of the title-bar line. Inset panes start 8px down, so on wide layouts Main's
+     title bar starts there too and every header shares one line. */
+  --frame-top: env(safe-area-inset-top, 0px);
+  --bar-h: calc(var(--titlebar-height) + var(--frame-top));
+  --composer-h: 0px;
+  /* Panes: a hairline ring plus soft depth, in place of a border on every edge. */
+  --pane-depth: 0 2px 6px rgba(0, 0, 0, 0.04), 0 14px 36px rgba(0, 0, 0, 0.07);
+  --shadow-pane: 0 0 0 1px rgba(46, 52, 54, 0.07), var(--pane-depth);
+  /* Same layer count as --shadow-pane, so the composer's focus and drop rings interpolate. */
+  --shadow-pane-focus: 0 0 0 1px rgba(35, 73, 201, 0.55), var(--pane-depth);
+  --shadow-pane-drop: 0 0 0 2px rgba(35, 73, 201, 0.9), var(--pane-depth);
+  /* App frame: compact chrome around a comfortable reading column. */
+  --chrome-text: 13px;
+  --reading-text: 15px;
+  --titlebar-height: 44px;
+  --statusbar-height: 28px;
+  --row-height: 30px;
+  --chrome: var(--panel);
+  color-scheme: light;
+}
+:root[data-appearance="dark"] {
+  --bg: #101010; --sidebar: #181818; --field: #222222; --nav-hover: #222222; --nav-select: #2c2c2c;
+  --session-select: #2c2c2c; --row-hover: #222222; --row-select: #2c2c2c; --bubble: #1e1e1e;
+  --rule: #363636; --composer: #181818; --panel: #181818; --raised: #222222;
+  --text: #f2f2f2; --text2: #bcbcbc; --muted: #bcbcbc; --faint: #868686;
+  --line: #363636; --hover: rgba(242, 242, 242, 0.06);
+  --accent: #7aa2ff; --accent-hover: #9cb9ff; --accent-ink: #101010;
+  --add: #6cd28c; --add-bg: #1a3021; --del: #ff6666; --del-bg: #331d1d;
+  --scrim: rgba(0, 0, 0, 0.5); --focus: #7aa2ff; --inspector: #181818;
+  --glass: color-mix(in srgb, var(--panel) 62%, transparent);
+  --glass-toast: color-mix(in srgb, #46464c 58%, transparent);
+  --glass-ink: #f5f5f5;
+  --btn-top: #343434; --btn-bottom: #262626; --btn-edge: rgba(0, 0, 0, 0.5);
+  --btn-hi: rgba(255, 255, 255, 0.10); --btn-drop: rgba(0, 0, 0, 0.55);
+  --well: color-mix(in srgb, #000 32%, var(--panel)); --well-shadow: rgba(0, 0, 0, 0.65);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --pane-depth: 0 2px 6px rgba(0, 0, 0, 0.3), 0 14px 36px rgba(0, 0, 0, 0.4);
+  --shadow-pane: 0 0 0 1px rgba(242, 242, 242, 0.08), var(--pane-depth);
+  --shadow-pane-focus: 0 0 0 1px rgba(122, 162, 255, 0.55), var(--pane-depth);
+  --shadow-pane-drop: 0 0 0 2px rgba(122, 162, 255, 0.9), var(--pane-depth);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) {
+    --bg: #101010; --sidebar: #181818; --field: #222222; --nav-hover: #222222; --nav-select: #2c2c2c;
+    --session-select: #2c2c2c; --row-hover: #222222; --row-select: #2c2c2c; --bubble: #1e1e1e;
+    --rule: #363636; --composer: #181818; --panel: #181818; --raised: #222222;
+    --text: #f2f2f2; --text2: #bcbcbc; --muted: #bcbcbc; --faint: #868686;
+    --line: #363636; --hover: rgba(242, 242, 242, 0.06);
+    --accent: #7aa2ff; --accent-hover: #9cb9ff; --accent-ink: #101010;
+    --add: #6cd28c; --add-bg: #1a3021; --del: #ff6666; --del-bg: #331d1d;
+    --scrim: rgba(0, 0, 0, 0.5); --focus: #7aa2ff; --inspector: #181818;
+    --glass: color-mix(in srgb, var(--panel) 62%, transparent);
+    --glass-toast: color-mix(in srgb, #46464c 58%, transparent);
+    --glass-ink: #f5f5f5;
+    --btn-top: #343434; --btn-bottom: #262626; --btn-edge: rgba(0, 0, 0, 0.5);
+    --btn-hi: rgba(255, 255, 255, 0.10); --btn-drop: rgba(0, 0, 0, 0.55);
+    --well: color-mix(in srgb, #000 32%, var(--panel)); --well-shadow: rgba(0, 0, 0, 0.65);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --pane-depth: 0 2px 6px rgba(0, 0, 0, 0.3), 0 14px 36px rgba(0, 0, 0, 0.4);
+    --shadow-pane: 0 0 0 1px rgba(242, 242, 242, 0.08), var(--pane-depth);
+    --shadow-pane-focus: 0 0 0 1px rgba(122, 162, 255, 0.55), var(--pane-depth);
+    --shadow-pane-drop: 0 0 0 2px rgba(122, 162, 255, 0.9), var(--pane-depth);
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+html, body, #root { height: 100%; margin: 0; overflow: hidden; }
+#root { position: absolute; top: var(--app-top, 0px); left: var(--app-left, 0px); width: var(--app-width, 100%); height: var(--app-height, 100dvh); overflow: hidden; }
+html { overscroll-behavior: none; }
+body { background: var(--bg); color: var(--text); font: var(--w-base) var(--chrome-text)/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: default; text-align: left; -webkit-tap-highlight-color: transparent; }
+button:disabled { cursor: default; opacity: 0.45; }
+button svg { flex-shrink: 0; }
+/* Icons size themselves from Icon(..., { width, height }); this is the default for unsized ones. */
+svg[data-mun="VectorSymbol"] { flex: none; }
+svg[data-mun="VectorSymbol"]:not([width]) { width: 18px; height: 18px; }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+::selection { background: color-mix(in srgb, var(--focus) 25%, transparent); }
+#main, #sidebar, #workspace-panel { min-height: 0; }
+#main { isolation: isolate; }
+.section-label { font-size: 12px; font-weight: var(--w-emphasis); color: var(--muted); padding: 0 10px; }
+.section-heading { font-size: 14px; font-weight: var(--w-emphasis); }
+
+/* Forms grow with their container, not with the width of their placeholder. */
+.form-field { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; padding: 9px 12px; border-radius: var(--r-control); background: var(--well); border: 0; box-shadow: inset 0 1px 3px var(--well-shadow), inset 0 0 0 0.5px var(--btn-edge), 0 1px 0 var(--btn-hi); color: var(--text); font-size: 14px; }
+.form-field:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
+textarea.form-field { resize: vertical; min-height: 96px; }
+.form-help { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.form-notice { padding: 10px 12px; border-left: 2px solid var(--focus); background: var(--panel); font-size: 13px; overflow-wrap: anywhere; }
+.feature-card { padding: 14px; border: 1px solid var(--line); border-radius: var(--r-control); min-width: 0; }
+.sheet-dialog { overflow: hidden; }
+.sheet-dialog > :first-child { flex-shrink: 0; }
+.sheet-scroll { overscroll-behavior: contain; scrollbar-gutter: stable; padding: 4px 8px 12px 2px; }
+.sheet-dialog [data-mun="Toggle"] { display: flex; align-items: center; gap: 10px; font-size: 13px; min-height: 32px; }
+.sheet-dialog [data-mun="Toggle"] input { accent-color: var(--accent); width: 18px; height: 18px; flex-shrink: 0; }
+.feature-page { width: 100% !important; max-width: 880px !important; margin: 0 auto; padding: 20px clamp(16px, 4vw, 28px) 32px; min-width: 0; }
+.feature-actions { flex-wrap: wrap; width: 100% !important; }
+
+/* Navigation: a source list. The header shares the title bar's height so the
+   window reads as one toolbar line; only the list between header and footer scrolls. */
+/* Panes are their own layer: inset, rounded, lifted above the main area. A docked pane
+   (the sidebar on wide layouts, the workspace panel on desktop) keeps its space free in
+   the main area; a drawer overlays the main area behind a scrim. Height comes from the
+   slot (docked) or from top/bottom (drawer), never inline, so an exit can pin it. */
+#sidebar, #workspace-panel { border-radius: var(--r-surface); box-shadow: var(--shadow-pane); top: 0; bottom: 0; overflow: hidden; }
+#sidebar { background: var(--sidebar); margin: max(8px, env(safe-area-inset-top)) 0 max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); padding: 0 8px 8px; }
+#sidebar > :not(.sidebar-scroll) { flex-shrink: 0; }
+.sidebar-header { width: 100% !important; min-width: 0; min-height: var(--titlebar-height); padding: 0 0 0 8px; }
+.sidebar-header img { flex: none; display: block; object-fit: contain; }
+.brand-tag { font-size: 12px; color: var(--muted); }
+.sidebar-nav { padding: 8px 0 12px; }
+/* Selection is a fill plus weight, so it does not depend on hue alone. */
+.sidebar-scroll { overscroll-behavior: contain; padding: 0 2px 12px; margin: 4px -2px 0; }
+.search-field { border-radius: var(--r-control); padding: 0 8px; background: var(--well); border: 0; box-shadow: inset 0 1px 3px var(--well-shadow), inset 0 0 0 0.5px var(--btn-edge), 0 1px 0 var(--btn-hi); min-height: 28px; transition: box-shadow var(--motion-fast); }
+.search-field:focus-within { box-shadow: inset 0 1px 3px var(--well-shadow), 0 0 0 2px var(--focus); }
+.session-search { min-width: 0; width: 100%; border: 0; padding: 0; background: none; outline: none; font-size: 13px; }
+.sidebar-section { padding: 14px 8px 4px; }
+.sidebar-empty { padding: 6px 8px; }
+.sidebar-footer { padding: 8px 4px 0 0; border-top: 1px solid var(--line); }
+
+/* App frame. Chrome (title bar, footer, navigation) is compact and not
+   selectable; only the panes inside it scroll. */
+.titlebar, .statusbar, .panel-header, .topbar { box-sizing: content-box; min-height: var(--titlebar-height); flex: none; padding: var(--frame-top) 8px 0 14px; border-bottom: 1px solid var(--line); background: var(--chrome); }
+.titlebar-location { flex: 0 1 auto; min-width: 0; align-items: baseline !important; }
+.titlebar-title { flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: var(--w-emphasis); }
+.titlebar-context { flex: 0 10000 auto; min-width: 0; font-size: 12px; color: var(--muted); }
+.connection-label { max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; font-size: 12px; }
+.connection-label:empty { display: none; }
+.statusbar { box-sizing: border-box; height: var(--statusbar-height); flex: none; padding: 0 14px; border-top: 1px solid var(--line); background: var(--chrome); font-size: 12px; color: var(--muted); overflow: hidden; }
+.statusbar-item { flex: none; min-width: 0; white-space: nowrap; }
+.statusbar-path { flex: 0 1 auto; overflow: hidden; }
+/* The footer is pointer-density chrome. Compact and touch layouts keep the
+   composer on the bottom edge; the workspace panel carries the same facts. */
+@media (max-width: 899px), (hover: none), (pointer: coarse) { .statusbar { display: none !important; } }
+@media (max-width: 599px) { .titlebar-run-label, .titlebar-context { display: none; } }
+/* The transcript runs the full height of the chat page; the title bar and the
+   composer float over its edges on a progressive blur, so text scrolls beneath
+   them instead of being cut by a rule. */
+.working-wash { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+.working-wash * { pointer-events: none; }
+.chat-surface { position: relative; margin-top: calc(-1 * var(--bar-h)); z-index: var(--z-main); }
+.thread-scroll { position: absolute !important; inset: 0; overscroll-behavior: contain; padding-top: var(--bar-h); padding-bottom: var(--composer-h); scroll-padding: calc(var(--bar-h) + 24px) 24px calc(var(--composer-h) + 24px); }
+.topbar { position: relative; z-index: var(--z-bar); box-sizing: border-box; min-height: var(--bar-h); }
+.topbar--floating { background: transparent; border-bottom: 0; }
+.bar-blur, .composer-blur { position: absolute; left: 0; right: 0; pointer-events: none; }
+.bar-blur { top: 0; height: calc(100% + 24px); z-index: -1; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 80%, transparent) 0, color-mix(in srgb, var(--bg) 55%, transparent) 60%, transparent 100%); }
+.composer-blur { bottom: 0; height: calc(var(--composer-h) + 32px); z-index: 1; background: linear-gradient(to top, color-mix(in srgb, var(--bg) 85%, transparent) 0, color-mix(in srgb, var(--bg) 55%, transparent) 60%, transparent 100%); }
+.chat-surface .composer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; }
+/* Depth that cannot be blurred still reads as solid. */
+@media (prefers-reduced-transparency: reduce) {
+  [data-pb-amount] { display: none; }
+  .bar-blur, .composer-blur { background: var(--bg); }
+}
+.jump-latest-anchor { position: absolute; left: 0; right: 0; bottom: calc(var(--composer-h) + 12px); height: 0; z-index: 3; overflow: visible; }
+.conversation-content { font-size: var(--reading-text); line-height: 1.7; font-weight: var(--w-base); }
+.user-message { border-radius: var(--r-surface); max-width: min(560px, 88%); }
+.message-block { min-width: 0; }
+.message-actions:focus-within { opacity: 1 !important; }
+.message-actions { min-height: 28px; }
+.composer { padding-bottom: max(12px, env(safe-area-inset-bottom)) !important; }
+:root[data-keyboard-open="true"] .composer { padding-bottom: 8px !important; }
+:root[data-keyboard-open="true"] .composer-hint { display: none; }
+.composer textarea { max-height: min(180px, calc(var(--app-height, 100dvh) * 0.3)) !important; line-height: 1.5; overflow-y: auto; cursor: text; scrollbar-width: thin; overscroll-behavior: contain; caret-color: var(--focus); }
+/* The whole surface is a text target; its buttons keep the default cursor. */
+.composer-surface { border-radius: var(--r-surface); overflow: visible; cursor: text; }
+.composer-surface button, .composer-surface select { cursor: default; }
+.composer-surface > :last-child { min-width: 0; }
+/* Composer controls are secondary to the message: small, quiet, one row, centred on one line. */
+.composer-controls { width: calc(100% + 6px) !important; min-width: 0; margin-left: -6px; flex-wrap: wrap; align-items: center; }
+.composer select { min-width: 0; text-overflow: ellipsis; }
+.composer-hint { font-size: 12px; color: var(--faint); text-align: center; }
+
+/* Workspace inspector: real Remote files/changes, not a static decorative rail. */
+#workspace-panel { background: var(--inspector); margin: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) 0; padding: 0; }
+#workspace-panel > :not(.panel-scroll) { flex-shrink: 0; }
+.panel-header { box-sizing: content-box; height: var(--titlebar-height); padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); }
+.panel-context { padding: 12px 16px 10px; }
+.panel-scroll { overscroll-behavior: contain; }
+.panel-summary { margin-top: 4px; }
+.panel-empty { padding: 40px 10px; }
+.panel-empty > svg { margin-bottom: 4px; }
+.inspector-patch { border: 1px solid var(--line); border-radius: var(--r-control); background: var(--bg); padding: 10px 0; overscroll-behavior: contain; }
+.file-details { margin: 16px 0 0; padding: 16px 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.file-details .section-label { padding: 0; margin-bottom: 4px; }
+.panel-footer { padding: 16px 16px 20px; }
+.panel-footer .section-label { padding: 0; }
+meter { appearance: none; border: 0; border-radius: 4px; background: var(--field); }
+meter::-webkit-meter-bar { background: var(--field); border: 0; height: 4px; }
+meter::-webkit-meter-optimum-value { background: var(--muted); border-radius: 4px; }
+meter::-moz-meter-bar { background: var(--muted); border-radius: 4px; }
+.drawer-scrim-layer { position: fixed; inset: 0; z-index: var(--z-scrim); width: 100%; height: 100%; }
+.drawer-scrim { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; cursor: default; }
+/* Pane slots take no flex space; each pane slides by transform. The main area makes room for
+   a docked pane with padding that moves on the same spring, so nothing sits under a pane. */
+.app-shell { --pane-leading: 0px; --pane-trailing: 0px; }
+.app-shell.has-docked-sidebar { --pane-leading: calc(var(--sidebar-w) + max(8px, env(safe-area-inset-left))); }
+.app-shell.has-docked-inspector { --pane-trailing: calc(var(--inspector-w) + max(8px, env(safe-area-inset-right))); }
+#main { padding-left: var(--pane-leading); padding-right: var(--pane-trailing); transition: padding var(--motion-base); }
+.pane-slot { position: absolute; top: 0; bottom: 0; z-index: var(--z-pane); display: flex; align-items: stretch; pointer-events: none; }
+.pane-slot > * { pointer-events: auto; }
+.pane-slot--leading { left: 0; }
+.pane-slot--trailing { right: 0; }
+/* A drawer is modal: the docked sidebar beside it is background, so it dims with the rest. */
+.has-inspector-drawer .pane-slot--leading { z-index: var(--z-main); }
+/* Over a drawer the title-bar toggle keeps its place, so the title does not shift. A docked
+   sidebar carries its own toggle, so the title bar drops this one and the title starts at
+   the main area's edge. */
+.titlebar-sidebar-toggle.is-open { visibility: hidden; pointer-events: none; }
+.has-docked-sidebar .titlebar-sidebar-toggle { display: none; }
+
+/* Toast: centred over the main area, clear of the composer and the Jump to latest chip. */
+.toast { position: fixed; left: calc(50% + (var(--pane-leading) - var(--pane-trailing)) / 2); translate: -50% 0; bottom: calc(var(--composer-h) + 56px); max-width: calc(100vw - 32px); }
+
+/* Flat, scannable work history. The action, object and disclosure have distinct roles. */
+.activity-group { width: 100%; min-width: 0; }
+/* Rows bleed 8px past the column so their hover fill frames the text. The group is
+   content-visibility: auto, whose paint containment clips at its own box, so the box
+   carries the same 8px (as padding) or the bleed is cut off. */
+.conversation-content > .activity-group { margin-inline: -8px; padding-inline: 8px; width: calc(100% + 16px) !important; max-width: none !important; box-sizing: border-box; }
+.activity-group__events { margin: 0; padding: 0; min-width: 0; }
+.tool-details, .trace-detail { width: 100%; min-width: 0; }
+.trace-detail__heading { font: var(--w-emphasis) 12px/1.5 var(--sans); color: var(--muted); }
+.tool-embed { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; background: var(--bg); color: var(--text); }
+.tool-embed__header { width: 100% !important; min-width: 0; padding: 9px 12px; gap: 6px 12px !important; flex-wrap: wrap; background: var(--field); border-bottom: 1px solid var(--line); font-size: 12px; }
+.tool-embed__path { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; }
+.tool-caption { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.tool-pre { display: block; width: 100%; min-width: 0; max-height: 320px; margin: 0; padding: 10px 12px; overflow: auto; overscroll-behavior: contain; white-space: pre; tab-size: 4; font: 12px/1.7 var(--mono); background: var(--field); color: var(--text); border-radius: var(--r-inline); }
+.tool-pre--prose { font: var(--w-base) 13px/1.65 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-pre:focus-visible, .tool-code-scroll:focus-visible { outline-offset: -2px; }
+.tool-terminal__state { color: var(--muted); }
+.tool-terminal__state[data-state="failed"], .tool-terminal__state[data-state="timed_out"], .is-error { color: var(--del); }
+.tool-terminal__command-line { width: 100% !important; min-width: 0; padding: 12px; }
+.tool-terminal__prompt { flex: none; font: 12px/1.7 var(--mono); color: var(--muted); user-select: none; }
+.tool-terminal__command { flex: 1; padding: 0; background: none; border-radius: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-terminal__output { background: none; border-radius: 0; }
+.tool-stream { min-width: 0; border-top: 1px solid var(--line); }
+.tool-stream__heading { padding: 8px 12px 0; flex-wrap: wrap; }
+.tool-notice { padding: 8px 12px; font-size: 12px; overflow-wrap: anywhere; color: var(--muted); }
+.tool-notice.is-error, .is-error .tool-pre { color: var(--del); }
+.tool-code-scroll { min-width: 0; width: 100%; max-height: 360px; overflow: auto; overscroll-behavior: contain; font: 12px/1.7 var(--mono); tab-size: 4; }
+.tool-diff__hunk { display: block; padding: 4px 12px; color: var(--muted); background: var(--field); white-space: pre; }
+.tool-diff__line, .tool-source__line { display: grid; width: max-content; min-width: 100%; grid-template-columns: 4ch 4ch 3ch 1fr; padding: 0 12px 0 4px; }
+.tool-source__line { grid-template-columns: 5ch 1fr; padding-left: 8px; }
+.tool-code { white-space: pre; min-width: 0; }
+.tool-line-number { padding-right: 1ch; text-align: right; color: var(--muted); user-select: none; font-variant-numeric: tabular-nums; }
+.tool-diff__line--added { color: var(--add); background: var(--add-bg); }
+.tool-diff__line--removed { color: var(--del); background: var(--del-bg); }
+.tool-diff__line--omitted { color: var(--muted); background: var(--field); }
+.tool-diff__sign { text-align: center; user-select: none; }
+.tool-diff__stats { white-space: nowrap; font: 12px/1.5 var(--mono); color: var(--muted); }
+.tool-diagnostic { padding: 8px 12px; border-left: 2px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
+.tool-diagnostic.is-error { border-left-color: var(--del); }
+.tool-raw { min-width: 0; }
+@media (hover: none), (pointer: coarse) {
+  body { font-size: 15px; }
+  input, textarea, select { font-size: 16px !important; }
+  button { min-height: 44px; }
+  .search-field { min-height: 44px; }
+  .message-actions { opacity: 1 !important; }
+  .composer-hint { display: none; }
+  .session-search { font-size: 16px; }
+  /* Touch-sized composer: the field, the pickers and the row all reach 44px. */
+  .composer textarea { min-height: 28px !important; }
+  .composer select { height: 44px; padding: 0 4px; }
+}
+/* Responsive width only; the trigger's look comes from its modifiers. */
+.model-trigger { min-width: 0; max-width: min(60%, 280px); overflow: hidden; }
+@media (max-width: 599px) {
+  .topbar { padding-left: 8px; padding-right: 4px; gap: 6px !important; }
+  .conversation-content { padding: 24px 18px !important; }
+  .composer { padding-left: 6px !important; padding-right: 6px !important; }
+  .composer select { max-width: 90px !important; }
+  .composer-surface { padding-left: 12px !important; }
+  .model-trigger { max-width: 36%; }
+  .empty-conversation { overflow-wrap: anywhere; }
+  .tool-embed__header { padding: 8px 10px; }
+}
+@media (max-width: 699px) {
+  .diff-layout { flex-direction: column !important; }
+  .diff-files { width: 100% !important; max-height: 28vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
+}
+
+/* Status belongs beside the conversation; workspace choice belongs to its draft. */
+.status-row { width: 100% !important; font-size: 12px; line-height: 1.5; min-width: 0; }
+.status-section { margin-top: 12px; }
+.status-caption { font-size: 12px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+
+.composer-context { flex: none; font: var(--w-base) 12px/1.5 var(--sans); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Mün passes camel-case stroke attributes through; CSS is reliable across hosts. */
+svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-stroke); }
+
+.resource-row > * { min-width: 0; width: 100% !important; }
+.resource-row span { font-size: 12px !important; }
+/* ScrollView sets an inline 100% width; the tree is a fixed rail beside the preview. */
+.file-tree { width: 240px !important; flex: none; border-right: 1px solid var(--line); min-height: 0; }
+.file-preview { background: var(--panel); }
+.file-source { flex: 1; max-height: none; padding: 8px 0; border-top: 1px solid var(--line); }
+.resource-empty { margin: auto; padding: 24px; text-align: center; color: var(--muted); }
+.diff-files { border-right: 1px solid var(--line); padding: 6px; }
+.workspace-patch { font: 12px/1.75 var(--mono); tab-size: 4; background: var(--panel); }
+.patch-path { display: block; padding: 10px 16px; font-size: 12px; color: var(--muted); position: sticky; left: 0; background: var(--field); overflow-wrap: anywhere; }
+.tool-diff__line--meta { color: var(--muted); background: var(--field); }
+.tool-diff__line--meta .tool-code { padding-top: 1px; padding-bottom: 1px; }
+@media (max-width: 699px) {
+  .files-layout { flex-direction: column !important; }
+  .file-tree { width: 100% !important; max-height: 28vh; min-height: 100px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .diff-files { min-height: 80px; border-right: 0; border-bottom: 1px solid var(--line); }
+}
+
+
+@media (max-width: 599px) { .composer-surface { padding-right: 8px !important; } }
+
+.auth-input { min-width: 0; font: inherit; color: var(--text); border-radius: var(--r-control); padding: 8px 12px; background: var(--well); border: 0; box-shadow: inset 0 1px 3px var(--well-shadow), inset 0 0 0 0.5px var(--btn-edge), 0 1px 0 var(--btn-hi); }
+@media (max-width: 899px), (hover: none) and (pointer: coarse) {
+  .auth-input { min-height: 44px; font-size: 16px; }
+}
+
+/* Long transcripts: older rows load on request; off-screen rows skip layout and paint. */
+.conversation-content > .message-block, .conversation-content > .activity-group, .conversation-content > .reasoning-trace { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+
+/* Transcript rhythm. Message actions appear on hover, so on pointer devices
+   their row overlaps the gap before the next item instead of adding a blank
+   line. The row itself moves (not its contents): rows are paint-contained. */
+@media (hover: hover) and (min-width: 900px) {
+  :root { --frame-top: max(8px, env(safe-area-inset-top, 0px)); }
+  .conversation-content > .message-block:not(:last-child) { margin-bottom: -20px; }
+}
+/* Tool rows hang their hover padding outside the reading column, so icons and
+   prose share one left edge. Detail blocks fill the rail instead of each
+   shrinking to its own text width. */
+.activity-group__events, .activity-group__narration { margin-left: -8px; margin-right: -8px; width: calc(100% + 16px) !important; max-width: none !important; }
+.activity-group__events--nested { margin-left: 12px !important; margin-right: 0 !important; width: auto !important; }
+.trace-disclosure__row:focus-visible { outline-offset: -2px; }
+.reasoning-trace > yeet-markdown { padding: 4px 0 !important; }
+/* Inspector: labels, rows and the header share one 16px edge. */
+.panel-content { padding: 4px 16px 16px; }
+.session-status .section-label, .panel-content > .section-label { padding: 0; }
+.trace-disclosure__details .trace-detail, .trace-disclosure__details .tool-embed, .trace-disclosure__details .tool-pre { width: 100% !important; }
+
+/* Settings: a label and its explanation on the left, the control on the right,
+   every row the same width and rhythm. */
+.setting-section { padding: 14px 0 4px; }
+.sheet-scroll .setting-section:first-child { padding-top: 0; }
+
+/* Phone and touch polish. Everything here refines a rule above; nothing re-declares layout. */
+@media (hover: none), (pointer: coarse) {
+  /* Fields and disclosures all reach the 44px touch target. */
+  .form-field:not(textarea), .model-search, .auth-input { min-height: 44px; }
+  .message-actions button { min-width: 44px; padding-top: 0 !important; padding-bottom: 0 !important; }
+  /* Always-visible actions sit close to their message instead of adding a blank line to every turn. */
+  .message-actions { margin-top: -6px; margin-bottom: -6px; min-height: 44px; }
+}
+/* Phone: one control row. The context percentage keeps its place; the word "context" yields
+   its width to the model name, which must stay readable on a 320px screen. */
+@media (max-width: 599px) {
+  .composer-controls { display: grid !important; grid-template-columns: 24px minmax(0, 1fr) auto auto 44px; grid-template-rows: auto; gap: 2px !important; margin-left: 0; width: 100% !important; }
+  .composer-controls > [data-mun="Spacer"] { display: none; }
+  .composer-controls > * { grid-row: 1; }
+  .composer-controls > :first-child { grid-column: 1; justify-self: start; margin-left: -15px; } /* the 44px attach key's glyph lines up with the message text */
+  .composer-controls > .model-trigger { grid-column: 2; max-width: none; width: 100%; min-width: 0; }
+  .composer-controls > select { grid-column: 3; width: auto; max-width: 84px !important; }
+  .composer-controls > .composer-context { grid-column: 4; align-self: center; text-align: right; padding: 0 6px; }
+  .composer-controls > :last-child { grid-column: 5; }
+  .composer-context__word { display: none; }
+}
+
+/* Composer field polish. */
+.composer textarea::placeholder { color: var(--muted); opacity: 0.8; }
+/* The remove button is 44px on touch; it must not stretch its chip. */
+.attachment-chip { align-items: center; }
+.attachment-chip .icon-button { margin: -8px -2px -8px 0; }
+@media (hover: none), (pointer: coarse) { .attachment-chip .icon-button { margin: -8px -8px -8px -6px; } }
+
+
+/* New-chat workspace choice lives in the title bar. */
+.workspace-chooser { width: auto !important; max-width: 100%; display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; margin-left: 4px; }
+.workspace-chooser__field { width: auto !important; display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 4px 0 8px; border-radius: var(--r-control); background: var(--hover); color: var(--muted); }
+.workspace-chooser__field svg { flex: none; }
+.workspace-picker { box-sizing: border-box; width: min(220px, 36vw); min-width: 0; height: 28px; padding: 0 18px 0 0; border: 0; border-radius: 0; background: no-repeat right 4px center / 10px 10px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%23888' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5'/%3E%3C/svg%3E"); color: var(--text); font: inherit; font-size: 13px; text-overflow: ellipsis; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.workspace-picker:focus-visible { outline: none; }
+.workspace-chooser__field:focus-within { outline: 2px solid var(--focus); outline-offset: 0; }
+@media (hover: none), (pointer: coarse) { .workspace-chooser__field { height: 44px; } .workspace-picker { height: 44px; font-size: 16px; } }
+/* The picker hugs the chosen name, so its chevron sits beside it rather than at the end of a fixed field. */
+@supports (field-sizing: content) { .workspace-picker { field-sizing: content; width: auto; max-width: min(220px, 50vw); } }
+
+/* Reasoning slider: filled track, a dot per stop, a round thumb. The native range input stays on top for keyboard and touch. */
+.reasoning-slider { padding: 4px 2px 12px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+/* Mün wraps every ZStack child in its own grid cell: stack them as absolute layers instead. */
+.stop-slider { --thumb: 20px; --track-h: 28px; position: relative; display: block !important; width: 100% !important; height: var(--track-h); }
+.stop-slider > div { position: absolute !important; inset: 0; display: block !important; pointer-events: none; }
+.stop-slider span, .stop-slider__input { position: absolute; }
+.stop-slider__track, .stop-slider__fill { top: 50%; left: 0; height: 6px; margin-top: -3px; border-radius: 3px; pointer-events: none; }
+.stop-slider__track { right: 0; background: color-mix(in srgb, var(--text) 12%, transparent); }
+.stop-slider__fill { background: var(--accent); }
+.stop-slider__stop { top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: color-mix(in srgb, var(--text) 32%, transparent); pointer-events: none; }
+.stop-slider__stop[data-passed="true"] { background: color-mix(in srgb, var(--accent-ink) 70%, transparent); }
+.stop-slider__input { inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; background: transparent; border: 0; -webkit-appearance: none; appearance: none; cursor: pointer; touch-action: pan-y; }
+.stop-slider__input:disabled { cursor: default; opacity: 0.45; }
+.stop-slider__input:focus { outline: none; }
+.stop-slider__input::-webkit-slider-runnable-track { height: var(--track-h); background: transparent; border: 0; }
+.stop-slider__input::-moz-range-track { height: var(--track-h); background: transparent; border: 0; }
+.stop-slider__input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: var(--thumb); height: var(--thumb); margin-top: calc((var(--track-h) - var(--thumb)) / 2); border: 0; border-radius: 50%; background: radial-gradient(circle, var(--accent) 0 3px, #fff 3.5px); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.28); transition: transform var(--motion-fast), box-shadow var(--motion-fast); }
+.stop-slider__input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); box-sizing: border-box; border: 0; border-radius: 50%; background: radial-gradient(circle, var(--accent) 0 3px, #fff 3.5px); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.28); }
+.stop-slider__input:active:not(:disabled)::-webkit-slider-thumb { transform: scale(1.1); }
+.stop-slider__input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--focus), 0 2px 6px rgba(0, 0, 0, 0.28); }
+.stop-slider__input:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--focus), 0 2px 6px rgba(0, 0, 0, 0.28); }
+@media (hover: none), (pointer: coarse) { .stop-slider { --thumb: 26px; --track-h: 44px; } }
+
+/* Polish pass. Quiet resting states, one hairline for focus, motion only where it explains. */
+.context-ring { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 50%; -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.5px); mask: radial-gradient(circle, transparent 4px, #000 4.5px); }
+.workspace-picker option { color: initial; }
+
+/* Model sheet: labelled sections, a search field with its glass, and rows that read as one list. */
+.sheet-section-label { font-size: 12px; color: var(--muted); padding: 4px 2px 0; }
+.model-search { box-sizing: border-box; width: 100%; min-width: 0; font-size: 16px !important; height: 36px; padding: 0 12px 0 34px !important; border: 0; border-radius: var(--r-control); background: var(--well) no-repeat 11px center / 14px 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.4 15.4l4.6 4.6'/%3E%3C/svg%3E"); box-shadow: inset 0 0 0 0.5px var(--btn-edge); color: inherit; font: inherit; outline: none; -webkit-appearance: none; appearance: none; transition: box-shadow var(--motion-fast); }
+.model-search:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus) 60%, transparent); }
+.model-search::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.model-search::placeholder { color: var(--muted); opacity: 0.8; }
+:root[data-appearance="dark"] .stop-slider__input::-webkit-slider-thumb { background: radial-gradient(circle, var(--accent) 0 3px, #f2f2f2 3.5px); }
+@media (hover: none), (pointer: coarse) { .model-search { height: 44px; } }
