@@ -11,7 +11,7 @@ import { materialMs } from "./motion"
 export struct TopBarBlur: View {
   var body: some View {
     Element("div", {}) {
-      ProgressiveBlur(BlurProfile.edge("top", 72).easing("smooth"), { radius: 8 })
+      ProgressiveBlur(BlurProfile.edge("top", 72).easing("smooth"), { radius: 14 })
     }.withProps({ className: "bar-blur", "aria-hidden": "true" })
   }
 }
@@ -20,7 +20,7 @@ export struct TopBarBlur: View {
 export struct ComposerBlur: View {
   var body: some View {
     Element("div", {}) {
-      ProgressiveBlur(BlurProfile.edge("bottom", 96).easing("smooth"), { radius: 8 })
+      ProgressiveBlur(BlurProfile.edge("bottom", 96).easing("smooth"), { radius: 14 })
     }.withProps({ className: "composer-blur", "aria-hidden": "true" })
   }
 }

@@ -21,7 +21,7 @@ export const material = Animation.spring(0.2, 0.9)
 /** Settle time of `material` in ms, for APIs that take a plain duration (blur fades). */
 export const materialMs = Math.round(parseFloat(animationCSSStyle(material)?.transitionDuration ?? '0.27') * 1000)
 /** Ambient "still working" pulse; it loops until its view leaves. */
-export const breathe = Animation.easeInOut(1.2).repeatForever(true)
+export const breathe = Animation.easeInOut(2.8).repeatForever(true)
 
 /**
  * CSS that the view tree cannot own (pseudo-elements, third-party DOM such as the

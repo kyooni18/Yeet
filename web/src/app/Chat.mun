@@ -3,7 +3,7 @@ import { workIcon } from "./workIcons"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
 import {
-  remote, isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, modelName, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
+  remote, isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, modelName, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, isWorking, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
 } from "./state"
 import { snappy, breathe, interactive } from "./motion"
 import { fill, motionKey, interactProps, isHovered, look, surface, controlSide } from "./surfaces"
@@ -231,6 +231,11 @@ struct Message: View {
 /** Reasoning without output is marked by the chat background, not a row. */
 function thinking(): boolean {
   return !!conversationView.value?.thinking
+}
+
+/** The session is busy (streaming, preparing, thinking or running agents): the background breathes. */
+function working(): boolean {
+  return thinking() || isWorking()
 }
 
 function showWorking(): boolean {
@@ -540,30 +545,33 @@ struct Composer: View {
   }
 }
 
-/** Thinking without output: a faint accent wash rising behind the transcript, no row or
- * label. The outer layer fades in and out with the view; the inner one breathes. */
-struct ThinkingWash: View {
+/** A faint accent glow rising from the bottom of the conversation, breathing while the
+ * session works. The outer layer fades in and out with the view; the inner one breathes. */
+struct WorkingWash: View {
   @State var lit: Bool = false
   var body: some View {
-    Element("div") {
-      Element("div")
+    ZStack() {
+      ZStack() {}
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background("radial-gradient(120% 55% at 50% 100%, color-mix(in srgb, var(--accent) 9%, transparent) 0, transparent 70%)")
         .opacity(lit.value ? 1 : 0.45)
         .animation(breathe, value: lit.value)
-        .style({ position: "absolute", inset: "0px" })
         .onAppear { lit.value = true }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .allowsHitTesting(false)
-    .style({ position: "absolute", inset: "0px", zIndex: "-1" })
-    .withProps({ "aria-hidden": "true" })
+    .withProps({ className: "working-wash", "aria-hidden": "true" })
   }
 }
 
+/** Layers, back to front: the working wash, the transcript, Jump to latest, the composer's blur, the composer. */
 export struct Chat: View {
   var body: some View {
-    VStack(alignment: .stretch, spacing: 0) {
-      if thinking() === true {
-        ThinkingWash().transition(Transition.opacity)
+    ZStack(alignment: .bottom) {
+      if working() === true {
+        WorkingWash()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .transition(Transition.opacity)
       }
       ScrollView() {
         Thread()
@@ -575,15 +583,18 @@ export struct Chat: View {
         HStack(alignment: .bottom, spacing: 0) {
           Spacer()
           ActionButton(title: "Jump to latest", kind: "glass", small: true, enabled: true, action: () => { jumpToLatest() }, icon: "arrow-down", pill: true)
+            .padding(.bottom, 10)
           Spacer()
         }
         .withProps({ className: "jump-latest-anchor" })
-        .transition(Transition.opacity.combined(Transition.move("bottom", 4)))
+        .offset(y: showJumpToLatest.value ? 0 : 2)
+        .opacity(showJumpToLatest.value ? 1 : 0)
+        .animation(.spring(), value: showJumpToLatest.value)
       }
       ComposerBlur()
       Composer()
     }
-    .withProps({ className: "chat-surface", "data-thinking": thinking() ? "true" : "false" })
+    .withProps({ className: "chat-surface", "data-thinking": thinking() ? "true" : "false", "data-working": working() ? "true" : "false" })
     .style({ isolation: "isolate" })
     .style({ flex: "1", minHeight: "0" })
   }

@@ -101,7 +101,9 @@ struct SessionRow: View {
               .style({ flex: "none", maxWidth: "96px" })
               .withProps({ className: "session-workspace", title: session.workspace_path })
           }
-          Text(age(session.updated_at)).fontSize(12).foregroundStyle(color.faint)
+          // Meta never shrinks or wraps ("4" over "m"); only the title truncates.
+          Text(age(session.updated_at)).fontSize(12).foregroundStyle(color.faint).lineLimit(1)
+            .style({ flex: "none", fontVariantNumeric: "tabular-nums" })
         }
         .frame(maxWidth: .infinity, minHeight: rowHeight(), alignment: .leading)
       })

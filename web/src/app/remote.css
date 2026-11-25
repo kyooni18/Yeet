@@ -212,7 +212,7 @@ textarea.form-field { resize: vertical; min-height: 96px; }
 .bar-blur, .composer-blur { position: absolute; left: 0; right: 0; pointer-events: none; }
 .bar-blur { top: 0; height: calc(100% + 24px); z-index: -1; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 80%, transparent) 0, color-mix(in srgb, var(--bg) 55%, transparent) 60%, transparent 100%); }
 .composer-blur { bottom: 0; height: calc(var(--composer-h) + 32px); z-index: 1; background: linear-gradient(to top, color-mix(in srgb, var(--bg) 85%, transparent) 0, color-mix(in srgb, var(--bg) 55%, transparent) 60%, transparent 100%); }
-.chat-surface > .composer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; }
+.chat-surface .composer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; }
 /* Depth that cannot be blurred still reads as solid. */
 @media (prefers-reduced-transparency: reduce) {
   [data-pb-amount] { display: none; }
@@ -418,7 +418,7 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 /* Phone: one control row. The context percentage keeps its place; the word "context" yields
    its width to the model name, which must stay readable on a 320px screen. */
 @media (max-width: 599px) {
-  .composer-controls { display: grid !important; grid-template-columns: 29px minmax(0, 1fr) auto auto 44px; grid-template-rows: auto; gap: 2px !important; margin-left: 0; width: 100% !important; }
+  .composer-controls { display: grid !important; grid-template-columns: 24px minmax(0, 1fr) auto auto 44px; grid-template-rows: auto; gap: 2px !important; margin-left: 0; width: 100% !important; }
   .composer-controls > [data-mun="Spacer"] { display: none; }
   .composer-controls > * { grid-row: 1; }
   .composer-controls > :first-child { grid-column: 1; justify-self: start; margin-left: -15px; } /* the 44px attach key's glyph lines up with the message text */

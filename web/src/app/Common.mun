@@ -2,7 +2,7 @@ import { Icon } from "@mun/core"
 import { workIcon } from "./workIcons"
 import { color, mono } from "./theme"
 import { isRoomy, isTouch } from "./state"
-import { fill, ink, weight, motionKey, interactProps, interactionKey, isHovered, isPressed, controlSide } from "./surfaces"
+import { fill, ink, weight, motionKey, interactProps, interactionKey, isHovered, isPressed, controlSide, keySide } from "./surfaces"
 import { interactive, spinRef } from "./motion"
 import { GlassIf } from "./Blur.mun"
 
@@ -214,6 +214,8 @@ export struct SendButton: View {
   @State var key: String = interactionKey("send")
   var body: some View {
     Button(action: action, label: {
+      // The drawn key is smaller than its 44px touch target, so on a phone it sits evenly
+      // inset in the composer's corner instead of filling the whole target.
       ZStack(alignment: .center) {
         if streaming {
           RoundedRectangle(2).fill("currentColor").frame(width: 10, height: 10)
@@ -223,17 +225,18 @@ export struct SendButton: View {
             .animation(interactive, value: isHovered(key.value))
         }
       }
-      .frame(width: controlSide(), height: controlSide())
-    })
-      .disabled(!enabled)
-      .accessibilityLabel(label)
-      .withProps({ title: streaming ? "Stop generating" : "Send message", className: "send-button", "data-mode": streaming ? "stop" : "send", ...interactProps(key.value) })
-      .style({ flex: "none", padding: "0" })
+      .frame(width: keySide(), height: keySide())
       .foregroundStyle(!enabled ? color.faint : streaming ? color.bg : color.accentInk)
       .background(!enabled ? color.hover : streaming ? color.text : isHovered(key.value) ? color.accentHover : color.accent)
       .cornerRadius(8)
       .scaleEffect(isPressed(key.value) && enabled ? 0.94 : 1)
       .animation(interactive, value: [isHovered(key.value), isPressed(key.value), enabled, streaming].join("|"))
+      .frame(width: controlSide(), height: controlSide())
+    })
+      .disabled(!enabled)
+      .accessibilityLabel(label)
+      .withProps({ title: streaming ? "Stop generating" : "Send message", className: "send-button", "data-mode": streaming ? "stop" : "send", ...interactProps(key.value) })
+      .style({ flex: "none", padding: "0", background: "transparent" })
   }
 }
 

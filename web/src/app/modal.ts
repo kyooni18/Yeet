@@ -12,7 +12,8 @@ export const modalRef = bindElement(element => {
     // taking ownership, otherwise closing a sheet leaves mobile main inert.
     previous = background.map(node => node.inert)
     background.forEach(node => { node.inert = true })
-    items()[0]?.focus({ preventScroll: true })
+    // Someone already chose a control inside the sheet: keep their focus.
+    if (!element.contains(document.activeElement)) items()[0]?.focus({ preventScroll: true })
   })
   const trap = (event: KeyboardEvent) => {
     if (event.key !== 'Tab') return

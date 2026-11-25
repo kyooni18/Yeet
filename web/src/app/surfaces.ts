@@ -148,6 +148,11 @@ export function rowHeight(): number {
   return isTouch.value ? 44 : 30
 }
 
+/** Drawn side of a filled key (send): 28px for a pointer, 34px inside a 44px touch target. */
+export function keySide(): number {
+  return isTouch.value ? 34 : 28
+}
+
 /** Side of a square icon control: 28px for a pointer, 44px for touch. */
 export function controlSide(): number {
   return isTouch.value ? 44 : 28
