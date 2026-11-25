@@ -44,6 +44,7 @@ function mapToolChoice(choice: ToolChoice | undefined, model: string): unknown {
 const EPHEMERAL_CACHE_CONTROL = { type: "ephemeral" } as const;
 const CONTEXT_MANAGEMENT_BETA = "context-management-2025-06-27";
 const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+const THINKING_DISPLAY_UPDATES_BETA = "thinking-display-updates-2026-08-18";
 // Newer models reject subscription requests from Claude Code clients older than
 // the version they launched with. Used only when no local Claude Code is found.
 const FALLBACK_CLAUDE_CODE_VERSION = "2.1.296";
@@ -419,6 +420,7 @@ export class AnthropicProvider implements ProviderAdapter {
       ...(request && contextManagementForRequest(request) !== undefined ? [CONTEXT_MANAGEMENT_BETA] : []),
       ...(request && (thinkingBindingForRequest(request, this.id)
         || (request.providerOptions?.thinking as any)?.block_binding) ? [THINKING_BINDING_BETA] : []),
+      ...(request && (request.providerOptions?.thinking as any)?.display === "updates" ? [THINKING_DISPLAY_UPDATES_BETA] : []),
     ];
     return {
       ...(this.#accessToken
@@ -493,6 +495,7 @@ export class AnthropicProvider implements ProviderAdapter {
     const reasoningSummary = (raw.content ?? [])
       .filter((b: any) => b.type === "thinking" && typeof b.thinking === "string")
       .map((b: any) => b.thinking)
+      .filter((chunk: string) => chunk.length > 0)
       .join("\n\n");
     const extraSummary = (raw.content ?? [])
       .filter((b: any) => b.type === "thinking" && typeof b.summary === "string")

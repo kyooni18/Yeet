@@ -52,6 +52,12 @@ function anthropicEffort(model: string, requested: ReasoningLevel): ReasoningLev
   return requested;
 }
 
+function supportsAnthropicProgressUpdates(model: string): boolean {
+  return /^claude-(?:fable|mythos)-5(?:\.|-|$)/.test(model)
+    || /^claude-(?:opus|sonnet)-5[.-](?:5|[6-9]|\d{2,})(?:-|$)/.test(model)
+    || /^claude-(?:fable|mythos|opus|sonnet)-[6-9](?:\.|-|$)/.test(model);
+}
+
 function geminiThinkingConfig(model: string, requested: ReasoningLevel): Record<string, unknown> | undefined {
   if (/^gemini-3(?:\.|-|$)/.test(model)) {
     let thinkingLevel: "low" | "medium" | "high" = requested === "xhigh" || requested === "max"
@@ -117,8 +123,11 @@ export function withReasoningPolicy(request: CallRequest): CallRequest {
     const compatible = request.toolChoice !== "required" && typeof request.toolChoice !== "object"
       && (request.temperature === undefined || request.temperature === 1);
     if (!auxiliary && compatible && thinking === undefined) {
-      if (adaptive) thinking = { type: "adaptive" };
-      else if (manual) {
+      if (adaptive) {
+        thinking = supportsAnthropicProgressUpdates(routedModel)
+          ? { type: "adaptive", display: "updates" }
+          : { type: "adaptive" };
+      } else if (manual) {
         const maximum = request.maxTokens ?? 4_096;
         const desired = requested === "medium" ? 8_192 : requested && requested !== "low" ? 24_576 : 1_024;
         const budget = Math.min(desired, Math.floor(maximum / 2));

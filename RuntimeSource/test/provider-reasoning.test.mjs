@@ -247,3 +247,60 @@ test('EXAONE maps reasoning levels and sends them on the chat completions wire',
     { window: 'day', limit: 86400, remaining: 86400 },
   ]);
 });
+
+test('Claude progress updates opt into display=updates with beta header and preserve non-empty update summaries', async () => {
+  for (const model of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-1', 'claude-mythos-5-2']) {
+    const prepared = withReasoningPolicy({ model: `claude/${model}`, messages });
+    assert.deepEqual(prepared.providerOptions.thinking, { type: 'adaptive', display: 'updates' });
+  }
+  assert.deepEqual(
+    withReasoningPolicy({ model: 'claude/claude-sonnet-5-5', messages, providerOptions: { thinking: { type: 'between_tools' } } }).providerOptions.thinking,
+    { type: 'between_tools' },
+  );
+
+  let sent;
+  const provider = new AnthropicProvider({
+    id: 'claude-api',
+    apiKey: 'test',
+    fetch: async (_url, init) => {
+      sent = { headers: init.headers, body: JSON.parse(init.body) };
+      if (sent.body.stream) {
+        return sse([
+          { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig-reason' } },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'content_block_start', index: 1, content_block: { type: 'thinking', thinking: '', signature: '' } },
+          { type: 'content_block_delta', index: 1, delta: { type: 'thinking_delta', thinking: 'Checking auth.py before editing.' } },
+          { type: 'content_block_delta', index: 1, delta: { type: 'signature_delta', signature: 'sig-update' } },
+          { type: 'content_block_stop', index: 1 },
+          { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'toolu_1', name: 'read_file', input: {} } },
+          { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"path":"auth.py"}' } },
+          { type: 'content_block_stop', index: 2 },
+          { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: {} },
+        ]);
+      }
+      return json({
+        content: [
+          { type: 'thinking', thinking: '', signature: 'sig-reason' },
+          { type: 'thinking', thinking: 'Checking auth.py before editing.', signature: 'sig-update' },
+          { type: 'tool_use', id: 'toolu_1', name: 'read_file', input: { path: 'auth.py' } },
+        ],
+        stop_reason: 'tool_use',
+        usage: {},
+      });
+    },
+  });
+
+  const prepared = withReasoningPolicy({ model: 'claude-api/claude-opus-5-5', messages });
+  const streamEvents = await collect(provider.stream({ ...prepared, model: 'claude-opus-5-5' }));
+  assert.ok((sent.headers['anthropic-beta'] ?? '').split(',').includes('thinking-display-updates-2026-08-18'));
+  assert.deepEqual(
+    streamEvents.filter((event) => event.type === 'reasoning-summary-delta').map((event) => event.delta),
+    ['Checking auth.py before editing.'],
+  );
+  assert.equal(streamEvents.at(-1).providerState.data.thinkingBlocks.length, 2);
+
+  const completed = await provider.complete({ ...prepared, model: 'claude-opus-5-5' });
+  assert.equal(completed.reasoningSummary, 'Checking auth.py before editing.');
+});
