@@ -6,7 +6,7 @@ import {
   remote, isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, modelName, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, isWorking, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
 } from "./state"
 import { snappy, breathe, interactive } from "./motion"
-import { fill, motionKey, interactProps, isHovered, look, surface, controlSide } from "./surfaces"
+import { interactProps, isHovered, look, surface, disclosureRow, controlSide } from "./surfaces"
 import {
   text, attachments, canAttach, setText, primary, primaryEnabled, cancelEdit, chooseSuggestion, suggestions, onKeyDown,
   suggestionIndex, suggestionId, highlighted, fieldRef, dropHandlers, focusHandlers, dropping, composerFocused,
@@ -85,18 +85,26 @@ struct TraceLabel: View {
         Spinner().withProps({ role: "img", "aria-label": "Running" })
       }
       if disclosure {
-        Icon(workIcon("chevron"), { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor" })
-          .frame(width: 12, height: 12)
-          .foregroundStyle(color.muted)
-          .rotationEffect(expanded ? 90 : 0)
-          .animation(interactive, value: expanded)
-          .withProps({ className: "trace-disclosure__chevron", "aria-hidden": "true" })
+        DisclosureChevron(expanded: expanded)
       }
     }
     .fontSize(13)
     .foregroundStyle(color.muted)
     .withProps({ className: "trace-disclosure__summary" })
     .style({ minWidth: "0", width: "100%", lineHeight: "1.55" })
+  }
+}
+
+/** The turn-down arrow of a transcript disclosure: rotates open with the interactive spring. */
+struct DisclosureChevron: View {
+  let expanded: Bool
+  var body: some View {
+    Icon(workIcon("chevron"), { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor" })
+      .frame(width: 12, height: 12)
+      .foregroundStyle(color.muted)
+      .rotationEffect(expanded ? 90 : 0)
+      .animation(interactive, value: expanded)
+      .withProps({ className: "trace-disclosure__chevron", "aria-hidden": "true" })
   }
 }
 
@@ -109,11 +117,7 @@ struct Trace: View {
           TraceLabel(trace: trace, disclosure: true, expanded: !!trace.expanded)
         })
         .withProps({ className: "trace-disclosure__row", "aria-expanded": trace.expanded, "aria-controls": traceRegion(trace.id), ...interactProps("trace:" + trace.id) })
-        .padding(8)
-        .background(fill(look("trace:" + trace.id)))
-        .cornerRadius(6)
-        .animation(interactive, value: motionKey(look("trace:" + trace.id)))
-        .style({ width: "100%", minHeight: isTouch.value ? "44px" : "36px" })
+        .modifier(disclosureRow("trace:" + trace.id))
       } else {
         TraceLabel(trace: trace, disclosure: false, expanded: false)
           .padding(8)
@@ -184,23 +188,14 @@ struct Activity: View {
             if group.active && !group.awaits_permission {
               Spinner().withProps({ role: "img", "aria-label": "Running" })
             }
-            Icon(workIcon("chevron"), { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor" })
-              .frame(width: 12, height: 12)
-              .foregroundStyle(color.muted)
-              .rotationEffect(group.expanded ? 90 : 0)
-              .animation(interactive, value: group.expanded)
-              .withProps({ className: "trace-disclosure__chevron", "aria-hidden": "true" })
+            DisclosureChevron(expanded: !!group.expanded)
           }
           .fontSize(13)
           .withProps({ className: "trace-disclosure__summary" })
           .style({ minWidth: "0", width: "100%", lineHeight: "1.55" })
         })
         .withProps({ className: "trace-disclosure__row activity-group__header", "aria-expanded": group.expanded, "aria-controls": traceRegion(group.id), ...interactProps("group:" + group.id) })
-        .padding(8)
-        .background(fill(look("group:" + group.id)))
-        .cornerRadius(6)
-        .animation(interactive, value: motionKey(look("group:" + group.id)))
-        .style({ width: "100%", minHeight: isTouch.value ? "44px" : "36px" })
+        .modifier(disclosureRow("group:" + group.id))
 
         if group.expanded {
           VStack(alignment: .stretch, spacing: 4) {
@@ -212,7 +207,7 @@ struct Activity: View {
           .padding({ top: 2, bottom: 2, leading: 10 })
           .withProps({ id: traceRegion(group.id), className: "activity-group__events activity-group__events--nested", role: "group", "aria-label": "Tool calls" })
           .style({ width: "auto", minWidth: "0", margin: "0 0 4px 12px", borderLeft: "1px solid " + color.line })
-          .transition(Transition.opacity.combined(Transition.move("top", 4)))
+          .transition(Transition.opacity.combined(Transition.move("top", 4)).animation(snappy))
         }
       }
       .withProps({ className: "activity-group__narration" })
@@ -340,7 +335,8 @@ struct EmptyState: View {
     }
     .withProps({ className: "empty-conversation" })
     .style({ flex: "1", width: "100%", justifyContent: "center", minHeight: "0", textAlign: "center" })
-    .transition(Transition.opacity.animation(snappy))
+    // Fades in; leaves at once, so it never lies over the first messages as they arrive.
+    .transition(Transition.asymmetric(Transition.opacity, Transition.identity).animation(snappy))
   }
 }
 

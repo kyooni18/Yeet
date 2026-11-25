@@ -145,6 +145,19 @@ if (typeof document !== 'undefined') {
   document.addEventListener('pointerout', event => { if (pressedKey && !keysAt(event.relatedTarget).includes(pressedKey)) setPressed('') }, { passive: true })
 }
 
+/**
+ * A disclosure row in the transcript (a tool call, a narration dropdown): hover and press
+ * fill only, since its label sets its own ink. One modifier, so every row moves alike.
+ */
+export function disclosureRow(key: string) {
+  return (content: View) => content
+    .padding(8)
+    .background(fill(look(key)))
+    .cornerRadius(6)
+    .animation(interactive, motionKey(look(key)))
+    .style({ width: '100%', minHeight: isTouch.value ? '44px' : '36px' })
+}
+
 /** Height of a list row: 30px for a pointer, 44px for touch. */
 export function rowHeight(): number {
   return isTouch.value ? 44 : 30

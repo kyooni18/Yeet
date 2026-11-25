@@ -274,6 +274,10 @@ meter::-moz-meter-bar { background: var(--muted); border-radius: 4px; }
 
 /* Flat, scannable work history. The action, object and disclosure have distinct roles. */
 .activity-group { width: 100%; min-width: 0; }
+/* Rows bleed 8px past the column so their hover fill frames the text. The group is
+   content-visibility: auto, whose paint containment clips at its own box, so the box
+   carries the same 8px (as padding) or the bleed is cut off. */
+.conversation-content > .activity-group { margin-inline: -8px; padding-inline: 8px; width: calc(100% + 16px) !important; max-width: none !important; box-sizing: border-box; }
 .activity-group__events { margin: 0; padding: 0; min-width: 0; }
 .tool-details, .trace-detail { width: 100%; min-width: 0; }
 .trace-detail__heading { font: var(--w-emphasis) 12px/1.5 var(--sans); color: var(--muted); }
