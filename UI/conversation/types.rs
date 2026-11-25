@@ -473,9 +473,14 @@ pub struct ActivityGroup {
     pub id: String,
     pub events: Vec<ActivityEvent>,
     pub summary: String,
-    /// Mid-work narration text from the model that fronts this tool group as a dropdown.
+    /// The model's text written alongside these tool calls: the dropdown's header. Without
+    /// such text, the thinking summary heads the dropdown instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub narration: Option<String>,
+    /// The model's thinking (readable summary) behind these tool calls, shown inside the
+    /// dropdown above them. Only present when `narration` is the model's own text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
     /// Compact exceptional-state copy, projected once for all adapters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_label: Option<String>,

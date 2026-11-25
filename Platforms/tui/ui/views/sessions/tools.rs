@@ -98,6 +98,23 @@ fn narration_group_lines(
         let rail_width = width.min(2);
         let child_width = width.saturating_sub(rail_width);
         let rail = task::fit("│ ", usize::from(rail_width));
+        // The thinking behind these calls reads first, quieter than the calls themselves.
+        if let Some(thinking) = group.thinking.as_deref() {
+            let thinking_style = Style::default()
+                .fg(theme::muted())
+                .add_modifier(Modifier::ITALIC);
+            for paragraph in thinking
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+            {
+                lines.extend(prefixed_wrapped_line(
+                    Span::styled(rail.clone(), Style::default().fg(theme::muted())),
+                    Line::styled(paragraph.to_owned(), thinking_style),
+                    width,
+                ));
+            }
+        }
         for event in &group.events {
             let trace = event.trace();
             let expandable =
@@ -738,6 +755,68 @@ mod tool_summary_layout_tests {
         assert!(
             text.lines().next().unwrap().contains("Awaiting approval"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn text_heads_the_dropdown_and_its_thinking_shows_only_inside() {
+        let thinking = ConversationEntry {
+            id: "thinking".into(),
+            kind: ConversationKind::Reasoning {
+                content: "raw hidden reasoning".into(),
+                summary: Some("Checking where refresh fails".into()),
+            },
+        };
+        let text = ConversationEntry {
+            id: "text".into(),
+            kind: ConversationKind::Assistant {
+                content: "Reading the auth module.".into(),
+                tool_calls: Vec::new(),
+            },
+        };
+        let done = call("run_shell", ToolCallStatus::Completed);
+        let entries = vec![thinking, text, tool_entry(&done)];
+        let collapsed = render(entries.clone(), 80, false)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            collapsed.contains("Reading the auth module."),
+            "{collapsed}"
+        );
+        assert!(
+            !collapsed.contains("Checking where refresh fails"),
+            "{collapsed}"
+        );
+
+        let mut state = crate::shared_ui::conversation::ConversationState::default();
+        let harness = crate::model::HarnessState::default();
+        let view = state.project(&entries, &harness);
+        state.apply(
+            crate::shared_ui::conversation::ConversationAction::Toggle(
+                view.items[0].id().to_owned(),
+            ),
+            &view,
+            &harness,
+        );
+        let view = state.project(&entries, &harness);
+        let crate::shared_ui::conversation::DisplayItem::Activity { group, .. } = &view.items[0]
+        else {
+            panic!("narration group")
+        };
+        let (expanded, _) = activity_group_lines(group, 80, None);
+        let lines: Vec<String> = expanded.iter().map(ToString::to_string).collect();
+        let thinking_at = lines
+            .iter()
+            .position(|line| line.contains("Checking where refresh fails"));
+        let tool_at = lines.iter().position(|line| line.contains("cargo check"));
+        assert!(thinking_at.is_some() && thinking_at < tool_at, "{lines:#?}");
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("raw hidden reasoning")),
+            "{lines:#?}"
         );
     }
 

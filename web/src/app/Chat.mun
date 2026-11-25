@@ -199,6 +199,16 @@ struct Activity: View {
 
         if group.expanded {
           VStack(alignment: .stretch, spacing: 4) {
+            // The thinking behind these calls reads first, quieter than the calls; the
+            // header above is the model's own text.
+            if group.thinking {
+              Element("yeet-markdown", { source: group.thinking })
+                .fontSize(13)
+                .foregroundStyle(color.faint)
+                .style({ whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: "1.65" })
+                .padding({ top: 4, bottom: 6, leading: 8, trailing: 8 })
+                .withProps({ className: "activity-group__thinking", role: "note", "aria-label": "Thinking" })
+            }
             ForEach(group.events, { id: event => event.key }) { event in
               Trace(trace: event.trace)
                 .withProps({ className: "trace-disclosure activity-group__event" })

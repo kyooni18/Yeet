@@ -458,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn pre_tool_assistant_text_is_promoted_to_narration_before_tool_calls() {
+    fn pre_tool_assistant_text_stays_assistant_text_before_tool_calls() {
         let mut session = SharedSession::new("codex-cli/gpt-5".into(), "auto".into());
         apply_agent_event(&mut session, AgentEvent::TextDelta("— 하는 중..".into()));
         assert!(session.state.active_assistant_entry_id.is_some());
@@ -481,9 +481,10 @@ mod tests {
         );
         let entries = session.conversation_mut();
         assert_eq!(entries.len(), 3);
+        // The prose stays an assistant entry, apart from any thinking: it heads the tool calls.
         assert!(matches!(
             &entries[1].kind,
-            ConversationKind::Reasoning { summary: Some(summary), .. } if summary == "— 하는 중.."
+            ConversationKind::Assistant { content, .. } if content == "— 하는 중.."
         ));
         assert!(matches!(
             &entries[2].kind,

@@ -190,33 +190,69 @@ fn append_tool(
         trace,
     });
 }
-struct PendingNarration {
+/// Thinking that precedes work. With the model's text it goes inside that work's dropdown;
+/// without text its summary heads the dropdown; without work it stands on its own.
+struct PendingThinking {
     entry_id: String,
     content: String,
     summary: String,
 }
 
+/// What an ordinary message needs from the projection as a whole.
+struct EntryContext<'a> {
+    harness: &'a HarnessState,
+    last_user: Option<&'a str>,
+    last_assistant: Option<&'a str>,
+}
+
+/// Closes the work collected so far. Assistant text waits here until it is known whether
+/// tool calls follow it: then it heads their dropdown, otherwise it is an ordinary message.
 fn flush(
     pending: &mut Vec<ActivityEvent>,
-    pending_narration: &mut Option<PendingNarration>,
+    pending_thinking: &mut Option<PendingThinking>,
+    pending_text: &mut Option<&ConversationEntry>,
     items: &mut Vec<DisplayItem>,
     state: &ConversationState,
+    context: &EntryContext<'_>,
 ) {
     let Some(first) = pending.first() else {
-        if let Some(narration) = pending_narration.take() {
+        if let Some(thinking) = pending_thinking.take() {
             append_reasoning(
                 items,
-                &narration.entry_id,
-                &narration.content,
-                Some(&narration.summary),
+                &thinking.entry_id,
+                &thinking.content,
+                Some(&thinking.summary),
                 false,
                 state,
             );
         }
+        if let Some(entry) = pending_text.take() {
+            append_entry(
+                items,
+                entry,
+                state,
+                context.harness,
+                context.last_user,
+                context.last_assistant,
+            );
+        }
         return;
     };
-    if let Some(narration) = pending_narration.take() {
-        let id = format!("narration:{}", narration.entry_id);
+    let text = pending_text.take().and_then(|entry| match &entry.kind {
+        ConversationKind::Assistant { content, .. } => {
+            Some((entry.id.clone(), readable(content))).filter(|(_, text)| !text.is_empty())
+        }
+        _ => None,
+    });
+    let dropdown = match (text, pending_thinking.take()) {
+        (Some((entry_id, text)), thinking) => {
+            Some((entry_id, text, thinking.map(|thinking| thinking.summary)))
+        }
+        (None, Some(thinking)) => Some((thinking.entry_id, thinking.summary, None)),
+        (None, None) => None,
+    };
+    if let Some((entry_id, narration, thinking)) = dropdown {
+        let id = format!("narration:{entry_id}");
         let active = pending.iter().any(|event| event.trace().active);
         let failed = pending.iter().any(ActivityEvent::failed);
         let awaits_permission = pending.iter().any(ActivityEvent::awaits_permission);
@@ -239,8 +275,9 @@ fn flush(
             group: ActivityGroup {
                 id,
                 events,
-                summary: narration.summary.clone(),
-                narration: Some(narration.summary),
+                summary: narration.clone(),
+                narration: Some(narration),
+                thinking,
                 status_label,
                 active,
                 failed,
@@ -273,6 +310,7 @@ fn flush(
                     events: vec![event],
                     summary,
                     narration: None,
+                    thinking: None,
                     status_label,
                     active,
                     failed,
@@ -329,6 +367,7 @@ fn flush(
             events,
             summary,
             narration: None,
+            thinking: None,
             status_label,
             active,
             failed,
@@ -354,7 +393,13 @@ pub fn project(
         .map(|entry| entry.id.clone());
     let mut items = Vec::new();
     let mut pending = Vec::new();
-    let mut pending_narration: Option<PendingNarration> = None;
+    let mut pending_thinking: Option<PendingThinking> = None;
+    let mut pending_text: Option<&ConversationEntry> = None;
+    let context = EntryContext {
+        harness,
+        last_user: last_user_id.as_deref(),
+        last_assistant: last_assistant_id.as_deref(),
+    };
     let mut seen = HashSet::new();
     let tool_backed_turn = turns_with_visible_tools(entries);
     for (index, entry) in entries.iter().enumerate() {
@@ -366,14 +411,21 @@ pub fn project(
         }
         match &entry.kind {
             ConversationKind::Reasoning { content, summary } => {
-                flush(&mut pending, &mut pending_narration, &mut items, state);
+                flush(
+                    &mut pending,
+                    &mut pending_thinking,
+                    &mut pending_text,
+                    &mut items,
+                    state,
+                    &context,
+                );
                 if should_display_reasoning(content, summary.as_deref())
                     && let Some(summary_text) = summary
                         .as_deref()
                         .map(readable)
                         .filter(|value| !value.is_empty())
                 {
-                    pending_narration = Some(PendingNarration {
+                    pending_thinking = Some(PendingThinking {
                         entry_id: entry.id.clone(),
                         content: content.clone(),
                         summary: summary_text,
@@ -475,32 +527,54 @@ pub fn project(
                 content,
                 tool_calls,
             } => {
-                for tool in tool_calls {
-                    append_tool(&mut pending, &mut seen, tool, state);
-                }
                 if !content.is_empty() {
-                    flush(&mut pending, &mut pending_narration, &mut items, state);
-                    append_entry(
-                        &mut items,
-                        entry,
-                        state,
-                        harness,
-                        last_user_id.as_deref(),
-                        last_assistant_id.as_deref(),
-                    );
+                    // Text closes earlier work (collected tools, or text that got none) and
+                    // heads the tool calls that follow it. Waiting thinking stays to pair with it.
+                    if !pending.is_empty() || pending_text.is_some() {
+                        flush(
+                            &mut pending,
+                            &mut pending_thinking,
+                            &mut pending_text,
+                            &mut items,
+                            state,
+                            &context,
+                        );
+                    }
+                    pending_text = Some(entry);
+                    for tool in tool_calls {
+                        append_tool(&mut pending, &mut seen, tool, state);
+                    }
                 } else if tool_calls.is_empty() {
-                    flush(&mut pending, &mut pending_narration, &mut items, state);
+                    flush(
+                        &mut pending,
+                        &mut pending_thinking,
+                        &mut pending_text,
+                        &mut items,
+                        state,
+                        &context,
+                    );
+                } else {
+                    for tool in tool_calls {
+                        append_tool(&mut pending, &mut seen, tool, state);
+                    }
                 }
             }
             ConversationKind::User { .. } | ConversationKind::System { .. } => {
-                flush(&mut pending, &mut pending_narration, &mut items, state);
+                flush(
+                    &mut pending,
+                    &mut pending_thinking,
+                    &mut pending_text,
+                    &mut items,
+                    state,
+                    &context,
+                );
                 append_entry(
                     &mut items,
                     entry,
                     state,
-                    harness,
-                    last_user_id.as_deref(),
-                    last_assistant_id.as_deref(),
+                    context.harness,
+                    context.last_user,
+                    context.last_assistant,
                 );
             }
             _ => {}
@@ -510,7 +584,14 @@ pub fn project(
         && (!harness.active_reasoning_text.trim().is_empty()
             || !harness.active_reasoning_summary.trim().is_empty())
     {
-        flush(&mut pending, &mut pending_narration, &mut items, state);
+        flush(
+            &mut pending,
+            &mut pending_thinking,
+            &mut pending_text,
+            &mut items,
+            state,
+            &context,
+        );
         append_reasoning(
             &mut items,
             harness
@@ -523,7 +604,14 @@ pub fn project(
             state,
         );
     }
-    flush(&mut pending, &mut pending_narration, &mut items, state);
+    flush(
+        &mut pending,
+        &mut pending_thinking,
+        &mut pending_text,
+        &mut items,
+        state,
+        &context,
+    );
     let has_streaming_activity = items.last().is_some_and(|item| {
         matches!(item,DisplayItem::Activity{group,..} if !group.events.is_empty())
             || matches!(

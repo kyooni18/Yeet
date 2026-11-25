@@ -360,7 +360,9 @@ impl SharedSession {
         self.state.conversation_revision = self.state.conversation_revision.wrapping_add(1);
     }
 
-    /// Promotes provisional pre-tool assistant text into a reasoning narration summary.
+    /// Keeps the prose streamed before a tool round as its own assistant entry. It stays
+    /// apart from the model's thinking: hosts show it as the header of the tool calls that
+    /// follow, with the thinking inside. Blank prose is retracted instead.
     pub(super) fn promote_assistant_text(&mut self, text: &str) {
         let id = self.state.active_assistant_entry_id.take();
         let active_text = std::mem::take(&mut self.state.active_assistant_text);
@@ -369,60 +371,26 @@ impl SharedSession {
         } else {
             active_text.trim()
         };
-        if source.is_empty() {
-            if let Some(id) = id {
-                self.conversation_mut().retain(|entry| entry.id != id);
-                self.state.conversation_revision = self.state.conversation_revision.wrapping_add(1);
-            }
-            return;
-        }
-        let promoted = source.to_owned();
-        if let Some(reasoning_id) = self.state.active_reasoning_entry_id.clone() {
-            if let Some(id) = id {
-                self.conversation_mut().retain(|entry| entry.id != id);
-            }
-            if !self.state.active_reasoning_summary.is_empty() {
-                self.state.active_reasoning_summary.push_str("\n\n");
-            }
-            self.state.active_reasoning_summary.push_str(&promoted);
-            let summary = Some(self.state.active_reasoning_summary.clone());
-            let content = if !self.state.active_reasoning_text.trim().is_empty()
-                && !reasoning_titles_only(&self.state.active_reasoning_text)
-            {
-                self.state.active_reasoning_text.replace("****", "**\n\n**")
-            } else {
-                String::new()
-            };
-            if let Some(entry) = self
-                .conversation_mut()
-                .iter_mut()
-                .find(|entry| entry.id == reasoning_id)
-            {
-                entry.kind = ConversationKind::Reasoning { content, summary };
-            }
-            self.state.conversation_revision = self.state.conversation_revision.wrapping_add(1);
-            return;
-        }
-        let entry_id = if let Some(id) = id {
-            if let Some(entry) = self
-                .conversation_mut()
-                .iter_mut()
-                .find(|entry| entry.id == id)
-            {
-                entry.kind = ConversationKind::Reasoning {
-                    content: String::new(),
-                    summary: Some(promoted.clone()),
-                };
-            }
-            id
-        } else {
-            self.append(ConversationKind::Reasoning {
-                content: String::new(),
-                summary: Some(promoted.clone()),
-            })
+        let kind = ConversationKind::Assistant {
+            content: source.to_owned(),
+            tool_calls: Vec::new(),
         };
-        self.state.active_reasoning_entry_id = Some(entry_id);
-        self.state.active_reasoning_summary = promoted;
+        match id {
+            Some(id) if source.is_empty() => self.conversation_mut().retain(|entry| entry.id != id),
+            Some(id) => {
+                if let Some(entry) = self
+                    .conversation_mut()
+                    .iter_mut()
+                    .find(|entry| entry.id == id)
+                {
+                    entry.kind = kind;
+                }
+            }
+            None if source.is_empty() => return,
+            None => {
+                self.append(kind);
+            }
+        }
         self.state.conversation_revision = self.state.conversation_revision.wrapping_add(1);
     }
 

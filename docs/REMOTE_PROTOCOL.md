@@ -353,11 +353,15 @@ Rich details carry their own captions: `terminal.status` is the state, exit
 code and duration as one string (`Failed · exit 2 · 1.4 s`); each diff file has
 `added` and `removed` line counts for the hunks it holds; each hunk has its
 unified `header` (`@@ -4,3 +4,5 @@`). `label`, `context`, `attention`,
-`has_details`, `status`, `added`, `removed`, `header`, and `ActivityGroup.narration`
-were added without a version change: they are optional, and a client that
-ignores them keeps working. When `ActivityGroup.narration` is present, hosts
-render that narration text as the collapsible dropdown header whose expanded
-body contains the group's tool/activity rows.
+`has_details`, `status`, `added`, `removed`, `header`, `ActivityGroup.narration`
+and `ActivityGroup.thinking` were added without a version change: they are
+optional, and a client that ignores them keeps working. When
+`ActivityGroup.narration` is present, hosts render it as the collapsible
+dropdown header whose expanded body contains the group's tool/activity rows.
+`narration` is the model's own text written alongside those calls; when the
+model wrote none, it is the thinking summary instead. `thinking` is the readable
+thinking summary behind the calls, present only when `narration` is the model's
+text; hosts show it inside the expanded body, above the rows, never as the header.
 
 ## Workspace views (`workspace-views-v1`)
 

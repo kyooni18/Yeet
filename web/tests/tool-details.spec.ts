@@ -169,11 +169,12 @@ test('grouped tools preserve partial-output notices and readable generic errors'
   await noOverflow(page)
 })
 
-test('mid-work narration fronts a collapsible dropdown that reveals tool calls only when expanded', async ({ page }) => {
+test('the model\'s text heads the tool dropdown; its thinking and calls show only when expanded', async ({ page }) => {
   await page.evaluate(conversation => {
     (window as any).__yeetEmit({ type: 'conversation_reset', version: 1, sequence: 2, revision: 2, conversation })
   }, [
-    { id: 'n1', kind: { type: 'reasoning', content: 'hidden internal reasoning', summary: '— 하는 중..' } },
+    { id: 'n1', kind: { type: 'reasoning', content: 'hidden internal reasoning', summary: 'Checking where refresh fails' } },
+    { id: 'a1', kind: { type: 'assistant', content: '— 하는 중..' } },
     tool('t1', 'read_file', { path: 'src/auth.rs' }, { path: 'src/auth.rs', lines: ['fn refresh() {}'] }, 'running'),
     tool('t2', 'run_shell', { command: 'cargo test' }, undefined, 'completed'),
     { id: 'n2', kind: { type: 'reasoning', content: '', summary: 'Standalone summary without tools' } },
@@ -187,6 +188,7 @@ test('mid-work narration fronts a collapsible dropdown that reveals tool calls o
   await expect(dropdown.getByRole('img', { name: 'Running' })).toBeVisible()
   await expect(narration.locator('.activity-group__events')).toHaveCount(0)
   await expect(narration).not.toContainText('src/auth.rs')
+  await expect(narration).not.toContainText('Checking where refresh fails')
 
   // Standalone reasoning without following tools stays plain text, not a dropdown.
   const standalone = page.locator('.reasoning-trace')
@@ -196,8 +198,13 @@ test('mid-work narration fronts a collapsible dropdown that reveals tool calls o
   // Expand the narration dropdown to reveal its tool list, then expand a tool inside.
   await dropdown.click()
   await expect(dropdown).toHaveAttribute('aria-expanded', 'true')
+  // The thinking reads first inside the dropdown; the raw reasoning never shows.
+  const thinking = narration.locator('.activity-group__thinking')
+  await expect(thinking).toContainText('Checking where refresh fails')
+  await expect(narration).not.toContainText('hidden internal reasoning')
   const nestedEvents = narration.locator('.activity-group__events--nested .trace-disclosure__row')
   await expect(nestedEvents).toHaveCount(2)
+  expect((await thinking.boundingBox())!.y).toBeLessThan((await nestedEvents.first().boundingBox())!.y)
   await expect(nestedEvents.nth(0)).toContainText('src/auth.rs')
   await expect(nestedEvents.nth(1)).toContainText('cargo test')
 

@@ -91,9 +91,9 @@ fn embedded_tools_deduplicate_and_only_latest_messages_offer_mutation() {
             },
         ),
         entry(
-            "a1",
+            "a0",
             ConversationKind::Assistant {
-                content: "answer".into(),
+                content: String::new(),
                 tool_calls: vec![tool("completed")],
             },
         ),
@@ -101,6 +101,13 @@ fn embedded_tools_deduplicate_and_only_latest_messages_offer_mutation() {
             "tc",
             ConversationKind::ToolCall {
                 tool_call: tool("completed"),
+            },
+        ),
+        entry(
+            "a1",
+            ConversationKind::Assistant {
+                content: "answer".into(),
+                tool_calls: Vec::new(),
             },
         ),
         entry(
@@ -593,6 +600,62 @@ fn traces_serialize_label_context_and_attention_so_hosts_do_not_parse_status_cop
     let opaque = traces.last().unwrap();
     assert_eq!(opaque.label, "Working");
     assert_eq!(opaque.context, None);
+}
+
+#[test]
+fn text_with_tool_calls_heads_their_dropdown_and_thinking_goes_inside() {
+    let harness = HarnessState::default();
+    let entries = vec![
+        entry(
+            "u",
+            ConversationKind::User {
+                content: "fix it".into(),
+            },
+        ),
+        entry(
+            "r1",
+            ConversationKind::Reasoning {
+                content: "raw hidden reasoning".into(),
+                summary: Some("Checking where refresh fails".into()),
+            },
+        ),
+        entry(
+            "a1",
+            ConversationKind::Assistant {
+                content: "Reading the auth module.".into(),
+                tool_calls: Vec::new(),
+            },
+        ),
+        entry(
+            "t1",
+            ConversationKind::ToolCall {
+                tool_call: tool("completed"),
+            },
+        ),
+        entry(
+            "a2",
+            ConversationKind::Assistant {
+                content: "Fixed.".into(),
+                tool_calls: Vec::new(),
+            },
+        ),
+    ];
+    let mut state = ConversationState::default();
+    let view = state.project(&entries, &harness);
+    let DisplayItem::Activity { id, group } = &view.items[1] else {
+        panic!("expected the tool calls' dropdown after the user message")
+    };
+    // The model's text heads the dropdown; its thinking summary sits inside, never the raw thinking.
+    assert_eq!(id, "narration:a1");
+    assert_eq!(group.narration.as_deref(), Some("Reading the auth module."));
+    assert_eq!(
+        group.thinking.as_deref(),
+        Some("Checking where refresh fails")
+    );
+    assert_eq!(group.events.len(), 1);
+    // Text with no tool calls after it stays an ordinary message.
+    assert_eq!(view.items.len(), 3);
+    assert!(!matches!(view.items[2], DisplayItem::Activity { .. }));
 }
 
 #[test]
