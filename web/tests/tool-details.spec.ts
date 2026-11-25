@@ -183,11 +183,14 @@ test('the model\'s text heads the tool dropdown; its thinking and calls show onl
   const narration = page.locator('.activity-group__narration')
   await expect(narration).toHaveCount(1)
   const dropdown = narration.locator('.activity-group__header')
-  await expect(dropdown).toContainText('— 하는 중..')
+  // The text heads the group; the collapsed line names the live call and counts the rest.
+  await expect(narration.locator('.activity-group__narration-text')).toContainText('— 하는 중..')
+  await expect(dropdown).toContainText('src/auth.rs')
+  await expect(dropdown).toContainText('+1 more')
   await expect(dropdown).toHaveAttribute('aria-expanded', 'false')
   await expect(dropdown.getByRole('img', { name: 'Running' })).toBeVisible()
   await expect(narration.locator('.activity-group__events')).toHaveCount(0)
-  await expect(narration).not.toContainText('src/auth.rs')
+  await expect(narration).not.toContainText('cargo test')
   await expect(narration).not.toContainText('Checking where refresh fails')
 
   // Standalone reasoning without following tools stays plain text, not a dropdown.

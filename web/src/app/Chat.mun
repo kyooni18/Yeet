@@ -163,38 +163,49 @@ function singleTrace(group: Any): Any {
   return { ...trace, raw_id: "raw:" + trace.id, id: group.id, expanded: group.expanded }
 }
 
+/** The call a collapsed dropdown names: one awaiting approval, then a failure, then live work, then the latest. */
+function leadTrace(group: Any): Any {
+  const traces = group.events.map(event => event.trace)
+  return traces.findLast(trace => trace.attention?.kind === "approval")
+    ?? traces.findLast(trace => trace.attention?.kind === "problem")
+    ?? traces.findLast(trace => trace.active)
+    ?? traces[traces.length - 1]
+}
+
+function callsLabel(group: Any): string {
+  const count = group.events.length
+  return (group.expanded ? "Hide " : "Show ") + count + (count === 1 ? " tool call" : " tool calls")
+}
+
 /** Calls stay visible in backend order; when narration precedes them, that text fronts a dropdown. */
 struct Activity: View {
   let group: Any
   var body: some View {
     if group.narration {
-      VStack(alignment: .stretch, spacing: 4) {
+      VStack(alignment: .stretch, spacing: 2) {
+        // The model's own text, rendered like any of its prose; the calls it introduces
+        // are one fixed summary line below it, so the chevron never moves.
+        Element("yeet-markdown", { source: group.narration })
+          .fontSize(13)
+          .foregroundStyle(group.active ? color.text2 : color.muted)
+          .style({ overflowWrap: "anywhere", lineHeight: "1.6" })
+          .padding({ top: 6, leading: 8, trailing: 8 })
+          .withProps({ className: "activity-group__narration-text" })
         Button(action: () => { remoteStore.sendConversationUi({ type: "toggle", value: group.id }) }, label: {
           HStack(spacing: 8) {
-            VStack(alignment: .stretch, spacing: 0) {
-              Text(group.narration)
-                .foregroundStyle(group.active ? color.text2 : color.muted)
-                .fontWeight(.regular)
-                .withProps({ className: "activity-group__narration-text" })
-                .style({ minWidth: "0", textAlign: "left", whiteSpace: "pre-wrap", overflowWrap: "anywhere" })
-              if group.status_label {
-                Text(group.status_label)
-                  .fontSize(12)
-                  .foregroundStyle(group.awaits_permission ? color.text2 : color.del)
-                  .withProps({ className: "trace-disclosure__status", "data-attention": group.awaits_permission ? "approval" : "problem" })
-              }
-            }
-            .style({ flex: "0 1 auto", minWidth: "0", textAlign: "left" })
-            if group.active && !group.awaits_permission {
-              Spinner().withProps({ role: "img", "aria-label": "Running" })
+            TraceLabel(trace: leadTrace(group), disclosure: false, expanded: false)
+              .style({ flex: "0 1 auto", width: "auto" })
+            if group.events.length > 1 {
+              Text("+" + (group.events.length - 1) + " more")
+                .fontSize(12)
+                .foregroundStyle(color.faint)
+                .style({ flex: "none", whiteSpace: "nowrap" })
             }
             DisclosureChevron(expanded: !!group.expanded)
           }
-          .fontSize(13)
-          .withProps({ className: "trace-disclosure__summary" })
-          .style({ minWidth: "0", width: "100%", lineHeight: "1.55" })
+          .style({ minWidth: "0", width: "100%" })
         })
-        .withProps({ className: "trace-disclosure__row activity-group__header", "aria-expanded": group.expanded, "aria-controls": traceRegion(group.id), ...interactProps("group:" + group.id) })
+        .withProps({ className: "trace-disclosure__row activity-group__header", "aria-expanded": group.expanded, "aria-controls": traceRegion(group.id), "aria-label": callsLabel(group), ...interactProps("group:" + group.id) })
         .modifier(disclosureRow("group:" + group.id))
 
         if group.expanded {
