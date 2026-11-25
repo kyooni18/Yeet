@@ -700,22 +700,25 @@ fn text_anchors_edit_unread_files_without_granting_line_coverage() {
         )
         .unwrap();
     // The anchored edit proved line 2 only; line 4 was never shown.
+    let range = json!({"diagnostics": false, "changes": [{"path": "b.txt", "edits": [
+        {"kind": "replace", "range": {"start": 4, "end": 4}, "text": "D\n"}
+    ]}]});
     let unseen = registry
-        .apply_file_edits(
-            &json!({"diagnostics": false, "changes": [{"path": "b.txt", "edits": [
-                {"kind": "replace", "range": {"start": 4, "end": 4}, "text": "D\n"}
-            ]}]}),
-            &AtomicBool::new(false),
-        )
+        .apply_file_edits(&range, &AtomicBool::new(false))
         .unwrap_err()
         .to_string();
     assert!(
         unseen.contains("did not display required lines"),
         "{unseen}"
     );
+    // The rejection shows those lines and counts them as read.
+    assert!(unseen.contains("|delta"), "{unseen}");
+    registry
+        .apply_file_edits(&range, &AtomicBool::new(false))
+        .unwrap();
     assert_eq!(
         fs::read_to_string(root.join("b.txt")).unwrap(),
-        "alpha\nBETA\ngamma\ndelta\n"
+        "alpha\nBETA\ngamma\nD\n"
     );
     registry.finish_task("task");
 }

@@ -30,12 +30,83 @@ impl ToolRegistry {
     ) -> Result<String> {
         self.apply_file_edits_inner(arguments, cancel)
             .map_err(|error| {
-                if error.downcast_ref::<EditFailure>().is_some() {
-                    error
-                } else {
-                    EditFailure::new("edit_rejected", "unchanged", error.to_string()).into()
+                let mut failure = match error.downcast::<EditFailure>() {
+                    Ok(failure) => failure,
+                    Err(error) => EditFailure::new("edit_rejected", "unchanged", error.to_string()),
+                };
+                if failure.mutation_outcome == "unchanged"
+                    && is_read_evidence_rejection(&failure.message)
+                {
+                    let lines = self.read_range_edit_targets(arguments);
+                    if !lines.is_empty() {
+                        failure.message.push_str(
+                            "\nCurrent contents of the targeted lines follow; they now count as read, so retry with line numbers checked against them (no read_file needed).\n",
+                        );
+                        failure.message.push_str(&lines);
+                    }
                 }
+                failure.into()
             })
+    }
+
+    /// Reads the current lines that a rejected request's line-range edits
+    /// target (with a little context), through read_file so the result
+    /// counts as read evidence for the retry. Best effort and bounded.
+    fn read_range_edit_targets(&mut self, arguments: &Value) -> String {
+        const CONTEXT: usize = 2;
+        const MAX_LINES: usize = 160;
+        let mut request = arguments.clone();
+        normalize_request_shape(&mut request);
+        normalize_legacy_edit_shapes(&mut request);
+        let mut targets: Vec<(String, Vec<(usize, usize)>)> = Vec::new();
+        for change in request
+            .get("changes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(path) = change.get("path").and_then(Value::as_str) else {
+                continue;
+            };
+            let ranges = change
+                .get("edits")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(concrete_edit_range)
+                .map(|(start, end)| (start.saturating_sub(CONTEXT).max(1), end + CONTEXT))
+                .collect::<Vec<_>>();
+            if !ranges.is_empty() {
+                targets.push((path.to_owned(), merged_ranges(ranges)));
+            }
+        }
+        let mut budget = MAX_LINES;
+        let mut rendered = String::new();
+        for (path, ranges) in targets {
+            for (start, end) in ranges {
+                if budget == 0 {
+                    return rendered;
+                }
+                let end = end.min(start + budget - 1);
+                let arguments = json!({"path": path, "startLine": start, "endLine": end});
+                let Ok(output) = self.read_file(arguments.as_object().expect("object")) else {
+                    continue;
+                };
+                let Ok(value) = serde_json::from_str::<Value>(&output) else {
+                    continue;
+                };
+                let (Some(lines), Some(first), Some(last)) = (
+                    value.get("lines").and_then(Value::as_str),
+                    value.get("startLine").and_then(Value::as_u64),
+                    value.get("endLine").and_then(Value::as_u64),
+                ) else {
+                    continue;
+                };
+                budget = budget.saturating_sub((last + 1).saturating_sub(first) as usize);
+                rendered.push_str(&format!("{path} (lines {first}-{last}):\n{lines}\n"));
+            }
+        }
+        rendered
     }
 
     fn apply_file_edits_inner(&mut self, arguments: &Value, cancel: &AtomicBool) -> Result<String> {
@@ -608,6 +679,19 @@ impl ToolRegistry {
     pub(super) fn invalidate_workspace_cache(&mut self) {
         self.evidence.invalidate_workspace();
     }
+}
+
+/// Rejections that more read evidence (or a fresher read) would resolve.
+fn is_read_evidence_rejection(message: &str) -> bool {
+    [
+        "read coverage",
+        "did not display required lines",
+        "changed after it was read",
+        "is stale",
+        "no longer backed by read_file",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
 }
 
 struct AnchorBinding {
