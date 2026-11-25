@@ -66,8 +66,10 @@ struct Shell: View {
         }
       }
       // The slot's width changes at once: animating it re-lays out the main area every frame.
-      // The pane itself still slides by transform.
+      // The pane itself still slides by transform. `.animation(null, value:)` opts the width
+      // out of the surrounding withAnimation transaction.
       .style({ width: sidebarOpen.value && isWide.value ? "272px" : "0px" })
+      .animation(null, sidebarOpen.value && isWide.value)
       .withProps({ className: "pane-slot pane-slot--leading" })
       if !isWide.value {
         Scrim(open: sidebarOpen.value).id("scrim")
