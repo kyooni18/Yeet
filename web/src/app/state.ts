@@ -16,6 +16,8 @@ export const currentSessions = State(remote.value.currentWorkspaceSessions)
 export const activeAgents = State(remote.value.agents?.active_count ?? 0)
 export const statusSnapshot = State(remote.value)
 export const streaming = State(remote.value.state.is_streaming)
+/** The composer projection alone: the full snapshot is replaced on every streamed chunk. */
+export const composerView = State(remote.value.composer)
 
 /** Session list entry. The client shows one list, never one list per workspace. */
 export interface ListedSession {
@@ -68,6 +70,7 @@ let pendingSession: { id: string; workspace: string } | null = null
 const TRANSCRIPT_WINDOW = 120
 type SpacedItem = NonNullable<typeof remote.value.conversation>['items'][number] & { spacing: string }
 let spacedCache = new Map<string, { signature: string; item: SpacedItem }>()
+let lastSpaced: SpacedItem[] = []
 let transcriptLimit = TRANSCRIPT_WINDOW
 // Mün's keyed reconciler misplaces rows when a list is prepended to twice in a
 // row, so each reveal remounts the window under fresh keys instead.
@@ -93,6 +96,10 @@ function spacedItems(view: typeof remote.value.conversation): SpacedItem[] {
     result.push(entry.item)
   }
   spacedCache = next
+  // Same rows, same array: a streamed chunk changes only the reply being written, and a
+  // fresh array would re-render the whole thread to find that out.
+  if (result.length === lastSpaced.length && result.every((item, index) => item === lastSpaced[index])) return lastSpaced
+  lastSpaced = result
   return result
 }
 export const transcriptItems = State(spacedItems(remote.value.conversation))
@@ -190,10 +197,19 @@ export function navigateDestination(destination: string) {
 export const tick = State(0)
 let runStartedAt = 0
 
-export function isWorking(): boolean {
-  const snapshot = remote.value
+function busyIn(snapshot: typeof remote.value): boolean {
   return snapshot.state.is_streaming || !!snapshot.conversation?.preparing || (snapshot.agents?.active_count ?? 0) > 0
 }
+/**
+ * Whether the session is busy, and whether it is reasoning without output. Their inputs
+ * (the snapshot, the conversation) are replaced on every streamed chunk while the answers
+ * hold for a whole run. Views read these booleans, which only notify when the answer flips,
+ * so the shell and the chat surface do not re-render per chunk just to learn nothing changed.
+ */
+const busy = State(busyIn(remote.value))
+const reasoningOnly = State(!!remote.value.conversation?.thinking)
+export function isWorking(): boolean { return busy.value }
+export function isThinking(): boolean { return reasoningOnly.value }
 
 export function elapsed(): string {
   void tick.value // re-render the label each second, and only the label
@@ -313,10 +329,10 @@ export function chooseWorkspace(path: string, id: string) {
 }
 
 export function workspaces(): { id: string; path: string; label: string; selected: boolean }[] {
-  const toolbar = remote.value.ui?.toolbar
+  const toolbar = toolbarView.value
   if (toolbar?.workspace_choices) return toolbar.workspace_choices
-  const current = remote.value.state.workspace_root
-  return remote.value.state.known_workspaces.map(item => ({
+  const current = runtimeState.value.workspace_root
+  return runtimeState.value.known_workspaces.map(item => ({
     id: item.id, path: item.path, label: item.display_name, selected: item.is_current || item.path === current,
   }))
 }
@@ -417,10 +433,39 @@ export function contextDescription(): string {
     : `${tokenCount.format(state.current_context_tokens)} / ${tokenCount.format(state.active_model_context_length)} context tokens`
 }
 
-export function isNewChat(): boolean {
-  const view = conversationView.value
-  return !streaming.value && !view?.items.length && !view?.streaming_text
+function newChatIn(snapshot: typeof remote.value): boolean {
+  const view = snapshot.conversation
+  return !snapshot.state.is_streaming && !view?.items.length && !view?.streaming_text
 }
+/**
+ * What the thread shows around its rows, held as plain values so a streamed chunk notifies
+ * only the reply being written (`streamingText`), not every view that asks whether there is
+ * a conversation, a working row or an error.
+ */
+export const streamingText = State(remote.value.conversation?.streaming_text ?? '')
+const threadFacts = (snapshot: typeof remote.value) => {
+  const view = snapshot.conversation
+  return {
+    content: !!(view?.items.length || view?.streaming_text),
+    replying: !!view?.streaming_text,
+    // The reply in progress, an active tool or reasoning row, or thinking already shows the work.
+    workingRow: !view?.thinking && (!!view?.preparing || !!(snapshot.state.is_streaming && !view?.streaming_text && !view?.items.some(item =>
+      item.type === 'activity' ? item.group.active || item.group.awaits_permission : item.type === 'reasoning' && item.trace.active))),
+    error: view?.error ?? '',
+  }
+}
+const initialFacts = threadFacts(remote.value)
+const threadHasContent = State(initialFacts.content)
+const threadReplying = State(initialFacts.replying)
+const threadWorkingRow = State(initialFacts.workingRow)
+export const conversationError = State(initialFacts.error)
+export function hasConversation(): boolean { return threadHasContent.value }
+export function isReplying(): boolean { return threadReplying.value }
+export function showWorkingRow(): boolean { return threadWorkingRow.value }
+
+/** Like `busy`: a boolean the title bar reads without re-rendering for every chunk. */
+const newChat = State(newChatIn(remote.value))
+export function isNewChat(): boolean { return newChat.value }
 
 export const showJumpToLatest = State(false)
 let conversationElement: HTMLElement | null = null
@@ -645,6 +690,16 @@ export function startRemote(onEditDraft: (text: string) => void) {
     currentSessions.value = snapshot.currentWorkspaceSessions
     activeAgents.value = snapshot.agents?.active_count ?? 0
     streaming.value = snapshot.state.is_streaming
+    busy.value = busyIn(snapshot)
+    newChat.value = newChatIn(snapshot)
+    composerView.value = snapshot.composer
+    const facts = threadFacts(snapshot)
+    threadHasContent.value = facts.content
+    threadReplying.value = facts.replying
+    threadWorkingRow.value = facts.workingRow
+    conversationError.value = facts.error
+    streamingText.value = snapshot.conversation?.streaming_text ?? ''
+    reasoningOnly.value = !!snapshot.conversation?.thinking
     if (snapshot.conversation !== previous.conversation) {
       conversationView.value = snapshot.conversation
       transcriptItems.value = spacedItems(snapshot.conversation)

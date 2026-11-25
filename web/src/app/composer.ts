@@ -3,7 +3,7 @@ import type { ComposerContext, ComposerSuggestion, EditorSnapshot } from '@/remo
 import { deleteAttachment, remoteFeatureSet, uploadAttachment } from '@/remote/attachments'
 import { remoteStore } from '@/store/remoteStore'
 import { bindElement } from './dom'
-import { connected, navigateDestination, remote } from './state'
+import { connected, navigateDestination, composerView, runtimeState } from './state'
 
 export interface Attachment { id: string; name: string; remoteId: string | null; error: string | null }
 
@@ -121,7 +121,7 @@ export function submit() {
   reconcileContext()
   cancelSync()
   if (!connected() || !contextReady()) return
-  if (!remote.value.composer?.can_submit && !text.value.trim()) return
+  if (!composerView.value?.can_submit && !text.value.trim()) return
   const snapshot = editor()
   // A double Enter or double tap must not send the same draft twice while the
   // first submission is still being accepted. Editing the draft clears the guard.
@@ -133,15 +133,15 @@ export function submit() {
 
 /** Allow a freshly typed draft while its projection is in flight; Rust still validates submission. */
 export function primaryEnabled(): boolean {
-  const view = remote.value.composer
+  const view = composerView.value
   if (!connected() || !view || !contextReady()) return false
-  if (remote.value.state.is_streaming) return view.primary_control.enabled
+  if (runtimeState.value.is_streaming) return view.primary_control.enabled
   if (same(view.editor, editor())) return view.primary_control.enabled
   return !!text.value.trim() && attachments.value.every(item => !!item.remoteId && !item.error)
 }
 
 export function primary() {
-  const control = remote.value.composer?.primary_control
+  const control = composerView.value?.primary_control
   if (control?.action.type === 'interrupt') remoteStore.sendComposerUi(control.action)
   else submit()
 }
@@ -163,7 +163,7 @@ const dismissedFor = State<string | null>(null)
 
 export function suggestions(): ComposerSuggestion[] {
   if (!text.value.startsWith('/') || dismissedFor.value === text.value) return []
-  return (remote.value.composer?.suggestions ?? []).slice(0, 6)
+  return (composerView.value?.suggestions ?? []).slice(0, 6)
 }
 
 export const suggestionId = (index: number) => `composer-suggestion-${index}`

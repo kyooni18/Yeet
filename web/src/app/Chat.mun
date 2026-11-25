@@ -3,7 +3,7 @@ import { workIcon } from "./workIcons"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
 import {
-  remote, isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, modelName, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, isWorking, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
+  isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, modelName, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, isWorking, isThinking, composerView, streamingText, hasConversation, isReplying, showWorkingRow, conversationError, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
 } from "./state"
 import { snappy, interactive, breatheRef } from "./motion"
 import { interactProps, isHovered, look, surface, disclosureRow, controlSide } from "./surfaces"
@@ -302,7 +302,7 @@ struct Message: View {
 
 /** Reasoning without output is marked by the chat background, not a row. */
 function thinking(): boolean {
-  return !!conversationView.value?.thinking
+  return isThinking()
 }
 
 /** The session is busy (streaming, preparing, thinking or running agents): the background breathes. */
@@ -310,12 +310,6 @@ export function working(): boolean {
   return thinking() || isWorking()
 }
 
-function showWorking(): boolean {
-  const view = conversationView.value
-  if (view?.thinking) return false
-  return !!view?.preparing || !!(streaming.value && !view?.streaming_text && !view?.items.some(item =>
-    item.type === "activity" ? item.group.active || item.group.awaits_permission : item.type === "reasoning" && item.trace.active))
-}
 
 struct Item: View {
   let item: Any
@@ -361,8 +355,12 @@ struct EmptyState: View {
   }
 }
 
-function hasConversation(): boolean {
-  return !!(conversationView.value?.items.length || conversationView.value?.streaming_text)
+/** The assistant reply as it streams: the only view a streamed chunk re-renders. */
+struct StreamingReply: View {
+  var body: some View {
+    Element("yeet-markdown", { source: streamingText.value })
+      .style({ width: "100%", marginTop: "24px" })
+  }
 }
 
 struct Thread: View {
@@ -376,18 +374,17 @@ struct Thread: View {
         ForEach(transcriptItems.value, { id: item => transcriptKey(item) }) { item in
           Item(item: item)
         }
-        if conversationView.value?.streaming_text {
-          Element("yeet-markdown", { source: conversationView.value.streaming_text })
-            .style({ width: "100%", marginTop: "24px" })
+        if isReplying() === true {
+          StreamingReply()
         }
       } else {
         EmptyState()
       }
-      if showWorking() === true {
+      if showWorkingRow() === true {
         Working().padding({ top: 12 })
       }
-      if conversationView.value?.error {
-        Text(conversationView.value.error).foregroundStyle(color.del).padding({ top: 12 })
+      if conversationError.value {
+        Text(conversationError.value).foregroundStyle(color.del).padding({ top: 12 })
       }
     }
     .padding({ top: 32, bottom: 32, leading: 24, trailing: 24 })
@@ -506,7 +503,7 @@ function contextRing(): string {
 }
 
 function sendLabel(): string {
-  return remote.value.composer?.primary_control.label || "Send"
+  return composerView.value?.primary_control.label || "Send"
 }
 
 struct AttachmentStrip: View {
@@ -534,18 +531,18 @@ struct AttachmentStrip: View {
 struct Composer: View {
   var body: some View {
     VStack(alignment: .stretch, spacing: 8) {
-      ForEach(remote.value.composer?.permissions ?? [], { id: request => request.target.kind + ":" + request.target.id }) { request in
+      ForEach(composerView.value?.permissions ?? [], { id: request => request.target.kind + ":" + request.target.id }) { request in
         Permission(request: request)
       }
-      if remote.value.composer?.question {
-        Question(question: remote.value.composer.question)
+      if composerView.value?.question {
+        Question(question: composerView.value.question)
       }
       if suggestions().length {
         Suggestions()
       }
-      if remote.value.composer?.edit_banner {
+      if composerView.value?.edit_banner {
         HStack(spacing: 8) {
-          Text(remote.value.composer.edit_banner).fontSize(13).foregroundStyle(color.faint)
+          Text(composerView.value.edit_banner).fontSize(13).foregroundStyle(color.faint)
           Spacer()
           Chip(title: "Cancel", action: { cancelEdit() })
         }
@@ -556,7 +553,7 @@ struct Composer: View {
         if attachments.value.length {
           AttachmentStrip()
         }
-        TextEditor(Binding(() => text.value, setText), remote.value.composer?.placeholder || "Ask anything about your code", 1)
+        TextEditor(Binding(() => text.value, setText), composerView.value?.placeholder || "Ask anything about your code", 1)
           .accessibilityLabel("Message")
           .withProps({
             onKeyDown, onCompositionStart, onCompositionEnd,
@@ -576,7 +573,7 @@ struct Composer: View {
           }
           Button(action: { openSheet("model") }, label: {
             HStack(spacing: 4) {
-              Text(modelName(remote.value.state.active_model) || "Model").lineLimit(1).style({ minWidth: "0" })
+              Text(modelName(runtimeState.value.active_model) || "Model").lineLimit(1).style({ minWidth: "0" })
               if reasoningLabel() !== "" {
                 Text("·").foregroundStyle(color.faint)
                 Text(reasoningLabel()).lineLimit(1).style({ flex: "none" })
@@ -588,7 +585,7 @@ struct Composer: View {
             }
             .frame(minHeight: controlSide(), alignment: .leading)
           })
-          .withProps({ className: "model-trigger", "aria-haspopup": "dialog", "aria-label": "Model and reasoning", title: [remote.value.state.active_model, reasoningLabel()].filter(Boolean).join(" · ") || "Choose model and reasoning", ...interactProps("model-trigger") })
+          .withProps({ className: "model-trigger", "aria-haspopup": "dialog", "aria-label": "Model and reasoning", title: [runtimeState.value.active_model, reasoningLabel()].filter(Boolean).join(" · ") || "Choose model and reasoning", ...interactProps("model-trigger") })
           .disabled(!connected())
           .padding({ leading: 8, trailing: 8 })
           .fontSize(12)
