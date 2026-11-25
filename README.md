@@ -213,7 +213,7 @@ cargo test --all-targets
 
 The future UI design specification starts at [`app/ui/ContentView.ui`](app/ui/ContentView.ui) and the meaningful regions under `app/ui`. Edit those design documents and ask an AI agent to synchronize the normal implementation; they are never interpreted at runtime.
 
-The blank foundation for future user-designed UI is [`frontend/react-native`](frontend/react-native/README.md), using React Native and Expo for iOS, iPadOS, Android and web. There is no native desktop application; desktop users can use the CLI/TUI or browser Remote client. The current `web` client remains available experimentally during incremental parity work. See [`docs/FRONTEND_ARCHITECTURE.md`](docs/FRONTEND_ARCHITECTURE.md) for boundaries and migration details.
+The blank foundation for future user-designed UI is [`frontend/react-native`](frontend/react-native/README.md), using React Native and Expo for iOS, iPadOS, Android and web. The native desktop app (`native/`) is the Remote WebUI in a Tauri window, sharing the `.yeet` folder with the TUI. The current `web` client remains available experimentally during incremental parity work. See [`docs/FRONTEND_ARCHITECTURE.md`](docs/FRONTEND_ARCHITECTURE.md) for boundaries and migration details.
 
 ## Releases
 
