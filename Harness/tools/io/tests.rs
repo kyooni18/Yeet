@@ -660,12 +660,62 @@ fn edits_chain_without_rereads_until_the_file_changes_elsewhere() {
 
     fs::write(root.join("a.txt"), "ONE\nTWO\nchanged\n").unwrap();
     registry.invalidate_workspace_cache();
+    // A line number proves nothing about changed contents...
+    let range = json!({"diagnostics": false, "changes": [{"path": "a.txt", "edits": [
+        {"kind": "replace", "range": {"start": 3, "end": 3}, "text": "3\n"}
+    ]}]});
     let stale = registry
-        .apply_file_edits(&replace("ONE", "uno"), &AtomicBool::new(false))
+        .apply_file_edits(&range, &AtomicBool::new(false))
         .unwrap_err();
     assert!(
         stale.to_string().contains("changed after it was read"),
         "{stale}"
+    );
+    // ...but a text anchor resolves against the current contents.
+    registry
+        .apply_file_edits(&replace("ONE", "uno"), &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("a.txt")).unwrap(),
+        "uno\nTWO\nchanged\n"
+    );
+    registry.finish_task("task");
+}
+
+#[test]
+fn text_anchors_edit_unread_files_without_granting_line_coverage() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    fs::write(root.join("b.txt"), "alpha\nbeta\ngamma\ndelta\n").unwrap();
+    sandboxed(&root);
+    let mut registry = registry_for_read_tests(&root);
+    registry.begin_task("task");
+    // Seen only through a shell command: the anchor is the evidence.
+    registry
+        .apply_file_edits(
+            &json!({"diagnostics": false, "changes": [{"path": "b.txt", "edits": [
+                {"kind": "replaceText", "oldText": "beta", "newText": "BETA"}
+            ]}]}),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    // The anchored edit proved line 2 only; line 4 was never shown.
+    let unseen = registry
+        .apply_file_edits(
+            &json!({"diagnostics": false, "changes": [{"path": "b.txt", "edits": [
+                {"kind": "replace", "range": {"start": 4, "end": 4}, "text": "D\n"}
+            ]}]}),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        unseen.contains("did not display required lines"),
+        "{unseen}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("b.txt")).unwrap(),
+        "alpha\nBETA\ngamma\ndelta\n"
     );
     registry.finish_task("task");
 }

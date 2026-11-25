@@ -126,7 +126,24 @@ impl ToolRegistry {
                         "File change for {path} has no operation. For an existing file use edits:[{{kind:\"replaceText\",oldText:\"...\",newText:\"...\"}}] (or a line-range edit); for a new file use fileOp:{{kind:\"create\",text:\"...\"}}."
                     );
                 }
-                if !is_create && let Some(provided) = object.get("snapshot").and_then(Value::as_str)
+                // Text, patch, and symbol edits carry their own anchor: they
+                // resolve against current contents or fail. They therefore
+                // bind a fresh snapshot instead of requiring read_file line
+                // coverage, which shell reads and own writes cannot provide.
+                let anchor_binding = if !is_create
+                    && object.get("snapshot").is_none()
+                    && change_is_self_anchored(object)
+                {
+                    Some(self.bind_anchor_snapshot(&cache_path, &path, unlimited)?)
+                } else {
+                    None
+                };
+                if let Some(binding) = &anchor_binding {
+                    object.insert("snapshot".into(), json!(binding.daemon_snapshot));
+                }
+                if !is_create
+                    && anchor_binding.is_none()
+                    && let Some(provided) = object.get("snapshot").and_then(Value::as_str)
                 {
                     if self.cached_snapshot(&cache_path).as_deref() != Some(provided) {
                         bail!(
@@ -141,6 +158,7 @@ impl ToolRegistry {
                     object.insert("snapshot".into(), json!(snapshot));
                 }
                 if !is_create
+                    && anchor_binding.is_none()
                     && let Some(snapshot) = object
                         .get("snapshot")
                         .and_then(Value::as_str)
@@ -194,6 +212,23 @@ impl ToolRegistry {
                     )?;
                 } else {
                     match_modes.push(Vec::new());
+                }
+                if let Some(binding) = anchor_binding {
+                    // Keep the model's real read evidence plus the lines its
+                    // anchors proved; never promote the binding to a full read.
+                    let mut ranges = binding.prior_ranges;
+                    if let Some(edits) = object.get("edits").and_then(Value::as_array) {
+                        ranges.extend(edits.iter().filter_map(concrete_edit_range));
+                    }
+                    let ranges = merged_ranges(ranges);
+                    self.edit_mut()?.limit_snapshot_coverage(
+                        &binding.daemon_snapshot,
+                        binding.revision.trim_start_matches("r_"),
+                        &ranges,
+                    )?;
+                    if let Some(modes) = match_modes.last_mut() {
+                        modes.push(json!({"binding": "anchor"}));
+                    }
                 }
             }
             paths
@@ -477,6 +512,42 @@ impl ToolRegistry {
         Ok(daemon_snapshot)
     }
 
+    /// Binds a daemon snapshot of the file's current contents for an edit
+    /// whose anchors verify themselves. Prior read ranges survive only when
+    /// they describe these exact contents.
+    fn bind_anchor_snapshot(
+        &mut self,
+        cache_path: &str,
+        path: &str,
+        unsafe_access: bool,
+    ) -> Result<AnchorBinding> {
+        let (revision, lines) = match super::io::local_snapshot_for_path(Path::new(path)) {
+            Ok(found) => found,
+            Err(_) if !Path::new(path).exists() => bail!(
+                "{path} does not exist. Create it with fileOp:{{kind:\"create\",text:\"...\"}}."
+            ),
+            Err(error) => return Err(error),
+        };
+        let read = if lines == 0 {
+            self.edit_mut()?.read(path, None, None, unsafe_access)?
+        } else {
+            self.edit_mut()?
+                .read(path, Some(1), Some(lines), unsafe_access)?
+        };
+        let prior_ranges = self
+            .evidence
+            .edit_read_coverage
+            .get(cache_path)
+            .filter(|coverage| coverage.snapshot == revision)
+            .map(|coverage| coverage.ranges.clone())
+            .unwrap_or_default();
+        Ok(AnchorBinding {
+            daemon_snapshot: read.snapshot,
+            revision,
+            prior_ranges,
+        })
+    }
+
     /// Preserve the backend's transformed prior coverage and supplied text,
     /// never promote a small successful edit into a full-file read.
     fn record_post_edit_snapshots(&mut self, result: &ApplyResult) {
@@ -535,6 +606,64 @@ impl ToolRegistry {
     /// Invalidates all workspace evidence after a shell mutation with unknown scope.
     pub(super) fn invalidate_workspace_cache(&mut self) {
         self.evidence.invalidate_workspace();
+    }
+}
+
+struct AnchorBinding {
+    daemon_snapshot: String,
+    /// Local `r_<digest>` handle of the contents the daemon snapshot holds.
+    revision: String,
+    prior_ranges: Vec<(usize, usize)>,
+}
+
+const SELF_ANCHORED_EDITS: [&str; 7] = [
+    "replaceText",
+    "patchHunk",
+    "replaceNode",
+    "replaceBody",
+    "deleteNode",
+    "insertBefore",
+    "insertAfter",
+];
+
+/// A change verifies itself when every edit locates its target by text or
+/// symbol name, or when it only deletes or moves the file. Line-addressed
+/// edits still need read coverage: a line number proves nothing by itself.
+fn change_is_self_anchored(change: &Map<String, Value>) -> bool {
+    let operation = change
+        .get("fileOp")
+        .and_then(|op| op.get("kind"))
+        .and_then(Value::as_str);
+    if operation.is_some_and(|kind| !matches!(kind, "delete" | "move")) {
+        return false;
+    }
+    match change.get("edits").and_then(Value::as_array) {
+        Some(edits) if !edits.is_empty() => edits.iter().all(|edit| {
+            edit.get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| SELF_ANCHORED_EDITS.contains(&kind))
+        }),
+        _ => operation.is_some(),
+    }
+}
+
+/// Lines a concretized edit must have been shown (mirrors the daemon's
+/// `requiredSeenRanges`).
+fn concrete_edit_range(edit: &Value) -> Option<(usize, usize)> {
+    let line = |value: Option<&Value>| value.and_then(Value::as_u64).map(|n| n as usize);
+    match edit.get("kind").and_then(Value::as_str)? {
+        "replace" | "delete" => {
+            let range = edit.get("range")?;
+            Some((line(range.get("start"))?, line(range.get("end"))?))
+        }
+        "insert" => {
+            let at = edit.get("at")?;
+            match at.get("kind").and_then(Value::as_str)? {
+                "before" | "after" => line(at.get("line")).map(|n| (n, n)),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 

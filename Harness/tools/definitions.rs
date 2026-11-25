@@ -24,7 +24,7 @@ pub(super) const BUILTIN_CAPABILITIES: &[BuiltinCapabilityDescriptor] = &[
     BuiltinCapabilityDescriptor {
         id: "builtin:file-write",
         name: "File Write",
-        description: "Create, modify, move, or delete files with snapshot-safe apply_file_edits. Relative paths resolve from the session cwd; paths outside active context roots require approval unless unlimited or auto-approval mode is enabled. Existing files require fresh read coverage; the runtime binds the cached snapshot automatically.",
+        description: "Create, modify, move, or delete files with snapshot-safe apply_file_edits. Relative paths resolve from the session cwd; paths outside active context roots require approval unless unlimited or auto-approval mode is enabled. Text, patch, and declaration edits verify themselves against current contents; line-range edits require read_file coverage of those lines.",
     },
     BuiltinCapabilityDescriptor {
         id: "builtin:workspace-search",
@@ -187,7 +187,7 @@ pub(super) fn base_tool_definitions() -> Vec<ToolDefinition> {
         ),
         ToolDefinition::new(
             "apply_file_edits",
-            "Create, edit, move, or delete files. Read a file before editing it. Pass either `patch` or `changes`. `patch` takes a patch document: `*** Begin Patch`, then file sections `*** Add File: PATH` (every line prefixed `+`), `*** Delete File: PATH`, or `*** Update File: PATH` (optionally followed by `*** Move to: NEW_PATH`) with hunks introduced by `@@` or `@@ <line near the change>`, where ` ` lines are unchanged context, `-` lines are removed and `+` lines are added; include about 3 context lines around each change; end with `*** End Patch`. In `changes`, replaceText defaults to exact matching (oldText must match once unless replaceAll). Explicit matchPolicy=relaxed permits only unique whole-line whitespace fallback; replaceAll uses exact matches. Other edits operate by line range (replace/delete/insert), or by named declaration (replaceNode/replaceBody/deleteNode/insertBefore/insertAfter).",
+            "Create, edit, move, or delete files. Pass either `patch` or `changes`. `patch` takes a patch document: `*** Begin Patch`, then file sections `*** Add File: PATH` (every line prefixed `+`), `*** Delete File: PATH`, or `*** Update File: PATH` (optionally followed by `*** Move to: NEW_PATH`) with hunks introduced by `@@` or `@@ <line near the change>`, where ` ` lines are unchanged context, `-` lines are removed and `+` lines are added; include about 3 context lines around each change; end with `*** End Patch`. In `changes`, replaceText defaults to exact matching (oldText must match once unless replaceAll). Explicit matchPolicy=relaxed permits only unique whole-line whitespace fallback; replaceAll uses exact matches. Text and patch edits match against the file's current contents, so they need no prior read_file. Line-range edits (replace/delete/insert) require that read_file showed those lines. Other edits target a named declaration (replaceNode/replaceBody/deleteNode/insertBefore/insertAfter).",
             json!({
                 "type":"object",
                 "properties":{
