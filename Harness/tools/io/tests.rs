@@ -683,6 +683,52 @@ fn edits_chain_without_rereads_until_the_file_changes_elsewhere() {
 }
 
 #[test]
+fn line_anchors_edit_without_read_coverage_and_reject_changed_lines() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    fs::write(root.join("c.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+    sandboxed(&root);
+    let mut registry = registry_for_read_tests(&root);
+    registry.begin_task("task");
+    let read = json!({"path": "c.txt", "startLine": 1, "endLine": 1});
+    let shown: Value =
+        serde_json::from_str(&registry.read_file(read.as_object().unwrap()).unwrap()).unwrap();
+    assert_eq!(
+        shown["lines"],
+        format!("1{}|one", super::line_mark("one")),
+        "read_file shows two-letter anchors"
+    );
+    // Line 3 was never read and another line changed meanwhile; its anchor
+    // (as a model would have seen it, e.g. via an earlier read) still proves it.
+    fs::write(root.join("c.txt"), "ONE\ntwo\nthree\nfour\n").unwrap();
+    let anchored = |line: usize, text: &str| {
+        json!({"diagnostics": false, "changes": [{"path": "c.txt", "edits": [
+            {"kind": "replace", "range": {"start": format!("{line}{}", super::line_mark(text)),
+                "end": format!("{line}{}", super::line_mark(text))}, "text": "3"}
+        ]}]})
+    };
+    registry
+        .apply_file_edits(&anchored(3, "three"), &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("c.txt")).unwrap(),
+        "ONE\ntwo\n3\nfour\n"
+    );
+    // An anchor for content that is no longer there is rejected, and the
+    // rejection shows the current line so the retry needs no read_file.
+    let stale = registry
+        .apply_file_edits(&anchored(2, "TWO"), &AtomicBool::new(false))
+        .unwrap_err()
+        .to_string();
+    assert!(stale.contains("does not match the current file"), "{stale}");
+    assert!(
+        stale.contains(&format!("2{}|two", super::line_mark("two"))),
+        "{stale}"
+    );
+    registry.finish_task("task");
+}
+
+#[test]
 fn text_anchors_edit_unread_files_without_granting_line_coverage() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();

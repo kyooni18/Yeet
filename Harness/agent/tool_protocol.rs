@@ -600,7 +600,8 @@ fn render_inline(value: &Value) -> String {
         .unwrap_or_else(|| value.to_string())
 }
 
-/// `12:af16|code` becomes `12|code`; edits address lines by number only.
+/// Legacy `12:af16|code` anchors become `12|code`; current two-letter
+/// anchors (`12qk|code`) pass through unchanged for edits to cite.
 fn strip_line_anchor(line: &str) -> String {
     if let Some((head, rest)) = line.split_once('|')
         && let Some((number, hash)) = head.split_once(':')

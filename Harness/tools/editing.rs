@@ -217,6 +217,9 @@ impl ToolRegistry {
                 // resolve against current contents or fail. They therefore
                 // bind a fresh snapshot instead of requiring read_file line
                 // coverage, which shell reads and own writes cannot provide.
+                if !is_create {
+                    resolve_line_anchors(&path, object)?;
+                }
                 let anchor_binding = if !is_create
                     && object.get("snapshot").is_none()
                     && change_is_self_anchored(object)
@@ -704,6 +707,8 @@ fn is_read_evidence_rejection(message: &str) -> bool {
         "changed after it was read",
         "is stale",
         "no longer backed by read_file",
+        "does not match the current file",
+        "Edit anchor mismatch",
     ]
     .iter()
     .any(|needle| message.contains(needle))
@@ -738,19 +743,179 @@ fn change_is_self_anchored(change: &Map<String, Value>) -> bool {
         return false;
     }
     match change.get("edits").and_then(Value::as_array) {
-        Some(edits) if !edits.is_empty() => edits.iter().all(|edit| {
-            edit.get("kind")
-                .and_then(Value::as_str)
-                .is_some_and(|kind| SELF_ANCHORED_EDITS.contains(&kind))
-        }),
+        Some(edits) if !edits.is_empty() => edits.iter().all(edit_is_self_anchored),
         _ => operation.is_some(),
+    }
+}
+
+fn edit_is_self_anchored(edit: &Value) -> bool {
+    let has = |value: Option<&Value>, key: &str| {
+        value
+            .and_then(|value| value.get(key))
+            .and_then(Value::as_str)
+            .is_some()
+    };
+    match edit.get("kind").and_then(Value::as_str) {
+        Some(kind) if SELF_ANCHORED_EDITS.contains(&kind) => true,
+        // Verified line marks carry daemon hashes for every addressed line.
+        Some("replace" | "delete") => {
+            has(edit.get("range"), "startHash") && has(edit.get("range"), "endHash")
+        }
+        Some("insert") => match edit
+            .get("at")
+            .and_then(|at| at.get("kind"))
+            .and_then(Value::as_str)
+        {
+            Some("start" | "end") => true,
+            Some("before" | "after") => has(edit.get("at"), "hash"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Resolves string line anchors in range and insert edits against the
+/// file's current contents. Models write anchors as read_file shows them
+/// (`57qk`), but also as `57qk|code`, `57|code`, `57|qk`, or `qk|code`; every
+/// part present must agree and together they must name exactly one line.
+/// A verified anchor becomes a line number plus the daemon line hash, which
+/// the daemon re-checks against its snapshot. Plain numbers pass through.
+fn resolve_line_anchors(path: &str, change: &mut Map<String, Value>) -> Result<()> {
+    let Some(edits) = change.get_mut("edits").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let is_anchor = |value: Option<&Value>| value.and_then(Value::as_str).is_some();
+    let needs = edits.iter().any(|edit| {
+        let range = edit.get("range");
+        is_anchor(range.and_then(|r| r.get("start")))
+            || is_anchor(range.and_then(|r| r.get("end")))
+            || is_anchor(edit.get("at").and_then(|at| at.get("line")))
+    });
+    if !needs {
+        return Ok(());
+    }
+    let bytes =
+        std::fs::read(path).with_context(|| format!("read {path} to resolve line anchors"))?;
+    let text = super::io::normalize_edit_text(&bytes);
+    let lines = super::io::addressable_lines(&text);
+    let resolve = |object: &mut Map<String, Value>, key: &str, hash_key: &str| -> Result<()> {
+        let Some(Value::String(anchor)) = object.get(key).cloned() else {
+            return Ok(());
+        };
+        let (line, verified) = resolve_line_anchor(path, &anchor, &lines)?;
+        object.insert(key.into(), json!(line));
+        if verified {
+            object.insert(
+                hash_key.into(),
+                json!(super::io::daemon_line_hash(lines[line - 1])),
+            );
+        }
+        Ok(())
+    };
+    for edit in edits.iter_mut() {
+        if let Some(range) = edit.get_mut("range").and_then(Value::as_object_mut) {
+            resolve(range, "start", "startHash")?;
+            resolve(range, "end", "endHash")?;
+        }
+        if let Some(at) = edit.get_mut("at").and_then(Value::as_object_mut) {
+            resolve(at, "line", "hash")?;
+        }
+    }
+    Ok(())
+}
+
+fn is_line_mark(text: &str) -> bool {
+    text.len() == 2
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() && byte != b'l' && byte != b'o')
+}
+
+/// Returns the anchored line number and whether a mark or content verified it.
+fn resolve_line_anchor(path: &str, anchor: &str, lines: &[&str]) -> Result<(usize, bool)> {
+    let trimmed = anchor.trim();
+    let (head, mut content) = match trimmed.split_once('|') {
+        Some((head, content)) => (head.trim(), Some(content)),
+        None => (trimmed, None),
+    };
+    let digits = head.bytes().take_while(u8::is_ascii_digit).count();
+    let number = head[..digits].parse::<usize>().ok();
+    let mut mark = head[digits..].trim().trim_start_matches([':', '#']).trim();
+    if mark.is_empty()
+        && let Some(after) = content
+        && is_line_mark(after.trim())
+    {
+        mark = after.trim();
+        content = None;
+    }
+    let content = content.map(str::trim).filter(|content| !content.is_empty());
+    if mark.is_empty() && content.is_none() {
+        let line = number.ok_or_else(|| anyhow!("Line anchor `{anchor}` has no line number."))?;
+        return Ok((line, false));
+    }
+    let legacy_hex = mark.len() == 4 && mark.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !mark.is_empty() && !is_line_mark(mark) && !legacy_hex {
+        bail!(
+            "Line anchor `{anchor}` is not in read_file form: the line number followed by its two-letter mark, e.g. `57qk`."
+        );
+    }
+    let matches = |line: &str| {
+        let mark_ok = mark.is_empty()
+            || if legacy_hex {
+                super::io::daemon_line_hash(line).eq_ignore_ascii_case(mark)
+            } else {
+                super::io::line_mark(line) == mark
+            };
+        mark_ok && content.is_none_or(|content| line.trim() == content)
+    };
+    let candidates = match number {
+        Some(line) if (1..=lines.len()).contains(&line) => {
+            if matches(lines[line - 1]) {
+                vec![line]
+            } else {
+                Vec::new()
+            }
+        }
+        Some(_) => Vec::new(),
+        None => (1..=lines.len())
+            .filter(|line| matches(lines[line - 1]))
+            .collect(),
+    };
+    match candidates.as_slice() {
+        [line] => Ok((*line, true)),
+        [] => {
+            let current = number
+                .filter(|line| (1..=lines.len()).contains(line))
+                .map(|line| {
+                    format!(
+                        " Line {line} is now `{line}{}|{}`.",
+                        super::io::line_mark(lines[line - 1]),
+                        lines[line - 1]
+                    )
+                })
+                .unwrap_or_default();
+            bail!("Line anchor `{anchor}` does not match the current file {path}.{current}")
+        }
+        many => bail!(
+            "Line anchor `{anchor}` matches {} lines in {path}; include the line number, e.g. `{}{}`.",
+            many.len(),
+            many[0],
+            super::io::line_mark(lines[many[0] - 1])
+        ),
     }
 }
 
 /// Lines a concretized edit must have been shown (mirrors the daemon's
 /// `requiredSeenRanges`).
 fn concrete_edit_range(edit: &Value) -> Option<(usize, usize)> {
-    let line = |value: Option<&Value>| value.and_then(Value::as_u64).map(|n| n as usize);
+    let line = |value: Option<&Value>| match value? {
+        Value::Number(number) => number.as_u64().map(|n| n as usize),
+        Value::String(anchor) => {
+            let digits = anchor.trim().bytes().take_while(u8::is_ascii_digit).count();
+            anchor.trim()[..digits].parse().ok()
+        }
+        _ => None,
+    };
     match edit.get("kind").and_then(Value::as_str)? {
         "replace" | "delete" => {
             let range = edit.get("range")?;
@@ -943,6 +1108,36 @@ fn merge_same_path_edits(changes: &mut Vec<Value>) {
 #[cfg(test)]
 mod contract_tests {
     use super::*;
+
+    #[test]
+    fn line_anchors_resolve_in_the_forms_models_write() {
+        let lines = ["fn a() {", "    one();", "}", "    one();"];
+        let mark = |line: usize| super::super::io::line_mark(lines[line - 1]);
+        let resolve = |anchor: String| resolve_line_anchor("f.rs", &anchor, &lines);
+        let two = mark(2);
+        // Canonical, pasted whole line, separator variants, and swapped order.
+        for anchor in [
+            format!("2{two}"),
+            format!("2{two}|    one();"),
+            format!("2:{two}"),
+            format!("2|{two}"),
+            "2|    one();".to_owned(),
+        ] {
+            assert_eq!(resolve(anchor.clone()).unwrap(), (2, true), "{anchor}");
+        }
+        assert_eq!(resolve("2".into()).unwrap(), (2, false));
+        // A mark that names another line's content is stale, not repaired.
+        let wrong = if mark(1) == two { mark(3) } else { mark(1) };
+        let stale = resolve(format!("2{wrong}")).unwrap_err().to_string();
+        assert!(stale.contains("does not match the current file"), "{stale}");
+        assert!(
+            stale.contains(&format!("Line 2 is now `2{two}|    one();`")),
+            "{stale}"
+        );
+        // Content without a number must be unique.
+        assert!(resolve("|    one();".into()).is_err());
+        assert_eq!(resolve("|fn a() {".into()).unwrap(), (1, true));
+    }
 
     #[test]
     fn common_misshapen_requests_are_repaired() {

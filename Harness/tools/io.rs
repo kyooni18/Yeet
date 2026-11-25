@@ -48,13 +48,13 @@ const WORKSPACE_SOURCE_DIRECTORIES: &[&str] = &[
 const WORKSPACE_SEARCH_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const WORKSPACE_SEARCH_MAX_FILES: usize = 10_000;
 
-fn normalize_edit_text(bytes: &[u8]) -> String {
+pub(super) fn normalize_edit_text(bytes: &[u8]) -> String {
     let raw = String::from_utf8_lossy(bytes);
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw.as_ref());
     raw.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-fn addressable_lines(text: &str) -> Vec<&str> {
+pub(super) fn addressable_lines(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
     }
@@ -87,11 +87,38 @@ pub(super) fn local_snapshot_handle_for_path(path: &Path) -> Result<String> {
     Ok(local_snapshot_handle(&normalize_edit_text(&bytes)))
 }
 
-fn anchored_line(line_number: usize, line: &str) -> String {
+/// Letters for line marks: lowercase ASCII without `l` and `o`, so a mark
+/// never reads as a digit and never merges with the line number before it.
+/// Two letters were the only form in a 5-model, 250-edit evaluation that no
+/// model miscopied (CJK/Hangul single characters were cheaper on Claude's
+/// tokenizer but miscopied more; 4-hex collided with line numbers).
+const LINE_MARK_LETTERS: &[u8; 24] = b"abcdefghijkmnpqrstuvwxyz";
+
+fn line_digest(line: &str) -> [u8; 32] {
     let mut digest = Sha256::new();
     digest.update(line.as_bytes());
-    let hash = format!("{:x}", digest.finalize());
-    format!("{line_number}:{}|{line}", &hash[..4])
+    digest.finalize().into()
+}
+
+/// The two-letter mark read_file shows after a line number (`57qk|code`).
+pub(super) fn line_mark(line: &str) -> String {
+    let digest = line_digest(line);
+    [digest[0], digest[1]]
+        .iter()
+        .map(|byte| LINE_MARK_LETTERS[usize::from(*byte) % 24] as char)
+        .collect()
+}
+
+/// The edit daemon's line hash (`lineHash` in text.ts).
+pub(super) fn daemon_line_hash(line: &str) -> String {
+    line_digest(line)[..2]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn anchored_line(line_number: usize, line: &str) -> String {
+    format!("{line_number}{}|{line}", line_mark(line))
 }
 
 pub(super) fn read_file_in_process(

@@ -24,7 +24,7 @@ pub(super) const BUILTIN_CAPABILITIES: &[BuiltinCapabilityDescriptor] = &[
     BuiltinCapabilityDescriptor {
         id: "builtin:file-write",
         name: "File Write",
-        description: "Create, modify, move, or delete files with snapshot-safe apply_file_edits. Relative paths resolve from the session cwd; paths outside active context roots require approval unless unlimited or auto-approval mode is enabled. Text, patch, and declaration edits verify themselves against current contents; line-range edits require read_file coverage of those lines.",
+        description: "Create, modify, move, or delete files with snapshot-safe apply_file_edits. Relative paths resolve from the session cwd; paths outside active context roots require approval unless unlimited or auto-approval mode is enabled. Text, patch, and declaration edits verify themselves against current contents. Line-range edits given read_file anchors (`57qk`) verify themselves too; plain line numbers require read_file coverage of those lines.",
     },
     BuiltinCapabilityDescriptor {
         id: "builtin:workspace-search",
@@ -93,7 +93,7 @@ pub(super) fn base_tool_definitions() -> Vec<ToolDefinition> {
         ),
         ToolDefinition::new(
             "read_file",
-            "Read one UTF-8 file, or up to 8 files or ranges with `requests`, as numbered lines. Give a range as inclusive startLine/endLine or as startLine/lineCount. Reads always return current contents. nextStartLine continues after this page; firstUnreadLine is the earliest line not yet read. Relative paths resolve from the cwd.",
+            "Read one UTF-8 file, or up to 8 files or ranges with `requests`, as anchored lines `57qk|code`: the line number, a two-letter mark of that line's content, then `|`. Give a range as inclusive startLine/endLine or as startLine/lineCount. Reads always return current contents. nextStartLine continues after this page; firstUnreadLine is the earliest line not yet read. Relative paths resolve from the cwd.",
             native_read_file_schema(),
         ),
         ToolDefinition::new(
@@ -187,7 +187,7 @@ pub(super) fn base_tool_definitions() -> Vec<ToolDefinition> {
         ),
         ToolDefinition::new(
             "apply_file_edits",
-            "Create, edit, move, or delete files. Pass either `patch` or `changes`. `patch` takes a patch document: `*** Begin Patch`, then file sections `*** Add File: PATH` (every line prefixed `+`), `*** Delete File: PATH`, or `*** Update File: PATH` (optionally followed by `*** Move to: NEW_PATH`) with hunks introduced by `@@` or `@@ <line near the change>`, where ` ` lines are unchanged context, `-` lines are removed and `+` lines are added; include about 3 context lines around each change; end with `*** End Patch`. In `changes`, replaceText defaults to exact matching (oldText must match once unless replaceAll). Explicit matchPolicy=relaxed permits only unique whole-line whitespace fallback; replaceAll uses exact matches. Text and patch edits match against the file's current contents, so they need no prior read_file. Line-range edits (replace/delete/insert) require that read_file showed those lines. Other edits target a named declaration (replaceNode/replaceBody/deleteNode/insertBefore/insertAfter).",
+            "Create, edit, move, or delete files. Pass either `patch` or `changes`. `patch` takes a patch document: `*** Begin Patch`, then file sections `*** Add File: PATH` (every line prefixed `+`), `*** Delete File: PATH`, or `*** Update File: PATH` (optionally followed by `*** Move to: NEW_PATH`) with hunks introduced by `@@` or `@@ <line near the change>`, where ` ` lines are unchanged context, `-` lines are removed and `+` lines are added; include about 3 context lines around each change; end with `*** End Patch`. In `changes`, replaceText defaults to exact matching (oldText must match once unless replaceAll). Explicit matchPolicy=relaxed permits only unique whole-line whitespace fallback; replaceAll uses exact matches. Text and patch edits match against the file's current contents, so they need no prior read_file. Line-range edits (replace/delete/insert) take each line's anchor exactly as read_file shows it before `|` (e.g. `\"start\":\"57qk\"`); a matching anchor proves the line is current, so no re-read is needed. Plain line numbers also work but require that read_file showed those lines. Other edits target a named declaration (replaceNode/replaceBody/deleteNode/insertBefore/insertAfter).",
             json!({
                 "type":"object",
                 "properties":{
@@ -324,12 +324,18 @@ fn shell_job_schema() -> serde_json::Value {
     })
 }
 
+/// A line number, or the line's read_file anchor (`57qk`) which also proves
+/// the line is current.
+fn line_anchor_schema() -> serde_json::Value {
+    json!({"anyOf":[{"type":"integer","minimum":1},{"type":"string","minLength":1}]})
+}
+
 fn file_edit_variants() -> serde_json::Value {
     json!([
         replace_text_edit_schema(),
-        {"type":"object","properties":{"kind":{"const":"replace"},"range":{"type":"object","properties":{"start":{"type":"integer","minimum":1},"end":{"type":"integer","minimum":1}},"required":["start","end"],"additionalProperties":false},"text":{"type":"string"}},"required":["kind","range","text"],"additionalProperties":false},
-        {"type":"object","properties":{"kind":{"const":"delete"},"range":{"type":"object","properties":{"start":{"type":"integer","minimum":1},"end":{"type":"integer","minimum":1}},"required":["start","end"],"additionalProperties":false}},"required":["kind","range"],"additionalProperties":false},
-        {"type":"object","properties":{"kind":{"const":"insert"},"at":{"oneOf":[{"type":"object","properties":{"kind":{"const":"start"}},"required":["kind"],"additionalProperties":false},{"type":"object","properties":{"kind":{"const":"end"}},"required":["kind"],"additionalProperties":false},{"type":"object","properties":{"kind":{"const":"before"},"line":{"type":"integer","minimum":1}},"required":["kind","line"],"additionalProperties":false},{"type":"object","properties":{"kind":{"const":"after"},"line":{"type":"integer","minimum":1}},"required":["kind","line"],"additionalProperties":false}]},"text":{"type":"string"}},"required":["kind","at","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"replace"},"range":{"type":"object","properties":{"start":line_anchor_schema(),"end":line_anchor_schema()},"required":["start","end"],"additionalProperties":false},"text":{"type":"string"}},"required":["kind","range","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"delete"},"range":{"type":"object","properties":{"start":line_anchor_schema(),"end":line_anchor_schema()},"required":["start","end"],"additionalProperties":false}},"required":["kind","range"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"insert"},"at":{"oneOf":[{"type":"object","properties":{"kind":{"const":"start"}},"required":["kind"],"additionalProperties":false},{"type":"object","properties":{"kind":{"const":"end"}},"required":["kind"],"additionalProperties":false},{"type":"object","properties":{"kind":{"const":"before"},"line":line_anchor_schema()},"required":["kind","line"],"additionalProperties":false},{"type":"object","properties":{"kind":{"const":"after"},"line":line_anchor_schema()},"required":["kind","line"],"additionalProperties":false}]},"text":{"type":"string"}},"required":["kind","at","text"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"replaceNode"},"target":{"type":"object","properties":{"kind":{"type":"string","enum":["function","method","type"]},"name":{"type":"string","minLength":1},"container":{"oneOf":[{"type":"string","minLength":1},{"type":"array","minItems":1,"items":{"type":"string","minLength":1}}]},"signature":{"type":"string","minLength":1}},"required":["name"],"additionalProperties":false},"text":{"type":"string"}},"required":["kind","target","text"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"replaceBody"},"target":{"type":"object","properties":{"kind":{"type":"string","enum":["function","method"]},"name":{"type":"string","minLength":1},"container":{"oneOf":[{"type":"string","minLength":1},{"type":"array","minItems":1,"items":{"type":"string","minLength":1}}]},"signature":{"type":"string","minLength":1}},"required":["name"],"additionalProperties":false},"text":{"type":"string"}},"required":["kind","target","text"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"deleteNode"},"target":{"type":"object","properties":{"kind":{"type":"string","enum":["function","method","type"]},"name":{"type":"string","minLength":1},"container":{"oneOf":[{"type":"string","minLength":1},{"type":"array","minItems":1,"items":{"type":"string","minLength":1}}]},"signature":{"type":"string","minLength":1}},"required":["name"],"additionalProperties":false}},"required":["kind","target"],"additionalProperties":false},
