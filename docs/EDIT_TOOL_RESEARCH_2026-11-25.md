@@ -165,3 +165,18 @@ Turn these 3,517 real calls into a replay set: arguments plus the file state at 
 - opencode edit strategies (secondary): https://lzwjava.github.io/opencode-nine-strategy-edits-en, https://gist.github.com/SamSaffron/d8b891a7a9d549bc78f19de2d4b98855
 - Hashline vs replace replication attempt: https://dev.to/nwyin/hashline-vs-replace-does-the-edit-format-matter-15n2
 - "Physics of Coding Agents" preprint (could not be fetched, HTTP 403): https://www.preprints.org/manuscript/202610.1889
+
+## Implemented (November 25, 2026)
+
+| Commit | Change | Historical failures addressed |
+|---|---|---|
+| 4a8e853 | Text, patch, and declaration edits (and file delete/move) bind a fresh snapshot of current contents; the anchor match is the freshness check. Coverage stays narrow: prior reads of identical contents plus lines the anchors proved. Line-range edits keep coverage and staleness checks. | 146 of 176 coverage rejections |
+| 042757e | Repair unambiguous shapes: valid JSON-string `changes`, a top-level `path`, top-level `edits`, bare edits inside `changes`. | 30 path-placement failures |
+| e5ae399 | Coverage/stale rejections of line-range edits append the targeted lines (±2 context) read through read_file, so they count as read and the retry needs no extra turn. | Remaining 30 coverage rejections become one-turn retries |
+| 6c5ff60 | Malformed JSON-string `changes` (all 28 historical cases had broken double escaping) get a precise error pointing to `patch`. | Better recovery, not prevention |
+| bfc2286 | All-replaceText changes whose edits overlap or chain (a later oldText exists only after an earlier edit) apply in order, lowered to one edit over the changed lines. | Most text-overlap rejections |
+| 13a400d | Missing-file errors name the directory relative paths resolve from. | Wrong-project relative paths |
+
+Projected from the session replay: 176 of 409 historical failures (43%) would not occur, taking the failure rate from 11.6% to about 6.6% before counting overlap and retry improvements. This is an estimate from argument shapes; anchors that would not have matched current contents are not modeled.
+
+Not done, needs a decision: exposing line hashes in read output (hashline-style self-verifying range edits) costs tokens on every read; `tool_protocol.rs` strips them deliberately. Per-model dialect routing (R3) and shell-write snapshot refresh (R6) remain open, and R7 telemetry (`failureClass`, dialect) would make the next audit cheaper.
