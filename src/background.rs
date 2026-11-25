@@ -15,7 +15,7 @@ use crate::{
     extensions::{ExtensionHost, ExtensionRequest},
     harness::SessionCatalog,
     model::{FrontendCommand, HarnessEvent, HarnessState},
-    platform::{LocalStream, bind_local, set_private_file},
+    platform::{LocalListener, LocalStream, bind_local, connect_local, set_private_file},
 };
 
 mod client_writer;
@@ -101,6 +101,22 @@ const MAX_RUNTIME_EVENTS_PER_TICK: usize = 1024;
 const MAX_PENDING_ISOLATIONS: usize = 8;
 const MAX_PENDING_STARTUP_CLIENTS: usize = 64;
 
+/// Binds the daemon socket while holding the instance lease. A pathname that is still
+/// in use but refuses connections was left by a daemon killed before its cleanup ran
+/// (a restart racing the previous owner's exit); it is removed and bound again. A
+/// pathname with a live listener is never taken over.
+fn bind_owned_socket(socket: &std::path::Path) -> std::io::Result<LocalListener> {
+    match bind_local(socket) {
+        Err(error)
+            if error.kind() == std::io::ErrorKind::AddrInUse && connect_local(socket).is_err() =>
+        {
+            fs::remove_file(socket)?;
+            bind_local(socket)
+        }
+        result => result,
+    }
+}
+
 pub fn run_daemon(workspace: PathBuf, scope: Option<String>) -> Result<()> {
     let workspace = workspace.canonicalize().unwrap_or(workspace);
     let paths = BackgroundPaths::new(&workspace, scope.as_deref())?;
@@ -113,7 +129,7 @@ pub fn run_daemon(workspace: PathBuf, scope: Option<String>) -> Result<()> {
     // stale endpoint before this child is spawned. Never steal a pathname from
     // a still-running daemon here: doing so leaves the old listener alive on an
     // unlinked Unix socket and splits clients across two background services.
-    let listener = bind_local(&paths.socket)
+    let listener = bind_owned_socket(&paths.socket)
         .with_context(|| format!("bind background socket {}", paths.socket.display()))?;
     let _cleanup = DaemonFilesCleanup::new(&paths);
     set_private_file(&paths.socket)?;
@@ -1328,5 +1344,27 @@ mod client_frame_tests {
             Some(b"second".to_vec())
         );
         assert_eq!(read_bounded_frame(&mut reader, 16).unwrap(), None);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod owned_socket_tests {
+    use super::bind_owned_socket;
+
+    #[test]
+    fn a_stale_socket_is_reclaimed_but_a_live_one_is_never_taken() {
+        let dir = std::env::temp_dir().join(format!("yeet-bg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("d.sock");
+
+        // A listener dropped without unlinking leaves its pathname behind, as a killed daemon does.
+        drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        let reclaimed = bind_owned_socket(&socket).expect("stale socket is reclaimed");
+
+        // While that listener is alive, a second owner must fail rather than steal the path.
+        let error = bind_owned_socket(&socket).err().expect("live socket is kept");
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+        drop(reclaimed);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
