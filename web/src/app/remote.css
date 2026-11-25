@@ -277,6 +277,10 @@ meter::-moz-meter-bar { background: var(--muted); border-radius: 4px; }
 #sidebar { width: 272px; }
 #workspace-panel { width: 328px; }
 
+/* The sidebar toggle keeps its place in the title bar while the sidebar is open, so the
+   title does not shift; it is only hidden and made inert. */
+.titlebar-sidebar-toggle.is-open { visibility: hidden; pointer-events: none; }
+
 /* Flat, scannable work history. The action, object and disclosure have distinct roles. */
 .activity-group { width: 100%; min-width: 0; }
 /* Rows bleed 8px past the column so their hover fill frames the text. The group is

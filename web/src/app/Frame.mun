@@ -89,11 +89,8 @@ export struct TitleBar: View {
       if page.value === "chat" {
         TopBarBlur()
       }
-      if !sidebarOpen.value {
-        IconButton(icon: "sidebar", label: "Toggle sidebar", action: { toggleSidebar(true) })
-          .withProps({ "aria-controls": "sidebar", "aria-expanded": sidebarOpen.value })
-          .transition(Transition.scale(0.85).animation(snappy))
-      }
+      IconButton(icon: "sidebar", label: "Toggle sidebar", action: { toggleSidebar(true) })
+        .withProps({ "aria-controls": "sidebar", "aria-expanded": sidebarOpen.value, className: sidebarOpen.value ? "titlebar-sidebar-toggle is-open" : "titlebar-sidebar-toggle" })
       HStack(spacing: 8) {
         // On a narrow new chat the workspace chooser is the title: "New session" would only truncate beside it.
         Text(pageTitle()).lineLimit(1)
