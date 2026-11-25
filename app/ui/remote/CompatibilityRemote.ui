@@ -55,7 +55,7 @@ Shell: fixed app frame; the document never scrolls, only panes do
         Interaction: native buttons, Enter/Space, expanded state and controlled-region relationship
         Mobile: >=44px disclosure targets; exception text wraps without crowding context
       EmptyState: centered greeting and workspace context
-      Working: while the session works (streaming, preparing, thinking, agents) a faint accent glow rises from the bottom of the conversation and breathes (2.8s); no row or label for thinking without output
+      Working: while the session works (streaming, preparing, thinking, agents) the whole window glows from its edges, with an accent bloom rising from the bottom, and breathes (2.8s, deep); clicks pass through, sheets and toasts sit above it; no row or label for thinking without output
       FollowOutput: pinned only while near bottom; floating Jump to latest when reading history
     Composer: floats over the bottom of the transcript on a bottom blur; its measured height pads the transcript and positions Jump to latest; same column alignment, one bordered flat surface, auto-growing field
       Compact: 10px top, 8px sides and bottom inset; field and controls row sit 4px apart; controls are 28px on pointer, 44px on touch

@@ -234,7 +234,7 @@ function thinking(): boolean {
 }
 
 /** The session is busy (streaming, preparing, thinking or running agents): the background breathes. */
-function working(): boolean {
+export function working(): boolean {
   return thinking() || isWorking()
 }
 
@@ -545,16 +545,18 @@ struct Composer: View {
   }
 }
 
-/** A faint accent glow rising from the bottom of the conversation, breathing while the
- * session works. The outer layer fades in and out with the view; the inner one breathes. */
-struct WorkingWash: View {
+/** While the session works the whole window glows from its edges and breathes: an accent
+ * bloom rising from the bottom plus an inner edge glow. The outer layer fades in and out
+ * with the view; the inner one breathes. Clicks pass through. */
+export struct WorkingWash: View {
   @State var lit: Bool = false
   var body: some View {
     ZStack() {
       ZStack() {}
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background("radial-gradient(120% 55% at 50% 100%, color-mix(in srgb, var(--accent) 9%, transparent) 0, transparent 70%)")
-        .opacity(lit.value ? 1 : 0.45)
+        .background("radial-gradient(150% 65% at 50% 100%, color-mix(in srgb, var(--accent) 24%, transparent) 0, color-mix(in srgb, var(--accent) 8%, transparent) 45%, transparent 75%)")
+        .style({ boxShadow: "inset 0 0 160px color-mix(in srgb, var(--accent) 26%, transparent)" })
+        .opacity(lit.value ? 1 : 0.3)
         .animation(breathe, value: lit.value)
         .onAppear { lit.value = true }
     }
@@ -564,15 +566,10 @@ struct WorkingWash: View {
   }
 }
 
-/** Layers, back to front: the working wash, the transcript, Jump to latest, the composer's blur, the composer. */
+/** Layers, back to front: the transcript, Jump to latest, the composer's blur, the composer. */
 export struct Chat: View {
   var body: some View {
     ZStack(alignment: .bottom) {
-      if working() === true {
-        WorkingWash()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .transition(Transition.opacity)
-      }
       ScrollView() {
         Thread()
       }

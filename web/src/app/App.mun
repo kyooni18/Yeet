@@ -4,7 +4,7 @@ import { connection, page, sheet, sidebarOpen, inspectorOpen, isWide, isDesktop,
 import { AuthView } from "./Auth.mun"
 import { Sidebar, Scrim } from "./Sidebar.mun"
 import { WorkspacePanel, InspectorScrim } from "./Inspector.mun"
-import { Chat } from "./Chat.mun"
+import { Chat, WorkingWash, working } from "./Chat.mun"
 import { TitleBar, StatusBar } from "./Frame.mun"
 import { FilesPage, DiffPage } from "./Pages.mun"
 import { AgentsPage } from "./Agents.mun"
@@ -80,6 +80,11 @@ struct Shell: View {
             .transition(Transition.move("trailing", 336))
         }
       }.withProps({ className: "pane-slot pane-slot--trailing", "data-open": inspectorOpen.value && isDesktop.value })
+      if working() === true {
+        WorkingWash()
+          .id("working-wash")
+          .transition(Transition.opacity)
+      }
       SheetBlur(open: sheet.value !== "none").id("sheet-blur")
       if sheet.value !== "none" {
         SheetLayer().id("sheet")

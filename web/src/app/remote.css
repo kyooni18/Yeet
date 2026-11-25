@@ -205,6 +205,8 @@ textarea.form-field { resize: vertical; min-height: 96px; }
 /* The transcript runs the full height of the chat page; the title bar and the
    composer float over its edges on a progressive blur, so text scrolls beneath
    them instead of being cut by a rule. */
+.working-wash { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+.working-wash * { pointer-events: none; }
 .chat-surface { position: relative; margin-top: calc(-1 * var(--bar-h)); z-index: var(--z-main); }
 .thread-scroll { position: absolute !important; inset: 0; overscroll-behavior: contain; padding-top: var(--bar-h); padding-bottom: var(--composer-h); scroll-padding: calc(var(--bar-h) + 24px) 24px calc(var(--composer-h) + 24px); }
 .topbar { position: relative; z-index: var(--z-bar); box-sizing: border-box; min-height: var(--bar-h); }
