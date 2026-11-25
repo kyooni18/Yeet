@@ -1,14 +1,13 @@
-import { Icon, Transition, withAnimation } from "@mun/core"
+import { Icon } from "@mun/core"
 import { color } from "./theme"
 import { workIcon } from "./workIcons"
 import { sidebarRef } from "./drawer"
 import { Spinner, IconButton, ActionButton } from "./Common.mun"
-import { fill, ink, weight, motionKey, interactProps, look, rowHeight } from "./surfaces"
-import { interactive } from "./motion"
+import { interactProps, look, surface, rowHeight } from "./surfaces"
+import { material } from "./motion"
 import {
   runtimeState, workspaceChanges, activeAgents, connection, page, isWide, connected, openPage, openSheet, newSession, openSession, toggleSidebar, age, sessionQuery, filteredSessions, manageSession, spansWorkspaces,
 } from "./state"
-import { snappy } from "./motion"
 
 /** One source-list row: icon, title, optional count. Selection is a fill plus weight. */
 struct NavRow: View {
@@ -43,11 +42,7 @@ struct NavRow: View {
     .withProps({ className: "nav-item", "aria-current": selected ? "page" : undefined, "aria-haspopup": opensSheet ? "dialog" : undefined, ...interactProps("nav:" + title) })
     .padding({ leading: 8, trailing: 8 })
     .style({ width: "100%" })
-    .foregroundStyle(ink(look("nav:" + title, { selected: selected, selectedFill: color.navSelect })))
-    .background(fill(look("nav:" + title, { selected: selected, selectedFill: color.navSelect })))
-    .fontWeight(weight(look("nav:" + title, { selected: selected, selectedFill: color.navSelect })))
-    .cornerRadius(8)
-    .animation(interactive, value: motionKey(look("nav:" + title, { selected: selected, selectedFill: color.navSelect })))
+    .modifier(surface(look("nav:" + title, { selected: selected, selectedFill: color.navSelect })))
   }
 }
 
@@ -113,11 +108,7 @@ struct SessionRow: View {
       .style({ flex: "1", minWidth: "0" })
       IconButton(icon: "more", label: "Manage " + (session.title || "Untitled"), action: { manageSession(session.id, session.title || "Untitled") }, revealed: sessionLook(session, focused.value).hovering)
     }
-    .foregroundStyle(ink(sessionLook(session, focused.value)))
-    .background(fill(sessionLook(session, focused.value)))
-    .fontWeight(weight(sessionLook(session, focused.value)))
-    .cornerRadius(8)
-    .animation(interactive, value: motionKey(sessionLook(session, focused.value)))
+    .modifier(surface(sessionLook(session, focused.value)))
     .style({ width: "100%", minWidth: "0" })
     .withProps({ className: "session-item", ...interactProps("session:" + session.id), onFocusCapture: () => { focused.value = true }, onBlurCapture: () => { focused.value = false } })
   }
@@ -230,6 +221,10 @@ export struct Scrim: View {
         .accessibilityLabel("Close navigation")
         .withProps({ className: "drawer-scrim", tabindex: "-1" })
         .disabled(!open)
-    }.withProps({ className: "drawer-scrim-layer", "data-open": open, "aria-hidden": !open })
+    }
+    .background(open ? color.scrim : "transparent")
+    .animation(material, value: open)
+    .allowsHitTesting(open)
+    .withProps({ className: "drawer-scrim-layer", "aria-hidden": !open })
   }
 }

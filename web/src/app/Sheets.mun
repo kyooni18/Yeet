@@ -191,7 +191,7 @@ struct SettingsEditor: View {
       }
     }
     .style({ width: "100%", minWidth: "0" })
-    .transition(Transition.opacity)
+    .transition(Transition.opacity.animation(snappy))
   }
 }
 
@@ -226,7 +226,7 @@ export struct SheetLayer: View {
       Rectangle()
         .style({ position: "absolute", inset: "0", background: "var(--scrim)" })
         .onTapGesture(() => openSheet("none"))
-        .transition(Transition.opacity)
+        .transition(Transition.opacity.animation(snappy))
       VStack(alignment: .stretch, spacing: 12) {
         HStack(spacing: 0) {
           Text(sheetTitle()).style({ fontWeight: "var(--w-emphasis)" })
@@ -247,7 +247,7 @@ export struct SheetLayer: View {
       .background(color.panel)
       .shadow("rgba(0, 0, 0, 0.18)", 24, 0, 8)
       .style({ borderRadius: "var(--r-surface)", maxWidth: "calc(100vw - 24px)", position: "relative" })
-      .transition(Transition.opacity.combined(Transition.scale(0.94)).combined(Transition.move("bottom", 14)))
+      .transition(Transition.opacity.combined(Transition.scale(0.94)).combined(Transition.move("bottom", 14)).animation(snappy))
     }
     .style({ position: "fixed", inset: "0", width: "100%", height: "100%", zIndex: "var(--z-sheet)" })
   }

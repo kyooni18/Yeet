@@ -204,9 +204,21 @@ export const fieldRef = bindElement(element => {
 function hasFiles(event: DragEvent) {
   return canAttach.value && !!event.dataTransfer && Array.from(event.dataTransfer.types).includes('Files')
 }
-const mark = (event: DragEvent, on: boolean) => {
-  const surface = event.currentTarget as HTMLElement | null
-  if (on) surface?.setAttribute('data-dropping', 'true'); else surface?.removeAttribute('data-dropping')
+/** Files are dragged over the composer; the surface draws its drop ring from this. */
+export const dropping = State(false)
+/** Focus is somewhere inside the composer; the surface draws its focus ring from this. */
+export const composerFocused = State(false)
+const mark = (_event: DragEvent, on: boolean) => {
+  if (dropping.value !== on) dropping.value = on
+}
+
+/** Focus within the composer, owned by the view rather than `:focus-within`, so the ring animates. */
+export const focusHandlers = {
+  onFocusIn() { composerFocused.value = true },
+  onFocusOut(event: FocusEvent) {
+    const next = event.relatedTarget as Node | null
+    if (!next || !(event.currentTarget as HTMLElement).contains(next)) composerFocused.value = false
+  },
 }
 
 /** Drop files anywhere on the composer to attach them. */

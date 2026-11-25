@@ -2,8 +2,8 @@ import { Icon, Transition } from "@mun/core"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
 import { workspaceFiles, workspaceChanges, openPage, connected } from "./state"
-import { snappy, interactive } from "./motion"
-import { fill, ink, look, motionKey, interactProps } from "./surfaces"
+import { snappy } from "./motion"
+import { look, surface, interactProps } from "./surfaces"
 import { workIcon } from "./workIcons"
 import { onCodeKeyDown, unifiedRows } from "./toolPresentation"
 import { Chip } from "./Common.mun"
@@ -42,11 +42,8 @@ struct ListRow: View {
     .withProps({ className: "resource-row", title, "aria-pressed": selected, ...interactProps("resource:" + title) })
     .disabled(!connected())
     .padding({ top: 5, bottom: 5, leading: 8, trailing: 8 })
-    .foregroundStyle(ink(look("resource:" + title, { selected: selected })))
-    .background(fill(look("resource:" + title, { selected: selected })))
-    .cornerRadius(6)
     .style({ width: "100%", minWidth: "0", textAlign: "left", fontSize: "12px" })
-    .animation(interactive, value: motionKey(look("resource:" + title, { selected: selected })))
+    .modifier(surface(look("resource:" + title, { selected: selected, radius: 6 })))
   }
 }
 
@@ -67,7 +64,7 @@ struct FileInfo: View {
       }
     }
     .padding({ top: 10, bottom: 10 })
-    .transition(Transition.opacity.combined(Transition.move("top", 6)))
+    .transition(Transition.opacity.combined(Transition.move("top", 6)).animation(snappy))
   }
 }
 

@@ -144,6 +144,14 @@ Release packages include the prebuilt Remote WebUI embedded in the binary, so st
 ./install.sh --build --experimental-webui
 ```
 
+To redeploy only the WebUI after changing `web/`, without rebuilding the binary or restarting Yeet:
+
+```sh
+./install.sh --web-only
+```
+
+It builds `web/` and swaps the result into `~/.local/share/yeet/webui`. A Yeet binary built from this source or later serves that directory instead of its embedded copy, reading it on each page load. `--build` keeps the directory in step with the binary it installs.
+
 On Windows, run `./install.ps1 -Build -ExperimentalWebUI` in PowerShell. The server and legacy TUI remain available without the experimental WebUI. `yeet install web` installs web search, not the Remote WebUI.
 
 Yeet Remote is built into the Yeet binary and is workspace-neutral: the Remote server itself owns no project directory and never derives one from the shell current directory. Each browser client restores or selects its own workspace, falling back to the user's home directory.

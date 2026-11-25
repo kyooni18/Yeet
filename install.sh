@@ -202,6 +202,51 @@ install_source() {
   )
 
   install_artifacts "$root/target/release/yeet" "$root/RuntimeSource" "$root"
+  # An installed WebUI overrides the embedded one, so keep it in step with this build.
+  if [ "$EXPERIMENTAL_WEBUI" -eq 1 ]; then
+    install_webui_dist "$root/web/dist"
+  else
+    rm -rf "$PREFIX/share/yeet/webui"
+  fi
+}
+
+# Swap a built WebUI into $PREFIX/share/yeet/webui. The running server reads it per
+# request in place of the embedded build, so this needs no rebuild or restart.
+install_webui_dist() {
+  dist=$1
+  [ -f "$dist/index.html" ] || die "the WebUI build has no index.html"
+  web_root="$PREFIX/share/yeet"
+  web_new="$web_root/.webui-new-$$"
+  web_old="$web_root/.webui-old-$$"
+  rm -rf "$web_new" "$web_old"
+  mkdir -p "$web_root"
+  cp -R "$dist" "$web_new"
+  [ ! -e "$web_root/webui" ] || mv "$web_root/webui" "$web_old"
+  if ! mv "$web_new" "$web_root/webui"; then
+    [ ! -e "$web_old" ] || mv "$web_old" "$web_root/webui"
+    rm -rf "$web_new"
+    die "WebUI replacement failed; previous WebUI restored"
+  fi
+  rm -rf "$web_old"
+  printf 'Installed Remote WebUI to %s/webui\n' "$web_root"
+}
+
+# Rebuild only the Remote WebUI and swap it in; the binary, runtime and services are untouched.
+install_web_only() {
+  root=$1
+  need npm
+  check_node
+  [ -f "$root/web/package.json" ] || die "--web-only requires the web source directory"
+  printf 'Building the Remote WebUI from %s...\n' "$root"
+  (
+    cd "$root"
+    # A redeploy reuses installed dependencies; a fresh checkout installs them first.
+    [ -d web/node_modules ] || npm --prefix web ci
+    npm --prefix web run build
+  )
+  install_webui_dist "$root/web/dist"
+  [ -x "$PREFIX/bin/yeet" ] || printf 'Note: no Yeet binary at %s/bin/yeet; the WebUI is served once Yeet is installed there.\n' "$PREFIX"
+  printf 'Served on the next page load; Yeet was not restarted.\n'
 }
 
 bundle_dir() {
@@ -213,6 +258,7 @@ bundle_dir() {
 
 BUILD_FROM_SOURCE=0
 EXPERIMENTAL_WEBUI=0
+WEB_ONLY=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --build)
@@ -221,15 +267,22 @@ while [ "$#" -gt 0 ]; do
     --experimental-webui)
       EXPERIMENTAL_WEBUI=1
       ;;
+    --web-only)
+      WEB_ONLY=1
+      ;;
     -h|--help)
       cat <<'EOF'
-Usage: ./install.sh [--build [--experimental-webui]]
+Usage: ./install.sh [--build [--experimental-webui] | --web-only]
 
 Without options, download and install the latest Yeet release.
 
   --build    Build source, stop Yeet and its runtime/MCP children, replace all
              artifacts, and restart background, remote, and HTTP MCP services.
   --experimental-webui  Build and embed the experimental Remote WebUI (requires --build).
+  --web-only Rebuild only the Remote WebUI from source and install it to
+             $PREFIX/share/yeet/webui. The running Yeet serves it on the next page
+             load: no binary rebuild and no restart. Needs a Yeet binary that
+             serves an installed WebUI (built from this source or later).
   -h|--help Show this help.
 EOF
       exit 0
@@ -242,6 +295,13 @@ EOF
 done
 
 [ "$EXPERIMENTAL_WEBUI" -eq 0 ] || [ "$BUILD_FROM_SOURCE" -eq 1 ] || die "--experimental-webui requires --build"
+
+if [ "$WEB_ONLY" -eq 1 ]; then
+  [ "$BUILD_FROM_SOURCE" -eq 0 ] && [ "$EXPERIMENTAL_WEBUI" -eq 0 ] || die "--web-only cannot be combined with --build or --experimental-webui"
+  source=$(source_dir) || die "--web-only requires a Yeet source checkout"
+  install_web_only "$source"
+  exit 0
+fi
 
 if [ "$BUILD_FROM_SOURCE" -eq 1 ]; then
   source=$(source_dir) || die "--build requires a Yeet source checkout"

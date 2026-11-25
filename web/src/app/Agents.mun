@@ -71,7 +71,7 @@ struct Feed: View {
           Text(event.actor).fontSize(12).foregroundStyle(color.muted).frame(width: 96, alignment: "leading").lineLimit(1)
           Text(event.detail).fontSize(12).style({ width: "100%" })
         }
-        .transition(Transition.opacity)
+        .transition(Transition.opacity.animation(snappy))
       }
     }
   }

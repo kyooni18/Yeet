@@ -51,15 +51,17 @@ export function motionKey(state: Interaction): string {
 /**
  * The whole interactive look as one reusable modifier: `.modifier(surface(look(key)))`.
  * Ink, fill, selection weight, corner radius and the interactive spring, all through
- * Mün's built-in modifiers.
+ * Mün's built-in modifiers. The spring covers every modifier written before it on the
+ * same view (a press scale, a reveal opacity); pass the state those depend on as
+ * `also` so their changes animate too.
  */
-export function surface(state: Interaction, radius = state.radius ?? 8) {
+export function surface(state: Interaction, radius = state.radius ?? 8, also: unknown = '') {
   return (content: View) => content
     .foregroundStyle(ink(state))
     .background(fill(state))
     .fontWeight(weight(state))
     .cornerRadius(radius)
-    .animation(interactive, motionKey(state))
+    .animation(interactive, `${motionKey(state)}|${String(also)}`)
 }
 
 /**

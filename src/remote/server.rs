@@ -22,7 +22,10 @@ use serde_json::{Value, json};
 use super::{
     AuthenticationFinishRequest, EnrollmentBeginRequest, FrameSnapshot, KeyLoginRequest,
     RegistrationFinishRequest, RemoteAuthRuntime, RemoteInput, WireInput,
-    assets::{LEGACY_REMOTE_PAGE, WEBUI_AVAILABLE, webui_asset},
+    assets::{
+        LEGACY_REMOTE_PAGE, WEBUI_AVAILABLE, installed_webui_dir, installed_webui_file,
+        webui_asset, webui_content_type,
+    },
     protocol::{
         REMOTE_PROTOCOL_FEATURES, REMOTE_PROTOCOL_MAX_VERSION, REMOTE_PROTOCOL_MIN_VERSION,
         REMOTE_PROTOCOL_VERSION,
@@ -159,7 +162,7 @@ async fn legacy_index() -> Response {
 }
 
 async fn webui_index() -> Response {
-    webui_asset_response("index.html", true)
+    webui_asset_response("index.html", true).await
 }
 
 async fn webui_path(AxumPath(path): AxumPath<String>) -> Response {
@@ -167,16 +170,45 @@ async fn webui_path(AxumPath(path): AxumPath<String>) -> Response {
     if path.starts_with("api/") {
         return text_response(StatusCode::NOT_FOUND, "not found");
     }
-    if webui_asset(path).is_some() {
-        return webui_asset_response(path, false);
+    let exists = match installed_webui_dir() {
+        Some(dir) => installed_webui_file(&dir, path).is_some(),
+        None => webui_asset(path).is_some(),
+    };
+    if exists {
+        return webui_asset_response(path, false).await;
     }
     if path.contains('.') {
         return text_response(StatusCode::NOT_FOUND, "not found");
     }
-    webui_asset_response("index.html", true)
+    webui_asset_response("index.html", true).await
 }
 
-fn webui_asset_response(path: &str, index: bool) -> Response {
+/// An installed WebUI (`install.sh --web-only`) wins over the embedded one; the two are
+/// never mixed, so one deploy's index never loads another deploy's assets.
+async fn webui_asset_response(path: &str, index: bool) -> Response {
+    webui_asset_response_from(installed_webui_dir(), path, index).await
+}
+
+async fn webui_asset_response_from(
+    installed: Option<std::path::PathBuf>,
+    path: &str,
+    index: bool,
+) -> Response {
+    if let Some(dir) = installed {
+        let Some(file) = installed_webui_file(&dir, path) else {
+            return text_response(StatusCode::NOT_FOUND, "not found");
+        };
+        let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || std::fs::read(file)).await else {
+            return text_response(StatusCode::NOT_FOUND, "not found");
+        };
+        let mut response = Response::new(Body::from(bytes));
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(webui_content_type(path)),
+        );
+        secure_web_headers(response.headers_mut(), index, path.starts_with("assets/"));
+        return response;
+    }
     if !WEBUI_AVAILABLE {
         return text_response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -585,5 +617,37 @@ fn secure_web_headers(headers: &mut HeaderMap, index: bool, immutable: bool) {
                 "default-src 'self'; connect-src 'self' ws: wss: https://cloudflareinsights.com; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://static.cloudflareinsights.com/beacon.min.js; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
             ),
         );
+    }
+}
+
+#[cfg(test)]
+mod installed_webui_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_installed_webui_is_served_from_disk_with_its_cache_policy() {
+        let dir = std::env::temp_dir().join(format!("yeet-webui-serve-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), "<!doctype html>new").unwrap();
+        std::fs::write(dir.join("assets/app-1.js"), "export {}").unwrap();
+
+        let index = webui_asset_response_from(Some(dir.clone()), "index.html", true).await;
+        assert_eq!(index.status(), StatusCode::OK);
+        assert_eq!(index.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            index.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+
+        let asset = webui_asset_response_from(Some(dir.clone()), "assets/app-1.js", false).await;
+        assert_eq!(
+            asset.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
+
+        let missing =
+            webui_asset_response_from(Some(dir.clone()), "assets/../../etc/hosts", false).await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

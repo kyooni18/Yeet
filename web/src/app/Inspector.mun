@@ -4,8 +4,8 @@ import { workIcon } from "./workIcons"
 import { color } from "./theme"
 import { inspectorRef } from "./drawer"
 import { IconButton, Segmented } from "./Common.mun"
-import { surface, look, interactProps, rowHeight, controlSide, isHovered } from "./surfaces"
-import { interactive } from "./motion"
+import { surface, look, motionKey, interactProps, rowHeight, controlSide, isHovered } from "./surfaces"
+import { interactive, material } from "./motion"
 import { Patch } from "./Pages.mun"
 import { tokenCount, activeProvider, subscription, resetLabel } from "./status"
 import {
@@ -192,7 +192,7 @@ struct PanelLink: View {
       .fontSize(12)
       .padding({ top: 5, bottom: 5 })
       .foregroundStyle(isHovered("panel-link:" + title) && enabled ? color.text : color.muted)
-      .animation(interactive, value: isHovered("panel-link:" + title))
+      .animation(interactive, value: motionKey({ hovering: isHovered("panel-link:" + title), pressed: false, enabled: enabled }))
   }
 }
 
@@ -342,6 +342,10 @@ export struct InspectorScrim: View {
         .accessibilityLabel("Close workspace panel")
         .withProps({ className: "drawer-scrim", tabindex: "-1" })
         .disabled(!open)
-    }.withProps({ className: "drawer-scrim-layer", "data-open": open, "aria-hidden": !open })
+    }
+    .background(open ? color.scrim : "transparent")
+    .animation(material, value: open)
+    .allowsHitTesting(open)
+    .withProps({ className: "drawer-scrim-layer", "aria-hidden": !open })
   }
 }

@@ -1,9 +1,9 @@
-import { Icon } from "@mun/core"
+import { Icon, Transition } from "@mun/core"
 import { workIcon } from "./workIcons"
 import { color, mono } from "./theme"
 import { isRoomy, isTouch } from "./state"
-import { fill, ink, weight, motionKey, interactProps, interactionKey, isHovered, isPressed, controlSide, keySide } from "./surfaces"
-import { interactive, spinRef } from "./motion"
+import { fill, ink, weight, motionKey, interactProps, interactionKey, isHovered, isPressed, controlSide, keySide, look, surface } from "./surfaces"
+import { interactive, snappy, spinRef } from "./motion"
 import { GlassIf } from "./Blur.mun"
 
 /** A small, neutral activity ring; never attached to provider narration.
@@ -66,7 +66,7 @@ struct SegmentKey: View {
       .cornerRadius(6)
       .shadow(selected ? color.btnDrop : "transparent", 4, 0, 1)
       .opacity(enabled ? 1 : 0.45)
-      .animation(interactive, value: selected)
+      .animation(interactive, value: motionKey({ hovering: isHovered(key.value), pressed: false, selected: selected, enabled: enabled }))
       .withProps(interactProps(key.value))
   }
 }
@@ -164,7 +164,7 @@ export struct ActionButton: View {
       .overlay(RoundedRectangle(pill ? 999 : 8).fill(isPressed(key.value) ? color.pressed : isHovered(key.value) ? color.hover : "transparent").allowsHitTesting(false))
       .offset(0, isPressed(key.value) ? 0.5 : 0)
       .opacity(enabled || kind === "primary" ? 1 : 0.45)
-      .animation(interactive, value: motionKey({ hovering: isHovered(key.value), pressed: isPressed(key.value) }))
+      .animation(interactive, value: motionKey({ hovering: isHovered(key.value), pressed: isPressed(key.value), enabled: enabled }))
       .withProps(interactProps(key.value))
   }
 }
@@ -199,7 +199,7 @@ export struct Chip: View {
       .cornerRadius(8)
       .opacity(enabled ? 1 : 0.45)
       .style({ flex: "none", whiteSpace: "nowrap" })
-      .animation(interactive, value: isHovered(key.value))
+      .animation(interactive, value: motionKey({ hovering: isHovered(key.value), pressed: false, enabled: enabled }))
       .withProps(interactProps(key.value))
   }
 }
@@ -219,10 +219,12 @@ export struct SendButton: View {
       ZStack(alignment: .center) {
         if streaming {
           RoundedRectangle(2).fill("currentColor").frame(width: 10, height: 10)
+            .transition(Transition.scale(0.5).combined(Transition.opacity).animation(snappy))
         } else {
           Icon(workIcon("arrow"), { width: 17, height: 17, strokeWidth: 2 })
             .offset(0, isHovered(key.value) && enabled ? -1 : 0)
             .animation(interactive, value: isHovered(key.value))
+            .transition(Transition.scale(0.5).combined(Transition.opacity).animation(snappy))
         }
       }
       .frame(width: keySide(), height: keySide())
@@ -313,12 +315,9 @@ export struct IconButton: View {
     .accessibilityLabel(label)
     .withProps({ className: "icon-button", title: label, ...interactProps(key.value) })
     .style({ flex: "none" })
-    .foregroundStyle(ink({ hovering: isHovered(key.value), pressed: isPressed(key.value), ink: color.muted }))
-    .background(fill({ hovering: isHovered(key.value), pressed: isPressed(key.value), ink: color.muted }))
-    .fontWeight(weight({ hovering: isHovered(key.value), pressed: isPressed(key.value), ink: color.muted }))
-    .cornerRadius(8)
-    .animation(interactive, value: motionKey({ hovering: isHovered(key.value), pressed: isPressed(key.value), ink: color.muted }))
+    // Press scale and reveal sit before the surface, so its spring animates them as well.
     .scaleEffect(isPressed(key.value) ? 0.94 : 1)
-    .style({ opacity: revealed || isHovered(key.value) || isTouch.value ? "" : "0" })
+    .opacity(revealed || isHovered(key.value) || isTouch.value ? 1 : 0)
+    .modifier(surface(look(key.value, { ink: color.muted }), 8, revealed || isTouch.value))
   }
 }

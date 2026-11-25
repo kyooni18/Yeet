@@ -1,4 +1,5 @@
 import { Transition } from "@mun/core"
+import { snappy } from "./motion"
 import { color } from "./theme"
 import { connection, page, sheet, sidebarOpen, inspectorOpen, isWide, isDesktop, toast } from "./state"
 import { AuthView } from "./Auth.mun"
@@ -45,7 +46,7 @@ struct Toast: View {
       .foregroundStyle(color.glassInk)
       .cornerRadius(8)
       .style({ position: "fixed", bottom: "96px", left: "50%", translate: "-50% 0", boxShadow: "var(--shadow-float)", zIndex: "var(--z-toast)", isolation: "isolate" })
-      .transition(Transition.scale(0.9).combined(Transition.move("bottom", 14)))
+      .transition(Transition.scale(0.9).combined(Transition.move("bottom", 14)).animation(snappy))
   }
 }
 
@@ -55,15 +56,19 @@ struct Shell: View {
       if working() === true {
         WorkingWash()
           .id("working-wash")
-          .transition(Transition.opacity)
+          .transition(Transition.opacity.animation(snappy))
       }
       Element("div", {}) {
         if sidebarOpen.value {
           Sidebar()
             .id("sidebar")
-            .transition(Transition.move("leading", 280))
+            .transition(Transition.move("leading", 280).animation(snappy))
         }
-      }.withProps({ className: "pane-slot pane-slot--leading", "data-open": sidebarOpen.value && isWide.value })
+      }
+      // The slot eases the width the pane occupies, so the main area follows the pane's slide.
+      .style({ width: sidebarOpen.value && isWide.value ? "272px" : "0px" })
+      .animation(snappy, value: sidebarOpen.value && isWide.value)
+      .withProps({ className: "pane-slot pane-slot--leading" })
       if !isWide.value {
         Scrim(open: sidebarOpen.value).id("scrim")
       }
@@ -82,9 +87,12 @@ struct Shell: View {
         if inspectorOpen.value {
           WorkspacePanel()
             .id("workspace-panel")
-            .transition(Transition.move("trailing", 336))
+            .transition(Transition.move("trailing", 336).animation(snappy))
         }
-      }.withProps({ className: "pane-slot pane-slot--trailing", "data-open": inspectorOpen.value && isDesktop.value })
+      }
+      .style({ width: inspectorOpen.value && isDesktop.value ? "328px" : "0px" })
+      .animation(snappy, value: inspectorOpen.value && isDesktop.value)
+      .withProps({ className: "pane-slot pane-slot--trailing" })
       SheetBlur(open: sheet.value !== "none").id("sheet-blur")
       if sheet.value !== "none" {
         SheetLayer().id("sheet")

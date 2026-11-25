@@ -1,4 +1,4 @@
-import { Icon, Transition, withAnimation } from "@mun/core"
+import { Icon, Transition } from "@mun/core"
 import { workIcon } from "./workIcons"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
@@ -9,7 +9,7 @@ import { snappy, breathe, interactive } from "./motion"
 import { fill, motionKey, interactProps, isHovered, look, surface, controlSide } from "./surfaces"
 import {
   text, attachments, canAttach, setText, primary, primaryEnabled, cancelEdit, chooseSuggestion, suggestions, onKeyDown,
-  suggestionIndex, suggestionId, highlighted, fieldRef, dropHandlers,
+  suggestionIndex, suggestionId, highlighted, fieldRef, dropHandlers, focusHandlers, dropping, composerFocused,
   removeAttachment, pickFiles, addFiles, focusComposer, onCompositionStart, onCompositionEnd,
 } from "./composer"
 import { Spinner, Chip, IconButton, ActionButton, SendButton } from "./Common.mun"
@@ -134,7 +134,7 @@ struct Trace: View {
         .padding({ top: 8, bottom: 8, leading: isRoomy() ? 8 : 14 })
         .withProps({ className: "trace-disclosure__details", id: traceRegion(trace.id), role: "region", "aria-label": traceLabel(trace) + " details" })
         .style({ width: "auto", minWidth: "0", margin: isRoomy() ? "0 0 8px 15px" : "0 8px 8px 15px", borderLeft: "1px solid " + color.line })
-        .transition(Transition.opacity.combined(Transition.move("top", 4)))
+        .transition(Transition.opacity.combined(Transition.move("top", 4)).animation(snappy))
       }
     }
     .withProps({ className: "trace-disclosure" })
@@ -272,7 +272,7 @@ struct Working: View {
         .foregroundStyle(color.faint)
       Spacer()
     }
-    .transition(Transition.opacity)
+    .transition(Transition.opacity.animation(snappy))
   }
 }
 
@@ -284,7 +284,7 @@ struct EmptyState: View {
     }
     .withProps({ className: "empty-conversation" })
     .style({ flex: "1", width: "100%", justifyContent: "center", minHeight: "0", textAlign: "center" })
-    .transition(Transition.opacity)
+    .transition(Transition.opacity.animation(snappy))
   }
 }
 
@@ -350,7 +350,7 @@ struct Permission: View {
     .background(FloatingGlass(radius: 16, tint: color.glass))
     .cornerRadius(16)
     .style({ isolation: "isolate" })
-    .transition(Transition.scale(0.96).combined(Transition.move("bottom", 10)))
+    .transition(Transition.scale(0.96).combined(Transition.move("bottom", 10)).animation(snappy))
   }
 }
 
@@ -387,7 +387,7 @@ struct Question: View {
     .background(FloatingGlass(radius: 16, tint: color.glass))
     .cornerRadius(16)
     .style({ isolation: "isolate" })
-    .transition(Transition.scale(0.96).combined(Transition.move("bottom", 10)))
+    .transition(Transition.scale(0.96).combined(Transition.move("bottom", 10)).animation(snappy))
   }
 }
 
@@ -417,7 +417,7 @@ struct Suggestions: View {
     .background(FloatingGlass(radius: 16, tint: color.glass))
     .cornerRadius(16)
     .style({ isolation: "isolate" })
-    .transition(Transition.scale(0.96).combined(Transition.move("bottom", 8)))
+    .transition(Transition.scale(0.96).combined(Transition.move("bottom", 8)).animation(snappy))
   }
 }
 
@@ -449,7 +449,7 @@ struct AttachmentStrip: View {
         .padding({ top: 4, bottom: 4, leading: 10, trailing: 8 })
         .background(color.raised)
         .style({ borderRadius: "var(--r-control)", maxWidth: "240px" })
-        .transition(Transition.scale(0.9).combined(Transition.opacity))
+        .transition(Transition.scale(0.9).combined(Transition.opacity).animation(snappy))
       }
       Spacer()
     }
@@ -477,7 +477,7 @@ struct Composer: View {
           Chip(title: "Cancel", action: { cancelEdit() })
         }
         .padding({ leading: 4 })
-        .transition(Transition.opacity)
+        .transition(Transition.opacity.animation(snappy))
       }
       VStack(alignment: .stretch, spacing: 4) {
         if attachments.value.length {
@@ -535,8 +535,10 @@ struct Composer: View {
         }.withProps({ className: "composer-controls" })
       }
       .padding({ top: 10, bottom: 8, leading: 14, trailing: 8 })
-      .background(color.composer)
-      .withProps({ className: "composer-surface", onClick: focusComposer, ...dropHandlers })
+      .background(dropping.value ? "color-mix(in srgb, var(--focus) 8%, var(--composer))" : color.composer)
+      .style({ boxShadow: dropping.value ? "var(--shadow-pane-drop)" : composerFocused.value ? "var(--shadow-pane-focus)" : "var(--shadow-pane)" })
+      .animation(interactive, value: [dropping.value, composerFocused.value].join("|"))
+      .withProps({ className: "composer-surface", onClick: focusComposer, ...dropHandlers, ...focusHandlers })
       .style({ width: "100%", minWidth: "0" })
     }
     .padding({ top: 4, bottom: 16, leading: 8, trailing: 8 })
@@ -583,7 +585,7 @@ export struct Chat: View {
           Spacer()
         }
         .withProps({ className: "jump-latest-anchor" })
-        .transition(Transition.opacity.combined(Transition.move("bottom", 10)))
+        .transition(Transition.opacity.combined(Transition.move("bottom", 10)).animation(snappy))
       }
       ComposerBlur()
       Composer()
