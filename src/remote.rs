@@ -235,7 +235,11 @@ fn load_remote_auth_document() -> Result<RemoteAuthDocument> {
 }
 
 fn save_remote_auth_document(document: &RemoteAuthDocument) -> Result<()> {
-    let auth_path = remote_auth_path()?;
+    write_private_json(&remote_auth_path()?, &serde_json::to_vec_pretty(document)?)
+}
+
+/// Writes owner-only JSON atomically (temporary file, fsync, rename).
+fn write_private_json(auth_path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = auth_path
         .parent()
         .ok_or_else(|| anyhow!("remote authentication path has no parent"))?;
@@ -247,7 +251,6 @@ fn save_remote_auth_document(document: &RemoteAuthDocument) -> Result<()> {
             .unwrap_or("auth"),
         uuid::Uuid::new_v4().simple()
     ));
-    let bytes = serde_json::to_vec_pretty(document)?;
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -256,12 +259,35 @@ fn save_remote_auth_document(document: &RemoteAuthDocument) -> Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&temporary)?;
-    file.write_all(&bytes)?;
+    file.write_all(bytes)?;
     file.write_all(b"\n")?;
     file.sync_all()?;
-    replace_file(&temporary, &auth_path)?;
-    set_private_file(&auth_path)?;
+    replace_file(&temporary, auth_path)?;
+    set_private_file(auth_path)?;
     Ok(())
+}
+
+/// Browser sessions survive a restart (a deploy, a crash): without this every cookie,
+/// though unexpired, stopped working whenever Remote restarted. Only SHA-256 hashes of
+/// session tokens are stored, never the tokens.
+fn remote_sessions_path() -> Result<PathBuf> {
+    Ok(remote_auth_path()?.with_file_name("sessions.json"))
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct RemoteSessionsDocument {
+    version: u32,
+    sessions: HashMap<String, u64>,
+}
+
+/// The stored form of a session token.
+fn session_key(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub fn remote_auth_status() -> Result<RemoteAuthStatus> {
@@ -353,6 +379,8 @@ fn ensure_remote_auth_capacity(kind: &str, current: usize, maximum: usize) -> Re
 #[derive(Clone)]
 pub struct RemoteAuthRuntime {
     cookie_name: String,
+    /// Where sessions persist; `None` keeps them in memory (tests, injected documents).
+    sessions_path: Option<PathBuf>,
     webauthn: Option<Arc<Webauthn>>,
     public_origin: Option<Url>,
     state: Arc<Mutex<RemoteAuthState>>,
@@ -361,7 +389,44 @@ pub struct RemoteAuthRuntime {
 impl RemoteAuthRuntime {
     fn for_remote(options: &RemoteOptions, address: SocketAddr) -> Result<Self> {
         let document = load_remote_auth_document()?;
-        Self::from_document(document, options, address)
+        Ok(Self::from_document(document, options, address)?
+            .with_persisted_sessions(remote_sessions_path()?))
+    }
+
+    /// Restores unexpired sessions from `path` and keeps it updated from now on.
+    fn with_persisted_sessions(mut self, path: PathBuf) -> Self {
+        let now = unix_time();
+        let restored = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<RemoteSessionsDocument>(&text).ok())
+            .map(|document| document.sessions)
+            .unwrap_or_default();
+        {
+            let mut state = self.state.lock().unwrap();
+            state.sessions = restored
+                .into_iter()
+                .filter(|(_, expires_at)| *expires_at > now)
+                .take(MAX_AUTH_SESSIONS)
+                .collect();
+        }
+        self.sessions_path = Some(path);
+        self
+    }
+
+    fn persist_sessions(&self, sessions: &HashMap<String, u64>) {
+        let Some(path) = &self.sessions_path else {
+            return;
+        };
+        let document = RemoteSessionsDocument {
+            version: 1,
+            sessions: sessions.clone(),
+        };
+        let written = serde_json::to_vec_pretty(&document)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| write_private_json(path, &bytes));
+        if let Err(error) = written {
+            eprintln!("yeet remote: could not save sessions: {error:#}");
+        }
     }
 
     fn from_document(
@@ -394,6 +459,7 @@ impl RemoteAuthRuntime {
             // Authentication belongs to Remote, not to whichever workspace
             // a client selects after it connects.
             cookie_name: "yeet_remote_session".into(),
+            sessions_path: None,
             webauthn,
             public_origin,
             state: Arc::new(Mutex::new(RemoteAuthState {
@@ -421,6 +487,7 @@ impl RemoteAuthRuntime {
         state.document = document;
         if !preserve_sessions {
             state.sessions.clear();
+            self.persist_sessions(&state.sessions);
         }
         state.authentications.clear();
         Ok(())
@@ -472,7 +539,7 @@ impl RemoteAuthRuntime {
         };
         state
             .sessions
-            .get(token)
+            .get(&session_key(token))
             .is_some_and(|expires_at| *expires_at > now)
     }
 
@@ -568,7 +635,8 @@ impl RemoteAuthRuntime {
         }
         state
             .sessions
-            .insert(token.clone(), now + AUTH_SESSION_SECONDS);
+            .insert(session_key(&token), now + AUTH_SESSION_SECONDS);
+        self.persist_sessions(&state.sessions);
         token
     }
 
@@ -1545,6 +1613,41 @@ fn browser_key_code(key: &str, shift: bool) -> Option<KeyCode> {
 
 #[cfg(test)]
 mod lifecycle_tests;
+
+#[cfg(test)]
+mod session_persistence_tests {
+    use super::*;
+
+    #[test]
+    fn a_session_survives_a_restart_and_is_stored_only_as_a_hash() {
+        let dir = std::env::temp_dir().join(format!("yeet-remote-sessions-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sessions.json");
+        let runtime = || {
+            let mut document = RemoteAuthDocument::default();
+            document.key_hash = Some("x".into());
+            RemoteAuthRuntime::from_document(
+                document,
+                &RemoteOptions::default(),
+                "127.0.0.1:7331".parse().unwrap(),
+            )
+            .unwrap()
+            .with_persisted_sessions(path.clone())
+        };
+        let token = runtime().issue_session();
+        let cookie = format!("yeet_remote_session={token}");
+
+        // A new runtime is a restarted server: the cookie still works.
+        let restarted = runtime();
+        assert!(restarted.is_authorized_cookie_header(Some(&cookie)));
+        assert!(!fs::read_to_string(&path).unwrap().contains(&token));
+
+        // Revoking sessions (key or passkey change) also empties the stored ones.
+        restarted.persist_sessions(&HashMap::new());
+        assert!(!runtime().is_authorized_cookie_header(Some(&cookie)));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
 
 #[cfg(test)]
 mod origin_tests {
