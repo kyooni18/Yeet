@@ -2,9 +2,9 @@ import { Icon } from "@mun/core"
 import { color } from "./theme"
 import { workIcon } from "./workIcons"
 import { sidebarRef } from "./drawer"
-import { Spinner, IconButton, ActionButton } from "./Common.mun"
+import { Spinner, IconButton, ActionButton, DrawerScrim } from "./Common.mun"
 import { interactProps, look, surface, rowHeight } from "./surfaces"
-import { material } from "./motion"
+import { SIDEBAR_WIDTH } from "./panes"
 import {
   runtimeState, workspaceChanges, activeAgents, connection, page, isWide, connected, openPage, openSheet, newSession, openSession, toggleSidebar, age, sessionQuery, filteredSessions, visibleSessions, sessionsExpanded, SESSION_PREVIEW_COUNT, manageSession, spansWorkspaces,
 } from "./state"
@@ -121,6 +121,7 @@ struct Header: View {
       Text("Remote").withProps({ className: "brand-tag" })
       Spacer()
       IconButton(icon: "sidebar", label: "Hide sidebar", action: { toggleSidebar(false) })
+        .withProps({ "data-pane-close": "true" })
     }
     .withProps({ className: "sidebar-header" })
   }
@@ -208,25 +209,14 @@ export struct Sidebar: View {
       Footer()
     }
     .withProps({ id: "sidebar", role: isWide.value ? "navigation" : "dialog", "aria-modal": isWide.value ? undefined : "true", "aria-label": "Workspace navigation", ref: sidebarRef })
-    .style({ width: "264px", maxWidth: "calc(100vw - 40px)", height: "100%", flex: "none", position: isWide.value ? "relative" : "fixed", top: "0", left: "0", zIndex: "var(--z-pane)" })
+    .style({ width: SIDEBAR_WIDTH + "px", maxWidth: "calc(100vw - 40px)", flex: "none", position: isWide.value ? "relative" : "fixed", top: "0", left: "0", zIndex: "var(--z-pane)" })
   }
 }
 
-/** Mounted for as long as the layout is narrow, so the blur and tint can spring in and out
- * (blur through its own amount, tint through a CSS colour transition) with no opacity on
- * any ancestor of the blur. */
+/** The sidebar drawer's scrim; mounted for as long as the layout is narrow. */
 export struct Scrim: View {
   let open: Bool
   var body: some View {
-    ZStack(alignment: .center) {
-      Button("") { toggleSidebar(false) }
-        .accessibilityLabel("Close navigation")
-        .withProps({ className: "drawer-scrim", tabindex: "-1" })
-        .disabled(!open)
-    }
-    .background(open ? color.scrim : "transparent")
-    .animation(material, value: open)
-    .allowsHitTesting(open)
-    .withProps({ className: "drawer-scrim-layer", "aria-hidden": !open })
+    DrawerScrim(open: open, label: "Close navigation", close: () => { toggleSidebar(false) })
   }
 }

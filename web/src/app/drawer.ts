@@ -48,13 +48,40 @@ function drawerFocus(element: HTMLElement) {
     background.forEach(node => { node.inert = true })
     focusables()[0]?.focus({ preventScroll: true })
   }
+  // A docked pane hides the title-bar button that opened it (the pane carries its own), so
+  // focus follows to the pane's button, and back to the title bar when the pane goes.
+  const trigger = `[aria-controls="${element.id}"]`
+  const openedFromTrigger = document.activeElement instanceof HTMLElement && document.activeElement.matches(trigger) && !element.contains(document.activeElement)
   sync()
+  if (media.matches && openedFromTrigger) {
+    requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (active !== document.body && !(active instanceof HTMLElement && active.matches(trigger) && active.getClientRects().length === 0)) return
+      element.querySelector<HTMLElement>('[data-pane-close]')?.focus({ preventScroll: true })
+    })
+  }
+  // Whether focus was last inside the pane. Leaving focus for another control clears it; the
+  // pane's removal (focus drops to the body, no related target) does not.
+  let focusInside = element.contains(document.activeElement)
+  const focusIn = () => { focusInside = true }
+  const focusOut = (event: FocusEvent) => { if (event.relatedTarget instanceof Node && !element.contains(event.relatedTarget)) focusInside = false }
+  element.addEventListener('focusin', focusIn)
+  element.addEventListener('focusout', focusOut)
   media.addEventListener('change', sync)
   document.addEventListener('keydown', trap)
   return () => {
     media.removeEventListener('change', sync)
     document.removeEventListener('keydown', trap)
+    element.removeEventListener('focusin', focusIn)
+    element.removeEventListener('focusout', focusOut)
+    const docked = !modal
     release()
+    if (docked && focusInside) {
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body && !element.contains(document.activeElement)) return
+        document.querySelector<HTMLElement>(`${trigger}:not(#${element.id} *)`)?.focus({ preventScroll: true })
+      })
+    }
   }
 }
 

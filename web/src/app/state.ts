@@ -1,5 +1,6 @@
 import { State, withAnimation } from '@mun/core'
 import { snappy } from './motion'
+import { releaseModal } from './modal'
 import type { ToolbarControl } from '@/remote/protocol'
 import { remoteStore } from '@/store/remoteStore'
 import { bindElement } from './dom'
@@ -277,6 +278,7 @@ export function openSheet(next: Sheet) {
     if (!isWide.value) toggleSidebar(false)
     if (!isDesktop.value && inspectorOpen.value) toggleInspector(false)
   }
+  if (next === 'none') releaseModal()
   withAnimation(snappy, () => { sheet.value = next })
 }
 

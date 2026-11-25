@@ -94,6 +94,28 @@ test('workspace panel reads live changes and files, preserves the draft, and rem
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
+test('docked panes never cover the main area, and a drawer closes from an outside tap', async ({ page }) => {
+  const width = page.viewportSize()!.width
+  // Every control a reader needs stays hit-testable beside whatever panes are docked.
+  const covered = () => page.evaluate(() => ['Session settings', 'Attach files', 'Model and reasoning', 'Message', 'Toggle workspace panel']
+    .filter(name => {
+      const element = document.querySelector<HTMLElement>(`[aria-label="${name}"]`)
+      if (!element) return false
+      const box = element.getBoundingClientRect()
+      return !element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    }))
+  await expect.poll(covered).toEqual([])
+  // A drawer (narrow sidebar, or the workspace panel below desktop width) dismisses from outside.
+  if (width >= 1280) return
+  const drawer = width < 900 ? '#sidebar' : '#workspace-panel'
+  await page.getByRole('button', { name: width < 900 ? 'Toggle sidebar' : 'Toggle workspace panel', exact: true }).click()
+  await expect(page.locator(drawer)).toBeVisible()
+  // Points no drawer reaches, whatever its slide position: past the narrow sidebar's 40px
+  // reserve, or left of a 320px workspace panel.
+  await page.mouse.click(width < 900 ? width - 8 : 300, page.viewportSize()!.height / 2)
+  await expect(page.locator(drawer)).toHaveCount(0)
+})
+
 test('overlay drawers contain keyboard focus, dismiss with Escape, and return focus', async ({ page }) => {
   test.skip((page.viewportSize()?.width ?? 0) >= 1280, 'Docked panels are deliberately non-modal')
   const toggle = page.getByRole('button', { name: 'Toggle workspace panel' })

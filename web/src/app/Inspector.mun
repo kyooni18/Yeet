@@ -3,9 +3,10 @@ import { remoteStore } from "@/store/remoteStore"
 import { workIcon } from "./workIcons"
 import { color } from "./theme"
 import { inspectorRef } from "./drawer"
-import { IconButton, Segmented } from "./Common.mun"
+import { IconButton, Segmented, DrawerScrim } from "./Common.mun"
 import { surface, look, motionKey, interactProps, rowHeight, controlSide, isHovered } from "./surfaces"
-import { interactive, material } from "./motion"
+import { interactive } from "./motion"
+import { INSPECTOR_WIDTH } from "./panes"
 import { Patch } from "./Pages.mun"
 import { tokenCount, activeProvider, subscription, resetLabel } from "./status"
 import {
@@ -305,6 +306,7 @@ export struct WorkspacePanel: View {
         Spacer()
         IconButton(icon: "refresh", label: "Refresh workspace", action: { refreshInspector() }).disabled(!connected())
         IconButton(icon: "inspector", label: "Hide workspace panel", action: { toggleInspector(false) })
+          .withProps({ "data-pane-close": "true" })
       }.withProps({ className: "panel-header" }).style({ width: "100%" })
       ScrollView() {
         VStack(alignment: .stretch, spacing: 0) {
@@ -330,22 +332,14 @@ export struct WorkspacePanel: View {
         .style({ flex: "1 1 0", minHeight: "0", width: "100%" })
     }
     .withProps({ id: "workspace-panel", role: isDesktop.value ? "complementary" : "dialog", "aria-modal": isDesktop.value ? undefined : "true", "aria-label": "Workspace panel", ref: inspectorRef })
-    .style({ width: "320px", maxWidth: "calc(100vw - 24px)", height: "100%", flex: "none", position: isDesktop.value ? "relative" : "fixed", top: "0", right: "0", zIndex: "var(--z-pane)" })
+    .style({ width: INSPECTOR_WIDTH + "px", maxWidth: "calc(100vw - 24px)", flex: "none", position: isDesktop.value ? "relative" : "fixed", top: "0", right: "0", zIndex: "var(--z-pane)" })
   }
 }
 
+/** The workspace panel's scrim, while the panel is a drawer (below desktop width). */
 export struct InspectorScrim: View {
   let open: Bool
   var body: some View {
-    ZStack(alignment: .center) {
-      Button("") { toggleInspector(false) }
-        .accessibilityLabel("Close workspace panel")
-        .withProps({ className: "drawer-scrim", tabindex: "-1" })
-        .disabled(!open)
-    }
-    .background(open ? color.scrim : "transparent")
-    .animation(material, value: open)
-    .allowsHitTesting(open)
-    .withProps({ className: "drawer-scrim-layer", "aria-hidden": !open })
+    DrawerScrim(open: open, label: "Close workspace panel", close: () => { toggleInspector(false) })
   }
 }

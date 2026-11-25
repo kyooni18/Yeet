@@ -4,6 +4,7 @@ import { remote, startRemote } from '@/app/state'
 import { beginEdit } from '@/app/composer'
 import { applyTheme } from '@/app/theme'
 import { publishMotionTokens } from '@/app/motion'
+import { publishPaneTokens } from '@/app/panes'
 import '@/app/markdown'
 import '@/app/shellJob'
 import App from '@/app/App.mun'
@@ -13,6 +14,7 @@ const root = document.getElementById('root')
 if (!root) throw new Error('Yeet Remote root element is missing.')
 
 publishMotionTokens()
+publishPaneTokens()
 startRemote(beginEdit)
 mount(App, root)
 

@@ -3,7 +3,7 @@ import { workIcon } from "./workIcons"
 import { color, mono } from "./theme"
 import { isRoomy, isTouch } from "./state"
 import { fill, ink, weight, motionKey, interactProps, interactionKey, isHovered, isPressed, controlSide, keySide, look, surface } from "./surfaces"
-import { interactive, snappy, spinRef } from "./motion"
+import { interactive, snappy, material, spinRef } from "./motion"
 import { GlassIf } from "./Blur.mun"
 
 /** A small, neutral activity ring; never attached to provider narration.
@@ -319,5 +319,27 @@ export struct IconButton: View {
     .scaleEffect(isPressed(key.value) ? 0.94 : 1)
     .opacity(revealed || isHovered(key.value) || isTouch.value ? 1 : 0)
     .modifier(surface(look(key.value, { ink: color.muted }), 8, revealed || isTouch.value))
+  }
+}
+
+/** Dims the window behind a drawer and closes it on an outside tap. Stays mounted so its
+ * tint springs in and out. Mün sizes a ZStack to fit its content, which for a fixed layer
+ * whose only child is absolutely positioned is zero: the layer states its own size. */
+export struct DrawerScrim: View {
+  let open: Bool
+  let label: String
+  let close: () => void
+  var body: some View {
+    ZStack(alignment: .center) {
+      Button("") { close() }
+        .accessibilityLabel(label)
+        .withProps({ className: "drawer-scrim", tabindex: "-1" })
+        .disabled(!open)
+    }
+    .background(open ? color.scrim : "transparent")
+    .animation(material, value: open)
+    .allowsHitTesting(open)
+    .withProps({ className: "drawer-scrim-layer", "aria-hidden": !open })
+    .style({ width: "100%", maxWidth: "none", height: "100%" })
   }
 }
