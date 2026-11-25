@@ -5,7 +5,7 @@ import { color, mono } from "./theme"
 import {
   remote, isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, modelName, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, isWorking, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
 } from "./state"
-import { snappy, breathe, interactive } from "./motion"
+import { snappy, interactive, breatheRef } from "./motion"
 import { interactProps, isHovered, look, surface, disclosureRow, controlSide } from "./surfaces"
 import {
   text, attachments, canAttach, setText, primary, primaryEnabled, cancelEdit, chooseSuggestion, suggestions, onKeyDown,
@@ -624,15 +624,12 @@ struct Composer: View {
  * every pane, and breathes. The outer layer fades in and out with the view; the inner one
  * breathes. Background only: everything paints over it and clicks pass through. */
 export struct WorkingWash: View {
-  @State var lit: Bool = false
   var body: some View {
     ZStack() {
       ZStack() {}
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background("radial-gradient(130% 70% at 50% 100%, color-mix(in srgb, var(--accent) 26%, transparent) 0, color-mix(in srgb, var(--accent) 9%, transparent) 45%, transparent 75%)")
-        .opacity(lit.value ? 1 : 0.3)
-        .animation(breathe, value: lit.value)
-        .onAppear { lit.value = true }
+        .withProps({ ref: breatheRef })
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .allowsHitTesting(false)
