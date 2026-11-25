@@ -422,17 +422,22 @@ export function isNewChat(): boolean {
 export const showJumpToLatest = State(false)
 let conversationElement: HTMLElement | null = null
 
+/** Shows or hides the chip with the snappy spring, so its transition plays. */
+function setJumpToLatest(visible: boolean) {
+  if (showJumpToLatest.value !== visible) withAnimation(snappy, () => { showJumpToLatest.value = visible })
+}
+
 export function jumpToLatest() {
   if (!conversationElement) return
   conversationElement.scrollTop = conversationElement.scrollHeight
   conversationElement.focus({ preventScroll: true })
-  showJumpToLatest.value = false
+  setJumpToLatest(false)
 }
 
 /** Follow output (including shadow-DOM markdown growth), never drag a reader down. */
 function pinToBottom(element: HTMLElement) {
   conversationElement = element
-  showJumpToLatest.value = false
+  setJumpToLatest(false)
   let pinned = true
   const follow = () => { if (pinned) element.scrollTop = element.scrollHeight }
   // Streaming mutates the DOM in many tasks per frame, and reading scrollHeight
@@ -444,7 +449,7 @@ function pinToBottom(element: HTMLElement) {
   }
   const onScroll = () => {
     pinned = element.scrollHeight - element.scrollTop - element.clientHeight < 80
-    if (showJumpToLatest.value !== !pinned) showJumpToLatest.value = !pinned
+    setJumpToLatest(!pinned)
   }
   const context = () => {
     const snapshot = remoteStore.getSnapshot()
@@ -458,7 +463,7 @@ function pinToBottom(element: HTMLElement) {
     lastContext = next
     resetTranscriptWindow()
     pinned = true
-    showJumpToLatest.value = false
+    setJumpToLatest(false)
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(follow)
   })

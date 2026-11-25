@@ -587,9 +587,7 @@ export struct Chat: View {
           Spacer()
         }
         .withProps({ className: "jump-latest-anchor" })
-        .offset(y: showJumpToLatest.value ? 0 : 2)
-        .opacity(showJumpToLatest.value ? 1 : 0)
-        .animation(.spring(), value: showJumpToLatest.value)
+        .transition(Transition.opacity.combined(Transition.move("bottom", 10)))
       }
       ComposerBlur()
       Composer()
