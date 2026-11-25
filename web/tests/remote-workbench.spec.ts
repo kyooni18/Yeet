@@ -32,7 +32,8 @@ test('large workspace and session lists scroll without displacing navigation or 
   await expect(sidebar.getByRole('combobox')).toHaveCount(0)
   await expect(sidebar.getByRole('button', { name: 'Switch workspace' })).toHaveCount(0)
   const scroll = sidebar.locator('.sidebar-scroll')
-  expect(await scroll.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  // The list renders after the emit; poll rather than read it once.
+  await expect.poll(() => scroll.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
   await sidebar.locator('.session-row').last().focus()
   await expect(sidebar.locator('.session-row').last()).toBeInViewport()
   await expect(sidebar.getByRole('button', { name: 'New session', exact: true })).toBeInViewport()
