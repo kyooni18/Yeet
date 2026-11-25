@@ -130,11 +130,26 @@ impl ToolRegistry {
             .mode
             == SandboxMode::Unlimited;
         let mut match_modes = Vec::new();
+        if let Some(Value::String(encoded)) = request.get("changes") {
+            // normalize_request_shape decodes valid JSON strings; this one is
+            // malformed, almost always from escaping code twice.
+            let detail = serde_json::from_str::<Value>(encoded)
+                .err()
+                .map(|error| format!(" ({error})"))
+                .unwrap_or_default();
+            bail!(
+                "`changes` arrived as a string that is not valid JSON{detail}. Send `changes` as an array of objects, not a JSON-encoded string. For large code edits prefer `patch`, which needs no JSON escaping inside the code."
+            );
+        }
         let paths = {
             let changes = request
                 .get_mut("changes")
                 .and_then(Value::as_array_mut)
-                .ok_or_else(|| anyhow!("apply_file_edits requires changes"))?;
+                .ok_or_else(|| {
+                    anyhow!(
+                        "apply_file_edits requires `patch` or `changes`: [{{path:\"FILE\",edits:[...]}}]"
+                    )
+                })?;
             if changes.is_empty() {
                 bail!("apply_file_edits requires at least one change");
             }
