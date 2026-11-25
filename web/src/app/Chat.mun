@@ -565,7 +565,7 @@ struct Composer: View {
             onPaste: event => { if (canAttach.value && event.clipboardData?.files.length) { event.preventDefault(); addFiles(event.clipboardData.files) } },
           })
           .fontSize(15)
-          .style({ width: "100%", minHeight: "24px", border: "0", outline: "none", background: "transparent", resize: "none", fieldSizing: "content", maxHeight: "40vh", color: "inherit", padding: "0" })
+          .style({ width: "100%", minHeight: "24px", border: "0", outline: "none", background: "transparent", resize: "none", fieldSizing: "content", color: "inherit", padding: "0" })
         HStack(spacing: 4) {
           if canAttach.value {
             IconButton(icon: "plus", label: "Attach files", action: { pickFiles() })

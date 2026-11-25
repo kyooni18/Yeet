@@ -122,18 +122,18 @@
     --accent: #7aa2ff; --accent-hover: #9cb9ff; --accent-ink: #101010;
     --add: #6cd28c; --add-bg: #1a3021; --del: #ff6666; --del-bg: #331d1d;
     --scrim: rgba(0, 0, 0, 0.5); --focus: #7aa2ff; --inspector: #181818;
-      --glass: color-mix(in srgb, var(--panel) 62%, transparent);
+    --glass: color-mix(in srgb, var(--panel) 62%, transparent);
     --glass-toast: color-mix(in srgb, #46464c 58%, transparent);
     --glass-ink: #f5f5f5;
-  --btn-top: #343434; --btn-bottom: #262626; --btn-edge: rgba(0, 0, 0, 0.5);
-  --btn-hi: rgba(255, 255, 255, 0.10); --btn-drop: rgba(0, 0, 0, 0.55);
-  --well: color-mix(in srgb, #000 32%, var(--panel)); --well-shadow: rgba(0, 0, 0, 0.65);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
-  --pane-depth: 0 2px 6px rgba(0, 0, 0, 0.3), 0 14px 36px rgba(0, 0, 0, 0.4);
-  --shadow-pane: 0 0 0 1px rgba(242, 242, 242, 0.08), var(--pane-depth);
-  --shadow-pane-focus: 0 0 0 1px rgba(122, 162, 255, 0.55), var(--pane-depth);
-  --shadow-pane-drop: 0 0 0 2px rgba(122, 162, 255, 0.9), var(--pane-depth);
+    --btn-top: #343434; --btn-bottom: #262626; --btn-edge: rgba(0, 0, 0, 0.5);
+    --btn-hi: rgba(255, 255, 255, 0.10); --btn-drop: rgba(0, 0, 0, 0.55);
+    --well: color-mix(in srgb, #000 32%, var(--panel)); --well-shadow: rgba(0, 0, 0, 0.65);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --pane-depth: 0 2px 6px rgba(0, 0, 0, 0.3), 0 14px 36px rgba(0, 0, 0, 0.4);
+    --shadow-pane: 0 0 0 1px rgba(242, 242, 242, 0.08), var(--pane-depth);
+    --shadow-pane-focus: 0 0 0 1px rgba(122, 162, 255, 0.55), var(--pane-depth);
+    --shadow-pane-drop: 0 0 0 2px rgba(122, 162, 255, 0.9), var(--pane-depth);
     color-scheme: dark;
   }
 }
@@ -157,9 +157,6 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 #main { isolation: isolate; }
 .section-label { font-size: 12px; font-weight: var(--w-emphasis); color: var(--muted); padding: 0 10px; }
 .section-heading { font-size: 14px; font-weight: var(--w-emphasis); }
-
-/* Segmented control: a few peer choices. The selected segment is raised and
-   heavier, and reports aria-pressed; selection never rests on color alone. */
 
 /* Forms grow with their container, not with the width of their placeholder. */
 .form-field { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; padding: 9px 12px; border-radius: var(--r-control); background: var(--well); border: 0; box-shadow: inset 0 1px 3px var(--well-shadow), inset 0 0 0 0.5px var(--btn-edge), 0 1px 0 var(--btn-hi); color: var(--text); font-size: 14px; }
@@ -221,7 +218,7 @@ textarea.form-field { resize: vertical; min-height: 96px; }
 .chat-surface { position: relative; margin-top: calc(-1 * var(--bar-h)); z-index: var(--z-main); }
 .thread-scroll { position: absolute !important; inset: 0; overscroll-behavior: contain; padding-top: var(--bar-h); padding-bottom: var(--composer-h); scroll-padding: calc(var(--bar-h) + 24px) 24px calc(var(--composer-h) + 24px); }
 .topbar { position: relative; z-index: var(--z-bar); box-sizing: border-box; min-height: var(--bar-h); }
-.topbar--floating { background: transparent; border-bottom-color: transparent; }
+.topbar--floating { background: transparent; border-bottom: 0; }
 .bar-blur, .composer-blur { position: absolute; left: 0; right: 0; pointer-events: none; }
 .bar-blur { top: 0; height: calc(100% + 24px); z-index: -1; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 80%, transparent) 0, color-mix(in srgb, var(--bg) 55%, transparent) 60%, transparent 100%); }
 .composer-blur { bottom: 0; height: calc(var(--composer-h) + 32px); z-index: 1; background: linear-gradient(to top, color-mix(in srgb, var(--bg) 85%, transparent) 0, color-mix(in srgb, var(--bg) 55%, transparent) 60%, transparent 100%); }
@@ -240,12 +237,13 @@ textarea.form-field { resize: vertical; min-height: 96px; }
 .composer { padding-bottom: max(12px, env(safe-area-inset-bottom)) !important; }
 :root[data-keyboard-open="true"] .composer { padding-bottom: 8px !important; }
 :root[data-keyboard-open="true"] .composer-hint { display: none; }
-.composer textarea { max-height: min(180px, calc(var(--app-height, 100dvh) * 0.3)) !important; }
-.composer-surface { border-radius: var(--r-surface); }
-.composer textarea { line-height: 1.5; overflow-y: auto; }
+.composer textarea { max-height: min(180px, calc(var(--app-height, 100dvh) * 0.3)) !important; line-height: 1.5; overflow-y: auto; cursor: text; scrollbar-width: thin; overscroll-behavior: contain; caret-color: var(--focus); }
+/* The whole surface is a text target; its buttons keep the default cursor. */
+.composer-surface { border-radius: var(--r-surface); overflow: visible; cursor: text; }
+.composer-surface button, .composer-surface select { cursor: default; }
 .composer-surface > :last-child { min-width: 0; }
-.composer-controls { width: 100% !important; min-width: 0; }
-.model-search { width: 100%; min-width: 0; font-size: 16px !important; }
+/* Composer controls are secondary to the message: small, quiet, one row, centred on one line. */
+.composer-controls { width: calc(100% + 6px) !important; min-width: 0; margin-left: -6px; flex-wrap: wrap; align-items: center; }
 .composer select { min-width: 0; text-overflow: ellipsis; }
 .composer-hint { font-size: 12px; color: var(--faint); text-align: center; }
 
@@ -367,8 +365,7 @@ meter::-moz-meter-bar { background: var(--muted); border-radius: 4px; }
 .status-section { margin-top: 12px; }
 .status-caption { font-size: 12px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
 
-.composer-context { flex: none; font: var(--w-base) 12px/1.5 var(--sans); color: var(--muted); white-space: nowrap; }
-.composer-controls { flex-wrap: wrap; }
+.composer-context { flex: none; font: var(--w-base) 12px/1.5 var(--sans); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Mün passes camel-case stroke attributes through; CSS is reliable across hosts. */
 svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-stroke); }
 
@@ -420,21 +417,12 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 .session-status .section-label, .panel-content > .section-label { padding: 0; }
 .trace-disclosure__details .trace-detail, .trace-disclosure__details .tool-embed, .trace-disclosure__details .tool-pre { width: 100% !important; }
 
-/* Composer controls are secondary to the message: small, quiet, one row. */
-.composer-controls { margin-left: -6px; width: calc(100% + 6px) !important; }
 /* Settings: a label and its explanation on the left, the control on the right,
    every row the same width and rhythm. */
 .setting-section { padding: 14px 0 4px; }
 .sheet-scroll .setting-section:first-child { padding-top: 0; }
 
-/* Settings that open a sheet: the whole row is the target, the chevron says so. */
-
-
 /* Phone and touch polish. Everything here refines a rule above; nothing re-declares layout. */
-/* The floating title bar owns no rule, so it is exactly one bar tall and the transcript starts at the top edge. */
-.topbar--floating { border-bottom-width: 0; }
-/* Composer row: every control is centred on one line and the send key is a true square. */
-.composer-controls { align-items: center; }
 @media (hover: none), (pointer: coarse) {
   /* Fields and disclosures all reach the 44px touch target. */
   .form-field:not(textarea), .model-search, .auth-input { min-height: 44px; }
@@ -457,33 +445,26 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 }
 
 /* Composer field polish. */
-/* The whole surface is a text target; its buttons keep the default cursor. */
-.composer-surface { cursor: text; }
-.composer-surface button, .composer-surface select { cursor: default; }
-.composer textarea { cursor: text; scrollbar-width: thin; overscroll-behavior: contain; caret-color: var(--focus); }
 .composer textarea::placeholder { color: var(--muted); opacity: 0.8; }
-/* A picker reads as a picker: the chevron says it opens, as the model button's does. */
 /* The remove button is 44px on touch; it must not stretch its chip. */
 .attachment-chip { align-items: center; }
 .attachment-chip .icon-button { margin: -8px -2px -8px 0; }
 @media (hover: none), (pointer: coarse) { .attachment-chip .icon-button { margin: -8px -8px -8px -6px; } }
 
 
-/* Model and reasoning share one trigger; the level reads quieter than the model name. */
-.composer-surface { overflow: visible; }
-
 /* New-chat workspace choice lives in the title bar. */
 .workspace-chooser { width: auto !important; max-width: 100%; display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; margin-left: 4px; }
 .workspace-chooser__field { width: auto !important; display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 4px 0 8px; border-radius: var(--r-control); background: var(--hover); color: var(--muted); }
 .workspace-chooser__field svg { flex: none; }
 .workspace-picker { box-sizing: border-box; width: min(220px, 36vw); min-width: 0; height: 28px; padding: 0 18px 0 0; border: 0; border-radius: 0; background: no-repeat right 4px center / 10px 10px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%23888' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5'/%3E%3C/svg%3E"); color: var(--text); font: inherit; font-size: 13px; text-overflow: ellipsis; -webkit-appearance: none; appearance: none; cursor: pointer; }
-.workspace-picker:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-inline); }
+.workspace-picker:focus-visible { outline: none; }
+.workspace-chooser__field:focus-within { outline: 2px solid var(--focus); outline-offset: 0; }
 @media (hover: none), (pointer: coarse) { .workspace-chooser__field { height: 44px; } .workspace-picker { height: 44px; font-size: 16px; } }
 /* The picker hugs the chosen name, so its chevron sits beside it rather than at the end of a fixed field. */
 @supports (field-sizing: content) { .workspace-picker { field-sizing: content; width: auto; max-width: min(220px, 50vw); } }
 
 /* Reasoning slider: filled track, a dot per stop, a round thumb. The native range input stays on top for keyboard and touch. */
-.reasoning-slider { padding: 2px 2px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.reasoning-slider { padding: 4px 2px 12px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
 /* Mün wraps every ZStack child in its own grid cell: stack them as absolute layers instead. */
 .stop-slider { --thumb: 20px; --track-h: 28px; position: relative; display: block !important; width: 100% !important; height: var(--track-h); }
 .stop-slider > div { position: absolute !important; inset: 0; display: block !important; pointer-events: none; }
@@ -506,20 +487,14 @@ svg { stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--icon-st
 @media (hover: none), (pointer: coarse) { .stop-slider { --thumb: 26px; --track-h: 44px; } }
 
 /* Polish pass. Quiet resting states, one hairline for focus, motion only where it explains. */
-.workspace-chooser__field:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
-.composer-context { font-variant-numeric: tabular-nums; }
 .context-ring { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 50%; -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.5px); mask: radial-gradient(circle, transparent 4px, #000 4.5px); }
-.workspace-chooser__field:focus-within { outline-offset: 0; }
-.workspace-picker:focus-visible { outline: none; }
 .workspace-picker option { color: initial; }
 
 /* Model sheet: labelled sections, a search field with its glass, and rows that read as one list. */
 .sheet-section-label { font-size: 12px; color: var(--muted); padding: 4px 2px 0; }
-.model-search { box-sizing: border-box; height: 36px; padding: 0 12px 0 34px !important; border: 0; border-radius: var(--r-control); background: var(--well) no-repeat 11px center / 14px 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.4 15.4l4.6 4.6'/%3E%3C/svg%3E"); box-shadow: inset 0 0 0 0.5px var(--btn-edge); color: inherit; font: inherit; outline: none; -webkit-appearance: none; appearance: none; transition: box-shadow var(--motion-fast); }
+.model-search { box-sizing: border-box; width: 100%; min-width: 0; font-size: 16px !important; height: 36px; padding: 0 12px 0 34px !important; border: 0; border-radius: var(--r-control); background: var(--well) no-repeat 11px center / 14px 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.4 15.4l4.6 4.6'/%3E%3C/svg%3E"); box-shadow: inset 0 0 0 0.5px var(--btn-edge); color: inherit; font: inherit; outline: none; -webkit-appearance: none; appearance: none; transition: box-shadow var(--motion-fast); }
 .model-search:focus { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus) 60%, transparent); }
 .model-search::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 .model-search::placeholder { color: var(--muted); opacity: 0.8; }
-.reasoning-slider { padding: 4px 2px 12px; margin-bottom: 8px; }
-.stop-slider__fill { transition: none; }
 :root[data-appearance="dark"] .stop-slider__input::-webkit-slider-thumb { background: radial-gradient(circle, var(--accent) 0 3px, #f2f2f2 3.5px); }
 @media (hover: none), (pointer: coarse) { .model-search { height: 44px; } }
