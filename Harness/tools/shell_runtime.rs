@@ -1036,8 +1036,14 @@ mod redundant_cd_tests {
             Some((cwd.clone(), "ls"))
         );
         assert_eq!(leading_cd_target("cd missing && ls", &cwd, None), None);
-        assert_eq!(leading_cd_target("cd $OTHER/sub && ls", &cwd, Some(&cwd)), None);
-        assert_eq!(leading_cd_target("cd '$HOME/sub' && ls", &cwd, Some(&cwd)), None);
+        assert_eq!(
+            leading_cd_target("cd $OTHER/sub && ls", &cwd, Some(&cwd)),
+            None
+        );
+        assert_eq!(
+            leading_cd_target("cd '$HOME/sub' && ls", &cwd, Some(&cwd)),
+            None
+        );
         assert_eq!(leading_cd_target("cd ~root && ls", &cwd, Some(&cwd)), None);
     }
 }
