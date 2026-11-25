@@ -545,17 +545,16 @@ struct Composer: View {
   }
 }
 
-/** While the session works the whole window glows from its edges and breathes: an accent
- * bloom rising from the bottom plus an inner edge glow. The outer layer fades in and out
- * with the view; the inner one breathes. Clicks pass through. */
+/** While the session works an accent bloom rises from the bottom of the window, behind
+ * every pane, and breathes. The outer layer fades in and out with the view; the inner one
+ * breathes. Background only: everything paints over it and clicks pass through. */
 export struct WorkingWash: View {
   @State var lit: Bool = false
   var body: some View {
     ZStack() {
       ZStack() {}
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background("radial-gradient(150% 65% at 50% 100%, color-mix(in srgb, var(--accent) 24%, transparent) 0, color-mix(in srgb, var(--accent) 8%, transparent) 45%, transparent 75%)")
-        .style({ boxShadow: "inset 0 0 160px color-mix(in srgb, var(--accent) 26%, transparent)" })
+        .background("radial-gradient(130% 70% at 50% 100%, color-mix(in srgb, var(--accent) 26%, transparent) 0, color-mix(in srgb, var(--accent) 9%, transparent) 45%, transparent 75%)")
         .opacity(lit.value ? 1 : 0.3)
         .animation(breathe, value: lit.value)
         .onAppear { lit.value = true }

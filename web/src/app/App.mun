@@ -52,6 +52,11 @@ struct Toast: View {
 struct Shell: View {
   var body: some View {
     HStack(alignment: .stretch, spacing: 0) {
+      if working() === true {
+        WorkingWash()
+          .id("working-wash")
+          .transition(Transition.opacity)
+      }
       Element("div", {}) {
         if sidebarOpen.value {
           Sidebar()
@@ -80,11 +85,6 @@ struct Shell: View {
             .transition(Transition.move("trailing", 336))
         }
       }.withProps({ className: "pane-slot pane-slot--trailing", "data-open": inspectorOpen.value && isDesktop.value })
-      if working() === true {
-        WorkingWash()
-          .id("working-wash")
-          .transition(Transition.opacity)
-      }
       SheetBlur(open: sheet.value !== "none").id("sheet-blur")
       if sheet.value !== "none" {
         SheetLayer().id("sheet")
@@ -95,7 +95,7 @@ struct Shell: View {
     }
     .background(color.bg)
     .foregroundStyle(color.text)
-    .style({ width: "100%", height: "var(--app-height, 100dvh)", overflow: "hidden" })
+    .style({ width: "100%", height: "var(--app-height, 100dvh)", overflow: "hidden", isolation: "isolate" })
   }
 }
 
