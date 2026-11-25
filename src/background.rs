@@ -1362,7 +1362,9 @@ mod owned_socket_tests {
         let reclaimed = bind_owned_socket(&socket).expect("stale socket is reclaimed");
 
         // While that listener is alive, a second owner must fail rather than steal the path.
-        let error = bind_owned_socket(&socket).err().expect("live socket is kept");
+        let error = bind_owned_socket(&socket)
+            .err()
+            .expect("live socket is kept");
         assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
         drop(reclaimed);
         std::fs::remove_dir_all(dir).unwrap();
