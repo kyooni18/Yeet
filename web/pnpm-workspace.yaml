@@ -1,0 +1,12 @@
+minimumReleaseAgeExclude:
+  - '@mun-ui/animation@0.2.1'
+  - '@mun-ui/astro@0.2.1'
+  - '@mun-ui/compiler@0.2.1'
+  - '@mun-ui/core@0.2.1'
+  - '@mun-ui/execution@0.2.1'
+  - '@mun-ui/progressive-blur@0.2.1'
+  - '@mun-ui/react@0.2.1'
+  - '@mun-ui/ui@0.2.1'
+  - '@mun-ui/vite@0.2.1'
+  - '@mun-ui/vue@0.2.1'
+  - '@mun-ui/web@0.2.1'
