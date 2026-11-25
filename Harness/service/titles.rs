@@ -81,9 +81,7 @@ pub(super) fn generate_session_title(
     bridge: &BridgeHandle,
     title: &TitleRequest,
 ) -> Result<String> {
-    let system = format!(
-        "Generate a short label for coding session, not a summary or sentence. Return exactly one plain-text title and nothing else. Aim for 2-3 words; never exceed {TITLE_MAX_WORDS} words or {TITLE_MAX_CHARS} characters. Name only the core task or topic. Start directly with that task or topic, never narration such as 'The user wants a', 'The user asks', or 'I need to'. Omit filler, request phrasing, explanations, and secondary details. Preserve a project or symbol name only when essential, and use the same language as the request when natural. Examples: 'Fix login redirect', 'Shorter session titles', 'Rust TUI migration'. Do not use quotes, Markdown, a trailing period, or a 'Title:' prefix."
-    );
+    let system = "Generate a short label for a coding session. The label must be a noun or noun phrase that names the core subject, product, feature, or problem of the request. Do not write a verb phrase, a clause, or a full sentence. Return exactly one plain-text title and nothing else. Omit filler, request phrasing, explanations, and secondary details. Preserve a project or symbol name when it is the subject. Use the same language as the request when natural. English examples: 'LLVM compiler usage scope', 'Mün animation bug', 'Rust TUI migration'. Korean examples: 'LLVM 컴파일러의 사용 범위', 'Mün 애니메이션 버그', '세션 제목 생성'. Never start with narration such as 'The user wants a', 'The user asks', or 'I need to'. Do not use quotes, Markdown, a trailing period, or a 'Title:' prefix.".to_owned();
     let excerpt = title_prompt_excerpt(&title.user_text);
     let mut request = CallRequest::simple(
         title.model.clone(),
