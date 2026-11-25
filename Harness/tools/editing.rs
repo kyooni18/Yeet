@@ -41,6 +41,7 @@ impl ToolRegistry {
     fn apply_file_edits_inner(&mut self, arguments: &Value, cancel: &AtomicBool) -> Result<String> {
         self.sync_edit_state();
         let mut request = arguments.clone();
+        normalize_request_shape(&mut request);
         if let Some(patch) = request.get("patch").and_then(Value::as_str) {
             if request.get("changes").is_some() {
                 bail!("apply_file_edits takes either patch or changes, not both");
@@ -667,6 +668,89 @@ fn concrete_edit_range(edit: &Value) -> Option<(usize, usize)> {
     }
 }
 
+/// Repairs request shapes models commonly send whose intent is unambiguous:
+/// `changes` encoded as a JSON (or patch) string, a single top-level `path`
+/// for path-less changes, top-level `edits`, and bare edits placed directly
+/// in `changes`. Anything still ambiguous is left for validation to reject.
+fn normalize_request_shape(request: &mut Value) {
+    let Some(object) = request.as_object_mut() else {
+        return;
+    };
+    if let Some(Value::String(encoded)) = object.get("changes") {
+        if encoded.trim_start().starts_with("*** Begin Patch") {
+            if !object.contains_key("patch") {
+                let patch = object.remove("changes").expect("changes present");
+                object.insert("patch".into(), patch);
+            }
+        } else if let Ok(decoded) = serde_json::from_str::<Value>(encoded) {
+            let decoded = match decoded {
+                Value::Object(_) => Value::Array(vec![decoded]),
+                other => other,
+            };
+            object.insert("changes".into(), decoded);
+        }
+    }
+    let top_path = object
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if !object.contains_key("changes")
+        && !object.contains_key("patch")
+        && let Some(path) = &top_path
+        && (object.contains_key("edits") || object.contains_key("fileOp"))
+    {
+        let mut change = Map::new();
+        change.insert("path".into(), json!(path));
+        for key in ["edits", "fileOp", "snapshot"] {
+            if let Some(value) = object.remove(key) {
+                change.insert(key.into(), value);
+            }
+        }
+        object.insert("changes".into(), json!([change]));
+    }
+    let Some(changes) = object.get_mut("changes").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let is_bare_edit = |value: &Value| {
+        value.get("kind").is_some() && value.get("edits").is_none() && value.get("fileOp").is_none()
+    };
+    let mut repaired: Vec<Value> = Vec::with_capacity(changes.len());
+    for mut change in changes.drain(..) {
+        if is_bare_edit(&change) {
+            let target = change
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| top_path.clone());
+            if let Some(object) = change.as_object_mut() {
+                object.remove("path");
+            }
+            // Join the previous change for the same file, else start one.
+            let previous = repaired.last_mut().filter(|last| {
+                target.is_none() || last.get("path").and_then(Value::as_str) == target.as_deref()
+            });
+            match previous.and_then(|last| last.get_mut("edits").and_then(Value::as_array_mut)) {
+                Some(edits) => edits.push(change),
+                None => match target {
+                    Some(path) => repaired.push(json!({"path": path, "edits": [change]})),
+                    None => repaired.push(change),
+                },
+            }
+            continue;
+        }
+        if let (Some(path), Some(object)) = (&top_path, change.as_object_mut())
+            && !object.contains_key("path")
+        {
+            object.insert("path".into(), json!(path));
+        }
+        repaired.push(change);
+    }
+    *changes = repaired;
+    if top_path.is_some() {
+        object.remove("path");
+    }
+}
+
 /// Accepts the flat range shape used by older Yeet prompts and sessions.
 ///
 /// Current edits place line anchors under `range`. Models can retain the older
@@ -760,6 +844,36 @@ fn merge_same_path_edits(changes: &mut Vec<Value>) {
 #[cfg(test)]
 mod contract_tests {
     use super::*;
+
+    #[test]
+    fn common_misshapen_requests_are_repaired() {
+        let edit = json!({"kind":"replaceText","oldText":"a","newText":"b"});
+        // Shapes observed in failed session calls.
+        let cases = [
+            json!({"changes": json!([{"path":"x.rs","edits":[edit]}]).to_string()}),
+            json!({"path":"x.rs","changes": json!([{"edits":[edit]}]).to_string()}),
+            json!({"path":"x.rs","changes":[{"edits":[edit]}]}),
+            json!({"path":"x.rs","changes":[edit]}),
+            json!({"path":"x.rs","edits":[edit]}),
+        ];
+        for mut request in cases {
+            normalize_request_shape(&mut request);
+            assert_eq!(
+                request,
+                json!({"changes":[{"path":"x.rs","edits":[edit]}]}),
+                "repaired shape"
+            );
+        }
+        let mut stray = json!({"changes":[{"path":"a.rs","edits":[edit]}, edit]});
+        normalize_request_shape(&mut stray);
+        assert_eq!(
+            stray,
+            json!({"changes":[{"path":"a.rs","edits":[edit, edit]}]})
+        );
+        let mut patch = json!({"changes":"*** Begin Patch\n*** End Patch"});
+        normalize_request_shape(&mut patch);
+        assert!(patch.get("patch").is_some() && patch.get("changes").is_none());
+    }
 
     #[test]
     fn externalized_edit_preserves_outcome_and_full_retrievable_result() {
