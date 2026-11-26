@@ -1,45 +1,415 @@
-# Chapter 06 — Shell engine, sandbox, edit daemon, web search, MCP (server + client runtime)
+# Chapter 06 — Shell engine, sandbox, edit daemon, web search, MCP (server + client), request policy
 
-Sources: `src/shell.rs`, `src/shell/{environment,log,parse,policy,selection}.rs`, `src/sandbox.rs` (2-line re-export), `Harness/sandbox.rs`, `src/edit.rs`, `src/web_search.rs`, `src/web_search/{install,normalize,setup}.rs`, `src/mcp_server.rs`, `src/mcp_server/{attachments,auth,daemon,http,trace}.rs`, `Harness/core/mcp_runtime.rs`, `RuntimeSource/src/mcp.ts`, plus `RuntimeSource/src/request-policy.ts` (provider reasoning policy, referenced by Ch02). Test modules omitted.
+Sources: `src/shell.rs`, `src/shell/{environment,log,parse,policy,selection}.rs`, `Harness/sandbox.rs`, `src/edit.rs` + `RuntimeSource/src/edit-backend/*`, `src/web_search.rs` + `src/web_search/{install,normalize,setup}.rs`, `src/mcp_server.rs` + `src/mcp_server/{attachments,auth,daemon,http,trace}.rs` + `src/mcp_server/http/{auth_support,runtime_support,wire}.rs`, `RuntimeSource/src/{mcp,mcp-auth,sse,request-policy}.ts`. Test modules omitted.
 
-Method: §1–§9 give boundaries, constants, formats and rules in tables/prose; §10 reproduces the complete non-test reference source and is normative for every branch (source wins over prose).
+Method: §1–§12 are the prose specification (normative, derived from a full read); §13 is the verbatim non-test Rust source appendix, to be consulted for any literal string/table not inlined (source wins over prose on conflict; none known).
 
-## 1. Shell engine (`src/shell.rs` + `src/shell/*`)
-- **Process environment** (`environment.rs`): model-run commands get anti-pager/anti-prompt/anti-animation variables (list in source); when Yeet itself has no login `PATH` (launched from Finder/Dock), it recovers the login shell `PATH` by running the user's shell and printing `__YEET_LOGIN_PATH__<path>` with a 5 s deadline. PTY jobs are interactive and skip the non-interactive variables.
-- **Transcript log** (`log.rs`): disk-backed append log, per-command limit `SHELL_LOG_LIMIT = 64 MiB`, per-session `SESSION_SHELL_LOG_LIMIT = 512 MiB`; pages by byte offset (`wait_text`, `wait_events`, `snapshot` → `{truncated, error, complete,…}`), `finish()` marks EOF and wakes waiters. Ephemeral logs share an `event_budget` counter.
-- **Parsing & policy** (`parse.rs`, `policy.rs`): bash syntax tree via tree-sitter-bash extracts *every* simple command (pipelines, `&&`/`||` lists, subshells, `if`/loop bodies, `$(…)`, backticks, process substitution, heredocs fed to shells, `eval`, `xargs`, `find -exec`) with unquoted words; policy classifies each as read-only or write-capable using the literal tables `WRITE_EXECUTABLES`, `GIT_MUTATING`, `DEPENDENCY_TOOLS`, `DEPENDENCY_MUTATING`, `HARMLESS_ASSIGNMENTS`, recursion cap `MAX_NESTED_SHELL_POLICY_DEPTH = 32`; when the parser cannot read part of a command the legacy word splitter (`split_shell_segments`: split on `; | & \n \r` outside quotes with backslash escapes) also runs. `restricted_operation(command)`, `command_rule_problem(rule)`, `allowed_by_command_rules(command, rules)` live here / in `shell.rs`.
-- **Launch selection** (`selection.rs`): chooses shell executable / `LaunchSpec` for `shell`, `mode: direct` (executable+args) vs shell string, `loadConfig`, `login`, `pty`.
-- **Execution** (`shell.rs`): `run_shell_session(ShellExecutionRequest{command, workspace_root, working_directory, timeout_seconds, capture_bytes, allow_write, unrestricted, force_sandboxed, cancel}, ShellSessionOptions{progress, track_cwd, direct, shell, load_config, login, pty})` → `ShellResult` (fields serialised camelCase; includes `exit_code`, `succeeded`, `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated`, `final_working_directory`, durations; exact set in source). Sandboxed runs use the macOS `sandbox-exec` profile generated from `SandboxPolicy` (§2); unrestricted runs bypass it. Exit code 130 = interrupted.
+Contents: 1 sandbox policy · 2 shell engine · 3 shell policy decision table · 4 transcript log · 5 edit daemon · 6 web search/read · 7 Yeet MCP server · 8 MCP client · 9 request reasoning policy · 10 security · 11 porting · 12 UNVERIFIED · 13 appendix.
 
-## 2. Sandbox policy (`Harness/sandbox.rs`)
-`SandboxStore::new(workspace_root)` persists `<workspace>/.yeet/sandbox.json` (private perms; refuses symlinks). `SandboxPolicy` fields (from usage in Ch03/Ch04): `mode` (`SandboxMode`: Sandboxed | Unlimited | …), `auto_approve`, `workspace_read` (`WorkspaceRead::All|…`), `allowed_commands: BTreeSet<Vec<String>>` (prefix rules), network endpoints, environment entries, secret ids, limits. Validators: `validate_environment`, `validate_relative_path`, `validate_secret_id`, `validate_command_rule` (all in source). Sandboxed commands may write only inside the workspace root and a scratch HOME/TMPDIR; `.yeet/sandbox.json` and `.git` metadata stay read-only; network is denied unless allowed. Full serialization, defaults and profile generation: §10.
+## 1. Sandbox policy (`Harness/sandbox.rs`) — complete behavior
 
-## 3. Edit daemon (`src/edit.rs`)
-Validates and commits line-edit batches produced by Ch03 §12 under the workspace flock; atomic replace per file; reports per-file results. Details: §10.
+### 1.1 Types
+| Type | Definition |
+|---|---|
+| `SandboxMode` | `"sandboxed"` (default) \| `"unlimited"` (serde lowercase) |
+| `WorkspaceRead` | `None` \| `All` \| `Paths(set<relative path>)` |
+| `NetworkEndpoint` | `{host:lowercased string, port:u16\|null}`; ordered by (host, port) |
+| `SandboxLimits` | `{wallTimeSeconds:u64, maxStdoutBytes, maxStderrBytes, maxMemoryBytes:u64, maxProcesses}` |
+| `SandboxPolicy` (in-memory) | `mode, auto_approve, workspace_read, workspace_writable (never persisted; false on load), scratch_writable, network_allow:set, environment:map, secret_ids:set, limits, allowed_commands:set<Vec<string>>` |
 
-## 4. Web search (`src/web_search*.rs`)
-Capability id `web-search`. Backends (`ServiceBackend`, Ch04 §5): built-in, agent-reach (Exa MCP at `https://mcp.exa.ai/mcp`, installed from `https://github.com/Panniantong/agent-reach/archive/main.zip`), SearXNG (default `http://127.0.0.1:8888`), external MCP server. Constants: startup timeout 15 s, agent-reach operation timeout 20 s, restart backoff 3 s, search log cap 8 MiB. `normalize.rs` maps provider results to a common result shape; `setup.rs` plans/tests setup (detected executable ≠ search works; tests do real connectivity checks); `install.rs` performs managed installs.
+Defaults (`SandboxPolicy::default`): mode sandboxed, auto_approve false, workspace_read None, workspace_writable false, scratch_writable **true**, empty network/env/secrets/commands, limits `{wallTimeSeconds:86400, maxStdoutBytes:1048576, maxStderrBytes:1048576, maxMemoryBytes:536870912, maxProcesses:32}`. `SandboxPolicy::unlimited()` (returned when no policy file exists): default + `mode=unlimited, auto_approve=true, workspace_read=All`.
 
-## 5. Yeet MCP server (`src/mcp_server*`)
-Yeet exposes itself as an MCP server (stdio and streamable HTTP). Protocol versions: modern `2026-07-28`; legacy accepted `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`. Defaults: bind `127.0.0.1`, port `7332`. Tool-list cache TTL 1000 ms; max JSON nesting 64; stdio orphan startup grace 3 s; control timeout 750 ms; start retries 80 × 50 ms.
-HTTP limits: header ≤64 KiB, body ≤8 MiB, connection timeout 30 s, ≤64 workers (4 MiB stacks); session header `mcp-session-id`; session idle TTL 30 min; legacy runtime idle TTL 5 min (reap every 30 s); legacy handle idle 30 min; sticky idle 30 min; legacy affinity handles ≤8192; runtime init timeout 15 s; fixed-lane wait 15 s (retry 10 ms); runtime-unavailable JSON-RPC error code `-32001`; runtime thread stack 8 MiB.
-OAuth (auth.rs): auth code TTL 5 min; access token 12 h; refresh token 30 d; scopes `mcp`, `offline_access` (+ Gemini compat scopes, list in source); ≤1024 registered clients; ≤10 authorize failures per 60 s window. Attachments (attachments.rs): external-file format version 1. `HELP` text of the daemon CLI is verbatim in source.
+### 1.2 Validation (exact error strings)
+- Limits: wallTimeSeconds 1..=86400 → `invalid wallTimeSeconds`; maxStdoutBytes / maxStderrBytes 1..=67108864 → `invalid maxStdoutBytes` / `invalid maxStderrBytes`; maxMemoryBytes 67108864..=34359738368 → `invalid maxMemoryBytes`; maxProcesses 1..=1024 → `invalid maxProcesses`.
+- `validate_relative_path(v)`: reject (`invalid workspace-relative path: {v}`) if empty, >4096 bytes, contains NUL or `\`, starts or ends with `/`, or any path component is not a plain name (`.`, `..`, empty). Returns v unchanged.
+- `validate_command_rule(rule)`: 1..=8 words (`An allowed command needs one to eight words`); every word non-empty, ≤256 bytes, no NUL/CR/LF (`Allowed command words must be non-empty single-line text`).
+- `validate_environment(map)`: key non-empty, first char `_` or ASCII letter, rest `_`/ASCII alnum (`invalid environment key: {key}`); value no NUL (`invalid environment value for {key}`).
+- `validate_secret_id(v)`: 1..=128 bytes of ASCII alnum or `-._` (`invalid secret id: {v}`).
+- `validate_host(h)`: (after ASCII-lowercasing) 1..=253 bytes, no leading/trailing `.`; each dot-label 1..=63 bytes, alnum at both ends, interior alnum or `-` (`invalid network host: {h}`).
 
-## 6. MCP client runtime (sidecar `RuntimeSource/src/mcp.ts`, `Harness/core/mcp_runtime.rs`)
-Client info `{name:"yeet",version:"0.1.0"}`; capabilities `{elicitation:{form:{}}}`; preferred protocol `2026-07-28`, legacy fallback `2025-11-25`; connect timeout 15 s; request timeout 60 s. Transports: `stdio` (`command,args,env,cwd`) and `http` (`url,headers`, SSE via `sse.ts`, OAuth via `mcp-auth.ts`). `McpTool{server,name,qualifiedName,title?,description?,inputSchema,outputSchema?}`; `McpServerStatus` adds `connected, protocol?, era?: modern|legacy`. Native-app approval elicitations are surfaced as `NativeAppApprovalRequest{requestId,server,tool,bundleId?,appName?,operation,message}` (Ch04 §3). `mcp_runtime.rs` is the Rust-side stub/handle (51 lines).
+### 1.3 On-disk: `<workspace>/.yeet/sandbox.json` (pretty JSON + trailing `\n`, mode 0600, dir 0700)
+```json
+{ "version": 1,
+  "mode": "sandboxed",              // default "sandboxed" when absent
+  "autoApprove": false,             // default false when absent
+  "workspaceRead": {"mode":"none|all|paths", "paths":["src","docs"]},   // paths only for mode paths; required non-empty there
+  "scratchWritable": true,
+  "networkAllow": [{"host":"example.com","port":443}],   // port null = any
+  "environment": {"KEY":"value"},
+  "secretIDs": ["id"],              // alias "secretIds" accepted on read; written as secretIDs
+  "limits": {"wallTimeSeconds":86400,"maxStdoutBytes":1048576,"maxStderrBytes":1048576,"maxMemoryBytes":536870912,"maxProcesses":32},
+  "allowedCommands": [["cargo","build"]]   // omitted when empty
+}
+```
+All of version, workspaceRead, scratchWritable, networkAllow, environment, secretIDs, limits are required; unknown fields anywhere (including inside workspaceRead and network entries) are rejected (`deny_unknown_fields`). Load algorithm: `.yeet` dir absent → `unlimited()`; dir symlink → `Refusing sandbox policy symlink: <path>`; file absent → `unlimited()`; file symlink → same error; parse failure → `Invalid sandbox policy: document does not match version 1 schema`; version≠1 → `Unsupported sandbox policy version: {n}`; workspaceRead.mode `none`/`all` with `paths` present → `workspaceRead.paths is only valid for paths mode`; `paths` missing → `workspaceRead.paths is required`; empty → `workspaceRead.paths must contain at least one path`; other mode → `invalid workspaceRead.mode: {m}`; each path through `validate_relative_path`; endpoints through `NetworkEndpoint::new`; env/secret/limit/rule validation as above; **legacy migration**: if limits equal exactly `{wallTimeSeconds:30, others default}` they are replaced by current defaults; finally `normalize_network` drops every port-specific endpoint whose host also has a port-less (wildcard) entry. Save: validates limits/env/secrets/rules, creates dir 0700, refuses symlinks, writes temp `.sandbox.json.<pid>.<uuid>.tmp` (0600) then atomic replace, then chmod 0600. A `Paths` set that is empty serializes as mode `none`. `reset` deletes the file (symlink refused).
+Constructor: `SandboxStore::new(root)` canonicalizes (`Sandbox workspace root is not a directory: <root>`).
 
-## 7. Provider request policy (`RuntimeSource/src/request-policy.ts`)
-Applied by the sidecar to every `CallRequest` (reasoning/thinking options per provider); exact algorithm verbatim in §10.x. Highlights: reasoning level from `metadata.reasoningLevel` (low|medium|high|xhigh|max); auxiliary purposes `session-title` and `context-compaction`; OpenAI effort normalization (xhigh/max only for gpt ≥5.6, else high); Anthropic adaptive/manual thinking with `output_config.effort`; Gemini 3 `thinkingLevel`, 2.5 `thinkingBudget` 1024/8192/24576; EXAONE `reasoning_effort` low/high/max + `preserve_thinking`; OpenRouter `reasoning` object; generic OpenAI-compatible gets `reasoning:{effort}`.
+### 1.4 Policy intersection (`restricted_to(a, b)`, used with `trusted_maximum`, §2.4)
+mode Unlimited only if both Unlimited; auto_approve = AND; workspace_writable AND; scratch_writable AND; secrets/allowed_commands = set intersection; environment = entries equal in both; limits = per-field min; network: for each lhs endpoint, find rhs endpoint with same host: ports (None,None)→lhs; (None,Some)→rhs; (Some,None)→lhs; equal ports→lhs; else dropped. WorkspaceRead: None∩x = None; All∩x = x; Paths∩Paths = for each pair keep the more specific of (left,right) when one contains the other (`p==root || p startswith root+"/"`), empty → None. `WorkspaceRead::allows(path)`: All true; None false; Paths: any root with `path==root || path startswith root/`.
 
-## 8. Security rules (this chapter)
-- Sandbox policy file and `.git` metadata unwritable from sandboxed commands; permission prefix rules must be narrow (`command_rule_problem`) and cover the command; rules are only saved when a human actually saw the prompt.
-- HTTP MCP server binds loopback by default; OAuth with PKCE-style code flow, short-lived codes, bounded client registrations, failure rate limiting.
-- Project/sandbox settings files refuse symlinks, are written 0600 via temp+atomic rename.
+## 2. Shell execution engine (`src/shell.rs`, macOS/Unix focus)
 
-## 9. Porting notes
-tree-sitter-bash → SwiftTreeSitter + bash grammar; `sandbox-exec` profile generation is macOS-only and portable as-is (spawn `/usr/bin/sandbox-exec -p <profile>`); PTY → `forkpty`; HTTP server → Network.framework or SwiftNIO; rusqlite/FS atomics as in Ch05; MCP client (sidecar TS) can be re-implemented natively with URLSession + `Process`.
+Windows (AppContainer via `io_harness`) and Linux (Landlock via the `nono` crate, helper subcommand `__linux-sandbox-shell`) backends exist in source; a macOS-only Swift port may omit them. Where behavior is shared it is specified here; platform-specific points are flagged.
 
-## 10. Reference source (normative, non-test)
+### 2.1 Result and progress types (JSON camelCase)
+`ShellResult{command, workingDirectory, exitCode:i32, succeeded, durationMilliseconds, stdoutBytes, stderrBytes, stdoutTruncated, stderrTruncated, stdout:string|null, stderr:string|null, finalWorkingDirectory?:string (omitted when none)}`. `stdout`/`stderr` are `null` when empty. `ShellProgressSnapshot{stdoutBytes, stderrBytes, stdoutTail:string|null, stderrTail:string|null}` (lossy UTF-8 of the ordered ring tail). `ShellProgress::new(tail_bytes)` clamps tail to 256..=65536; PTY output counts as stdout. Terminal controls (unix): `terminal_input(bytes)` errors `PTY is not running or is not ready` when no PTY; `terminal_resize(rows,cols)` errors `Terminal dimensions must be nonzero` for 0, uses `TIOCSWINSZ` (xpixel=ypixel=0); `terminal_close` drops the handle.
+
+### 2.2 `run_shell_session(request, options)` — numbered algorithm
+Request: `command, workspace_root, working_directory?, timeout_seconds (0 = no caller deadline), capture_bytes, allow_write, unrestricted, force_sandboxed, cancel?`. Options: `progress?, track_cwd, shell?, load_config, login, direct?(LaunchSpec), pty`.
+1. Non-unix + pty → error `PTY execution is not supported on this platform`.
+2. `command = trim(command)`; empty → `Shell command cannot be empty`; len>1,048,576 or contains NUL → `Shell command is too long`.
+3. `root = canonicalize(workspace_root)`; `requested = SandboxStore(root).load()`.
+4. `unrestricted = !force_sandboxed && (unrestricted_arg || requested.mode == Unlimited)`.
+5. If `!allow_write && !unrestricted`: `operation = "direct process execution"` if `direct` present else `restricted_operation(command)` (§3); if Some → error `Shell operation '{operation}' requires explicit permission. Use request_shell_permission with the exact command and a short reason, then retry after the user grants it.`
+6. `cwd = resolve_working_directory(root, working_directory, unrestricted)` (§2.5).
+7. `maximum = trusted_maximum(requested, allow_write)` (§2.4); `effective = requested.restricted_to(maximum)`; if allow_write → `effective.workspace_writable = true`.
+8. `protect_metadata = effective.workspace_writable && direct is none && restricted_operation(command) is none` (so `.git` and `.yeet` are write-protected unless the command was an approved classified operation such as `git commit`, or direct).
+9. If sandboxed and `timeout_seconds != 0`: `effective.limits.wall_time_seconds = min(that, clamp(timeout_seconds,1,86400))`.
+10. If sandboxed: non-empty `network_allow` → error `This sandbox backend cannot safely enforce the requested network allowlist yet.`; non-empty `secret_ids` → `This sandbox backend cannot inject requested secrets yet.`; `working_directory_allowed` false → `Shell sandbox denied execution: working directory is not granted by the project policy` (cwd==root always allowed; else cwd must be under root and the relative path allowed by `workspace_read`).
+11. Create scratch dir (`tempfile` prefix `yeet-model-shell-`). If `direct` is none && `track_cwd` && (unrestricted || scratch_writable): create a NamedTempFile inside scratch as the **cwd report file** (kept open; never reopen the path).
+12. Build `LaunchSpec` via `execution_spec` (§2.6). If `pty`: `openpty` 24×80, FD_CLOEXEC on both; on macOS record the slave's `ttyname_r` for the sandbox profile.
+13. Launch: unrestricted → `spec.command()`; else `sandboxed_shell_command` (macOS: error `macOS sandbox-exec is unavailable; refusing unsandboxed model shell execution.` if `/usr/bin/sandbox-exec` missing; command = `/usr/bin/sandbox-exec -p <profile> <exe> <args…>` with `env_clear()` + `sandbox_environment`, §2.3).
+14. If `!load_config`: remove env `ENV` and `BASH_ENV`. Always apply `non_interactive_environment(pty)` (§2.7). If unrestricted && !load_config && !login and `command_path()` yields a merged PATH → set `PATH`. If a cwd report exists and the selected shell is cmd → env `YEET_INTERNAL_CWD_REPORT=<file>`.
+15. PTY: stdin/stdout/stderr = slave; `pre_exec`: `setsid()` then `ioctl(0, TIOCSCTTY, 0)`. Non-PTY: new process group (`configure_process_group`), stdin null, stdout/stderr piped. Spawn with `current_dir(cwd)`; spawn failure context `Unable to launch unrestricted shell command` / `Unable to launch sandboxed shell command`. Drop the Command (closes parent's slave).
+16. Capture: `capture_limit = clamp(capture_bytes, 1024, 4 MiB)`; `stdout_limit = min(capture_limit, effective.limits.max_stdout_bytes)`, same for stderr. Streams are set O_NONBLOCK; PTY master replaces stdout, stderr is empty. Two reader threads run `read_bounded_with_progress` (16 KiB buffer; on EINTR retry; on EWOULDBLOCK sleep 10 ms; Linux PTY EIO ends read; other error → log.incomplete(error) and stop; honors `stop_readers` flag). Each chunk goes to `progress.push(stream, bytes)` (which feeds the transcript log with stream labels `stdout`/`stderr`/`pty`, and tail buffers) and into a `BoundedOutput`.
+17. Deadline: `timeout_seconds = None` if unrestricted && arg==0; `Some(clamp(arg,1,86400))` if unrestricted; else `Some(effective.limits.wall_time_seconds)`.
+18. Wait loop (20 ms sleeps): if `cancel` set → cancelled; `child.try_wait()` → status; if elapsed ≥ timeout → timed_out.
+19. If cancelled or timed out: `terminate_shell()` (kills process group), `wait()`, drain deadline = now+250 ms. If exited normally: `exited_drain_deadline = now+1 s`.
+20. Drain loop (10 ms sleeps) until both reader threads finish: while no drain deadline, re-evaluate cancelled/timed_out; if the shell exited >1 s ago but pipes still open → `abandoned_pipes`; any of the three → terminate and set drain deadline now+250 ms. When drain deadline passes: set `stop_readers`, `log.incomplete("Output pipe did not close after process termination")`, join readers (unix), then error: `cancelled` | `Shell exited but descendants retained its output pipes` | timeout message (§2.8).
+21. After join: clear terminal handle; same three conditions → same errors.
+22. Result: `exitCode = status.code() or 128+signal`; `succeeded = status.success()`; `workingDirectory = display_path(cwd)`; byte counts/truncation from captures; `finalWorkingDirectory` = first 16 KiB of the cwd report file read from offset 0 (Windows: strip BOM and trailing CR/LF), only if non-empty and NUL-free.
+
+### 2.3 macOS sandbox profile (verbatim template; one rule per line, joined by `\n`)
+```
+(version 1)
+(deny default)
+(import "system.sb")
+(allow process-exec)
+(allow process-fork)
+(allow signal (target self))
+(allow file-read-metadata file-test-existence)
+```
+then, in order:
+1. If a PTY: `(allow file-ioctl (literal "<slave tty path>"))`.
+2. For each existing trusted tool root R (§2.9): `(allow file-read* file-test-existence file-map-executable (subpath "R"))`.
+3. `S` = canonicalized scratch dir: `(allow file-read-metadata file-test-existence (path-ancestors "S"))` then `(allow file-read* file-write* file-test-existence (subpath "S"))` — note that when `scratch_writable` is false the `file-write*` token is replaced by an empty string, leaving two spaces: `(allow file-read*  file-test-existence (subpath "S"))`.
+4. Workspace by `workspace_read`: None → nothing; All → `add_workspace_rule(root)`; Paths → for each relative `p`: `abs = canonicalize(root/p)` (fallback `root/p`); if `abs` not under root → error `workspace read grant escaped workspace root: {p}`; `add_workspace_rule(abs)`.
+`add_workspace_rule(P, writable, protect_metadata)` (E = P with `\`→`\\` and `"`→`\"`):
+```
+(allow file-read-metadata file-test-existence (path-ancestors "E"))
+(allow file-read* file-test-existence file-map-executable (subpath "E"))
+```
+plus, if writable && protect_metadata: `(allow file-write* (require-all (subpath "E") (require-not (regex #"/\.(git|yeet)(/|$)"))))`; else if writable: `(allow file-write* (subpath "E"))`. (The regex blocks any `.git`/`.yeet` path component, including nested repos.) Network is denied by the `(deny default)`; no network rule is ever emitted.
+
+### 2.4 `trusted_maximum(requested, allow_write)`
+`SandboxPolicy{mode: Sandboxed, auto_approve:false, workspace_read: All, workspace_writable: allow_write, scratch_writable:true, network_allow: ∅, environment: requested.environment filtered by safe_environment_key, secret_ids ∅, allowed_commands ∅, limits:{86400, 4194304, 4194304, 4294967296, 128}}`. `safe_environment_key(k)`: false when upper-cased k ∈ {HOME, PATH, SHELL, TMPDIR, TMP, TEMP} or starts with `DYLD_`, `LD_`, `__XPC_`.
+
+### 2.5 `resolve_working_directory(root, requested?, allow_outside)`
+`value = trim(requested or ".")`; empty or `.` → root. Absolute: canonicalize (error context `Invalid shell working directory`), must be a dir (`Invalid shell working directory: {value}`), and unless `allow_outside` must equal or be under root (`Shell working directory is outside the current workspace: {value}`). Relative with `allow_outside`: canonicalize(root/value), must be dir. Relative otherwise: `validate_relative_path`, canonicalize(root/rel), must be a dir at or under root (else `Invalid shell working directory: {value}`).
+
+### 2.6 Shell selection and launch (`shell/selection.rs`)
+`ShellKind` = bash|zsh|sh|powershell|cmd. Request strings `auto|bash|zsh|sh|powershell|cmd`, else `shell must be auto, bash, zsh, sh, powershell, or cmd`. `auto` preference: macOS [bash, zsh, sh]; other unix [bash, sh]; Windows [bash(Git Bash), powershell, cmd]. Discovery on unix: first absolute PATH entry containing an executable file `<name>` (`bash|zsh|sh|pwsh`; cmd never), else `/bin/<name>`; results are cached per kind process-wide; none found → `Requested shell '{request}' is unavailable`. `LaunchSpec{executable, args, verbatim=false}` (Windows cmd uses verbatim).
+`launch(script, load_config, login)` args: **bash**: `[--noprofile --norc]` (if !load_config) `[-l]` (if login) `-c script`; **zsh**: `[-f]` (if !load_config) `[-l]` `-c script`; **sh**: `[-l]` `-c script`; **powershell** (non-Windows): `[-NoProfile] -NonInteractive -Command script`; **cmd** (non-Windows): `/D /V:OFF /S /C script`. Windows variants (EncodedCommand, `chcp 65001`) are in the source appendix. `execution_spec` extra rules: login with powershell/cmd → `Login-shell behavior is not supported by the selected shell`; login && !load_config && sh → `A login sh may load user profiles; set loadConfig=true explicitly`. If a cwd report path exists the script is wrapped: for sh-family
+```
+{script}
+__yeet_status=$?
+printf '%s' "$(pwd -P)" > '{path with ' replaced by '\''}'
+exit $__yeet_status
+```
+PowerShell wrapper: `{script}\n; $__yeet_ok = $?; $__yeet_code = $LASTEXITCODE; [IO.File]::WriteAllText('{path with ' doubled}', (Get-Location).ProviderPath); if ($null -ne $__yeet_code) { exit $__yeet_code } elseif (!$__yeet_ok) { exit 1 }`; cmd wrapper is in source.
+
+### 2.7 Environment
+`non_interactive_environment(pty)`: `PAGER=cat, GIT_PAGER=cat, GH_PAGER=cat, MANPAGER=cat, NO_COLOR=1, PIP_PROGRESS_BAR=off, TQDM_DISABLE=1, YEET_AGENT=1`; if not pty also `TERM=dumb, GIT_TERMINAL_PROMPT=0, GIT_EDITOR=true`. `command_path()`: login-shell PATH (captured once per process by running `$SHELL` (fallback passwd shell; must be zsh/bash/sh/ksh/dash) as `-l -i -c "printf '\n__YEET_LOGIN_PATH__%s__YEET_LOGIN_PATH__\n' \"$PATH\""`, stdin null, stderr null, 5 s deadline then `killpg(SIGKILL)`; take the text between the markers; disabled when env `YEET_SHELL_LOGIN_PATH=0`) merged first, then entries of the current PATH not already present (colon-split, empties dropped, de-duplicated, order preserved).
+`sandbox_environment(policy, scratch, cwd)` (sandboxed unix runs get ONLY this): `HOME=<scratch>`, `TMPDIR=<scratch>/`, `PATH` = for each trusted root: entries ending `bin`/`sbin` are added as is, `/opt/homebrew` and `/usr/local` contribute `<root>/bin` and `<root>/sbin`, joined with `:`; `LANG=en_US.UTF-8`, `TERM=dumb`, `YEET_SANDBOX=1`, `PWD=<cwd>`, `CARGO_HOME=~/.cargo` and `RUSTUP_HOME=~/.rustup` if those dirs exist, then policy environment entries passing `safe_environment_key`. (The `non_interactive_environment` vars are applied on top afterward.)
+
+### 2.8 Messages and capture rules
+Timeout error text: `Shell command timed out after {seconds} seconds. Partial output (tails; stdout {n} bytes, stderr {m} bytes):\nSTDOUT:\n{stdoutTail}\nSTDERR:\n{stderrTail}\nFor long-running work, start in the background and wait on the returned job handle.`
+`BoundedOutput(limit)`: head buffer `limit/2` bytes keeps the first bytes; remaining bytes go to a ring `TailBuffer(limit - limit/2)` keeping the latest bytes. `truncated = total > limit`. Text: not truncated → head+tail lossy UTF-8; truncated → `head' + "\n... [{omitted} bytes omitted] ...\n" + tail'` where head' drops an incomplete trailing UTF-8 sequence (only when the error is an incomplete suffix) and tail' drops up to 3 leading continuation bytes (0x80–0xBF); `omitted = total - (len(head')+len(tail'))`. UTF-16 BOM (FF FE / FE FF) at head start → decode both parts as UTF-16 (tail drops 1 byte if `(total-tail.len)` odd).
+`split_shell_segments`, `command_words` (quote/escape-aware word splitter, quotes removed), `is_assignment` (`NAME=` with NAME `[A-Za-z_][A-Za-z0-9_]*`) are in §3.4.
+
+### 2.9 Trusted tool roots (existing paths only)
+`/bin /sbin /usr/bin /usr/sbin /usr/libexec /usr/local /opt/homebrew /Applications/Xcode.app /Library/Developer`; under `$HOME`: `.cargo/bin .cargo/registry .cargo/git .rustup .rustup/toolchains .local/bin .bun/bin Library/pnpm`; plus `$DEVELOPER_DIR` if set.
+
+## 3. Shell command policy (decision table)
+
+### 3.1 Parsing (`parse.rs`, tree-sitter-bash)
+`parse(source)` → `Script{commands[], incomplete, writes_files}`; `incomplete = root.has_error()` (or parser unavailable). Walk the tree: node `command` → one `SimpleCommand` and recurse into children (so `$(…)`, backticks, process substitutions are collected too); `redirected_statement` → recurse into named children; its heredoc body (`heredoc_redirect` → `heredoc_body` text) or here-string word becomes `stdin` of the **first** command collected within; `file_redirect` sets `writes_files=true` when its operator token contains `>` unless the destination is a literal `/dev/null`, or the operator is `>&`/`<&` with destination `-` or all digits; a non-literal destination counts as a write. `SimpleCommand{assignments (leading variable_assignment before any word, raw text), words[Word{text, literal}], stdin}`. Word extraction: `word|number` → backslash-unescaped, literal; `raw_string` strip `'…'`; `ansi_c_string` strip `$'…'` (not decoded); `string|translated_string|concatenation` → concatenation of children where `string_content` is unescaped for `\" \\ \$ \`` and `\<newline>` (dropped) and other node kinds recurse (literal = all parts literal); any other node kind → raw text, literal=false. `command_name` unwraps to its first child.
+
+### 3.2 `restricted_operation(command)` → first operation needing approval, or none
+Depth limit 32 (`nested shell command` returned at depth ≥32). Parse; for each simple command run `classify_words(words, stdin, depth)`; if `incomplete`, additionally run `classify_words(command_words(segment))` for each `split_shell_segments(command)` segment.
+`executable_index(words)`: skip leading `NAME=value` words; loop: name = lowercase basename of word. If name has wrapper options (table) then: `command -v|-V` → no executable (None); skip the wrapper word, then skip option words: a word in the wrapper's value-option list consumes it and the next word; other words starting with `-` (len>1) are skipped; for `env`, assignment words are skipped; for `timeout` one positional (the duration) is skipped; stop at first other word and repeat (nested wrappers). Wrapper table: `command exec nohup time builtin` (no value options); `env` {-u -C --unset --chdir}; `nice` {-n}; `sudo doas` {-u -g -C -D -h -p -U}; `timeout` {-s -k --signal --kill-after}; `xargs` {-I -n -L -P -d -E -s -a}; `stdbuf` {-i -o -e}.
+`classify_words` decision table (executable = lowercase basename):
+| Condition | Result |
+|---|---|
+| executable ∈ WRITE_EXECUTABLES | the executable name |
+| `sed` with `--in-place`, `--in-place=…`, or a short-option cluster containing `i` | `sed -i` |
+| `git` | exactly `branch --show-current` → none. Else skip options (and for `-c -C --git-dir --work-tree --namespace --exec-path` also skip the next word); first non-option word lowercase ∈ GIT_MUTATING → `git {word}`; stop at first non-option word |
+| `find` | any `-delete` → `find -delete`; for each `-exec|-execdir|-ok|-okdir` take words up to `;`/`+` and classify them (depth+1) |
+| `eval` | classify joined rest as a script (depth+1) |
+| `sh bash zsh dash ksh` | first adjacent pair where word is a short-option cluster (starts `-`, not `--`) containing `c` → classify the next word as script; else if all remaining words start with `-` → classify `stdin` (heredoc/here-string) as script |
+| `cmd`, `cmd.exe` | `/c` or `/k` (case-insens.) followed by script → classify |
+| `powershell pwsh` (+`.exe`) | `-c`/`-command` → classify; `-e`/`-ec`/`-encodedcommand` → base64 decode UTF-16LE then classify |
+| DEPENDENCY_TOOLS and first non-option arg ∈ DEPENDENCY_MUTATING | `{tool} {sub}` |
+Tables — WRITE_EXECUTABLES: rm mv cp mkdir rmdir touch truncate tee install ln chmod chown chgrp chflags xattr patch ed ex vi vim nvim nano emacs del erase copy move md rd ren rename remove-item move-item copy-item new-item set-content add-content clear-content rename-item set-item out-file. GIT_MUTATING: add am apply branch checkout cherry-pick clean clone commit config fetch gc init merge mv pull push rebase reset restore revert rm stash submodule switch tag worktree. DEPENDENCY_TOOLS: npm pnpm yarn bun cargo pip pip3 gem brew. DEPENDENCY_MUTATING: add install uninstall remove rm update upgrade link unlink publish pack prune dedupe.
+
+### 3.3 Other predicates
+- `is_read_only_inspection(cmd)`: parse; true iff not incomplete, no file writes, ≥1 command, and every command `is_reader`. `is_reader(words)`: skip assignments; empty → true; readers: `cat head tail grep rg ls tree pwd stat wc file ps pgrep lsof shasum sha256sum md5 which test [ uname sw_vers echo printf true type`; `sed` without `--in-place*`/`-i*` words; `awk` without a word containing `system(`; `find` without `-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls`; `git` with first arg ∈ {status diff log show rev-parse ls-files ls-tree grep}; `command -v`.
+- `allowed_by_command_rules(cmd, rules)`: false if rules empty, parse incomplete, writes files, or no commands. Every simple command must (a) have only assignments whose name ∈ {RUST_LOG RUST_BACKTRACE NODE_ENV CI NO_COLOR FORCE_COLOR TZ DEBUG} and (b) be an output filter (`cat head tail grep wc cut tr nl echo printf true false pwd ls`; `sort` without `-o*`/`--output*`) or match some rule: `len(rule) <= len(words)` and for each i the word i is **literal** and equals rule[i] exactly.
+- `command_rule_problem(rule)`: executable = basename lowercase of rule[0]. If it is a wrapper (table above) or ∈ {sh bash zsh dash ksh fish csh tcsh eval su osascript cmd cmd.exe pwsh powershell powershell.exe} → ``\`{first}\` runs any other command; allow the specific command instead``. If ∈ {python python3 node ruby perl php lua deno bun npx pnpx bunx uvx pipx} and rule has no second word or it starts with `-` → ``\`{first}\` alone runs arbitrary code; include the script or subcommand, such as \`{first} test\` ``.
+- `split_shell_segments` splits on `; | & \n \r` outside single/double quotes, honoring `\` escapes (kept in the segment), trimming and dropping empties. `command_words` splits on whitespace outside quotes, removes quote characters, `\x` yields `x`.
+
+## 4. Transcript log (`shell/log.rs`)
+Per-log file is an anonymous/append file; constants `SHELL_LOG_LIMIT = 67108864` per log, `SESSION_SHELL_LOG_LIMIT = 536870912` shared via an `Arc<AtomicUsize>` budget (ephemeral logs return their bytes to the budget on drop). State: `bytes, truncated, error, finished, spans[(start,end,stream)]`.
+`push(stream, bytes)`: if finished/error/truncated already → set `truncated |= !bytes.empty` and return. If ≥65,536 spans and the last span's stream differs → `truncated=true`, notify, return. `requested = min(len, LIMIT - bytes)`; atomically reserve `min(requested, SESSION_LIMIT - used)` from the budget; `truncated |= reserved < len`; write loop (EINTR retry; zero write → error `Shell log write returned zero bytes`; other error text stored); account `written`; extend the last span if same stream else add a span; refund `reserved - written`; notify. Writing failures never stop draining the child's pipes.
+Reads (all offsets are raw byte offsets; `offset > bytes` → error `Shell output offset {offset} is past {bytes} stored bytes`):
+- `wait_available(offset, wait≤30 s)`: loop: error check; break if `offset < bytes` or finished; if `cancel` → error `Shell output wait cancelled; the job is still running`; break at the deadline; sleep ≤250 ms on the condvar.
+- `events(offset, max)`: `end = min(total, offset + clamp(max,1,8192))`; spans overlapping [offset,end) clipped, max 128; event `{offset,nextOffset,stream,dataBase64}`; page `{events,nextOffset,totalBytes,finished,truncated,hasMore,captureComplete,captureError?}`; `nextOffset` = last event end (or offset).
+- `text(offset, max)`: same spans; per-stream UTF-8 decoders primed with ≤3 pending bytes from before `offset` (incomplete-scalar prefix); adjacent same-stream chunks merged; on the final page (`next==total` and finished/truncated/error) pending incomplete scalars flush as U+FFFD; invalid bytes become U+FFFD. Page `{chunks:[{stream,content}],offset,nextOffset,totalBytes,hasMore,finished,truncated,captureComplete,captureError?}`.
+- `read(offset,max)` (artifact view): bytes up to `clamp(max,1,8192)`, avoiding splitting a valid UTF-8 suffix when more remains (check last 1–3 bytes for a lead byte 0xC2–0xF4 with an incomplete sequence); page `{content,offset,nextOffset,totalBytes,hasMore,finished,truncated}`.
+- `finish()` sets finished; `incomplete(error)` sets truncated and the first error; `snapshot()` → `{bytes,truncated,complete = finished && !truncated && no error,error?}`.
+
+## 5. Edit daemon (`RuntimeSource/src/edit-backend/*`, Rust client `src/edit.rs`)
+
+NOTE: the edit "daemon" is a **Node/TypeScript process** (`dist/edit-backend/daemon.js`, started via `runtime_command(RuntimeEntry::EditDaemon)`, args `--root <workspace> --allow-outside`, stdin/stdout piped, stderr inherited, hidden process group). The Rust file `src/edit.rs` is only its NDJSON client. A Swift port re-implements both sides natively (the daemon logic becomes an in-process actor).
+
+### 5.1 Wire protocol (NDJSON over stdio)
+Request line: `{"id":"<uuid>","method":"…","params":{…}}`; blank lines ignored. Response: `{"id":"<same>","result":…}` or `{"id":…|null,"error":{"message":"…","code"?:"…","mutationOutcome"?:"…"}}` (`code`/`mutationOutcome` only for `EditApplyError`). One request at a time from the client; the daemon processes lines sequentially (`for await`). On stdout EPIPE/ECONNRESET the daemon closes stdin and exits. Methods: `health` → `{"ok":true,"version":"0.1.0"}`; `read` (ReadRequest); `snapshotText {snapshot}` → `{"text"}`; `limitSnapshotCoverage {snapshot,revision,ranges}` → `{"ok":true}`; `search`; `listFiles`; `preflight` (ApplyRequest; prepares without writing, returns `mutationOutcome:"unchanged", diagnosticsStatus:"skipped"`); `apply`; `applyDialect {input,dialect?,model?,snapshots?,diagnostics?}` (not called by the Rust client); anything else → error `Unknown RPC method: {m}`.
+Config: `<configDir>/edit-backend.json` (optional; keys `defaultDialect` ("structured"), `models` [{match glob, dialect}], `enforceSeenLines` (true), `transactionDir` (`<configDir>/transactions`)); ENOENT → defaults; other errors propagate.
+
+### 5.2 Rust client (`EditClient`) behavior
+- `start(root)`: spawn, then `health` call. `generation` counter increments on every restart; callers discard cached snapshots when it changes.
+- `call` = `ensure_healthy()` (restart if `broken`) + `call_once`. `call_recoverable` (used by read/search/listFiles): on a failure that left the client `broken`, restart and retry once (`failed to restart the Yeet edit daemon after a transport failure`; retry failure context `edit daemon request {method} failed after restart`). `restart`: kill + wait old child FIRST (the journal records the daemon PID; a live old daemon would look like a live transaction owner), start new with `generation+1`.
+- `call_once`: write `{id,method,params}` + `\n`, flush; read lines until a non-blank line; EOF → broken, error `edit daemon closed stdout (status {s})`; JSON parse failure → broken (`invalid edit daemon JSON`); response id mismatch → broken (`edit daemon returned a response for an unexpected request`); `error` present: for `apply` → `EditFailure{code (default "edit_failed"), mutation_outcome (default "unknown"), message (default "edit daemon error")}`, else plain error with the message; result decode failure → broken (`invalid edit daemon result`).
+- `apply(request, unsafe)`: inserts `"unsafe":true` when requested (request must be an object: `apply request must be an object`); **never retried**; any non-`EditFailure` error is converted to `EditFailure{code:"edit_outcome_unknown", mutation_outcome:"unknown", message:"Edit response was lost; inspect the affected files before retrying: {error}"}`.
+- Parameter shapes: read `{path,startLine?,endLine?,unsafe?:true}`; search `{query,path?,maxResults,caseSensitive,regex}`; listFiles `{path?,maxResults,maxDepth}`; limitSnapshotCoverage `{snapshot,revision,ranges:[{start,end}]}`.
+- Result JSON (camelCase): `ReadResult{path,snapshot,startLine,endLine,totalLines,content,numbered,anchored}`; `SearchResult{matches:[{path,line,text}],filesScanned,truncated}`; `ListFilesResult{entries:[{path,kind:"file"|"directory"}],truncated,resultLimitReached,depthLimited}`; `ApplyResult{files:[FileApplyResult],diagnostics:[Diagnostic],mutationOutcome:"unchanged"|"applied",diagnosticsStatus:"skipped"|"passed"|"failed",diagnosticsError?}`; `FileApplyResult{path,destination?,operation:"create"|"update"|"delete"|"move",snapshot?,revision?,seenRanges?:[{start,end}],matchModes?,anchors?,diff?:{path,hunks:[{oldStart,oldEnd,newStart,newEnd,lines[],truncated}]},warnings[]}`; `Diagnostic{path,severity:"error"|"warning"|"info",message,line?,column?,source?}`.
+
+### 5.3 Apply request model
+`ApplyRequest{changes:[FileChange], diagnostics?:bool, unsafe?:bool}`; `FileChange{path, snapshot?: handle, edits?: [Edit], fileOp?: create{text,mode?}|delete|move{destination}}`. `Edit` kinds (JSON `kind`): `replace{range:{start,end,startHash?,endHash?},text}`, `delete{range}`, `insert{at:{kind:"start"|"end"}|{kind:"before"|"after",line,hash?},text}`, and block edits `replaceBlock{line,hash?,text}`, `insertAfterBlock{line,hash?,text}`, `deleteBlock{line,hash?}` (need a block resolver; the daemon is created without one, so block edits fail with `Block edit requested for {path}, but no block resolver is configured.`). Lines are 1-based, ranges inclusive.
+
+### 5.4 Text model (`text.ts`)
+`decodeText(raw)`: strip a leading U+FEFF (remember `bom`); count `\r\n` vs lone `\n`; `lineEnding = "\r\n"` iff crlf > lf else `"\n"`; normalize all `\r\n` and `\r` to `\n`. `encodeText(text, env)`: if CRLF, replace `\n`→`\r\n`; prefix BOM if present. `addressableLines(text)`: `""` → `[]`; else split on `\n` and drop one trailing empty element. `payloadLines(text)`: normalize newlines, drop ONE final `\n`, split on `\n` (so `""` → `[""]`, one empty line). `joinAddressableLines(lines, keepFinalNewline)`: empty → `""`; else join with `\n` plus a final `\n` if keep. `lineHash(line)` = first 4 hex chars of SHA-256(UTF-8 line). `formatNumbered` = `{n}:{line}` joined by `\n`; `formatAnchored` = `{n}:{hash4}|{line}`.
+
+### 5.5 `read`
+Path resolved via `PathGuard` (§5.6; symlinks allowed only with `unsafe`). Empty file → snapshot recorded with no seen ranges and result `{startLine:1,endLine:0,totalLines:0,content:"",numbered:"",anchored:""}`. Else `startLine` default 1, `endLine` default `startLine+159`; invalid when `startLine<1 || startLine>lines || end<start` → `Invalid read range {s}..{e}; file has {n} lines.`; end clamped to file length; a snapshot is recorded with seen range `[start,end]`. `path` in the result is `guard.display(canonical)` (relative with `/`, `.` for the root, absolute if outside).
+
+### 5.6 PathGuard
+`resolve(input, {allowMissing, allowSymlink})`: `lexical = resolve(root, input)`; unless `--allow-outside`, error `Path escapes workspace root: {input}` if outside lexically. `lstat`: symlink and not allowed → `Refusing to edit symbolic link: {input}`; `realpath`; outside the real root (unless allowOutside) → `Resolved path escapes workspace root: {input}`. ENOENT with `allowMissing`: walk up to the nearest existing ancestor, `realpath` it (outside → `Parent path escapes workspace root: {input}`), return `realAncestor + relative(ancestor→lexical)`. Note the Rust client always passes `--allow-outside`; sandboxing of the workspace is enforced on the Rust side (Ch03 §6).
+
+### 5.7 Snapshot store (`snapshot.ts`)
+Snapshot `{handle "s_"+base64url(12 random bytes), path (canonical), digest = SHA-256 hex of the normalized text, text, generation (per-path counter), seen: IntervalSet, createdAt, lastAccessAt}`. Limits: 512 snapshots, 64 MiB (accounted as `text.length*2`), 6 versions per path. `record(path,text,seen)`: if an identical (digest and text) snapshot exists for the path, merge `seen` ranges into it, touch, move to front, return it; else create (generation+1), push to the front, drop versions beyond 6, evict least-recently-accessed overall until limits hold. `get` errors `Unknown or expired snapshot handle: {h}`. `invalidatePath` drops all versions; `relocate` (move) exists but unused by `apply`. `IntervalSet`: sorted merged inclusive ranges; `add` validates (`Invalid line range {s}..{e}`) and merges overlapping **or adjacent** (end+1 ≥ start) ranges; `covers(s,e)` = some single range contains it.
+`limitSnapshotCoverage(handle,revision,ranges)`: error `File changed while binding read coverage; read the file again before editing.` if `snapshot.digest !== revision`; seen := intersection of existing seen with the requested ranges.
+
+### 5.7a Search and list (daemon-side implementations, used by Rust `search_workspace`/`list_files`)
+Ignored directory names: `.git .yeet .transactions .build .swiftpm .cache .next .venv .astro .turbo .vite node_modules dist build built out coverage DerivedData Pods target vendor venv`. Priority order for traversal: names (lowercased) in {src, source, sources, packages, tests, test, runtimesource} = 0; `docs`, `examples` = 1; others 2; ties by `localeCompare`. Symlinks are skipped. A `path` containing an ignored component → `Search path points into generated or internal workspace state.` / `List path points into generated or internal workspace state.`
+- search: empty/blank query → `Search query must not be empty.`; `maxResults` clamp 1..100 (default 20); `caseSensitive` default false; regex mode: query ≤1024 chars (`Search regex is too long (maximum 1024 characters).`), compile with flag `i` unless case-sensitive (`Invalid search regex: {msg}`); plain mode: substring on lowercased line unless case-sensitive. Files >2 MiB, non-files, unreadable, or containing NUL are skipped; at most 10,000 files scanned; lines compared after `decodeText`; matched text >320 chars → first 317 + `...`; truncation sets `truncated=true` when file cap or result cap reached; results sorted by path then line.
+- listFiles: `maxResults` clamp 1..500 (default 120), `maxDepth` clamp 0..12 (default 4); depth-first with the priority order; directories are listed before descending; at depth limit a non-empty child directory sets `truncated` and `depthLimited`; hitting the result cap sets `truncated` and `resultLimitReached`.
+
+### 5.8 Apply algorithm (`EditBackend.apply`)
+All applies are serialized through a promise queue. Steps:
+1. `#prepare(request)`: no changes → `Apply request contains no changes.`; for each change resolve the source path (`allowMissing` iff `fileOp.kind=="create"`, `allowSymlink` iff `unsafe`); duplicate source → `Multiple changes target the same source file: {path}`; `#prepareOne`; afterwards duplicate final-state paths → `Multiple final states target the same file: {path}`. Any prepare error → `EditApplyError(message, "edit_rejected", "unchanged")`.
+2. `transaction.commit(states)`; failure → `EditApplyError(message, "edit_commit_failed", outcome=="unchanged" ? "unchanged" : "unknown")`.
+3. Run each `postCommit` (records new snapshots, fills `snapshot/revision/seenRanges`); failure → `EditApplyError(…, "edit_evidence_failed", "applied")`.
+4. Result `mutationOutcome = states.length>0 ? "applied":"unchanged"`, `diagnosticsStatus:"skipped"` (the daemon is built with a no-op diagnostics provider, so diagnostics are never produced).
+`#prepareOne` for **create**: snapshot must be absent (`Create operations must not carry a snapshot handle.`), edits must be empty (`Create operations use fileOp.text and cannot include line edits.`), target must not exist (`Refusing to create existing file: {path}`); text normalized to LF; state `{path, content, mode: fileOp.mode ?? 0o644, expectMissing:true}`; result has `diff` (vs empty), `anchors`; postCommit records a snapshot fully seen.
+For **existing files**: read raw; `before = decodeText(raw).text`; snapshot required (`Snapshot handle is required before editing existing file: {path}`) and must belong to this path (`Snapshot {h} belongs to {p1}, not {p2}.`); `concretizeEdits` against the snapshot text (§5.9); if `enforceSeenLines` (default true): every line range needed by replace/delete and before/after insert anchors must be covered by one seen interval, else `Edit rejected because snapshot {h} did not display required lines: {up to 8 ranges, "a..b" or "a", comma+space separated}. Re-read those lines first.`; `liveMatches = digest(before)==snapshot.digest && before==snapshot.text`. If not live: with a `fileOp` → `Snapshot {h} is stale for file {kind}; re-read {path}.`; else `rebaseEdits` (§5.10) or error `Snapshot {h} is stale and its edit anchors cannot be safely rebased. Re-read {path}.`; warnings from rebase are returned in `warnings`.
+- delete: edits must be empty (`Do not combine line edits with file deletion.`); state `{path, expectedDigest: sha256(raw bytes as UTF-8 string)}`; postCommit invalidates snapshots for the path.
+- move: destination resolved `allowMissing`; same as source → `Move destination is the same as source.`; exists → `Move destination already exists: {dest}`; states = [delete source with expectedDigest, create destination `{content: encodeText(after), mode: source mode & 0o777, expectMissing:true}`]; result `operation:"move"`, `destination`, diff, anchors; postCommit invalidates the source snapshots and records a new one at the destination with propagated seen ranges.
+- update (default): `after = applyConcreteEdits(before, concrete)` if any edits else before; `after===before` → `Edits to {path} produced no changes.`; state `{path, content: encodeText(after, envelope), mode: source mode & 0o777, expectedDigest}`; BOM and line-ending style of the original are preserved.
+`freshAnchors(after, diff, 120)`: for each diff hunk, the post-edit lines `newStart..newEnd` as `formatAnchored`, total at most 120 lines, chunks joined by `\n`; absent when empty.
+`propagateSeen(snapshot|undefined, edits, beforeLineCount)`: build splices (start0, end0, count) from edits (insert positions: start→0, end→beforeLineCount, before→line-1, after→line); sorted by (start,end); every previously seen line that is not inside a replaced/deleted span is shifted by the net size change of splices ending at or before it; then the newly written lines of each splice (count>0) are marked seen at their new position. (Diff context is NOT credited.) The snapshot argument is only used when `liveMatches`.
+
+### 5.9 `concretizeEdits(path, snapshotText, edits, blockResolver?)`
+Lines = addressableLines(snapshotText). For `replace`/`delete`: `assertRange` (integers, `1 ≤ start ≤ end ≤ lineCount`; errors `Invalid line range {s}..{e}` / `Line range {s}..{e} exceeds file length {n}`); anchor checks on `startHash` at start and `endHash` at end: `expected` is trimmed; if it matches `^(?:\d+:)?([0-9a-f]{4})(?:\|.*)?$` (case-insens.) the 4-hex group is used, else the lowercased value; mismatch with the live `lineHash(line)` → `Edit anchor mismatch at {range start|range end|insertion|block} line {n}: expected {n}:{expected}, current snapshot is {n}:{actual}. Re-read the file before editing.`. `insert` with `before`/`after` validates `line` and `hash`. Block edits require a resolver (see above); resolved spans map to replace / delete / `insert after span.end`.
+
+### 5.10 `applyConcreteEdits(text, edits)`
+`keepFinalNewline = text.endsWith("\n")`; convert each edit to a splice `[start,end)` over the 0-based lines array: replace → `(range.start-1, range.end, payloadLines(text))`; delete → same with no replacement; insert start → `(0,0)`, end → `(n,n)`, before L → `(L-1,L-1)`, after L → `(L,L)` (validated). Overlap rule between any pair: both pure insertions → overlap iff same position; one insertion → overlap iff `a.start >= b.start && a.start < b.end` (an insertion at a replaced span's END is adjacent, allowed; at its start overlaps); two spans → `a.start < b.end && b.start < a.end`. Any overlap → `Overlapping or ambiguous edits in one file are not allowed.` Splices are applied in descending (start,end) order on the original array; result is re-joined with `keepFinalNewline`.
+
+### 5.11 `rebaseEdits(previousText, currentText, edits)` (stale snapshot recovery)
+For each edit with an anchor range (replace/delete range; insert before/after → single line; start/end inserts have none): `locateRange`: needle = previous lines of the range; find all exact occurrences in the current lines; exactly one → that position; none → fail; several → for radius 1..4 filter candidates by requiring the `radius` lines before and after (clipped at file bounds) to match the previous neighbors; still ≠1 → fail. Remap the edit to the located range (`insert` anchors use `mapped.start`). Ordering check: after sorting relocations by original position, if two originally non-overlapping, ordered targets now have `prev.after.end >= cur.after.start` → fail (null). Offsets = new start − old start per edit. Warning text: no anchored edits → `The file changed after the snapshot, but the requested edits only target file boundaries.`; common offset 0 → `The file changed after the snapshot; unchanged edit anchors were revalidated against the live file.`; common nonzero → `The file changed after the snapshot; edit anchors were conservatively rebased by {+|-}{n} lines.` (sign shown with `+` for positive); differing offsets → `The file changed after the snapshot; each unchanged edit target was independently revalidated against the live file.`
+
+### 5.12 `compactDiff(path, before, after, context=3)`
+Equal → `{path, hunks:[]}`. Else common prefix/suffix of addressable lines; one hunk: `oldStart = max(0,prefix-3)+1`, `newStart` same, `oldEnd = max(oldStartIdx, min(oldLen, oldLen - suffix + 3))`, `newEnd = max(newStartIdx, min(newLen, newLen - suffix + 3))`; body = leading context (` `+line) + removed (`-`) + added (`+`) + trailing context (` `, from OLD lines). If body > 120 lines: first 58, then ` ... diff preview truncated ...`, last 58, `truncated=true`.
+
+### 5.13 Transactional writer (`transaction.ts`) — crash-safe multi-file commit
+Journal dir `<transactionDir>` (default `<configDir>/transactions`, mode 0700). `PlannedFileState{path, content?, mode?, expectedDigest?, expectMissing?}`.
+`initialize` = mkdir + `recoverPending`. **Recovery**: for each `*.json` in the dir parse as `Journal{id, state:"prepared"|"committed", records[{target,stage?,backup,hadOriginal,expectedDigest?,expectMissing?,installed?,installedDigest?}], ownerPid?}` (invalid files skipped). Prepared journals whose `ownerPid` is alive (`kill(pid,0)` succeeds or EPERM) are skipped; `committed` → cleanup (remove stage/backup files and the journal); other `prepared` → rollback.
+**Commit** (`#commit`): reject duplicate targets (`Transaction contains duplicate target: {path}`); `id = {Date.now()}-{pid}-{10 hex}`; for each state: mkdir parent; `hadOriginal = exists(target)`; `backup = <dir>/.{base}.yeet-backup-{id}`; if content: stage `<dir>/.{base}.yeet-stage-{id}` created exclusively (`wx`) with mode (default 0o644), content written UTF-8, fsync, chmod. Write the journal (`state:"prepared", ownerPid: pid`) atomically (temp `{file}.tmp-{8 hex}` mode 0600, fsync, rename) and fsync the journal dir. Then in a try block:
+ 1. Validate all: `expectMissing && exists` → `Target was created concurrently: {t}`; `hadOriginal != exists` → `Target existence changed concurrently: {t}`; with `expectedDigest`, SHA-256 of file bytes must match else `Target changed after preflight: {t}`.
+ 2. Create rollback backups for originals by hard link (`link(target, backup)`), falling back to `copyFile` on EPERM/EACCES/ENOTSUP/EOPNOTSUPP/EXDEV; fsync backup; verify both target and backup digests equal `expectedDigest` (`Target changed while preparing rollback state: {t}`); fsync affected directories.
+ 3. Install staged contents: `expectMissing` → `link(stage,target)` (no-clobber) then remove stage; else re-check target unchanged (`Target disappeared before commit: {t}` or `Target changed immediately before commit: {t}`) and `rename(stage,target)`. After each install set `installed=true`, rewrite journal, fsync dir.
+ 4. Deletions (records without stage that had an original) last: re-check, `rm`, mark installed, rewrite journal.
+ 5. fsync all target directories; set journal `state:"committed"`; rewrite; fsync.
+ On any error in the try: `#rollback`; if rollback itself fails → `TransactionCommitError("{msg}; rollback could not be confirmed: {e}", "unknown")`; else verify every original is back (hadOriginal → content digest equals `expectedDigest` (missing digest ⇒ not restored); not had → path must not exist) and throw `TransactionCommitError(msg, restored ? "unchanged":"unknown")`. Errors thrown before mutation (staging/validation outside the try) → `unchanged`. After success cleanup is best-effort (failure leaves the committed journal for next startup).
+**Rollback** (records in reverse): `hadOriginal && backupExists`: target missing → `rename(backup,target)`; target equals `installedDigest` → remove target, rename backup→target; else (live file changed/untouched) → just delete the backup. `!hadOriginal && target equals installedDigest` → remove the target (never remove a concurrent writer's file). Always remove stage/backup leftovers; finally remove the journal.
+
+## 6. Web search and web read (`src/web_search*.rs`)
+
+### 6.1 Constants and paths
+`CAPABILITY_ID="web-search"`; `DEFAULT_URL="http://127.0.0.1:8888"`; `STARTUP_TIMEOUT=15 s`; `AGENT_REACH_OPERATION_TIMEOUT=20 s`; `RESTART_BACKOFF=3 s`; `MAX_SEARCH_LOG_BYTES=8 MiB`; `AGENT_REACH_URL=https://github.com/Panniantong/agent-reach/archive/main.zip`; `EXA_MCP_URL=https://mcp.exa.ai/mcp`. HTTP agent: connect 3 s, read 20 s, write 5 s, **no redirects**. Managed root `<configDir>/search/`: `searxng-src/`, `venv/`, `settings.yml`, `searxng.log`, `agent-reach-venv/`, `agent-reach-node/`, `agent-reach-mcporter.json`, marker file `native-exa.enabled` (content `1\n`). Installed predicates: SearXNG = venv python + `searxng-src/searx/webapp.py` + `settings.yml` exist; Agent-Reach = venv python + `bin/agent-reach` + `agent-reach-node/node_modules/.bin/mcporter` + mcporter config; native = marker file.
+
+### 6.2 Backend selection (`WebSearchBackend`: Auto|AgentReach|Searxng)
+`parse(v)`: trimmed; none/empty/`auto` → Auto; `agent-reach`/`agent_reach`/`exa` → AgentReach; `searxng`/`searx` → Searxng; else `unknown web search backend '{v}'; expected auto, agent-reach, or searxng`. (Project-level `ServiceBackend`, Ch04 §5, additionally has `mcp`.)
+`search(request{query,max_results,language?,category?,time_range?,safe_search?,page?,backend})`:
+1. cancel flag set → `cancelled`. `query = trim`; empty → `web_search requires a non-empty query`.
+2. `has_searxng_only_filters = language||category||time_range||safe_search||page>1`.
+3. AgentReach with such filters → `agent-reach web search does not support language/category/timeRange/safeSearch/page filters; use backend=searxng or backend=auto`; else `search_agent_reach`.
+4. Searxng → `search_searxng`. Auto with filters → searxng.
+5. Auto without filters: primary = native Exa (`search_native_at(EXA_MCP_URL)`) if the native marker exists, else Agent-Reach. On primary failure: if cancelled → `cancelled`; else try SearXNG; on its failure → error `Web search failed: {primary:#}; SearXNG fallback failed: {error:#}`; on success add `fallbackFrom` (`"exa"` if native else `"agent-reach"`) and `fallbackReason` (error text truncated to 320 chars with `…`).
+All network work runs on a helper thread; the caller polls the cancel flag every 20 ms.
+
+### 6.3 Native Exa (`search_native_at`)
+`max_results` clamped 1..=20. POST JSON-RPC `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"web_search_exa","arguments":{"query":q,"numResults":n}}}` to the endpoint with headers `Content-Type: application/json`, `Accept: application/json, text/event-stream`, `MCP-Protocol-Version: 2025-03-26`. Body read ≤2,000,000 bytes (`Exa search response exceeded the size limit`). If the body (left-trimmed) starts with `{` it is the JSON; else the payload is all SSE lines starting `data:` (prefix removed, left-trimmed) joined by `\n`. Errors: `Exa search request failed: {e}`, `decode Exa MCP response`, JSON-RPC `error` → `Exa search failed: {error}`, missing `result` → `Exa MCP response missing result`, `result.isError==true` → `Exa search failed: {result}`. The `result` is normalized by `normalize_agent_reach_output` (§6.6), then `source:"exa"` and every result's `engines:["exa"]`.
+
+### 6.4 SearXNG (`search_searxng`)
+`ensure_ready` (§6.5) → base URL; GET `{base}/search?q=…&format=json` plus `language`, `categories`, `time_range`, `safesearch` (number), `pageno` (number) when provided (language/category ignored if blank). Errors: `SearXNG search failed: {e}`, `decode SearXNG JSON response`, missing array → `SearXNG returned a response without a results array`. Result normalized by `normalize_results(query, value, clamp(max,1,20))` (§6.6).
+`ensure_ready`: configured URL = `searxng_url` set on the client, else env `YEET_SEARXNG_URL` (non-blank): trim trailing `/`, must parse as http/https with host and no credentials (`SearXNG endpoint must be an HTTP or HTTPS URL without credentials`), must answer `probe` (`GET {url}/config` returns JSON with an `engines` array) else `No SearXNG instance answered at {url}`. Otherwise (managed): reuse `base_url` if it still probes (else kill the child); if `DEFAULT_URL` probes use it; if within `restart_not_before` → `managed SearXNG restart is cooling down after a failed startup`; if not installed → `SearXNG is not installed. Run \`yeet search install searxng\`, or set YEET_SEARXNG_URL to an existing instance.`; rotate the log (> 8 MiB → rename to `searxng.log.1`); spawn `{venv python} -m searx.webapp` in `searxng-src` with env `SEARXNG_SETTINGS_PATH, SEARXNG_BIND_ADDRESS=127.0.0.1, SEARXNG_PORT=8888, SEARXNG_BASE_URL=http://127.0.0.1:8888/`, stdout+stderr appended to the log; poll every 125 ms up to 15 s (cancel → kill + `cancelled`; child exit → backoff 3 s + `SearXNG exited during startup with {status}. See {log}`; timeout → kill, backoff, `SearXNG did not become ready within 15 seconds. See {log}`).
+
+### 6.5 Agent-Reach (`search_agent_reach`, `invoke_agent_reach`)
+Args `{"query":q,"numResults":clamp(max,1,20)}`. A failure cooldown (`RESTART_BACKOFF` 3 s after any non-cancelled failure) rejects with `Agent-Reach is cooling down after a failed search: {error}`. Invocation: managed mcporter (with `MCPORTER_CONFIG`) if installed, else PATH `agent-reach` AND `mcporter`; none → `Agent-Reach is not installed for Yeet. Run \`yeet search install agent-reach\`, or install agent-reach + mcporter on PATH.` Command: `mcporter call exa.web_search_exa --args <json> --output text --no-oauth` (stdin null, hidden process group); 20 s timeout kills the process group (`Agent-Reach Exa {op} timed out after {timeout:?}`); non-zero exit → `Agent-Reach Exa {op} failed with {status}[: {stderr ≤500 chars}]`.
+
+### 6.6 Result normalization (verbatim shapes)
+`normalize_results` (SearXNG): `{query, source:"searxng", numberOfResults: value.number_of_results ?? len, results:[{title,url,snippet: truncate(strip_markup(content),420), publishedAt: publishedDate|published_at|null, category, engines: engines | [engine] | [], score}], answers, suggestions, corrections}` then `sparsify`: delete empty `answers/suggestions/corrections`; per result delete null `publishedAt/category/score` and empty `engines`. `truncate_chars(s,n)`: if >n chars → first n-1 chars + `…`. `strip_markup`: drop `<…>`, decode `&amp; &lt; &gt; &quot; &#39;`, collapse whitespace.
+`normalize_agent_reach_output(query, output, max)`: empty → `Agent-Reach Exa search returned no output`; if the output parses as JSON collect results recursively (any object with an http(s) `url`: title=title|url, snippet=snippet|summary|text|first highlight (strip+420), publishedAt=publishedDate|publishedAt, engines `["agent-reach","exa"]`, score) and text blocks (`{"type":"text","text":…}`); else the raw output is one text block. For each text block while results < max: parse as JSON again, plus `collect_agent_reach_text_results` which splits on `\n---\n`, reads lines (leading `-*# ` stripped) `Title:`, `URL:`/`Url:` (strip `<>`), `Published Date:`/`Published:` (ignore `N/A`), content after `Highlights:`/`Text:`/`Summary:` (lines `...` dropped). Then keep only http(s) URLs, de-duplicate by URL, truncate to max. If no results, `answers = [truncate(all text joined by \n\n, 12000)]`; no results and no answers → `Agent-Reach Exa search returned no usable search evidence`. Output `{query, source:"agent-reach/exa", numberOfResults, results, answers, suggestions:[], corrections:[]}` sparsified.
+
+### 6.7 `read_url(url, max_chars, cancel)` (web_read)
+`validate_public_http_url` (§6.8); `max_chars` clamped 2000..=48000; if the native marker exists → direct fetch; else Agent-Reach `exa.web_fetch_exa` with `{"urls":[url],"maxCharacters":max}` (empty → `Agent-Reach Exa source fetch returned no content`; result `{url,source:"agent-reach/exa",status:200,contentType:"text/markdown",content: truncated,truncated}`); on failure fall back to direct fetch adding `fallbackFrom:"agent-reach/exa"` and `fallbackReason` (≤320 chars).
+Direct fetch: `max_bytes = clamp(max_chars*4, 16000, 256000)`; manual redirect loop (≤4; `web source redirected too many times`, `web source redirect omitted Location`), each hop re-validated by `ensure_public_url`; header `User-Agent: Mozilla/5.0 (compatible; YeetResearch/0.1; +https://github.com/)`; content-type must start `text/` or contain `json`/`xml`/`html` else `web source has unsupported content type {ct}; only textual pages can be read directly`; body read up to max_bytes+1; HTML → `html_to_readable_text`; result `{url (original), finalUrl, source:"direct-http", status, contentType, content (first max_chars chars), truncated}`.
+`html_to_readable_text`: tag scanner dropping `<script>/<style>/<noscript>` content (depth counter), inserting `\n` for `p div br li section article header footer h1–h6 tr` tags, decoding `&nbsp; &amp; &lt; &gt; &quot; &#39;`, then per line collapse whitespace, collapse repeated blank lines to one, trim.
+
+### 6.8 SSRF rules (`ensure_public_url`)
+Scheme http/https only (`web_read only accepts http:// or https:// URLs`); no credentials (`web_read refuses URLs containing user credentials`); host required; `localhost` and `*.localhost` refused (`web_read refuses local or private network URLs`); literal IPs checked directly; hostnames are resolved (`ToSocketAddrs`) and refused if ANY address is non-public (`web_read refuses hosts that resolve to local or private network addresses`; unresolvable → `could not resolve web source host {host}`). Non-public IPv4: private, loopback, link-local, unspecified, broadcast, multicast, `0.x`, `100.64.0.0/10`, `192.0.0.0/24`, `192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `>=240.x`. Non-public IPv6: loopback, unspecified, multicast, `fc00::/7`, `fe80::/10`, `2001:db8::/32`, IPv4-mapped addresses by the IPv4 rules.
+
+### 6.9 CLI and setup (`run_cli`, `install.rs`, `setup.rs`)
+`yeet search [backend [builtin|mcp [SERVER]] | install [all|native|searxng|agent-reach] | status | test | path | remove [all|searxng|native|agent-reach] ]` (default `status`); errors `Usage: yeet search backend [builtin|mcp [SERVER]]` (>3 args) and the full usage string in source. `install all|native` writes the marker and returns `Native Exa web search enabled. No additional dependencies are required; run \`yeet search test\` to check connectivity.` `install searxng`: `git clone --depth 1 https://github.com/searxng/searxng.git` (or `git pull --ff-only`), `python -m venv` (python = env `YEET_PYTHON` or `python3`), `pip install --upgrade pip setuptools wheel pyyaml msgspec typing-extensions pybind11`, `pip install --use-pep517 --no-build-isolation -e <src>`, write `settings.yml` (verbatim in source with a fresh UUID `secret_key`, `bind_address 127.0.0.1`, `port 8888`, formats html+json, limiter off). `install agent-reach`: venv + `pip install --upgrade pip` + `pip install --upgrade <AGENT_REACH_URL>` + `npm install --prefix agent-reach-node mcporter` (npm = env `YEET_NPM` or `npm`) + config `{"mcpServers":{"exa":{"baseUrl":EXA_MCP_URL}}}`. Every subprocess has a 180 s limit (`{purpose} timed out after 180 seconds; check your network connection and try again`). `remove` deletes the managed pieces (refuses while a SearXNG still answers at the default URL). `setup.rs`: `WebSearchStatus{backend,server,selectedProvider,fallbackAvailable,native,agentReach,searxng,searxngUrl,mcp,path}` with `ProviderHealth{installed,connectivity: unknown|connected|unavailable,error}`; selection rule: mcp backend → `mcp`; builtin+native → `exa`; agent-reach backend or builtin+agent-reach installed → `agent-reach`; searxng backend or running/installed → `searxng`; else none. `setup_plan`/`repair_plan`, `test_web_search` (runs a real query `Yeet web search connection test`, `max_results 1`; MCP backend checks `web_search`+`web_read` tools via the sidecar, calls `web_search` with `{"query":…, "maxResults":1}`) — text strings verbatim in source.
+
+## 7. Yeet's own MCP server (`src/mcp_server*`)
+
+### 7.1 Transports
+- **stdio** (`yeet mcpserver stdio [WORKSPACE|--workspace PATH] [--restrict-workspace]`): newline-delimited JSON-RPC on stdin/stdout. Parse error → `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error: …"}}`; JSON nesting deeper than 64 containers → code `-32600` `MCP request nesting exceeds 64 levels` (id echoed if present); a batch array returns an array of responses (omitted if empty). On unix a reader thread feeds a 1 s polling loop that exits when the parent process disappears (`getppid` changed; or parent was init(1) at launch and no input arrived within 3 s). Broken pipe/reset/abort on write ends quietly with success.
+- **HTTP** (daemon, §7.5): bind default `127.0.0.1:7332`; single endpoint `/mcp`.
+`stdio-config` prints `{"command": <yeet exe>, "args": ["mcpserver","stdio",("--workspace",<path>)?,("--restrict-workspace")?]}`.
+Workspace option parsing: `--workspace` needs a value (`--workspace requires a path`), once only (`workspace was specified more than once`); a bare non-dash word is the workspace if none yet; `--restrict-workspace` once; other → `unknown MCP server option: {v}`. `~`, `~/x`, `~\x` expand to home; relative paths resolve from the launch cwd; must canonicalize to an existing directory (`MCP workspace is not a directory: …`).
+
+### 7.2 Protocol handling (`McpServer::handle`)
+Requests must be objects with `jsonrpc:"2.0"` else error `-32600 Invalid Request` (id null). Notifications (no `id`) get no response. Protocol version of a request = `params._meta["io.modelcontextprotocol/protocolVersion"]`; if present, not `initialize`/`server/discover`, and unsupported → error `-32022` `Unsupported protocol version: {v}` with `data:{supported:[2026-07-28,2025-11-25,2025-06-18,2025-03-26,2024-11-05], requested:v}`. `modern = method=="server/discover" || version==2026-07-28`. Methods: `server/discover`; `initialize`; `ping` (legacy only, returns `{}`); `tools/list`; `tools/call`; others → `-32601 Method not found: {method}`. Handler errors → `-32602` with the message.
+`initialize` result: `{protocolVersion (requested if supported else "2025-11-25"), capabilities:{tools:{listChanged:true}}, serverInfo:{name:"yeet",version:<crate version>}, _meta:<server meta>, instructions:"Yeet exposes five native tools and may additionally expose tools from MCP servers attached to the running daemon. Attached servers are proxied through this same MCP endpoint and can be added or removed without restarting Yeet."}`.
+`server/discover` result: `{resultType:"complete", supportedVersions:["2026-07-28"], capabilities:{tools:{listChanged:true}}, _meta, instructions:"Yeet exposes its native work surface plus tools from MCP servers attached to the live daemon. Attached MCP tools are namespaced and proxied through the same Yeet MCP endpoint, so they do not need their own public tunnel. Every native Yeet tool accepts workspace to select the project directory for that call; attached tools retain their original schema.", ttlMs:1000, cacheScope:"session"}`.
+Server meta: `{"io.modelcontextprotocol/serverInfo":{name:"yeet",version}, "com.yeet/harness":{buildRevision:<build rev>, schemaFingerprint:"sha256:"+hex(SHA-256(JSON bytes of the native tool definitions array))}}`. `modernize_result(r)` (modern requests only): `resultType` defaults `"complete"`, and server meta keys merged into `_meta`. `tools/list` (modern adds `ttlMs:1000, cacheScope:"session"`): result `{tools: native exported tools + attached proxied tools, _meta}`.
+
+### 7.3 Native tool exports (`export_tool_definition`)
+Native tools come from `direct_mcp_tool_definitions()` (Ch03 §15 — verbatim). Each exported tool = `{name, description: base + " Workspace can be selected per call with the workspace argument.", inputSchema: schema + properties.workspace = {"type":"string","minLength":1,"description":"Workspace directory for this call. Relative paths are resolved from the server default workspace. Omit to use the server default."}, annotations}`. `computer_use` additionally gets `properties.reset = {"type":"boolean","description":"Reset the persistent Computer Use JavaScript session. Use reset=true without code."}`, its `required` is removed and replaced by `anyOf:[{"required":["code"]},{"properties":{"reset":{"const":true}},"required":["reset"]}]`, and its description is `{base} Pass reset=true without code to reset persistent JavaScript bindings. Workspace can be selected per call with the workspace argument.` Annotations: `readOnlyHint` = name ∈ {read_file, web}; `destructiveHint` = ∈ {apply_file_edits, run_shell, computer_use}; `idempotentHint` = readOnly; `openWorldHint` = ∈ {run_shell, web, computer_use}.
+
+### 7.4 `tools/call`
+`params` must be an object (`tools/call params must be an object`); `name` required (`tools/call requires a tool name`). Non-object `arguments` → tool error `tool arguments must be an object`. Tool errors are results with `isError:true` and a single text content, not JSON-RPC errors.
+- **Attached tool** (name not native): sync attachments (§7.6); unknown → tool error `unknown Yeet or attached MCP tool: {name}`; else forwarded via the sidecar `call_external_mcp_tool(server, tool, args)`; failure → `attached MCP tool {server}/{tool} failed: {error}`; modern results get `modernize_result`. Proxy name: `mcp_{part(server,16)}_{part(tool,28)}_{hex(SHA-256("server/tool")[..4])}` where `part` lowercases, maps non-ASCII-alnum to `_`, collapses repeated `_`, trims `_`, truncates, empty → `tool`. Exported attached definition: `{name: proxy, description: "[Attached MCP: {server}] {desc}" or "Tool {tool} from attached MCP server {server}.", inputSchema, annotations (or {}), title?, outputSchema?}`; list sorted by name.
+- **Native tool**: `workspace` argument removed and resolved (`workspace must be a non-empty path string` otherwise; with `--restrict-workspace` the workspace must equal or descend from the default else `MCP workspace access is restricted to {default} and its descendants; requested {ws}`).
+ - `read_file` with a `requests` key → `read_file accepts exactly one file per MCP call; use path with an optional line range`.
+ - `run_shell`: exactly one of `command|executable|job` keys must be present (`run_shell requires exactly one of command, executable, or job`); `job` must be an object (`run_shell job must be an object`) and no other args (`run_shell job cannot be combined with execution options`) → executes `shell_job` with the job object as arguments.
+ - `web`: `action` removed; `search`→`web_search`, `read`→`web_read`, else `web action must be search or read`.
+ - `computer_use`: `reset` must be boolean (`computer_use reset must be a boolean`); exactly one of string `code` or `reset=true` (`computer_use requires exactly one of code or reset=true`); reset → `computer_use_reset`. While a computer_use call runs, native-app approval requests from the bridge are auto-approved by a helper thread (the explicit call is the authorization).
+ - Execution runs in a per-workspace `WorkspaceRuntime` (a `ToolRegistry` with artifacts disabled, project disabled-capabilities and web backend refreshed before each call, `reset_direct_mcp_visibility()` before each call, model name from config, permission broker that **auto-denies** any shell/native prompt and records the denial). If the call fails after a denied prompt the error is `Yeet direct MCP tools cannot open an interactive approval prompt. Allow this operation through the workspace sandbox policy (autoApprove or unlimited) and retry. Original error: {error}`.
+ - Success result: `{content:[{type:"text",text: compact(output)}], isError:false}`. `compact`: if the tool output parses as JSON, recursively drop null values, empty arrays/objects, keys `_meta resultType route durationMilliseconds stdoutBytes stderrBytes duplicateReadBytesAvoided contentAlreadyReturned`; for `read_file` also `snapshot requestedStartLine requestedEndLine refreshReplay`; for a synchronous `run_shell` result (has `exitCode`) also `command workingDirectory succeeded`; `stdoutTruncated`/`stderrTruncated` when false; a JSON string unwraps to its text; non-JSON output passes through. Errors from the edit client (`EditFailure`) are rendered as a JSON text `{"error":message,"code":code,"mutationOutcome":outcome}`.
+
+### 7.5 HTTP server (`http.rs`, `http/*`)
+Limits: headers ≤64 KiB, body ≤8 MiB, 30 s per-connection read/write timeouts, ≤64 concurrent worker threads (4 MiB stacks; overflow → `429 {"error":"server_busy","error_description":"Yeet MCP has reached its concurrent HTTP connection limit; retry shortly"}` with `Retry-After: 1`), one request per connection (`Connection: close`), HTTP/1.0/1.1 only, header names lowercased. Requests: `METHOD TARGET VERSION`, `Content-Length` bodies only. Response reasons table: 200 OK, 201 Created, 202 Accepted, 302 Found, 400, 401, 403, 404, 405, 408, 429, 500, 503. Read errors → 408 for timeout/would-block else 400 with `{"error":"invalid_request","error_description":…}`. Routing errors → 400 for `/authorize /token /register /mcp` prefixes, else 500.
+Public URL: `--public-url` normalized (http/https, host, no credentials/query/fragment; path `/` → `/mcp`) else inferred `http://{bind_host}:{port}/mcp` (wildcard binds `0.0.0.0`/`::` require `--public-url`; IPv6 hosts bracketed). Issuer = public URL origin with path `/`.
+Routes:
+| Method + path | Behavior |
+|---|---|
+| GET `/health` | `{"ok":ready,"alive":healthy,"service":"yeet-mcpserver","mcp":<public url>,"runtime":{healthy,ready,total,available,busy,dead,runtimeThreads:{active,policy:"elastic"}}}`; 200 if ≥1 available runtime else 503 |
+| GET `/ready` | same without `alive`; 200/503 |
+| GET `/.well-known/oauth-protected-resource` (and `/mcp` suffix) | `{resource, authorization_servers:[issuer], scopes_supported:["mcp"], bearer_methods_supported:["header"]}` |
+| GET `/.well-known/oauth-authorization-server` | `{issuer, authorization_endpoint:/authorize, token_endpoint:/token, registration_endpoint:/register, response_types_supported:["code"], grant_types_supported:["authorization_code","refresh_token"], code_challenge_methods_supported:["S256"], token_endpoint_auth_methods_supported:["none"], scopes_supported:["mcp", the 3 Gemini compat scopes, "offline_access"], client_id_metadata_document_supported:true, authorization_response_iss_parameter_supported:true}` |
+| POST `/register` | requires OAuth enabled (`OAuth authentication is not enabled for this MCP daemon`); dynamic client registration → 201 |
+| GET `/authorize` | parse+validate request → HTML page (§7.7) |
+| POST `/authorize` | form with `access_key`; success → 302 to `redirect_uri?code=…&iss=…[&state=…]` |
+| POST `/token` | form; success 200 token JSON; errors 400 `{"error":"invalid_grant","error_description":…}` |
+| POST `/mcp` | see below |
+| DELETE `/mcp` | origin + auth checks; requires `Mcp-Session-Id` (400 `invalid_session`/`Mcp-Session-Id is required to terminate an MCP session`); removes it → 204, unknown → 404 `invalid_session`/`MCP session is unknown or already expired` |
+| GET `/mcp` | 405 text `MCP uses HTTP POST. The legacy HTTP+SSE GET transport is not served.` |
+| other | 404 `Not found` |
+`POST /mcp`: (1) `browser_origin_allowed`: no `Origin` header → allowed; otherwise host must be `localhost`/`127.0.0.1`/`[::1]`/`::1` or equal (host+port) to the public URL, else 403 `{"error":"forbidden_origin"}`. (2) auth (§7.7) else 401 with `WWW-Authenticate`. (3) parse JSON (nesting limit → 400 `invalid_request`/`MCP request nesting exceeds the server safety limit`). (4) header `MCP-Protocol-Version` is injected into every request's `params._meta["io.modelcontextprotocol/protocolVersion"]` (if absent). (5) session routing: `Mcp-Session-Id` header present → known session pool or 404 `invalid_session`/`MCP session is unknown or expired; initialize a new session`; absent and the payload contains an `initialize` request → create session (UUID); absent otherwise → "legacy" shared lanes. (6) runtime errors → JSON-RPC error code `-32001` `Yeet MCP runtime is temporarily unavailable; retry shortly: …` (shaped per request id(s)). (7) response: JSON 200 with headers `MCP-Protocol-Version` (result.protocolVersion, else request header, else `2026-07-28`) and `Mcp-Session-Id` when a session was created; no response (notification) → 202 empty.
+Runtime model: each session owns a pool of **runtime lanes** (each lane = a dedicated 8 MiB-stack thread hosting one `McpServer` created lazily; a lane initializes with an internal `initialize` within 15 s). Legacy (session-less) calls use shared lanes with affinity: requests referencing `snapshot`/`jobId` handles are pinned to the lane that produced them (handle map ≤8192 entries, idle TTL 30 min; handles from two lanes in one request → error `legacy MCP request references state from multiple runtime lanes (…); re-read the affected state in one call or use MCP sessions`); `computer_use`, background `run_shell`, and `shell_job` without jobId are sticky per workspace (TTL 30 min); `read_file/read_files/apply_file_edits/list_files/search_workspace` prefer one lane per workspace; otherwise a free lane (round-robin start) is used or a new lane appended when all are busy; fixed-lane waits poll every 10 ms up to 15 s (`MCP runtime lane N stayed busy for 15000 ms; retry shortly (…)`). Idle legacy lanes are reaped after 5 min (sweep every 30 s) unless shell jobs are running or handles pin them; idle sessions are dropped after 30 min unless in use or running jobs. A Swift port may simplify lanes to one actor per workspace but must keep: session semantics, handle affinity (snapshots are per-runtime state), 202 for notifications, and the error codes above.
+
+### 7.6 Attachments (`attachments.rs`) and external MCP registry
+Registry file `<configDir>/mcpserver/external-{port}.json`: `{"version":1,"servers":{name:McpServerConfiguration}}` (private perms, temp+atomic replace; load rejects other versions `unsupported external MCP registry version …`). `McpServerConfiguration` JSON: stdio `{name,transport:"stdio",command,args?,env?,cwd?}` or http `{name,transport:"http",url,headers?}`. Name rule: first char ASCII alnum, rest alnum or `. _ -` (`MCP server name must use letters, digits, dot, underscore, or dash: {n}`); stdio needs non-blank command (`MCP stdio command is required`); http needs http/https URL (`MCP HTTP URL is required`, `invalid MCP HTTP URL`, `MCP HTTP URL must use http or https`). `attach_many` counts changed entries, persists, bumps `generation`. `import` accepts standard `{"mcpServers":{name:{type|transport, command,args,env,cwd, url,headers}}}`: transport from `type`/`transport` (`stdio`; `http`/`streamable-http`/`streamableHttp`, case-insens.; else `unsupported MCP transport for {name}: {v}`), or inferred (command → stdio, url → http), else `MCP server {name} requires type/transport, command, or url`.
+`sync_attached_tools`: compares registry generation; removes servers that changed/disappeared from the sidecar (`remove_external_mcp_server`), (re)registers new ones (`set_external_mcp_server`), lists each server's tools (sorted by name), builds proxy tool names/definitions; if any server's listing failed the generation is NOT recorded (retry next call; message to stderr `yeet mcpserver: attached MCP {name} is unavailable: {error}`).
+
+### 7.7 Authentication (`auth.rs`, `http/auth_support.rs`)
+Files in `<configDir>/mcpserver/` (dir 0700, files 0600): `auth-{port}.json` `{"version":1,"mode":"none|key|oauth","keyHash":"<argon2 PHC>"|null}` (deny unknown fields; default mode **key**, no key), marker `oauth-{port}.enabled` (content `enabled\n`). Key: ≥16 chars after trim (`MCP access key must be at least 16 characters`), hashed with Argon2 (default params, random salt from a UUID); `generate_key` = `yeet_mcp_` + two UUID simples; `clear_key` sets mode none and clears OAuth marker. `set_mode(key|oauth)` requires a key; OAuth additive enable requires a key and cannot be disabled while mode is oauth.
+Authorization of `/mcp`: mode none and OAuth disabled → allowed; else need `Authorization: Bearer <token>` (scheme case-insens.): accepted if mode key/oauth and token verifies as the access key (Argon2), or OAuth enabled and the token is a live OAuth access token for this resource with a scope set allowing `mcp`. 401 body `{"error":"unauthorized"}`, header `WWW-Authenticate: Bearer` or, if OAuth is in play, `Bearer resource_metadata="<issuer>.well-known/oauth-protected-resource", scope="mcp"`.
+OAuth server: in-memory stores (codes TTL 5 min; access tokens 12 h; refresh tokens 30 d; ≤1024 dynamically registered clients, `OAuth client registration capacity reached`; authorization failures rate-limit: >=10 within 60 s → `too many failed authorization attempts; retry in a minute`; success clears). Authorize params: `response_type=code`, `code_challenge_method=S256`, `client_id`, `redirect_uri`, `code_challenge` (≥32 chars `invalid PKCE code_challenge`), optional `state`, `resource` (must equal the MCP URL `OAuth resource does not match this MCP server`), `scope` (default `mcp`; each scope must be `mcp`, `offline_access` or one of `ACCESS_VIEW_MANAGE_MCP_CONTENT`, `SHARE_THROUGH_MCP_CONVERSATION_INFO`, `TRIGGER_TOOLS_AND_FUNCTION`, and `mcp` must be present — else `unsupported OAuth scope`). Client validation: registered DCR client (redirect must be registered) or a **CIMD** `https://…/path` client_id URL (fetched with 5 s timeout, no redirects, ≤128 KiB; its `client_id` must equal the URL and list the redirect URI). `redirect_uri`: no credentials/fragment; https, or http on localhost/127.0.0.1/::1. Authorize page HTML is generated by `authorization_page` (verbatim in source, all values HTML-escaped). Token endpoint: `authorization_code` (single-use code, bindings of redirect/client/resource, PKCE `BASE64URL(SHA-256(verifier))`) and `refresh_token` (single-use rotation; scope may only narrow: `refresh token scope escalation is not allowed`); response `{access_token:"mcp_oauth_"+…, token_type:"Bearer", expires_in:43200, refresh_token:"mcp_refresh_"+…, scope}`. DCR response `{client_id:"dcr_…", client_id_issued_at, redirect_uris, grant_types, response_types:["code"], token_endpoint_auth_method:"none"}`.
+
+### 7.8 Daemon CLI (`daemon.rs`) — files and control protocol
+`yeet mcpserver start|run|restart|status|stop|list|config|attach|detach|attachments|import|external|auth …|stdio|stdio-config|help` (help text verbatim in source §HELP). Per-port files in `<configDir>/mcpserver/`: `daemon-{port}.json` (`{version:1,bindHost,port,defaultWorkspace,restrictWorkspace,publicUrl}`), `daemon-{port}.sock` (control socket, private), `supervisor-{port}.lock` (exclusive flock = single-owner), `daemon-{port}.log`, `external-{port}.json`, `auth-{port}.json`, `oauth-{port}.enabled`. `start` self-daemonizes (`spawn_detached` re-running `mcpserver __daemon --port N`), unless running under systemd (then = `run`). Start flow: existing daemon on the same binary SHA-256 → report status (error if runtime overrides given: use `restart`); older binary → stop then continue; load/merge config, generate access key on first start for key/oauth modes, `validate_security` (unauthenticated daemons only on loopback; OAuth on non-loopback binds needs `--public-url` https; auth key required), ensure bind available, spawn, poll status up to 80×50 ms. Control socket protocol (one line request, then half-close; response text): `status` → DaemonStatus JSON `{address,port,publicUrl,defaultWorkspace,restrictWorkspace,authMode,keyEnabled,oauthEnabled,log,pid,binarySha256,ownedChildren}`; `stop`; `attach {McpServerConfiguration JSON}`; `import [servers JSON]`; `detach NAME`; `attachments`. Control timeout 750 ms. The daemon does NOT hot-restart when its executable changes.
+
+## 8. MCP client runtime (sidecar `RuntimeSource/src/mcp.ts`, `mcp-auth.ts`, `sse.ts`)
+
+### 8.1 Constants and config
+`MCP_PROTOCOL_VERSION="2026-07-28"`, legacy `2025-11-25`; client info `{name:"yeet",version:"0.1.0"}`; capabilities `{elicitation:{form:{}}}`; connect timeout 15 000 ms; request timeout 60 000 ms (tools/list wrapped with it). Config file `<configDir>/mcp.json` `{"version":1,"servers":{name:config}}` (dir 0700, file 0600, atomic temp+rename); credentials `<configDir>/mcp-credentials.json` (0600). Server-name regex `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Runtime-only servers (`setRuntimeServer`) live in memory (used for Open Computer Use).
+### 8.2 Modern vs legacy
+**Stdio** (`StdioMcpConnection`): spawn `command args` with `env = process.env + config.env`, `cwd`; stderr ignored; NDJSON. `connect`: send `server/discover` (modern params get `_meta` with protocolVersion/clientInfo/clientCapabilities); success ⇒ era modern, protocol `2026-07-28`; on JSON-RPC error `-32601`, `-32022`, undefined code, or `-32603 "Unsupported method: server/discover"` fall back: respawn if the child died, `initialize{protocolVersion:2025-11-25, capabilities, clientInfo}`, then notification `notifications/initialized`; era legacy, protocol = result.protocolVersion. Other errors close and rethrow. Cancel: abort sends `notifications/cancelled{requestId,reason:"Cancelled by Yeet"}` and rejects. Child exit/stdin error/spawn error reject all pending with `MCP server {name} exited (…)`, `… stdin failed: …`, `… failed to start: …`. Server→client requests: only `elicitation/create` is supported (others → error `-32601 Unsupported MCP client request: {method}`): extract app bundle id/name from `_meta.tool_params` etc.; requires `_meta.codex_approval_kind=="mcp_tool_call"`, mode absent or `form`, and a bundleId or app name, else respond `{result:{action:"decline"}}`; otherwise ask the host approval handler (`NativeAppApprovalRequest`, Ch04 §3); denied/error ⇒ decline; approved ⇒ `{result:{action:"accept", content:{source:"yeet-computer-use-approval", scope:"session", bundleId?, appName?}, scope:"session"}}`.
+**HTTP** (`HTTPMcpConnection`): each request POST to `config.url` with headers `content-type: application/json`, `accept: application/json, text/event-stream`, `MCP-Protocol-Version`, `Mcp-Method: <method>`, config headers, `MCP-Session-Id` if known; for `tools/call`, `resources/read`, `prompts/get` also `Mcp-Name` (tool name or URI, header-encoded) and for `tools/call` with a schema, `Mcp-Param-<X>` headers for schema properties annotated `x-mcp-header` (string/integer/boolean only; invalid annotation/duplicate → `McpError`; non-matching types skipped). Header-value encoding: visible ASCII with no leading/trailing space and not looking like `=?base64?…?=` is sent raw, else `=?base64?<base64 utf8>?=`. Non-OK non-JSON responses → `MCP HTTP {status}: {text}`. Response is JSON or SSE (events parsed by `parseSSE`; the one whose `id` equals the request id wins). Era fallback: if a modern request errors with `server not initialized` → switch to legacy and run `initialize` + `notifications/initialized` (stores `Mcp-Session-Id`); if the error matches `unsupported protocol version` → switch to legacy and retry. `close()` sends `DELETE` with the session id (best effort).
+### 8.3 Manager API
+`login(name, {token|clientId|scope|finish|logout})`, `setServer/removeServer` (disconnect first; remove also deletes saved credentials), `listServers` (sorted; `connected`, `protocol`, `era`), `listTools(server?)` (paginated via `nextCursor`; HTTP tools whose schema has invalid `x-mcp-header` annotations are skipped; output sorted by `qualifiedName` `server/tool`), `callTool(server,name,args)` (looks the tool up first: `Unknown MCP tool {server}/{name}`; result `{content[], structuredContent?, isError?, feedback?, _meta?}`), `callQualifiedTool("server/tool")` (`MCP tool must use server/tool form: …`), resources and prompts list/read/get (paginated; shapes in source), `disconnect`, `close`. Unknown server → `Unknown MCP server: {name}`. HTTP connections inject `Authorization: Bearer <token>` from `McpAuth.bearer` with `redirect:"error"`.
+### 8.4 SSE parser (`sse.ts`)
+Line-based (`\n`, `\r\n`, `\r`; a trailing CR waits for the next chunk), comment lines (`:`) ignored, fields `event`, `data` (multiple joined by `\n`), `id`; single leading space after the colon stripped; blank line dispatches (only if ≥1 data line); EOF flushes a final partial `data:` line.
+### 8.5 MCP client OAuth (`mcp-auth.ts`)
+Credential `{url, access_token, refresh_token?, expires_at?, token_endpoint?, client_id?}` keyed by server name; all URLs must be HTTPS (or loopback HTTP), no credentials. `bearer`: returns undefined if no credential or URL mismatch; refreshes when `expires_at <= now+30 s` using `grant_type=refresh_token` (+`client_id`, `resource`) else error `Run yeet mcp login {name} again: token expired`. `start(name, resource, clientId?, scope?)`: discover `/.well-known/oauth-protected-resource[<path>]` (fallback to root) — `resource` must equal the URL and list authorization servers; fetch `/.well-known/oauth-authorization-server[<issuer path>]`, issuer must match, must support PKCE `S256`; start a loopback HTTP listener on a random port (`http://127.0.0.1:{port}/callback`, 180 s timeout, state check); dynamic registration (`client_name:"Yeet"`, public client) unless `clientId` given (else error `OAuth server requires --client-id (dynamic registration unavailable)`); authorization URL carries `response_type=code, client_id, redirect_uri, state (32 random bytes b64url), code_challenge (S256 of 32-byte verifier), code_challenge_method, resource, scope (given or protected-resource scopes_supported joined)`; the returned URL is shown to the user; `finish(name)` awaits the code exchange (`grant_type=authorization_code`, `code_verifier`, `resource`) and saves the credential. Endpoint calls have a 15 s timeout and no redirects (`MCP authentication endpoint returned HTTP {status}`).
+
+## 9. Provider request reasoning policy (`RuntimeSource/src/request-policy.ts`)
+
+Pure function `withReasoningPolicy(request: CallRequest) -> CallRequest`, applied by the sidecar to every model call before the provider adapter. It never overrides explicit caller-supplied `providerOptions`. Inputs: `request.model` (`provider/model`, parsed by `parseModelId`), `request.metadata.reasoningLevel` (trim+lowercase; valid only if in {low,medium,high,xhigh,max}, else `requested = undefined`), `request.metadata.purpose` (`auxiliary` iff `"session-title"` or `"context-compaction"`), `providerOptions` (`existing`, default `{}`), `toolChoice`, `temperature`, `maxTokens`. `record(x)` = x if plain object (non-array) else `{}`.
+
+Helpers:
+- `gptVersion(m)`: regex `^gpt-(\d+)(?:\.(\d+))?` → {major, minor(default 0)}.
+- `openAIAuxiliaryEffort(m)`: no version → `"minimal"`; major>5 → `"low"`; major==5 && minor>=6 → `"none"`; else `"minimal"`.
+- `normalizeOpenAIEffort(m, req)`: if req ∈ {xhigh,max} and NOT (version && (major>5 || (major==5&&minor>=6))) → `"high"`; else req unchanged.
+- `claudeVersion(m)`: regex (case-insens., on trimmed) `^claude-(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?:[.-](\d{1,2}))?(?![\d])` → {family lowercased, major, minor default 0}.
+- `anthropicEffort(m, req)`: no version → undefined; `modern = major>=5 || (major==4 && minor>=6 && family!="haiku")`; not modern → undefined; if req ∈ {xhigh,max} and major==4 and minor==6 → `"high"`; else req.
+- `supportsAnthropicProgressUpdates(m)`: true if `^claude-(?:fable|mythos)-5(?:\.|-|$)` OR `^claude-(?:opus|sonnet)-5[.-](?:5|[6-9]|\d{2,})(?:-|$)` OR `^claude-(?:fable|mythos|opus|sonnet)-[6-9](?:\.|-|$)`.
+- `geminiThinkingConfig(m, req)`: `^gemini-3(?:\.|-|$)` → `{thinkingLevel}` where level = `high` if req ∈ {xhigh,max} else req; for `^gemini-3-pro-preview(?:-|$)` medium→high; for `^gemini-3\.1-flash-lite-image(?:-|$)` anything but high→high. `^gemini-2\.5-(?:pro|flash|flash-lite)(?:-|$)` → `{thinkingBudget}`: low 1024, medium 8192, else 24576. Else undefined.
+
+Routing: `openCode = provider ∈ {opencode, opencode-go}`; `routedModel = parsed.model` with any `vendor/` prefix removed (text after the first `/`); `anthropicRoute = provider ∈ {anthropic, claude, claude-api} || (openCode && routedModel startsWith "claude-")`; `geminiRoute = provider ∈ {gemini, gemini-web} || (openCode && routedModel startsWith "gemini-")`.
+
+Branches in order (first match returns):
+1. **OpenAI family**: provider ∈ {openai, codex-cli, opencode, opencode-go} AND routedModel matches `^(?:gpt-|o\d|muse-spark-|grok-)`.
+   - If `existing.reasoning` defined: if its `summary` is defined return request unchanged; else set `reasoning = {...reasoning, summary:"auto"}`.
+   - Else `effort = requested ? normalizeOpenAIEffort : auxiliary ? openAIAuxiliaryEffort : "low"`; `providerOptions.reasoning = {effort, summary:"auto"}`.
+2. **Anthropic route**: `effort = anthropicEffort(routedModel, requested ?? (auxiliary ? "low" : "high"))`; `adaptive = effort!==undefined || routedModel matches ^claude-mythos-preview(?:-|$)`; `manual = ^claude-(?:sonnet|opus|haiku)-4(?:[.-](?:1|5))?(?:-|$) || ^claude-3[.-]7-sonnet(?:-|$)`. `thinking = existing.thinking`. `compatible = toolChoice != "required" && typeof toolChoice != "object" && (temperature undefined || ==1)`. If not auxiliary && compatible && thinking undefined: adaptive → `{type:"adaptive", display:"updates"}` if `supportsAnthropicProgressUpdates` else `{type:"adaptive"}`; else manual → `maximum = maxTokens ?? 4096`, `desired = requested=="medium" ? 8192 : (requested && requested!="low") ? 24576 : 1024`, `budget = min(desired, floor(maximum/2))`, if `budget>=1024` → `{type:"enabled", budget_tokens:budget}`. `addEffort = existing.output_config.effort undefined && effort && (requested || auxiliary)`. If thinking unchanged and !addEffort → request unchanged; else `providerOptions = {...existing, thinking (if defined), output_config:{...existing.output_config, effort} (if addEffort)}`.
+3. **Gemini route**: `supported = geminiThinkingConfig(routedModel, requested ?? "low")`; undefined → unchanged. `explicit = existing.generationConfig.thinkingConfig`. `thinkingConfig = {...(explicit defined ? record(explicit) : (requested||auxiliary) ? supported : {}), ...(!auxiliary && record(explicit).includeThoughts undefined ? {includeThoughts:true} : {})}`. If auxiliary && explicit defined → unchanged. Else `providerOptions.generationConfig = {...generationConfig, thinkingConfig}`.
+4. **EXAONE** (`provider == "exaone"`): `effort` = undefined if `existing.reasoning_effort` defined; else low→`"low"`, medium/high→`"high"`, xhigh/max→`"max"`, none-requested: auxiliary→`"low"` else undefined. `providerOptions = {...existing, reasoning_effort (if effort), chat_template_kwargs:{preserve_thinking:true, ...existing kwargs}}` (caller kwargs win).
+5. **OpenRouter**: if `existing.reasoning` defined: if it has `enabled`, `effort` or `max_tokens` → unchanged; else `{...reasoning, enabled:true}`. Else split `parsed.model` on `/` → vendor + rest; `baseEffort = requested ?? "low"`; `effort = vendor=="openai" && rest ? normalizeOpenAIEffort(rest, baseEffort) : baseEffort`; `reasoning = (requested||auxiliary) ? {effort} : {enabled:true}`.
+6. Providers in {openai, codex-cli, opencode, opencode-go, openrouter, exaone, anthropic, claude, claude-api, antigravity, gemini, gemini-web} not matched above → unchanged.
+7. Any other provider (custom OpenAI-compatible): if `requested` and `existing.reasoning` undefined (and provider ∉ {anthropic, claude, gemini, gemini-web}) → `providerOptions.reasoning = {effort: requested}`; else unchanged. (Adapters retry without `reasoning` if the endpoint rejects it — see the sidecar's unsupported-parameter retry.)
+
+## 10. Security rules (summary of enforcement points; each is specified above)
+- **Sandbox is intersection-only**: a project policy can only narrow the trusted maximum (§1); `.yeet/sandbox.json` is validated strictly (unknown fields rejected).
+- **Shell**: every command is parsed (§3) and classified; mutating/unknown commands need approval unless the sandbox mode is `autoApprove`/`unlimited`; commands run inside the OS sandbox (macOS profile §2) with a scrubbed non-interactive environment; `.yeet/` and `.git` metadata are write-protected inside the workspace profile.
+- **Edit**: `PathGuard` (§5) rejects traversal/escape, symlink escape, and protected paths; writes are transactional with recovery after crash.
+- **Network**: web read refuses private/loopback/link-local hosts at every redirect hop and after DNS resolution (§6.8); no credentials in URLs.
+- **MCP server**: loopback bind by default; unauthenticated daemons only on loopback; Origin check on browser requests; Argon2-hashed key; OAuth with PKCE S256, single-use codes, token TTLs; direct MCP tools auto-deny interactive prompts (§7.4); optional `--restrict-workspace`.
+- **MCP client**: credentials stored 0600; HTTPS required for OAuth endpoints (loopback exception); redirects refused on auth endpoints; elicitation approvals only for `mcp_tool_call` approvals with a named app.
+- **Secrets never logged**: access keys are shown once at generation; only hashes are persisted.
+
+## 11. Porting notes
+- **tree-sitter-bash** (§3): the policy depends on a real bash AST. Options in Swift: bind tree-sitter C library + `tree-sitter-bash` grammar via SwiftTreeSitter (preferred, identical node kinds), or hand-write a conservative parser that returns "unknown ⇒ requires approval" for anything it does not understand (safe fallback: never classify as read-only unless fully understood).
+- **Sandbox**: macOS only needs the `sandbox-exec -p <profile>` path (§2). Linux Landlock (`nono`) and Windows AppContainer need not be ported for a macOS target; `sandbox-exec` is deprecated but functional — keep an abstraction (`SandboxLauncher`) so App Sandbox/other mechanisms can replace it.
+- **SQLite**: the memory store uses rusqlite (Ch05); use GRDB or SQLite3 directly with the same schema. Edit/MCP/web chapters need no database.
+- **HTTP server (§7.5)**: use SwiftNIO or Network.framework; keep one-request-per-connection semantics, the 64 KiB/8 MiB limits and 30 s timeouts. Argon2: use libsodium/`Argon2Swift` with default (argon2id, PHC string) parameters compatible with the Rust `argon2` crate default (`Argon2id`, m=19456, t=2, p=1 — UNVERIFIED: version of crate defaults not checked in Cargo.lock).
+- **Edit daemon (§5)** is TypeScript: either run it unchanged as a Node subprocess (zero behavior risk) or port line-for-line; snapshot handles and anchors must stay byte-identical (SHA-256 of line text, first 4 hex chars).
+- **Candle → Core ML/MLX**: see Ch05 (embedder); unrelated to this chapter.
+- **Concurrency**: the Rust code uses threads + cancel flags polled at ~20 ms; in Swift map to structured concurrency with `Task.isCancelled`; subprocess kill semantics (process-group SIGKILL after grace) must be preserved.
+
+## 12. UNVERIFIED (this chapter)
+| ID | Item | What was checked |
+|---|---|---|
+| U-06-01 | Argon2 parameter defaults of the Rust crate version | Source uses `Argon2::default()`; crate version/params not inspected |
+| U-06-02 | Linux Landlock/`nono` and Windows AppContainer profile details | Not covered; macOS-only port target; code paths read only for structure |
+| U-06-03 | Exact CLI usage/help strings, `settings.yml` template and setup/repair prose texts for `yeet search` and `yeet mcpserver help` | Reproduced in the source appendix (§13) rather than inlined |
+| U-06-04 | Behavior on platforms other than macOS/Linux | Not exercised |
+## 13. Appendix — reference source (normative, non-test)
 
 #### `src/shell.rs`
 ```rust
@@ -13434,9 +13804,511 @@ export function withReasoningPolicy(request: CallRequest): CallRequest {
 }
 ```
 
-## 11. UNVERIFIED
-- U-06-01 `ShellResult`/`SandboxPolicy` exact field lists and sandbox-exec profile text are only in §10 source; prose here is a summary (source wins).
-- U-06-02 Gemini compat OAuth scopes list and `HELP` text: see source; not restated.
-- U-06-03 `mcp-auth.ts`, `sse.ts`, `types.ts` of the sidecar were not part of this chapter's source set (only `mcp.ts`).
-- U-06-04 `src/shell/selection.rs` launch rules were not summarized beyond the source.
-- U-06-05 Whether `sandbox-exec` remains available on current macOS (deprecated) — not tested.
+
+#### `src/mcp_server/http/auth_support.rs`
+```rust
+use std::collections::HashMap;
+
+use anyhow::{Result, bail};
+use serde_json::{Value, json};
+use url::Url;
+
+use super::wire::HttpResponse;
+use crate::mcp_server::auth::{AuthMode, AuthorizationRequest, OAuthRuntime, bearer_token};
+
+pub(super) fn mcp_authorized(
+    headers: &HashMap<String, String>,
+    oauth: &OAuthRuntime,
+    auth_mode: AuthMode,
+    oauth_enabled: bool,
+) -> Result<bool> {
+    let header = headers.get("authorization").map(String::as_str);
+    if auth_mode == AuthMode::None && !oauth_enabled {
+        return Ok(true);
+    }
+
+    let Some(token) = bearer_token(header) else {
+        return Ok(false);
+    };
+
+    // OAuth is additive to key authentication. In particular, selecting OAuth
+    // as the primary mode must not disable an already configured access key.
+    if matches!(auth_mode, AuthMode::Key | AuthMode::Oauth)
+        && oauth.auth_store().verify_key(token)?
+    {
+        return Ok(true);
+    }
+
+    if oauth_enabled {
+        oauth.verify_oauth_token(token)
+    } else {
+        Ok(false)
+    }
+}
+
+pub(super) fn payload_contains_method(payload: &Value, method: &str) -> bool {
+    let mut pending = vec![payload];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items.iter()),
+            Value::Object(object)
+                if object.get("method").and_then(Value::as_str) == Some(method) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+pub(super) fn ensure_oauth_mode(oauth: &OAuthRuntime) -> Result<()> {
+    if !oauth.auth_store().status()?.oauth_enabled {
+        bail!("OAuth authentication is not enabled for this MCP daemon");
+    }
+    Ok(())
+}
+
+pub(super) fn unauthorized_response(
+    mode: AuthMode,
+    oauth_enabled: bool,
+    issuer: &Url,
+) -> HttpResponse {
+    let mut response = HttpResponse::json(401, json!({"error":"unauthorized"}));
+    let challenge = if oauth_enabled || mode == AuthMode::Oauth {
+        let metadata = issuer
+            .join(".well-known/oauth-protected-resource")
+            .expect("metadata URL");
+        format!("Bearer resource_metadata=\"{}\", scope=\"mcp\"", metadata)
+    } else {
+        "Bearer".into()
+    };
+    response
+        .headers
+        .push(("WWW-Authenticate".into(), challenge));
+    response
+}
+
+pub(super) fn attach_protocol_version(payload: &mut Value, version: &str) {
+    if let Some(items) = payload.as_array_mut() {
+        for item in items {
+            attach_protocol_version(item, version);
+        }
+        return;
+    }
+    let Some(object) = payload.as_object_mut() else {
+        return;
+    };
+    let params = object.entry("params").or_insert_with(|| json!({}));
+    let Some(params) = params.as_object_mut() else {
+        return;
+    };
+    let meta = params.entry("_meta").or_insert_with(|| json!({}));
+    let Some(meta) = meta.as_object_mut() else {
+        return;
+    };
+    meta.entry("io.modelcontextprotocol/protocolVersion")
+        .or_insert_with(|| json!(version));
+}
+
+pub(super) fn authorization_page(request: &AuthorizationRequest) -> String {
+    let state = request.state.as_deref().unwrap_or("");
+    format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>Authorize Yeet MCP</title>\
+<style>body{{font:16px system-ui;max-width:620px;margin:10vh auto;padding:24px}}input,button{{font:inherit;padding:10px;width:100%;box-sizing:border-box}}code{{overflow-wrap:anywhere}}</style>\
+<h1>Authorize Yeet MCP</h1><p>Client: <code>{}</code></p><p>Resource: <code>{}</code></p>\
+<form method=\"post\" action=\"/authorize\">\
+<input type=\"hidden\" name=\"response_type\" value=\"code\">\
+<input type=\"hidden\" name=\"client_id\" value=\"{}\">\
+<input type=\"hidden\" name=\"redirect_uri\" value=\"{}\">\
+<input type=\"hidden\" name=\"state\" value=\"{}\">\
+<input type=\"hidden\" name=\"code_challenge\" value=\"{}\">\
+<input type=\"hidden\" name=\"code_challenge_method\" value=\"S256\">\
+<input type=\"hidden\" name=\"resource\" value=\"{}\">\
+<input type=\"hidden\" name=\"scope\" value=\"{}\">\
+<label>Authorization key<br><input autofocus type=\"password\" name=\"access_key\" autocomplete=\"current-password\" required></label><p><button type=\"submit\">Authorize</button></p></form>",
+        html_escape(&request.client_id),
+        html_escape(&request.resource),
+        html_escape(&request.client_id),
+        html_escape(&request.redirect_uri),
+        html_escape(state),
+        html_escape(&request.code_challenge),
+        html_escape(&request.resource),
+        html_escape(&request.scope),
+    )
+}
+
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// Blocks browser-originated requests (DNS rebinding / cross-site calls) whose
+/// `Origin` is neither loopback nor its configured public URL (a Host match is not enough: a rebound attacker domain matches its own Host).
+/// Requests without `Origin` come from non-browser MCP clients.
+pub(super) fn browser_origin_allowed(headers: &HashMap<String, String>, public_url: &Url) -> bool {
+    let Some(origin) = headers.get("origin") else {
+        return true;
+    };
+    let Ok(origin) = Url::parse(origin) else {
+        return false;
+    };
+    let Some(host) = origin.host_str() else {
+        return false;
+    };
+    if matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1") {
+        return true;
+    }
+    if origin.host_str() == public_url.host_str() && origin.port() == public_url.port() {
+        return true;
+    }
+    false
+}
+```
+
+#### `src/mcp_server/http/runtime_support.rs`
+```rust
+//! Small, side-effect-free helpers for MCP runtime admission and error shaping.
+
+use super::{
+    HttpResponse, LegacyAffinityState, MCP_LEGACY_HANDLE_IDLE_TTL, MCP_LEGACY_STICKY_IDLE_TTL,
+};
+use crate::mcp_server::jsonrpc_error;
+use serde_json::Value;
+use std::time::Instant;
+
+impl LegacyAffinityState {
+    pub(super) fn prune_expired_handles(&mut self, now: Instant) {
+        self.handles.retain(|_, binding| {
+            now.saturating_duration_since(binding.last_used) < MCP_LEGACY_HANDLE_IDLE_TTL
+        });
+        let handles = &self.handles;
+        self.handle_order
+            .retain(|handle| handles.contains_key(handle));
+    }
+
+    pub(super) fn prune_expired_sticky(&mut self, now: Instant) {
+        self.sticky.retain(|_, binding| {
+            now.saturating_duration_since(binding.last_used) < MCP_LEGACY_STICKY_IDLE_TTL
+        });
+    }
+
+    pub(super) fn lane_is_pinned(&self, lane: usize) -> bool {
+        self.handles.values().any(|binding| binding.lane == lane)
+            || self.sticky.values().any(|binding| binding.lane == lane)
+    }
+
+    pub(super) fn forget_preferred_lane(&mut self, lane: usize) {
+        self.preferred.retain(|_, owner| *owner != lane);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn expired_sticky_affinity_no_longer_pins_lane() {
+    let now = Instant::now();
+    let mut affinity = LegacyAffinityState::default();
+    affinity.sticky.insert(
+        "shell:/tmp/expired".into(),
+        super::LegacyStickyAffinity {
+            lane: 3,
+            last_used: now
+                .checked_sub(MCP_LEGACY_STICKY_IDLE_TTL + std::time::Duration::from_secs(1))
+                .expect("test instant supports sticky TTL"),
+        },
+    );
+
+    assert!(affinity.lane_is_pinned(3));
+    affinity.prune_expired_sticky(now);
+    assert!(!affinity.lane_is_pinned(3));
+}
+
+#[derive(Debug)]
+pub(super) struct JsonRpcErrorShape {
+    ids: Vec<Value>,
+    batch: bool,
+}
+
+impl JsonRpcErrorShape {
+    pub(super) fn from_payload(payload: &Value) -> Self {
+        fn response_id(value: &Value) -> Option<Value> {
+            match value {
+                Value::Object(object) => object.get("id").cloned(),
+                _ => Some(Value::Null),
+            }
+        }
+        match payload {
+            Value::Array(items) => Self {
+                ids: items.iter().filter_map(response_id).collect(),
+                batch: true,
+            },
+            value => Self {
+                ids: response_id(value).into_iter().collect(),
+                batch: false,
+            },
+        }
+    }
+
+    pub(super) fn into_response(self, code: i64, message: String) -> HttpResponse {
+        if self.ids.is_empty() {
+            return HttpResponse::empty(202);
+        }
+        let mut responses = self
+            .ids
+            .into_iter()
+            .map(|id| jsonrpc_error(id, code, message.clone()))
+            .collect::<Vec<_>>();
+        if self.batch {
+            HttpResponse::json(200, Value::Array(responses))
+        } else {
+            HttpResponse::json(
+                200,
+                responses
+                    .pop()
+                    .expect("non-batch JSON-RPC error response has one id"),
+            )
+        }
+    }
+}
+
+pub(super) fn mcp_jsonrpc_error_response(
+    payload: &Value,
+    code: i64,
+    message: String,
+) -> HttpResponse {
+    JsonRpcErrorShape::from_payload(payload).into_response(code, message)
+}
+```
+
+#### `src/mcp_server/http/wire.rs`
+```rust
+//! HTTP endpoint URL normalization plus bounded HTTP/1 request/response wire handling.
+
+use super::*;
+
+pub(super) fn inferred_public_url(bind_host: &str, address: SocketAddr) -> Result<Url> {
+    if matches!(bind_host, "0.0.0.0" | "::") {
+        bail!(
+            "--public-url is required for wildcard MCP binds; use the externally reachable /mcp URL"
+        );
+    }
+    let host = if bind_host.is_empty() {
+        address.ip().to_string()
+    } else {
+        bind_host.to_owned()
+    };
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host
+    };
+    Url::parse(&format!("http://{host}:{}/mcp", address.port())).map_err(Into::into)
+}
+
+pub(super) fn normalize_public_url(mut url: Url) -> Result<Url> {
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        bail!("--public-url must be an HTTP(S) MCP endpoint without credentials/query/fragment");
+    }
+    if url.path() == "/" || url.path().is_empty() {
+        url.set_path("/mcp");
+    }
+    Ok(url)
+}
+
+pub(super) fn issuer_for_resource(resource: &Url) -> Result<Url> {
+    let mut issuer = resource.clone();
+    issuer.set_path("/");
+    issuer.set_query(None);
+    issuer.set_fragment(None);
+    Ok(issuer)
+}
+
+#[derive(Debug)]
+pub(super) struct HttpRequest {
+    pub(super) method: String,
+    pub(super) target: String,
+    pub(super) headers: HashMap<String, String>,
+    pub(super) body: Vec<u8>,
+}
+
+pub(super) fn read_request(stream: &mut TcpStream) -> Result<HttpRequest> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        let count = stream.read(&mut chunk)?;
+        if count == 0 {
+            bail!("HTTP connection closed before request headers");
+        }
+        buffer.extend_from_slice(&chunk[..count]);
+        if buffer.len() > MAX_HEADER_BYTES {
+            bail!("HTTP headers exceed {MAX_HEADER_BYTES} bytes");
+        }
+        if let Some(index) = find_bytes(&buffer, b"\r\n\r\n") {
+            break index + 4;
+        }
+    };
+    let header_text = std::str::from_utf8(&buffer[..header_end - 4])?;
+    let mut lines = header_text.split("\r\n");
+    let request_line = lines
+        .next()
+        .ok_or_else(|| anyhow!("missing HTTP request line"))?;
+    let mut request_parts = request_line.split_whitespace();
+    let method = request_parts
+        .next()
+        .ok_or_else(|| anyhow!("missing HTTP method"))?
+        .to_owned();
+    let target = request_parts
+        .next()
+        .ok_or_else(|| anyhow!("missing HTTP target"))?
+        .to_owned();
+    let version = request_parts
+        .next()
+        .ok_or_else(|| anyhow!("missing HTTP version"))?;
+    if !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
+        bail!("unsupported HTTP version: {version}");
+    }
+    let mut headers = HashMap::new();
+    for line in lines {
+        let (name, value) = line
+            .split_once(':')
+            .ok_or_else(|| anyhow!("malformed HTTP header"))?;
+        headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
+    }
+    let content_length = headers
+        .get("content-length")
+        .map(|value| value.parse::<usize>())
+        .transpose()
+        .context("invalid Content-Length")?
+        .unwrap_or(0);
+    if content_length > MAX_BODY_BYTES {
+        bail!("HTTP body exceeds {MAX_BODY_BYTES} bytes");
+    }
+    while buffer.len() - header_end < content_length {
+        let count = stream.read(&mut chunk)?;
+        if count == 0 {
+            bail!("HTTP connection closed before request body completed");
+        }
+        buffer.extend_from_slice(&chunk[..count]);
+    }
+    Ok(HttpRequest {
+        method,
+        target,
+        headers,
+        body: buffer[header_end..header_end + content_length].to_vec(),
+    })
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+pub(super) fn split_target(target: &str) -> (&str, &str) {
+    target.split_once('?').unwrap_or((target, ""))
+}
+
+pub(super) fn parse_form(bytes: &[u8]) -> HashMap<String, String> {
+    form_urlencoded::parse(bytes)
+        .into_owned()
+        .collect::<HashMap<_, _>>()
+}
+
+pub(super) struct HttpResponse {
+    pub(super) status: u16,
+    pub(super) content_type: &'static str,
+    pub(super) headers: Vec<(String, String)>,
+    pub(super) body: Vec<u8>,
+}
+
+impl HttpResponse {
+    pub(super) fn json(status: u16, value: Value) -> Self {
+        Self {
+            status,
+            content_type: "application/json",
+            headers: Vec::new(),
+            body: serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+        }
+    }
+
+    pub(super) fn text(status: u16, value: &str) -> Self {
+        Self {
+            status,
+            content_type: "text/plain; charset=utf-8",
+            headers: Vec::new(),
+            body: value.as_bytes().to_vec(),
+        }
+    }
+
+    pub(super) fn html(status: u16, value: String) -> Self {
+        Self {
+            status,
+            content_type: "text/html; charset=utf-8",
+            headers: Vec::new(),
+            body: value.into_bytes(),
+        }
+    }
+
+    pub(super) fn redirect(location: &str) -> Self {
+        Self {
+            status: 302,
+            content_type: "text/plain; charset=utf-8",
+            headers: vec![("Location".into(), location.into())],
+            body: b"Redirecting".to_vec(),
+        }
+    }
+
+    pub(super) fn empty(status: u16) -> Self {
+        Self {
+            status,
+            content_type: "text/plain",
+            headers: Vec::new(),
+            body: Vec::new(),
+        }
+    }
+}
+
+pub(super) fn write_response(stream: &mut TcpStream, response: HttpResponse) -> Result<()> {
+    let reason = match response.status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        302 => "Found",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        503 => "Service Unavailable",
+        _ => "Response",
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        response.status,
+        reason,
+        response.content_type,
+        response.body.len()
+    )?;
+    for (name, value) in response.headers {
+        write!(stream, "{name}: {value}\r\n")?;
+    }
+    stream.write_all(b"\r\n")?;
+    stream.write_all(&response.body)?;
+    stream.flush()?;
+    Ok(())
+}
+```
