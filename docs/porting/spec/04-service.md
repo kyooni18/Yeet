@@ -546,7 +546,7 @@ Then `is_streaming=false`, `current_turn=None`; persist with the coordinator's l
 | U-04-01 | `GeneralDebateContract/Ballot/Verdict` and tool `submit_general_debate_ballot` appear unused | `grep` over `src` and `Harness` found no callers outside `general.rs` |
 | U-04-02 | Exact `HarnessState`/`HarnessEvent` JSON field order and optional-field omission | Defined in Ch01 (`Harness/model.rs`); not re-derived here |
 | U-04-03 | `PermissionBroker`, `AgentGroupSupervisor`, `RunManager` internals | Only their call surface was read here; see Ch05 (agent groups) and Ch01 (permission) |
-| U-04-04 | `crate::agent::model_call_cache_diagnostics` output shape | Called with (request, usage); defined in Ch02's source (agent.rs), see Ch02 |
+| U-04-04 | RESOLVED: `crate::agent::model_call_cache_diagnostics` output shape | = `usage_diagnostics(static request diagnostics §12.4, usage)`; specified in Ch02 §8.6 |
 | U-04-05 | The debate TUI/remote rendering of `DebateState` | Out of scope (frontend) |
 
 ## 15. Appendix — verbatim model-visible prompts and schemas

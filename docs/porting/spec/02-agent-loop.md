@@ -403,6 +403,7 @@ Coordinator structural rollover state: the context reached the proactive rollove
 | reasoningLevel | only if ≠ `auto` |
 
 ### 8.6 Usage → cache diagnostics (`usage_diagnostics(request_diagnostics, usage?)`) → second arg of `ModelAttemptFinished`
+`model_call_cache_diagnostics(request, usage?)` (public to other chapters, e.g. debate stages in Ch04) = `usage_diagnostics(cache::diagnostics(request) /*§12.4 static object, no continuity keys*/, usage)`.
 `input=usage.input_tokens||0`; `cached=min(usage.cached_input_tokens, input)` (Option); `cache_write=min(cache_write_input_tokens, input - (cached||0))` (Option); `ordinary = cached.map(|c| input-c-(cache_write||0))`; `cacheHitRate = cached/input` and `cacheWriteRate = cache_write/input` only when `input>0` (and the numerator is Some). `status`: `input==0`→`unknown`; `request_diagnostics.cacheEnabled != true`→`disabled`; else cached Some(>0)→`hit`, Some(0)→`miss`, None→`unreported`. Output = copy of request diagnostics with inserted keys: `cacheStatus, inputTokens, cachedInputTokens, cacheWriteInputTokens, ordinaryInputTokens, costEquivalentInputTokens, transportAttempts, cacheHitRate, cacheWriteRate, providerCacheDiagnosticType, providerCacheMissReason, providerCacheMissedTokens, providerComparisonReusableTokens, cacheMissAttribution` where attribution (only when status=="miss"): provider type `cache_miss` → `provider-reported`; else if request diag `cacheEpochReason` (default `unknown`) ≠ `stable` → `client-surface-change`; else `stable-provider-miss-unattributed`; non-miss → null.
 
 ## 9. Goal mode

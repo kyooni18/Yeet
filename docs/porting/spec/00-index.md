@@ -80,7 +80,7 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 | U-04-01 | `GeneralDebateContract/Ballot/Verdict` + `submit_general_debate_ballot` appear unused | 04 §14 |
 | U-04-02 | `HarnessState`/`HarnessEvent` JSON field order and optional omission (Ch01) | 04 §14 |
 | U-04-03 | `PermissionBroker`, `AgentGroupSupervisor`, `RunManager` internals (Ch01/Ch05) | 04 §14 |
-| U-04-04 | `model_call_cache_diagnostics` output shape (Ch02) | 04 §14 |
+| U-04-04 | RESOLVED: `model_call_cache_diagnostics` = `usage_diagnostics(static diagnostics, usage)` (Ch02 §8.6) | 04 §14 |
 | U-04-05 | Debate TUI/remote rendering of `DebateState` | 04 §14 |
 | U-05-01 | MiniLM `config.json`/`tokenizer.json` hyper-parameters (standard all-MiniLM-L6-v2 assumed; artifacts hash-pinned) | 05 B.13 |
 | U-05-02 | Sidecar `embed` request implementation (TS) | 05 B.13 |
