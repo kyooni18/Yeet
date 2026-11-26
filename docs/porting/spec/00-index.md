@@ -65,7 +65,7 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 | Id | Item | Chapter |
 |---|---|---|
 | 01-a | Local Antigravity client (`antigravity-local.ts`, `providers/antigravity-local.ts`): only registration conditions read; port may omit (API-key mode only) | 01 §14 |
-| 01-b | `mistral-auth.ts` login flow (gemini-oauth.ts RESOLVED, Ch01 §8.G) | 01 §14 |
+| 01-b | RESOLVED: gemini-oauth §8.G, mistral-auth §8.V | 01 |
 | 01-c | RESOLVED: provider-usage helpers, Ch01 §8.U | 01 §8.U |
 | 01-d | RESOLVED: model-metadata §8.M, mcp-auth §8.O, open-computer-use §8.C, skills §8.S | 01 |
 | 01-e | Built-in theme palette values (`src/theme.rs`); where `WorkerRegistry::new` is populated; `Shared` transport (`BackgroundConnection` socket path/framing, `src/background*`) | 01 §14 |
