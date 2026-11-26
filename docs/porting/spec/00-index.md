@@ -88,6 +88,6 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 | U-06-02 | Linux Landlock/`nono` and Windows AppContainer profiles (macOS-only port target) | 06 §12 |
 | U-06-03 | Exact CLI help/`settings.yml` template/setup prose of `yeet search`, `yeet mcpserver help` (reproduced in the Ch06 §13 appendix) | 06 §12 |
 | U-06-04 | Behaviour on platforms other than macOS/Linux | 06 §12 |
-| U-07-01 | GenericAI retry/backoff vs Ch01 retry table | 07 |
-| U-07-02 | GenericAI request bodies vs Yeet's adapters (Ch01 §6) | 07 |
-| U-07-03 | GenericAI preservation of Anthropic thinking signatures / Gemini thought signatures | 07 |
+| U-07-01 | RESOLVED: GenericAI retry differs from Ch01 §5.2; wrapper required | 07 §4.1 |
+| U-07-02 | GenericAI request bodies field-by-field vs Ch01 §6 (only headers/merge compared) | 07 §4.4 |
+| U-07-03 | RESOLVED in source: signatures preserved (tests not run) | 07 §4.3 |
