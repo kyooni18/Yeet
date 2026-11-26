@@ -230,10 +230,10 @@ Unknown type → error `unknown stream event type: {t}`. Missing required string
 - `SessionSummary`: `id, title, updated_at(RFC3339), model, message_count`. `display_title()` = whitespace-collapsed title or `"Untitled session"`. `updated_label(now)`: unparsable → `"unknown date"`; elapsed<0 → `YYYY-MM-DD`; <1min → `"{n}s"`; <1h → `"{n}m ago"`; <1d → `"{n}h ago"`; <7d → `"{n}d ago"`; else `YYYY-MM-DD`.
 - `WorkspaceSummary`: `id, path, display_name, updated_at?, session_count, is_current`. `WorkspaceSessionGroup`: `workspace_id, sessions:[SessionSummary]`.
 - `ConversationEntry`: `{id, ...ConversationKind flattened?}` — **NOT flattened**: `{"id":"e1","kind":{"type":"user","content":"hi"}}`.
-- `ConversationKind` tag `type`: `user{content}`, `assistant{content, toolCalls:[ConversationToolCall]=[]}`, `reasoning{content, summary?}` (summary key always present), `activity{activity: ModelActivity}`, `toolCall{toolCall: ConversationToolCall}`, `skill{name,content,status?}`, `mcp{server,name,content,isError}`, `system{content}`.
+- `ConversationKind` tag `type`: `user{content}`, `assistant{content, toolCalls:[ConversationToolCall]=[]}`, `reasoning{content, summary?}` (summary key always present), `activity{activity: ModelActivity}`, `toolCall{toolCall: ConversationToolCall}`, `skill{name,content,status}` (`status` always serialized, null when None), `mcp{server,name,content,isError}`, `system{content}`.
 - `ConversationToolCall`: `id, index?: i64, callID?, name, arguments: String (raw JSON text), status: ToolCallStatus,` omitted-when-None: `label, detail, startedAt, endedAt, durationMs, attempt: u32, parentCallId, parallelGroupId, jobId, result, rawResult, error`. Note `callID` (capital ID) is NOT omitted when None (serialized null); `index` null too.
 - `ToolCallStatus` snake_case: `preparing, awaiting_permission, running, completed, failed, cancelled, interrupted, timed_out, suppressed`.
-- `ModelActivity`: `{phase: JSON, title, detail?, run_id?(omitted if None)}`.
+- `ModelActivity`: `{phase: JSON, title, detail (always present, null when None), run_id?(omitted if None)}`.
 
 ### 2.6 `SandboxAction` (tag `type`, snake_case)
 `apply_preset{preset}`, `set_execution_mode{mode}`, `set_auto_approve{enabled}`, `set_workspace_mode{mode}`, `add_workspace_path{path}`, `remove_workspace_path{path}`, `set_scratch_writable{enabled}`, `add_network{host,port?}`, `remove_network{host,port?}`, `set_environment{key,value}`, `remove_environment{key}`, `add_secret{id}`, `remove_secret{id}`, `set_limit{name,value:u64}`, `reset`. Semantics in ch06.
