@@ -1,0 +1,69 @@
+# Yeet harness — reimplementation spec (index)
+
+Target: a Swift reimplementation with identical external behavior. These documents plus no Rust source must be sufficient. `docs/porting/harness-map.txt` is only a navigation aid.
+
+## 1. Architecture
+```
+Frontend (TUI/GUI/remote/MCP clients)
+   │ FrontendCommand / HarnessEvent (Ch01 §2, Ch04 §3)
+   ▼
+HarnessService (Ch04)  ── SessionStore (Ch01 §12) ── ConfigStore / ProjectSettings (Ch04 §5)
+   │ owns                         PermissionBroker (Ch01 §10)   EventQueue (Ch01 §9)
+   ▼
+AgentCoordinator (Ch02: turn loop, goal mode, context windows, cache planning)
+   │ tool calls                   AgentGroupSupervisor (Ch05 §A) → worker coordinators
+   ▼
+ToolRegistry (Ch03: catalog, evidence, edits, artifacts, symbols, shell tools)
+   │                  │                          │
+   │                  ├─ Shell engine/sandbox/edit daemon/web search/MCP server (Ch06)
+   │                  └─ Memory store (Ch05 §B)
+   ▼
+BridgeClient ⇄ Node/TS sidecar `RuntimeSource` (NDJSON; providers, auth, MCP client; Ch01 §3–§8, Ch06 §6–§7)
+```
+
+## 2. Chapters
+| File | Scope |
+|---|---|
+| 01-core-protocol-persistence.md | wire types, sidecar bridge, provider HTTP formats, auth, event queue, permissions, workers/tasks, persistence |
+| 02-agent-loop.md | coordinator turn loop, tool dispatch, goal mode, context windows, cache planning |
+| 03-tools.md | tool registry, evidence, edit pipeline, symbols, shell/job tools, verbatim tool definitions |
+| 04-service.md | HarnessService, command dispatch, session lifecycle, project settings, debate |
+| 05-agents-and-memory.md | agent groups, native memory (SQLite/FTS5, embeddings) |
+| 06-shell-sandbox-mcp-web.md | shell engine, sandbox, edit daemon, web search, MCP server/client, provider request policy |
+
+Fidelity convention: Ch01–Ch02 and the prose sections of Ch03–Ch06 are hand-written specs; Ch03 §14–§15, Ch04 §12, Ch05 §C, Ch06 §10 reproduce the non-test reference source verbatim and are **normative where prose is silent or differs**.
+
+## 3. Glossary
+- **Turn / run**: one user submission through `run_turn` (Ch02 §14); a *run* is the persisted record (Ch04 §6).
+- **Coordinator**: `AgentCoordinator`; **Registry**: `ToolRegistry`; **Sidecar**: Node process in `RuntimeSource`.
+- **Overlay**: per-turn injected system content (Ch02 §5). **Evidence**: read cache + edit snapshots (Ch03 §5).
+- **Anchor**: two-letter line mark from SHA-256 (Ch03 §12.4). **Snapshot**: `r_<sha256>` revision token.
+- **Artifact**: spilled large output with paging (Ch03 §7). **Job**: detached shell command (Ch03 §14).
+- **Capability**: toggleable tool group id (`builtin:*`, `skill:*`, `web-search`); permanent core set in Ch04 §5.
+- **Group Agent**: delegated worker member (Ch05 §A). **Shared/protected memory**: model-visible vs local-only DBs (Ch05 §B).
+
+## 4. Suggested build order
+1. Ch01 wire types + config dirs + SessionStore + EventQueue + PermissionBroker.
+2. Sidecar bridge (or native provider layer) per Ch01 §3–§8, request policy (Ch06 §7).
+3. Ch03 core tools (read/search/edit with anchors and evidence), artifacts, output bounds.
+4. Ch06 shell engine + sandbox, then Ch03 §14 shell/job tools.
+5. Ch02 coordinator loop (+ goal mode, context windows, cache planning).
+6. Ch04 service, settings, titles, replay, autonomy.
+7. Ch05 memory (SQLite) then agent groups; Ch06 web search, MCP server; Ch04 debate last.
+
+## 5. Cross-chapter resolutions
+- Ch01 asked whether `DeleteSession` deletes directly: resolved in Ch04 §3 — it calls `store.export_session(id, None, true, None)` (recovery archive + locked deletion), refusing the loaded session.
+- Ch01's permission command mapping is confirmed in Ch04 §3 (`ResolvePermission`: deny/once/session; Session grants persisted via `persist_permission_grants`).
+- Chapter 03 `is_permanent_core_capability` source: Ch04 §5.
+
+## 6. Cross-chapter UNVERIFIED list (consolidated)
+| Id | Item | Where |
+|---|---|---|
+| Ch01 §14 | Antigravity local, models.dev details, Mistral/Gemini OAuth endpoints, provider-usage helpers, Claude refresh details, theme palette values, `WorkerRegistry` population, session-store location | 01 |
+| U-01..U-05 | agent-loop deferred items | 02 §16 |
+| U-03-01..05 | tree-sitter versions, `src/general.rs`, web-search backend parse, serde `preserve_order`, shell types | 03 §19 |
+| U-04-01..04 | model.rs JSON names, agents types, ConfigStore layout, prose-vs-source | 04 §13 |
+| U-05-01..04 | memory tool schemas, MiniLM artifacts, group settings enums, scheduler fairness | 05 §D |
+| U-06-01..05 | ShellResult/SandboxPolicy field lists, OAuth compat scopes, sidecar auth/sse files, selection.rs, sandbox-exec availability | 06 §11 |
+
+Honest limitation: Ch03 §14, Ch04 §6–§10, Ch05 §A and Ch06 §1–§9 summarize code that is reproduced in full in their reference-source sections but not independently re-derived as prose; port from the source sections where exact behavior matters.
