@@ -975,3 +975,33 @@ if delete_source: re-check not active ("Session became active again before delet
 return {sessionId, path, sha256, bytes, sourceDeleted}
 ```
 (`.tar.gz` is mentioned in comments but the written file is a plain `.tar`.) `DeleteSession` in the service layer is implemented in ch04 (**UNVERIFIED** whether it uses `export_session(delete_source=true)` or a direct delete — no delete function exists in `SessionStore`).
+
+## 13. Porting notes (Swift)
+| Rust/TS piece | Swift replacement |
+|---|---|
+| serde_json tagged enums, `skip_serializing_if`, `default` | `Codable` with hand-written `init(from:)/encode(to:)`; **omit keys exactly as specified** (use `encodeIfPresent`); preserve unknown keys in `config.json` (decode into `[String: JSONValue]` and re-encode) |
+| `serde_json::Value` | an enum `JSONValue` with order-preserving objects where hashing matters (§12.3 component bytes are hashed — for byte-compat with existing stores use sorted-keys-free insertion order or accept re-saving) |
+| `mpsc`, `Mutex`, `Condvar` | `NSCondition`/actors; `PermissionBroker` maps to an actor with `CheckedContinuation`s, preserving "one prompt at a time" and 200 ms cancel polling semantics |
+| rusqlite (`tasks.sqlite3`) | system `SQLite3` (or GRDB); schema in §11.2; use `BEGIN IMMEDIATE`, `busy_timeout=5000` |
+| `fs2` advisory locks | `flock(2)` via `FileHandle`/`Darwin.flock` (shared/exclusive/try) |
+| `chrono` RFC3339 | `ISO8601DateFormatter` with `.withInternetDateTime, .withFractionalSeconds` — Rust emits e.g. `2026-11-26T12:00:00.123456789Z`; accept both with/without fractions |
+| `uuid` v4 | `UUID().uuidString.lowercased()` (Rust prints lowercase) |
+| `sha2` | `CryptoKit.SHA256` (hex lowercase) |
+| `tar` crate | write USTAR by hand or `libarchive`; archive must list `<id>/metadata.json` and `<id>/conversation.json` |
+| Node bridge sidecar | Option A (fastest): keep `RuntimeSource` and speak §3 over a `Process` pipe (newline-delimited JSON, one reader thread/task, request-id routing, the 3 s of timeouts/cancel semantics as specified). Option B: reimplement §4–§8 natively with `URLSession` bytes streaming (SSE parser §5.3), `providerFetch` retry policy §5.2, adapters §6, OAuth §8 (loopback via `NWListener`), MCP client (ch06). |
+| `process::Command` + process group kill | `Process` + `setpgid`/`killpg` (spawn via `posix_spawn` with `POSIX_SPAWN_SETPGROUP` to own the sidecar + MCP children as one group) |
+| AtomicBool cancellation | `ManagedAtomic<Bool>` / `Atomic` or an actor-guarded flag |
+| C ABI (§12b) | not needed; expose `Harness` as a Swift class with `send(_:)`/`tryRecv()` and an `AsyncStream<HarnessEvent>` |
+
+## 14. UNVERIFIED items in this chapter
+| item | what was checked |
+|---|---|
+| `antigravity-local.ts`, `providers/antigravity-local.ts` (local Antigravity app client) | not read; only its registration conditions in `bridge.ts:refreshProvider` and `auth.ts` call sites |
+| `gemini-oauth.ts` (Google OAuth endpoints/scopes/client ids, Code Assist onboarding), `mistral-auth.ts` | not read |
+| `provider-usage.ts` helpers (`percent`, `usageWindow`, `durationLabel`, `resetIso`, `unavailableUsage`, `refreshClaudeCodeCredential`) | only the signature use sites and `resolveClaudeOAuthToken` were read |
+| `model-metadata.ts` (models.dev catalog fetch: URL fields, TTL, pricing mapping), `skills.ts` (SkillRegistry: skill format, install sources), `mcp.ts`/`mcp-auth.ts`, `open-computer-use.ts`, `edit-backend/*` (edit daemon) | not read in ch01 (MCP/web covered in ch06; skill/edit usage covered where the Rust host calls them) |
+| Built-in theme palette values | live in `src/theme.rs` (outside the chapter scope) |
+| Where `WorkerRegistry::new` is populated | not found in ch01 files |
+| Mapping of `resolve_permission` & friends onto `PermissionBroker` | implemented in `Harness/service` (ch04) — confirm there |
+| Whether `DeleteSession` uses `export_session(delete_source=true)` | see ch04 |
+| `HarnessService` behavior of the `Shared` transport (`BackgroundConnection`: socket path, framing) | belongs to `src/background*` (not in the assigned scope) |
