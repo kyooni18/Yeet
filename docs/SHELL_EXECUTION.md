@@ -63,7 +63,13 @@ their own `PATH` of trusted tool directories.
 In sandboxed mode the project is writable, so builds, generators and test
 outputs work; writes outside the project, network access and most reads
 outside it remain blocked, and classified operations (`rm`, mutating git,
-dependency installs) still ask first. Agents restricted to read-only keep a
+dependency installs) still ask first. Any `.git` or `.yeet` directory stays
+read-only under this default (macOS excludes them from the write grant; Linux
+grants the workspace entry by entry, so new top-level files cannot be created;
+Windows falls back to a read-only project), because git hooks and config, and
+the sandbox policy itself, would otherwise let a command arrange to run
+unsandboxed later. A classified operation the user approved, such as
+`git commit`, gets full project access. Agents restricted to read-only keep a
 read-only project. When a sandboxed command fails with a permission or
 name-resolution error, the result carries `sandboxNote` naming the rule and
 the escalation path. Sandbox wall time defaults to 24 hours, since foreground
@@ -75,3 +81,42 @@ the job handle, retained-artifact pointer, `[exit code 0]` and an unchanged cwd
 are omitted. Non-zero exits are shown, stderr is labeled `[stderr]`, and an
 empty `grep`/`rg`/`git grep` exit 1 renders as `no matches`. The `mode`
 argument no longer exists in the schema and is ignored if sent.
+
+## Command classification
+
+Permission checks read commands from the bash syntax tree (tree-sitter-bash),
+not a split on `;|&`. Every simple command counts wherever it appears:
+pipelines, `&&` lists, subshells, `if`/loop bodies, functions, and command or
+process substitutions. A heredoc or here-string fed to `sh`/`bash`/`zsh`,
+`bash -c`, `eval`, `xargs` and `find -exec` are classified by the command they
+run, and `find -delete` is its own operation. Wrappers (`env`, `sudo`,
+`timeout`, `nice`, `xargs`, `stdbuf`) are skipped along with their options;
+`command -v x` only looks a name up. Text the parser cannot read (PowerShell,
+cmd, broken syntax) also goes through the older word splitter, so nothing is
+classified more loosely than before. The cache-safe inspection check uses the
+same tree: only known readers, and no redirection other than to `/dev/null` or
+another file descriptor.
+
+## Allowed commands
+
+`.yeet/sandbox.json` may list `allowedCommands`, command prefixes the user
+allowed to run outside the sandbox without asking, such as
+`["cargo", "build"]`. A command qualifies only when every simple command in it
+starts with an allowed prefix written literally (or is a plain output filter:
+`cat`, `head`, `tail`, `grep`, `wc`, `cut`, `tr`, `nl`, `echo`, `printf`,
+`sort` without `-o`), nothing is redirected into a file, the script parses
+cleanly, and any leading assignments are from a small harmless set
+(`RUST_LOG`, `RUST_BACKTRACE`, `NODE_ENV`, `CI`, `NO_COLOR`, `FORCE_COLOR`,
+`TZ`, `DEBUG`). So `cargo build 2>&1 | tail -30` matches `cargo build`, while
+`cargo build && rm -rf x` and `cargo build $(curl …)` do not. Rules apply only
+inside the session's context roots, never to read-only agents or MCP
+hard-confined sessions. They are read from the session workspace's policy.
+
+The model proposes a rule with `request_shell_permission`'s `prefixRule`; the
+approval prompt names the prefix, and an approval saves it. Unlimited and
+auto-approve modes answer without a prompt, so they never save a rule.
+Prefixes that would let the model run anything are refused: shells, `eval`,
+wrappers such as `env`, `sudo` or `xargs`, and interpreters or package runners
+(`python`, `node`, `npx`, …) without a script or subcommand. `prefixRule`
+must cover the command it comes with. Users manage rules with
+`yeet sandbox command add|remove|clear`.

@@ -188,7 +188,9 @@ impl ShellProgress {
 
 mod parse;
 mod policy;
-pub use policy::{is_read_only_inspection, restricted_operation};
+pub use policy::{
+    allowed_by_command_rules, command_rule_problem, is_read_only_inspection, restricted_operation,
+};
 
 pub fn run_shell(
     command: &str,
@@ -1121,6 +1123,7 @@ fn trusted_maximum(requested: &SandboxPolicy, allow_write: bool) -> SandboxPolic
         network_allow: Default::default(),
         environment: safe_environment,
         secret_ids: Default::default(),
+        allowed_commands: Default::default(),
         limits: crate::harness::sandbox::SandboxLimits {
             wall_time_seconds: 86_400,
             max_stdout_bytes: 4 * 1024 * 1024,

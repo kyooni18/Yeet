@@ -36,9 +36,16 @@ Usage:
   yeet sandbox secret remove ID
   yeet sandbox limits reset
   yeet sandbox limits set [--wall-time-seconds N] [--stdout-bytes N] [--stderr-bytes N] [--memory-bytes N] [--processes N]
+  yeet sandbox command add WORD...
+  yeet sandbox command remove WORD...
+  yeet sandbox command clear
 
 The file is ./.yeet/sandbox.json. It requests capabilities only; Yeet's
-trusted execution ceiling can still reduce them."#;
+trusted execution ceiling can still reduce them.
+
+Allowed commands are prefixes, such as `yeet sandbox command add cargo build`:
+a command whose every part starts with one of them (output filters such as
+`| tail` aside) runs outside the sandbox without asking."#;
 
 pub fn run(workspace: &Path, args: &[String]) -> Result<String> {
     let store = SandboxStore::new(workspace)?;
@@ -67,9 +74,34 @@ pub fn run(workspace: &Path, args: &[String]) -> Result<String> {
         "env" => environment(&store, args),
         "secret" => secrets(&store, args),
         "limits" => limits(&store, args),
+        "command" => allowed_commands(&store, args),
         "help" | "-h" | "--help" => Ok(HELP.into()),
         other => bail!("Unknown sandbox command: {other}\n\n{HELP}"),
     }
+}
+
+fn allowed_commands(store: &SandboxStore, args: &[String]) -> Result<String> {
+    let usage = "Usage: yeet sandbox command [add WORD...|remove WORD...|clear]";
+    let mut policy = store.load()?;
+    match args.get(1).map(String::as_str) {
+        Some("clear") => {
+            exact(args, 2, "yeet sandbox command clear")?;
+            policy.allowed_commands.clear();
+        }
+        Some("add") => {
+            let rule = args[2..].to_vec();
+            crate::harness::sandbox::validate_command_rule(&rule)?;
+            policy.allowed_commands.insert(rule);
+        }
+        Some("remove") => {
+            if !policy.allowed_commands.remove(&args[2..]) {
+                bail!("`{}` is not an allowed command", args[2..].join(" "));
+            }
+        }
+        _ => bail!(usage),
+    }
+    store.save(&policy)?;
+    store.render(&policy)
 }
 
 fn mode(store: &SandboxStore, args: &[String]) -> Result<String> {

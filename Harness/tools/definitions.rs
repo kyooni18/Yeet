@@ -163,8 +163,8 @@ pub(super) fn base_tool_definitions() -> Vec<ToolDefinition> {
         ),
         ToolDefinition::new(
             "request_shell_permission",
-            "Request one-time unrestricted permission for an exact command when sandbox access cannot be inferred. Auto-approval/unlimited mode resolves immediately.",
-            json!({"type":"object","properties":{"command":{"type":"string"},"reason":{"type":"string"}},"required":["command","reason"],"additionalProperties":false}),
+            "Ask the user to let an exact command run once outside the sandbox (for network access or files outside the project). Add prefixRule, such as [\"cargo\",\"build\"], to ask instead that every command starting with it may run outside the sandbox in this project from now on; matching run_shell calls then need no request. Auto-approval/unlimited mode resolves immediately.",
+            json!({"type":"object","properties":{"command":{"type":"string"},"reason":{"type":"string"},"prefixRule":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8,"description":"Leading words every future command must start with, e.g. [\"npm\",\"run\",\"build\"]. Must cover command. Shells, interpreters without a script, and wrappers such as env or xargs are refused."}},"required":["command","reason"],"additionalProperties":false}),
         ),
         ToolDefinition::new(
             "computer_use",

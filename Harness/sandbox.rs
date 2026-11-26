@@ -151,6 +151,9 @@ pub struct SandboxPolicy {
     pub environment: BTreeMap<String, String>,
     pub secret_ids: BTreeSet<String>,
     pub limits: SandboxLimits,
+    /// Command prefixes the user allowed to run outside the sandbox without
+    /// asking, such as `["cargo", "build"]`.
+    pub allowed_commands: BTreeSet<Vec<String>>,
 }
 
 impl Default for SandboxPolicy {
@@ -165,6 +168,7 @@ impl Default for SandboxPolicy {
             environment: BTreeMap::new(),
             secret_ids: BTreeSet::new(),
             limits: SandboxLimits::default(),
+            allowed_commands: BTreeSet::new(),
         }
     }
 }
@@ -223,6 +227,11 @@ impl SandboxPolicy {
                 .cloned()
                 .collect(),
             limits: self.limits.restricted_to(&other.limits),
+            allowed_commands: self
+                .allowed_commands
+                .intersection(&other.allowed_commands)
+                .cloned()
+                .collect(),
         }
     }
 
@@ -253,6 +262,8 @@ struct PolicyDocument {
     #[serde(rename = "secretIDs", alias = "secretIds")]
     secret_ids: Vec<String>,
     limits: SandboxLimits,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    allowed_commands: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -314,6 +325,9 @@ impl TryFrom<PolicyDocument> for SandboxPolicy {
             validate_secret_id(id)?;
         }
         document.limits.validate()?;
+        for rule in &document.allowed_commands {
+            validate_command_rule(rule)?;
+        }
         let limits = if document.limits == SandboxLimits::legacy_default() {
             SandboxLimits::default()
         } else {
@@ -329,6 +343,7 @@ impl TryFrom<PolicyDocument> for SandboxPolicy {
             environment: document.environment,
             secret_ids: document.secret_ids.into_iter().collect(),
             limits,
+            allowed_commands: document.allowed_commands.into_iter().collect(),
         };
         policy.normalize_network();
         Ok(policy)
@@ -372,6 +387,7 @@ impl From<&SandboxPolicy> for PolicyDocument {
             environment: policy.environment.clone(),
             secret_ids: policy.secret_ids.iter().cloned().collect(),
             limits: policy.limits.clone(),
+            allowed_commands: policy.allowed_commands.iter().cloned().collect(),
         }
     }
 }
@@ -431,6 +447,9 @@ impl SandboxStore {
         for id in &policy.secret_ids {
             validate_secret_id(id)?;
         }
+        for rule in &policy.allowed_commands {
+            validate_command_rule(rule)?;
+        }
         let directory = self.directory();
         if directory.exists() {
             reject_symlink(&directory)?;
@@ -487,6 +506,20 @@ pub fn validate_relative_path(value: &str) -> Result<String> {
         bail!("invalid workspace-relative path: {value}");
     }
     Ok(value.to_owned())
+}
+
+/// The shape of an allowed command prefix: one to eight non-empty words.
+pub fn validate_command_rule(rule: &[String]) -> Result<()> {
+    if rule.is_empty() || rule.len() > 8 {
+        bail!("An allowed command needs one to eight words");
+    }
+    if rule
+        .iter()
+        .any(|word| word.is_empty() || word.len() > 256 || word.contains(['\0', '\n', '\r']))
+    {
+        bail!("Allowed command words must be non-empty single-line text");
+    }
+    Ok(())
 }
 
 pub fn validate_environment(values: &BTreeMap<String, String>) -> Result<()> {

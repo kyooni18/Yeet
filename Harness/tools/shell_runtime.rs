@@ -218,8 +218,17 @@ impl ToolRegistry {
         let effective_working_directory = effective_cwd.to_string_lossy().into_owned();
         let policy = SandboxStore::new(&shell_root)?.load()?;
         let hard_confined = self.context.hard_access_root.is_some();
-        let mut unrestricted =
-            !hard_confined && (policy.mode == SandboxMode::Unlimited || has_permit);
+        // A command the user allowed by prefix runs outside the sandbox
+        // without asking, but only inside the project and never for a
+        // read-only agent.
+        let allowed_by_rule = direct.is_none()
+            && !hard_confined
+            && context_root.is_some()
+            && !self.catalog.deny_writes
+            && policy.mode != SandboxMode::Unlimited
+            && crate::shell::allowed_by_command_rules(&command, &self.allowed_command_rules()?);
+        let mut unrestricted = !hard_confined
+            && (policy.mode == SandboxMode::Unlimited || has_permit || allowed_by_rule);
         let mut allow_write = false;
         if restricted.is_some() && self.catalog.deny_writes {
             bail!("File Write is disabled for this session; shell is read-only");
@@ -830,7 +839,7 @@ fn sandbox_denial_note(result: &Value, root: &Path, workspace_writable: bool) ->
         .filter_map(Value::as_str)
         .collect::<Vec<_>>()
         .join("\n");
-    let ask = "If the command needs it, call request_shell_permission with the exact command and a reason.";
+    let ask = "If the command needs it, call request_shell_permission with the exact command and a reason, adding prefixRule (such as [\"cargo\", \"build\"]) when similar commands will need it again.";
     if NETWORK.iter().any(|marker| output.contains(marker)) {
         return Some(format!(
             "Ran in Yeet's sandbox, which blocks network access. {ask}"
@@ -902,7 +911,15 @@ impl ToolRegistry {
         .to_string())
     }
 
-    /// Requests a one-time, exact-command shell permit from the user.
+    /// Command prefixes the user allowed for this project.
+    fn allowed_command_rules(&self) -> Result<std::collections::BTreeSet<Vec<String>>> {
+        Ok(SandboxStore::new(&self.context.workspace_root)?
+            .load()?
+            .allowed_commands)
+    }
+
+    /// Requests a one-time, exact-command shell permit from the user, and
+    /// with `prefixRule` a saved rule for every command starting with it.
     pub(super) fn request_shell_permission_tool(
         &mut self,
         object: &Map<String, Value>,
@@ -912,22 +929,71 @@ impl ToolRegistry {
         if command.is_empty() || reason.is_empty() {
             bail!("request_shell_permission requires command and reason");
         }
+        let rule = match object.get("prefixRule") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_array()
+                    .and_then(|words| {
+                        words
+                            .iter()
+                            .map(|word| word.as_str().map(str::to_owned))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("prefixRule must be an array of strings"))?,
+            ),
+        };
+        if let Some(rule) = &rule {
+            crate::harness::sandbox::validate_command_rule(rule)?;
+            if let Some(problem) = crate::shell::command_rule_problem(rule) {
+                bail!("prefixRule is too broad: {problem}");
+            }
+            if !crate::shell::allowed_by_command_rules(&command, &[rule.clone()].into()) {
+                bail!(
+                    "prefixRule must cover the command: every command in it must start with the prefix, with no file redirection"
+                );
+            }
+        }
         let restricted = restricted_operation(&command);
-        let operation = restricted
+        let mut operation = restricted
             .clone()
             .unwrap_or_else(|| "unrestricted shell access".into());
+        if let Some(rule) = &rule {
+            operation = format!(
+                "{operation}; always allow `{} …` outside the sandbox in this project",
+                rule.join(" ")
+            );
+        }
         if restricted.is_some() && self.catalog.deny_writes {
             bail!(
                 "File Write is disabled for this session; mutating shell commands cannot be permitted"
             );
         }
+        let store = SandboxStore::new(&self.context.workspace_root)?;
+        let mut policy = store.load()?;
+        // Unlimited and auto-approve modes answer without showing the user
+        // anything, so they never save a rule the user did not see.
+        let prompted = policy.mode != SandboxMode::Unlimited && !policy.auto_approve;
         let granted = self
             .context
             .request_approval("shell", &command, &operation, &reason)?;
+        let mut rule_saved = false;
         if granted {
             self.permitted_shell_commands.insert(command.clone());
+            if let Some(rule) = rule.clone()
+                && prompted
+            {
+                policy.allowed_commands.insert(rule);
+                store.save(&policy)?;
+                rule_saved = true;
+            }
         }
-        Ok(json!({"granted": granted, "permissionRequired": true, "command": command, "operation": operation, "oneTime": true}).to_string())
+        let mut result = json!({"granted": granted, "permissionRequired": true, "command": command, "operation": operation, "oneTime": !rule_saved});
+        if let Some(rule) = rule {
+            result["prefixRule"] = json!(rule);
+            result["ruleSaved"] = json!(rule_saved);
+        }
+        Ok(result.to_string())
     }
 }
 
@@ -979,6 +1045,78 @@ mod process_execution_tests {
 #[cfg(all(test, target_os = "macos"))]
 mod sandbox_write_tests {
     use super::*;
+
+    #[test]
+    fn an_approved_prefix_rule_runs_matching_commands_outside_the_sandbox() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let store = SandboxStore::new(&root).unwrap();
+        let mut policy = store.load().unwrap();
+        policy.mode = SandboxMode::Sandboxed;
+        policy.auto_approve = false;
+        policy.workspace_read = crate::harness::sandbox::WorkspaceRead::All;
+        store.save(&policy).unwrap();
+        let broker = PermissionBroker::default();
+        let mut registry = ToolRegistry::new_with_bridge_handle(
+            BridgeHandle::lazy_for_workspace(root.clone()),
+            root.clone(),
+            WorkerRegistry::new(Vec::new()).unwrap(),
+            broker.clone(),
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        // Only sandboxed commands see YEET_SANDBOX.
+        let sandbox_flag = |registry: &mut ToolRegistry| {
+            let call = json!({"command": "printenv YEET_SANDBOX"});
+            let result: Value = serde_json::from_str(
+                &registry
+                    .run_shell_tool(call.as_object().unwrap(), "", &cancel)
+                    .unwrap(),
+            )
+            .unwrap();
+            result["stdout"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        assert_eq!(sandbox_flag(&mut registry), "1");
+
+        let approver = std::thread::spawn(move || {
+            loop {
+                if let Some(request) = broker.pending_shell() {
+                    assert!(request.operation.contains("always allow `printenv …`"));
+                    broker.resolve_request(&request.id, true);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let request = json!({
+            "command": "printenv YEET_SANDBOX",
+            "reason": "test",
+            "prefixRule": ["printenv"],
+        });
+        let granted: Value = serde_json::from_str(
+            &registry
+                .request_shell_permission_tool(request.as_object().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        approver.join().unwrap();
+        assert_eq!(granted["ruleSaved"], true);
+        assert!(
+            store
+                .load()
+                .unwrap()
+                .allowed_commands
+                .contains(&vec!["printenv".to_owned()])
+        );
+        // The second run has no one-time permit left, so the rule is what
+        // keeps it outside the sandbox.
+        assert_eq!(sandbox_flag(&mut registry), "");
+        assert_eq!(sandbox_flag(&mut registry), "");
+    }
 
     #[test]
     fn sandboxed_commands_write_the_project_unless_the_agent_is_read_only() {
