@@ -11,12 +11,12 @@ HarnessService (Ch04)  ── SessionStore (Ch01 §12) ── ConfigStore / Proj
    │ owns                         PermissionBroker (Ch01 §10)   EventQueue (Ch01 §9)
    ▼
 AgentCoordinator (Ch02: turn loop, goal mode, context windows, cache planning)
-   │ tool calls                   AgentGroupSupervisor (Ch05 §A) → worker coordinators
+   │ tool calls                   AgentGroupSupervisor (Ch05 Part A) → worker coordinators
    ▼
 ToolRegistry (Ch03: catalog, evidence, edits, artifacts, symbols, shell tools)
    │                  │                          │
    │                  ├─ Shell engine/sandbox/edit daemon/web search/MCP server (Ch06)
-   │                  └─ Memory store (Ch05 §B)
+   │                  └─ Memory store (Ch05 Part B)
    ▼
 BridgeClient ⇄ Node/TS sidecar `RuntimeSource` (NDJSON; providers, auth, MCP client; Ch01 §3–§8, Ch06 §6–§7)
 ```
@@ -30,8 +30,9 @@ BridgeClient ⇄ Node/TS sidecar `RuntimeSource` (NDJSON; providers, auth, MCP c
 | 04-service.md | HarnessService, command dispatch, session lifecycle, project settings, debate |
 | 05-agents-and-memory.md | agent groups, native memory (SQLite/FTS5, embeddings) |
 | 06-shell-sandbox-mcp-web.md | shell engine, sandbox, edit daemon, web search, MCP server/client, provider request policy |
+| 07-swift-substrate-genericai.md | mapping of Yeet's provider/sidecar layer onto the Swift `GenericAI` package, gaps and integration rules |
 
-Fidelity convention: Ch01–Ch02 and the prose sections of Ch03–Ch06 are hand-written specs; Ch03 §14–§15, Ch04 §12, Ch05 §C, Ch06 §10 reproduce the non-test reference source verbatim and are **normative where prose is silent or differs**.
+Fidelity convention: every chapter has full prose specification (purpose, wire shapes, algorithms, constants, formats, state machines, concurrency, security, porting notes, UNVERIFIED). Ch03 §14–§15, Ch04 §15–§16, Ch05 Part C and Ch06 §13 additionally reproduce verbatim model-visible strings/schemas and the non-test reference source as appendices; where prose and appendix differ, the **appendix is normative**.
 
 ## 3. Glossary
 - **Turn / run**: one user submission through `run_turn` (Ch02 §14); a *run* is the persisted record (Ch04 §6).
@@ -40,7 +41,7 @@ Fidelity convention: Ch01–Ch02 and the prose sections of Ch03–Ch06 are hand-
 - **Anchor**: two-letter line mark from SHA-256 (Ch03 §12.4). **Snapshot**: `r_<sha256>` revision token.
 - **Artifact**: spilled large output with paging (Ch03 §7). **Job**: detached shell command (Ch03 §14).
 - **Capability**: toggleable tool group id (`builtin:*`, `skill:*`, `web-search`); permanent core set in Ch04 §5.
-- **Group Agent**: delegated worker member (Ch05 §A). **Shared/protected memory**: model-visible vs local-only DBs (Ch05 §B).
+- **Group Agent**: delegated worker member (Ch05 Part A). **Shared/protected memory**: model-visible vs local-only DBs (Ch05 Part B).
 
 ## 4. Suggested build order
 1. Ch01 wire types + config dirs + SessionStore + EventQueue + PermissionBroker.
@@ -62,8 +63,9 @@ Fidelity convention: Ch01–Ch02 and the prose sections of Ch03–Ch06 are hand-
 | Ch01 §14 | Antigravity local, models.dev details, Mistral/Gemini OAuth endpoints, provider-usage helpers, Claude refresh details, theme palette values, `WorkerRegistry` population, session-store location | 01 |
 | U-01..U-05 | agent-loop deferred items | 02 §16 |
 | U-03-01..05 | tree-sitter versions, `src/general.rs`, web-search backend parse, serde `preserve_order`, shell types | 03 §19 |
-| U-04-01..04 | model.rs JSON names, agents types, ConfigStore layout, prose-vs-source | 04 §13 |
-| U-05-01..04 | memory tool schemas, MiniLM artifacts, group settings enums, scheduler fairness | 05 §D |
-| U-06-01..05 | ShellResult/SandboxPolicy field lists, OAuth compat scopes, sidecar auth/sse files, selection.rs, sandbox-exec availability | 06 §11 |
+| U-04-01..05 | unused `GeneralDebate*` types / ballot builder, model.rs JSON names, ConfigStore layout, `openai_flex` default mismatch | 04 §14 |
+| U-05-01..04 | MiniLM config/tokenizer details, sidecar `embed`, `ensure_workspace_id`, memory TUI | 05 B.13 |
+| U-06-01..04 | see chapter UNVERIFIED section | 06 §12 |
+| U-07-01..03 | GenericAI gaps | 07 UNVERIFIED |
 
-Honest limitation: Ch03 §14, Ch04 §6–§10, Ch05 §A and Ch06 §1–§9 summarize code that is reproduced in full in their reference-source sections but not independently re-derived as prose; port from the source sections where exact behavior matters.
+Each chapter's own UNVERIFIED section states what was checked; nothing there was guessed.
