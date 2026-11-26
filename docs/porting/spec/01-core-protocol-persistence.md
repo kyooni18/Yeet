@@ -1,0 +1,977 @@
+# Chapter 01 — Core types, frontend protocol, provider bridge, persistence
+
+Source root: `~/Code/Yeet` (Rust crate; harness in `Harness/`, runtime sidecar in `RuntimeSource/` TypeScript).
+All JSON is UTF-8, serde_json semantics. "omitted" = key absent (skip_serializing_if); `null` = key present with null.
+
+Dependencies: none (foundation). Chapters 02–06 build on the types here.
+
+## 1. Purpose and boundaries
+
+Three boundaries exist:
+
+1. **Frontend ⇄ Harness** (`HarnessCommand` in, `HarnessEvent` out). Frontend-neutral. A `Harness` handle is either `Shared` (attach to a workspace-wide background daemon over a socket; chapter 04) or `Embedded` (in-process `HarnessService`).
+2. **Harness ⇄ Provider bridge** (Rust ⇄ Node sidecar `RuntimeSource/dist/bridge.js`): newline-delimited JSON over the child's stdin/stdout. The sidecar hosts every model-provider HTTP client, OAuth/credentials, Skills, MCP client and Computer Use. Sessions/history/tool policy stay in Rust. **A Swift port must reimplement the sidecar's responsibilities (provider adapters, auth, skills, MCP) natively or keep the Node sidecar; this chapter specifies the wire contract of both options.**
+3. **Harness ⇄ disk** (`.yeet` stores; section 7).
+
+### Handle API (`Harness/mod.rs`)
+
+| Item | Behavior |
+|---|---|
+| `HarnessMode` | `Shared` (default) \| `Embedded` |
+| `HarnessOptions{mode, scope: Option<String>}` | Embedded + scope set ⇒ error `embedded harnesses do not use background scopes` |
+| `Harness::with_options(workspace, opts)` | `workspace.canonicalize()` (error ctx `resolve harness workspace {path}`), must be a directory else `harness workspace is not a directory: {path}`. Shared: `BackgroundConnection::connect_scoped(workspace, scope)`; Embedded: `HarnessService::spawn(workspace, None)` and takes `state_snapshot()` as `latest_state` immediately. Shared has `latest_state=None` until first state event. |
+| `send(cmd)` | Shared: write command to daemon connection; Embedded: `service.send`. |
+| `try_recv()` | non-blocking; stores `event.state` into `latest_state` when present. |
+| `embedded_for_task(workspace, model, session_id)` | embedded + `configure_scheduled_run(model, session_id)` so a scheduled job's model does not rewrite global default. |
+
+## 2. Wire types
+
+### 2.1 `HarnessEvent` (= `BridgeEnvelope`) — one frame of the state transport
+```json
+{"type":"state","state":{...BridgeState...},"message":null}
+```
+Fields: `type: String`, `state: Option<BridgeState>`, `message: Option<String>` (both always serialized, null when absent; no skip). Known `type` values are produced in chapter 04 (`state`, heartbeat, `error`; see 04).
+
+### 2.2 `HarnessCommand` (= `FrontendCommand`, `Harness/agents/actions.rs`)
+Internally tagged: `#[serde(tag="type", rename_all="snake_case")]`. Field names inside variants are **snake_case** (no camelCase rename). Unit variants serialize as `{"type":"interrupt"}`.
+
+| `type` | fields (default → omitted/optional) |
+|---|---|
+| `request_tasks` | – |
+| `manage_task` | `action: TaskAction` (section 6.3), `request_id: String` |
+| `start_debate` | `topic: String`, `models?: DebateModels` (default None) — see ch04 |
+| `submit` | `text: String`, `images: [ImageAttachment]` (default `[]`, omitted when empty), `attachment_ids: [String]` (default `[]`, omitted when empty) |
+| `interrupt` | – |
+| `shell_job` | `job_id, action, request_id: String`, `offset: usize=0`, `data: String=""`, `rows: u16=0`, `cols: u16=0` (session-scoped access to an already-approved shell job; never starts a process) |
+| `regenerate_last` | – |
+| `edit_last` | `text` |
+| `resolve_permission` | `request_id: String`, `granted: bool`, `session: bool=false` (with granted: keep approval for rest of session) |
+| `answer_question` | `request_id: String`, `answer?: String` (None dismisses) |
+| `allow_shell` `deny_shell` `allow_native_app` `deny_native_app` | – |
+| `request_models` | – |
+| `select_model` | `model` |
+| `select_reasoning` | `level` |
+| `set_goal` | `enabled: bool` |
+| `set_agent_mode` | `mode: "single"\|"adaptive"` |
+| `set_autonomy_mode` | `mode: "manual"\|"goal"\|"infinite"\|"autonomous"` |
+| `create_agent_group` | `objective` |
+| `start_agent_group` `resume_agent_group` `cancel_agent_group` `stop_agent_group` `inspect_agent_group` | `group_id` |
+| `message_agent` | `agent_id`, `message` |
+| `spawn_agent` | `role`, `description`, `prompt` (compat shortcut → group objective) |
+| `remove_agent` / `stop_agent` | `agent_id?: String` (None = every stopped member / every member) |
+| `request_sessions` `new_session` `request_capabilities` `request_auth` `request_providers` `request_settings` `request_sandbox` `request_web_search_status` `plan_web_search_setup` `test_web_search` `request_models` `shutdown` | – |
+| `rename_session` | `session_id`, `title` |
+| `move_session` | `session_id`, `workspace_path` |
+| `delete_session` `load_session` | `session_id` |
+| `toggle_capability` | `id` |
+| `auth_login` `auth_logout` | `provider` |
+| `auth_set_api_key` | `provider`, `key` |
+| `save_provider` | `id`, `base_url`, `require_api_key: bool` |
+| `remove_provider` | `id` |
+| `set_appearance` | `appearance` |
+| `set_theme` | `mode`, `value` |
+| `set_context_length` | `length?: u64` |
+| `set_agent_group_settings` | `settings: AgentGroupSettings` |
+| `set_open_ai_flex` | `enabled: bool`  (**note the snake_case of `SetOpenAiFlex` is `set_open_ai_flex`**) |
+| `set_service_backend` | `service`, `backend`, `server?: String` |
+| `install_web_search` | `target` |
+| `set_web_search_endpoint` | `url?: String` |
+| `update_sandbox` | `action: SandboxAction` (2.6) |
+| `extension_command` | `command`, `args: [String]=[]` |
+
+Examples:
+```json
+{"type":"submit","text":"hello"}
+{"type":"submit","text":"see","images":[{"mediaType":"image/png","data":"<b64>","name":"a.png"}],"attachment_ids":["att1"]}
+{"type":"resolve_permission","request_id":"p1","granted":true,"session":true}
+{"type":"update_sandbox","action":{"type":"add_network","host":"example.com","port":443}}
+```
+
+### 2.3 `BridgeState` (= `HarnessState`) — complete state snapshot
+`#[serde(default)]` on the struct (every field optional on decode); **no rename_all → field names are snake_case** except where nested types rename. Encode: all fields always present.
+
+| field | type | default |
+|---|---|---|
+| `debate` | `Option<DebateState>` (ch04) | null |
+| `conversation_revision` | u64 | 0 |
+| `conversation` | `Option<[ConversationEntry]>` | null (`without_conversation()` projection sets null, everything else cloned) |
+| `active_assistant_entry_id` / `active_activity_entry_id` / `active_reasoning_entry_id` | Option<String> | null |
+| `active_assistant_text` / `active_reasoning_text` / `active_reasoning_summary` | String | "" |
+| `is_streaming` `goal_mode` | bool | false |
+| `agent_mode` | `"single"\|"adaptive"` | single |
+| `agent_tasks` | [AgentTaskItem] | [] |
+| `agent_group` | AgentGroupItem | defaults |
+| `autonomy_mode` | AutonomyMode | manual |
+| `error_message` | Option<String> | null |
+| `active_model` `active_reasoning_level` | String | "" |
+| `active_model_context_length` `current_context_tokens` | Option<u64> | null |
+| `token_usage` | Usage (2.4) | all null |
+| `credit_usage` | u64 | 0 |
+| `pending_shell_permission` | Option<ShellPermission> | null |
+| `pending_native_app_permission` | Option<NativeAppPermission> | null |
+| `pending_user_question` | Option<UserQuestion> | null |
+| `extension_commands` | [ExtensionCommandItem] | [] |
+| `available_models` | [String] | [] |
+| `model_catalog` | [ModelCatalogItem] | [] |
+| `is_loading_models` | bool | false |
+| `saved_sessions` | [SessionSummary] | [] |
+| `scheduled_tasks` | [Task] (6.3) | [] |
+| `tasks_notice` `tasks_response_id` | Option<String> | null |
+| `tasks_scheduler_running` | bool | false |
+| `session_activity` | map<String, `"running"\|"waiting_for_permission"`> (BTreeMap → keys sorted) | {} |
+| `known_workspaces` | [WorkspaceSummary] | [] |
+| `workspace_session_groups` | [WorkspaceSessionGroup] | [] |
+| `current_session_id` `active_run_id` | Option<String> | null |
+| `available_capabilities` | [CapabilityToggleItem] | [] |
+| `is_loading_capabilities` | bool | false |
+| `auth_providers` | [AuthProviderItem] | [] |
+| `auth_notice` | Option<String> | null |
+| `auth_working` | bool | false |
+| `provider_configurations` | [ProviderConfigurationItem] | [] |
+| `providers_notice` | Option<String> | null |
+| `providers_working` | bool | false |
+| `openai_flex` | bool | false |
+| `web_backend` `web_server` | String | "" |
+| `web_searxng_url` | Option<String> | null |
+| `web_status` `web_test_result` `web_setup_plan` | web_search types (ch06) | null |
+| `web_search_working` | bool | false |
+| `web_mcp_servers` | [String] | [] |
+| `web_mcp_error` | Option<String> | null |
+| `settings_notice` | Option<String> | null |
+| `settings_working` | bool | false |
+| `runtime_settings` | RuntimeSettingsState | see below |
+| `sandbox_settings` | Option<SandboxSettingsState> | null |
+| `sandbox_notice` | Option<String> | null |
+| `sandbox_working` | bool | false |
+
+### 2.4 Leaf types (exact field names)
+
+**`Usage`** (`camelCase`; all `Option`, serialized as null when None):
+`inputTokens, outputTokens, totalTokens, cachedInputTokens, cacheMeasuredInputTokens, cacheUnreportedInputTokens, cacheWriteInputTokens, costEquivalentInputTokens, reasoningTokens, modelCalls, transportAttempts` (u64), `estimatedCostUsd` (f64), `providerCacheDiagnosticType` (String), `providerCacheMissReason` (String), `providerCacheMissedTokens`, `providerComparisonReusableTokens` (u64).
+
+`Usage.accumulate(other)` (note: the 4 `provider*` diagnostic fields are NOT accumulated):
+```
+add(a,b) = (None,None)->None ; else Some(saturating_add(a or 0, b or 0))
+inputTokens, outputTokens, totalTokens, cachedInputTokens  += directly
+measured  = other.cacheMeasuredInputTokens   ?? (other.inputTokens if other.cachedInputTokens != None else None)
+unreported= other.cacheUnreportedInputTokens ?? (other.inputTokens if other.cachedInputTokens == None else None)
+cacheMeasuredInputTokens += measured ; cacheUnreportedInputTokens += unreported
+cacheWriteInputTokens, costEquivalentInputTokens, reasoningTokens, modelCalls, transportAttempts += directly
+estimatedCostUsd: (None,None)->None else Some(lhs or 0.0 + rhs or 0.0)
+```
+`cache_measurement()` → `CacheUsageMeasurement` (not on wire):
+```
+input = inputTokens or 0 ; cached = min(cachedInputTokens or 0, input) ; write = cacheWriteInputTokens or 0
+has_coverage = cacheMeasuredInputTokens != None || cacheUnreportedInputTokens != None
+measured   = has_coverage ? min(cacheMeasuredInputTokens or 0, input) : 0
+unreported = has_coverage ? min(cacheUnreportedInputTokens or 0, input - measured) : 0
+unclassified = input - measured - unreported (saturating)
+hit_rate = (measured>0 && unclassified==0) ? min(cached,measured)/measured : None
+coverage_rate = input>0 ? measured/input : None
+```
+
+**`ImageAttachment`** (camelCase): `{mediaType, data(base64), name?}`; `MAX_IMAGE_BYTES = 20*1024*1024` → error `Image is larger than 20 MiB` (`... : {path}` for files); allowed media types exactly `image/png, image/jpeg, image/webp, image/gif` else `Unsupported image media type: {t}`. File extension map: png→image/png; jpg|jpeg→image/jpeg; webp; gif (case-insensitive); other → `Unsupported image type for {path}. Use PNG, JPEG, WebP, or GIF.`; non-file → `Image path is not a file: {path}`. `name` = file name.
+
+**`MessageRole`**: lowercase `system|user|assistant|tool`.
+
+**`ToolCall`** (camelCase): `{id, name, arguments: JSON value}`.
+
+**`ProviderState`** (camelCase): `{provider, protocol, model?(omitted if None), data: JSON}` — opaque provider replay state (e.g. gemini thought signatures) that must be round-tripped on the assistant message.
+
+**`Message`** (camelCase; every Option omitted when None): `role, content?, images?[ImageAttachment], toolCalls?[ToolCall], toolCallId?, name?, providerState?, requestOnly?: bool, cacheBreakpoint?: bool`.
+ - `requestOnly`: request-local guidance never persisted in history nor part of a cacheable prefix.
+ - `cacheBreakpoint`: set only on request clones: end of a reusable provider prompt-cache prefix.
+ - Constructors: `system(c)`, `user(c)`, `user_with_images(c, imgs)` (images set only if non-empty), `assistant(c, toolCalls?)`, `tool(content, toolCallId, name?)`.
+
+**`ToolDefinition`** (camelCase): `{name, description?, inputSchema: object}`. `ToolDefinition::new` coerces non-object schema to `{}`.
+
+**`CallRequest`** (camelCase; all but model/messages omitted when None): `model` ("provider/model"), `messages`, `contextKey?`, `system?`, `tools?`, `deferredTools?` (tools omitted from ordinary schema surface; provider may expose via native deferred-tool mechanism; others ignore), `toolChoice?: JSON`, `temperature?: f64`, `maxTokens?: u64`, `metadata?: map<String,String>` (internal), `providerMetadata?: map<String,String>` (sent to provider), `timeoutMs?`, `retry?: JSON`, `providerOptions?: object`, `attachedCapabilities?: [String]`, `promptCache?: bool` (opt in to provider prompt caching; the runtime chooses the explicit breakpoint after compaction/capabilities).
+
+**OpenAI flex** (`apply_openai_flex`): when the client's `openai_flex` flag is true AND `model` has a `provider/` prefix equal to exactly `openai`, clone the request and set `providerOptions.service_tier = "flex"` (creating `providerOptions` if None). Otherwise unchanged. Applied in `stream`, `complete`, `complete_cancellable`.
+
+**`CallResult`** (camelCase): `provider, model, id?, text, reasoning?, reasoningSummary?, toolCalls:[ToolCall] (default []), providerState?, finishReason, usage?: Usage, raw?: JSON`.
+
+**`StreamEvent`** (decoded by hand from the sidecar's `event` payload; `type` discriminator, kebab-case):
+| type | fields |
+|---|---|
+| `start` | – |
+| `reasoning-start` | – |
+| `activity` | `title: String` (required), `detail?: String` |
+| `reasoning-delta` | `delta: String` required |
+| `reasoning-summary-delta` | `delta` required |
+| `text-delta` | `delta` required |
+| `tool-call-delta` | `index: u64 (default 0)`, `id?`, `name?`, `argumentsDelta?` |
+| `tool-call` | `index (default 0)`, `toolCall: ToolCall` (required, error `tool-call event missing toolCall`) |
+| `finish` | `finishReason: String` required; `usage?: Usage`; `providerState?: ProviderState` |
+Unknown type → error `unknown stream event type: {t}`. Missing required string → `missing string field {key}`.
+
+**`ModelInfo`** (camelCase): `{id, contextLength?, pricing?: JSON}`. **`HarnessCapabilityDescriptor`**: `{id,name,description,defaultAttached}`. **`AuthStatus`**: `{provider, authenticated, method, expiresAt?, configDir}`. **`ProviderUsageWindow`**: `{id,label,usedPercent:u8,remainingPercent:u8,resetsAt?}`. **`ProviderUsageStatus`**: `{provider,available,source,fetchedAt,plan?,windows,message?}`. **`OpenAiCompatibleProvider`**: `{kind:"openai-compatible"(default), id, baseUrl, apiKey?, headers?: map, requireApiKey?: bool}`. **`SkillSummary`**: `{name,description,root,entrypoint,shortDescription?,allowImplicitInvocation?,source?}`; **`Skill`** adds `instructions: String, files:[String]`. **`McpServerStatus`**: `{name,transport,command?,args?,env?,cwd?,url?,headers?,connected,protocol?(wire key "protocol"),era?}`. **`McpTool`**: `{server,name,qualifiedName,title?,description?,inputSchema,outputSchema?,annotations?}`. **`McpResource`**: `{server,uri,name,title?,description?,mimeType?}`. **`McpPrompt`**: `{server,name,qualifiedName,title?,description?,arguments?:[JSON]}`. **`McpServerConfiguration`**: `{name,transport,command?,args?,env?,cwd?,url?,headers?}`.
+
+### 2.5 Frontend-facing state items
+(exact keys; "camel" = `rename_all="camelCase"`)
+
+- `ExtensionCommandItem` camel: `extensionId, command, description`.
+- `AgentTaskItem` camel: `id, role, objective, status, summary?`.
+- `AgentGroupItem` camel, `default`: `groupId, objective?, status ("idle|running|completed|cancelled|failed"), finalResult?, checkpointSummary?, members:[AgentMemberItem], activity:[AgentActivityItem] (oldest first, capped by backend), startedAt? (RFC3339), events:[AgentGroupEventItem], sharedFindings:[AgentGroupFindingItem]`.
+- `AgentGroupEventItem` camel/default: `groupId, sequence:u64, memberId?, taskId?, at, kind, detail`.
+- `AgentGroupFindingItem` camel/default: `memberId, taskId, at, summary`.
+- `AgentMemberItem` camel/default: `id, description, role, model, status("running|idle|stopped"), activityState ("reasoning|tool_call|waiting_for_input|…"), taskStatus, summary?, startedAt`.
+- `AgentActivityItem` camel/default: `at, from?(member id; None=primary), to?, kind: message|steer|tool|finished|failed|stopped (snake_case), tool?, text`.
+- `AuthProviderItem` (snake_case, no rename): `provider, authenticated, method, expires_at?, usage?: ProviderUsageStatus, error?`.
+- `ProviderConfigurationItem`: `id, base_url, require_api_key, header_count: usize`.
+- `ModelCatalogItem`: `id, provider, model, context_length?`.
+- `RuntimeSettingsState` camel/default: `appearance("auto"), themeDark("yeet"), themeLight("adwaita"), themeDarkResolved("yeet"), themeLightResolved("adwaita"), themeDarkPalette: PaletteState, themeLightPalette, themeCatalog:[ThemeCatalogItem], themeDarkWarning?, themeLightWarning?, contextLengthOverride?: u64, agentGroup: AgentGroupSettings` (decode alias for `agentGroup`: the legacy key `"swarm"`).
+- `AgentGroupSettings` camel/default: `autoDeploy: bool=false, writePolicy: "single_writer"|"primary_only" = "single_writer"` (`normalized()` is identity).
+- `SandboxSettingsState` (snake_case): `preset, execution_mode, auto_approve, workspace_mode, workspace_paths:[String], scratch_writable, network_allow:[{host, port?:u16}], environment:[{key,value}], secret_ids:[String], limits:{wall_time_seconds:u64, max_stdout_bytes:usize, max_stderr_bytes:usize, max_memory_bytes:u64, max_processes:usize}`. `permission_mode()` = `"unlimited"` if execution_mode=="unlimited", else `"auto"` if auto_approve, else `"ask"`.
+- `CapabilityToggleItem`: `id, kind, name, description, enabled, source?(omitted if None)`.
+- `ShellPermission`: `id, kind, command, operation, reason`.
+- `UserQuestion`: `id, question, options:[String]=[], allow_custom: bool=true` (main agent asks with 1–3 suggested answers).
+- `NativeAppPermission` camel: `id, server, tool, bundleId?, appName?, operation, reason`.
+- `SessionSummary`: `id, title, updated_at(RFC3339), model, message_count`. `display_title()` = whitespace-collapsed title or `"Untitled session"`. `updated_label(now)`: unparsable → `"unknown date"`; elapsed<0 → `YYYY-MM-DD`; <1min → `"{n}s"`; <1h → `"{n}m ago"`; <1d → `"{n}h ago"`; <7d → `"{n}d ago"`; else `YYYY-MM-DD`.
+- `WorkspaceSummary`: `id, path, display_name, updated_at?, session_count, is_current`. `WorkspaceSessionGroup`: `workspace_id, sessions:[SessionSummary]`.
+- `ConversationEntry`: `{id, ...ConversationKind flattened?}` — **NOT flattened**: `{"id":"e1","kind":{"type":"user","content":"hi"}}`.
+- `ConversationKind` tag `type`: `user{content}`, `assistant{content, toolCalls:[ConversationToolCall]=[]}`, `reasoning{content, summary?}` (summary key always present), `activity{activity: ModelActivity}`, `toolCall{toolCall: ConversationToolCall}`, `skill{name,content,status?}`, `mcp{server,name,content,isError}`, `system{content}`.
+- `ConversationToolCall`: `id, index?: i64, callID?, name, arguments: String (raw JSON text), status: ToolCallStatus,` omitted-when-None: `label, detail, startedAt, endedAt, durationMs, attempt: u32, parentCallId, parallelGroupId, jobId, result, rawResult, error`. Note `callID` (capital ID) is NOT omitted when None (serialized null); `index` null too.
+- `ToolCallStatus` snake_case: `preparing, awaiting_permission, running, completed, failed, cancelled, interrupted, timed_out, suppressed`.
+- `ModelActivity`: `{phase: JSON, title, detail?, run_id?(omitted if None)}`.
+
+### 2.6 `SandboxAction` (tag `type`, snake_case)
+`apply_preset{preset}`, `set_execution_mode{mode}`, `set_auto_approve{enabled}`, `set_workspace_mode{mode}`, `add_workspace_path{path}`, `remove_workspace_path{path}`, `set_scratch_writable{enabled}`, `add_network{host,port?}`, `remove_network{host,port?}`, `set_environment{key,value}`, `remove_environment{key}`, `add_secret{id}`, `remove_secret{id}`, `set_limit{name,value:u64}`, `reset`. Semantics in ch06.
+
+### 2.7 Reasoning levels (`model.rs`)
+`REASONING_LEVELS = [auto, low, medium, high, xhigh, max]`. `normalize_reasoning_level(v)`: trim + ASCII-lowercase, return matching constant else None.
+`reasoning_levels_for_model(model)`:
+```
+(provider, pm) = model.split_once('/') or ("", model)
+routed = if provider in {openrouter, opencode, opencode-go}: pm.split_once('/')?.1 or pm else pm
+if provider == "exaone": EXTENDED
+if routed starts with "gpt-": numeric = leading chars of routed[4:] while digit or '.'; (major, minor) = split by '.', parse u32 default 0; if major>5 || (major==5 && minor>=6): EXTENDED
+if routed starts with any of: claude-fable-5, claude-mythos-5, claude-opus-5, claude-sonnet-5, claude-opus-4.7, claude-opus-4-7, claude-opus-4.8, claude-opus-4-8: EXTENDED
+else STANDARD
+STANDARD=[auto,low,medium,high]; EXTENDED=[auto,low,medium,high,xhigh,max]
+```
+Tests: `openai/gpt-5.6-sol`→EXT; `openai/gpt-6-astra`→EXT; `openrouter/anthropic/claude-sonnet-5`→EXT; `gemini/gemini-3.8-flash`→STD; `anthropic/claude-sonnet-4-6`→STD.
+
+## 3. Provider bridge client (Rust side) — `Harness/core/provider_bridge.rs`
+
+Constants: `BRIDGE_PROTOCOL_VERSION=1`; `BRIDGE_SHUTDOWN_GRACE=2s`; `BRIDGE_SHUTDOWN_POLL=20ms`; `BRIDGE_STARTUP_PING_TIMEOUT=15s`; `BRIDGE_STDERR_TAIL_BYTES=16*1024`; `mcp-login` request timeout 210s; cancellable request poll interval 50ms.
+
+### 3.1 Process
+- Spawn `runtime_command(RuntimeEntry::Bridge)` (node + `RuntimeSource/dist/bridge.js`; see 3.5) with piped stdin/stdout/stderr, env `YEET_BUNDLED_SKILLS_DIR=<bundled skills dir>`; if a workspace is given: cwd = workspace and apply the workspace sandbox `policy.environment` entries (key/value pairs from `SandboxStore.load()`) as env. Put the child in its own hidden process group so it and all MCP subprocesses are killed together (`force_terminate_process_tree(pid)`, falling back to `child.kill()`).
+- Two reader threads: stdout lines (skip blank / unparsable lines) and stderr (append line+`\n` to a tail buffer; trim from the front to ≤16 KiB on a char boundary).
+- Frame routing: a stdout JSON object with string `id` ⇒ delivered to the pending request's channel (dropped if no such pending id); **without `id`** ⇒ pushed to the unsolicited `events` queue. When stdout closes and the generation counter still equals this reader's generation: clear pending map, push `{"type":"bridge_closed"}` to events.
+- Startup: send `ping`, wait ≤15s; reply `type` must be `"pong"` else kill process group and fail `provider bridge did not answer ping` (restart: `restarted provider bridge did not answer ping`). Timeout error: `provider bridge {op} timed out after {timeout:?}` + `; stderr: {tail.trim()}` if tail non-empty.
+- `restart()`: error if shutting_down (`provider bridge is shutting down`); `interrupt_active_requests()`; `generation += 1`; clear pending; kill old child if alive; spawn new with same env; swap stdin/child/clear stderr tail; ping as above.
+- `shutdown()`: idempotent (`shutting_down` swap); interrupt active requests; write `{"v":1,"id":<uuid>,"op":"shutdown"}` WITHOUT waiting for a reply; poll `try_wait` every 20ms up to 2s; then force-kill process group.
+- `interrupt_active_requests()`: for each pending id not in the *detached* set (`detached_requests`, see 3.4), send a `cancel` frame for it.
+
+### 3.2 Request/response
+Every command frame: `{"v":1,"id":"<uuid v4>","op":"<op>", ...fields}` + `\n`, flushed under the stdin mutex. Response frames: `{"v":1,"id":<same>,"type":..., ...}`. A response with `type=="error"` ⇒ `remote_error(frame)`.
+
+- `request(op, fields)` blocks until one reply frame (no timeout; channel disconnect ⇒ `provider bridge closed before response`).
+- `request_cancellable(op, fields, cancel: AtomicBool)`: if `cancel` already set ⇒ `Err("cancelled")`; after write loop `recv_timeout(50ms)`; when cancel observed ⇒ send `cancel{target:id}`, drop pending, `Err("cancelled")`; disconnect ⇒ `provider bridge closed before response[; stderr: tail]`.
+- `request_typed(op, fields, key)`: reply[key] decoded; missing ⇒ `bridge response missing {key}`; bad ⇒ `invalid bridge {key} payload`.
+- **Streams**: `stream(request)` writes `{"v":1,"id":id,"op":"stream","request":<CallRequest>}` (after openai flex), registers pending, returns `BridgeStream`. Frames: `type:"event"` (`event` = StreamEvent JSON; missing ⇒ `stream frame missing event`), `type:"done"` (terminal, clean), `type:"error"` (terminal). Any other `type` frame ignored. `poll(timeout)` → `Event|Timeout|Done`; disconnect ⇒ `provider bridge stream ended unexpectedly[; stderr: …]`. Dropping an unfinished stream sends `cancel` and removes pending.
+- `complete(request)`: op `complete`, reply `{type:"result", result: CallResult}`.
+- Op/field table (Rust helper → op → request fields → reply key):
+
+| helper | op | fields | reply `type`: key |
+|---|---|---|---|
+| list_providers | list-providers | – | providers: `providers:[String]` |
+| list_model_info | list-model-info | provider | model-info: `modelInfo:[ModelInfo]` |
+| (list-models) | list-models | provider | models: `models:[String]` |
+| context_length | context-length | model | context-length: `contextLength?` |
+| list_harness_capabilities | list-harness-capabilities | – | harness-capabilities: `capabilities` |
+| (config-path) | config-path | – | config-path: `path` |
+| auth_status | auth-status | provider | auth-status: `status` |
+| provider_usage | provider-usage | provider | provider-usage: `usage` |
+| set_api_key | auth-set-api-key | provider, apiKey | auth-status: `status` |
+| login_browser | auth-login-browser | provider, options? | auth-status: `status` |
+| login_browser_with_url | same, options.noBrowser=true | | zero+ non-terminal `auth-login-url{url}` then `auth-status` or `error` |
+| logout | auth-logout | provider | auth-status: `status` |
+| list_provider_configurations | list-provider-configurations | – | provider-configurations: `providerConfigurations` |
+| save_provider_configuration | save-provider-configuration | provider: OpenAiCompatibleProvider | provider-configuration: `providerConfiguration` |
+| remove_provider_configuration | remove-provider-configuration | provider(id) | `removed: bool` |
+| register/unregister-provider | register-provider{provider}/unregister-provider{provider} | | registered{provider} / unregistered{provider,removed} |
+| list_skills / load_skill / read_skill_file | skill-list / skill-load{skill} / skill-read{skill,path} | | skills / skill / skill-file{content} |
+| validate/install/remove skills | skill-validate{source} / skill-install{source} / skill-remove{skill} | | skills / skill-install-result{installed:[String],destinationRoot} / skill-removed{removed} |
+| login_mcp | mcp-login{server,options:{token?,clientId?,scope?,finish?,logout?}} | | mcp-login{url} (timeout 210s) |
+| mcp ops | mcp-list-servers, mcp-set-server{server}, mcp-set-runtime-server{server}, mcp-remove-runtime-server{server:name}, mcp-remove-server{server:name}, mcp-list-tools{server?}, mcp-call-tool{server,tool,arguments}, mcp-list-resources{server?}, mcp-read-resource{server,uri}, mcp-list-prompts{server?}, mcp-get-prompt{server,prompt,arguments}, mcp-disconnect{server?} | | mcp-servers:servers / mcp-server:server / mcp-removed:removed / mcp-tools:tools / mcp-tool-result:toolResult / mcp-resources:resources / mcp-resource-result:resourceResult / mcp-prompts:prompts / mcp-prompt-result:promptResult |
+| external MCP | external-mcp-set-runtime-server{server}, external-mcp-remove-runtime-server{server:name}, external-mcp-list-tools{server}, external-mcp-call-tool{server,tool,arguments?} | | as above |
+| computer use | computer-use-call{tool:"js"\|"js_reset", arguments?} | | computer-use-result: `toolResult` |
+| embeddings | embedding-models; embed{model, input:[1..64 nonempty strings]} | | embedding-models:{models}; embedding-result:{result:{model,resolvedModel,source,vectors}} |
+| cancel | cancel{target: request id} | | `cancelled{target}` |
+| shutdown | shutdown | | – |
+| ping | ping | | pong |
+Terminal framing: non-stream ops get one reply frame; streams get events then `done`. Errors are terminal for the id.
+
+### 3.3 Error formatting (`remote_error`) and retryability
+Error frame: `{"v":1,"id":..,"type":"error","error":{name,message,stack?,provider?,retryable?,status?,responseBody?,requestId?,code?,server?}}`.
+```
+name    = error.name or "BridgeError";  message = error.message or "unknown bridge error"
+prefix  = provider ? "{name} [{provider}]: {message}"
+        : server   ? "{name} [MCP {server}]: {message}"
+        :            "{name}: {message}"
+body    = error.responseBody or ""
+text    = body.trim().isEmpty ? prefix : prefix + " — response: " + first 800 chars(body)     # em dash U+2014 with spaces
+retryable = error.retryable (Option<bool>)  -- preserved through error contexts; `remote_error_retryable(err)` reads it. Never inferred from text.
+```
+
+### 3.4 Detached requests (`core/detached_requests.rs`)
+Purpose: interrupting the primary run cancels every in-flight bridge request; background agent threads must survive that.
+- Thread-local boolean `DETACHED` (default false). `run_detached(body)` sets it true for the body's duration (restored on exit/panic).
+- Global `Set<String> ids`. On every request/stream id creation, `note_request(id)`: if current thread is detached, insert id. `remove_pending(id)` calls `forget(id)`.
+- `interrupt_active_requests`: `targets = pending keys`; `detached = retain_live(targets)` (drops ids no longer pending, returns remaining set); send `cancel` only for targets not in `detached`.
+- Detached agents are stopped via their own cancellation flags (ch05).
+Swift: use a task-local/thread-local flag + a locked Set.
+
+### 3.4b Runtime location (`core/runtime.rs`)
+`runtime_directory()` — first hit wins:
+1. env `YEET_RUNTIME_DIR` must contain `dist/bridge.js` else error `YEET_RUNTIME_DIR does not contain dist/bridge.js: {path}`.
+2. `<exe_dir>/../share/yeet/runtime` has `dist/bridge.js`.
+3. `<exe_dir>/runtime` has it.
+4. If exe dir is named `debug|release` and its parent is named `target`: `<repo root>/RuntimeSource` has it.
+5. `./RuntimeSource` (canonicalized).
+6. error `Yeet runtime not found; set YEET_RUNTIME_DIR or install RuntimeSource beside the binary`.
+`node_executable()`: env `YEET_NODE` (used verbatim) else `"node"`. `bundled_skills_dir()` = `<runtime>/skills`.
+`runtime_command(entry)`: `entry ∈ {Bridge, EditDaemon}`. Unless env `YEET_RUNTIME == "node"`: if `<runtime>/yeet-runtime` (`.exe` on Windows) exists run it with arg `bridge` | `edit-daemon`. Otherwise `node <runtime>/dist/bridge.js` | `node <runtime>/dist/edit-backend/daemon.js`.
+
+### 3.4c MCP via bridge (`core/mcp_runtime.rs`)
+`remove_runtime_mcp_server(server)`→`mcp-remove-runtime-server{server}`→`removed`; `set_external_mcp_server`→`external-mcp-set-runtime-server{server: McpServerConfiguration}` reply `server`; `remove_external_mcp_server`→`external-mcp-remove-runtime-server{server}`→`removed`; `list_external_mcp_tools`→`external-mcp-list-tools{server}`→`tools`; `call_external_mcp_tool`→`external-mcp-call-tool{server,tool,arguments:object}`→`toolResult` (Null if absent). "external" = servers configured by the harness at runtime rather than from `~/.yeet/mcp.json`.
+
+### 3.5 Unsolicited frames (no `id`)
+- `{"v":1,"type":"native_app_approval_request","requestId","server","tool","bundleId?","appName?","operation","message"}` → `BridgeEvent::NativeAppApprovalRequest` (camelCase). Host replies with `{"v":1,"type":"native_app_approval_decision","requestId":..,"decision":"accept"|"decline","scope":"session"}` (no `id`). Cancellation/shutdown/close/unsupported elicitation ⇒ decline.
+- `{"type":"bridge_closed"}` (synthetic, from reader EOF) → `BridgeEvent::Closed`. Other unknown ⇒ ignored (`unknown bridge event`).
+
+## 4. Sidecar behavior (`RuntimeSource/src/bridge.ts`) — what the Rust host relies on
+
+Startup order (all before reading stdin): `AuthManager.ensure()` → `SkillRegistry.ensure()` → `McpManager(configDir=auth.configDir).ensure()` → second `McpManager(configDir=<configDir>/mcpserver/external-runtime)` ("external MCP") `.ensure()` → `OpenComputerUse(mcp)` → `ModelMetadataCatalog` → `createDefaultCore` → `refreshProvider` for `openai, codex-cli, antigravity, claude, gemini, mistral, openrouter, opencode, opencode-go, exaone`, then `claude-api`, then every custom provider from `auth.listCustomProviders()`.
+
+Input loop (line = one JSON object; blank ignored; invalid JSON → stderr `harness-call-core bridge: invalid JSON: …`, no reply):
+1. `type=="native_app_approval_decision"` with string `requestId` and decision in {accept,decline} → resolve the waiter (true on accept) and delete it; otherwise ignored.
+2. If shutting down: ignore.
+3. Validate: object; `v===1` else error `Unsupported bridge protocol version: {v}`; non-empty string `id` else `Bridge command is missing id`; string `op` else `Bridge command is missing op`; failure replies an `error` frame with `id` = the raw id if a string else `"protocol"`.
+4. Dispatch `handle(command)`; a thrown error ⇒ `error` frame for that id. `complete`, `stream`, `mcp-call-tool`, `external-mcp-call-tool`, `computer-use-call` run concurrently (each registers an `AbortController` in `active[id]`); all other ops are awaited inline.
+Stdin close → abort all active, deny pending native approvals, `mcp.close()`, exit 0. Uncaught exception/rejection → stderr `harness-call-core bridge {label}: {stack}`, exit 1 (once).
+
+`cancel{target}`: `active[target]?.abort(Error("Cancelled by bridge client"))`, then reply `{type:"cancelled",target}` (always, even if target unknown). `shutdown`: set flag, abort all, deny approvals, close both MCP managers, reply `done`, exit on next tick.
+`mcp-disconnect{server?}`: `mcp.disconnect(server)` or `mcp.close()`; reply `done`.
+
+`serializedError`: Error ⇒ `{name: name||"Error", message, stack?, provider?(string), retryable?(bool), status?(finite number), responseBody?(string), requestId?(string), code?(string|number→String), server?(string)}`; non-Error ⇒ `{name:"Error",message:String(e)}`.
+
+`refreshProvider(id)` runs before every `complete`/`stream`/`list-*`: resolves the credential then (re)registers the adapter:
+| provider id | adapter / credential used |
+|---|---|
+| `openai`, `codex-cli` | `OpenAIProvider{id, oauth: accessToken+accountId | apiKey, clientVersion (codex CLI version, only when OAuth)}` |
+| `antigravity` | `AntigravityLocalProvider` if the local Antigravity client has valid auth OR no stored credential; else `AntigravityProvider{apiKey}` |
+| `claude` | `AnthropicProvider{id:"claude", accessToken (OAuth), clientVersion (claude code version, OAuth only)}` |
+| `claude-api` | `AnthropicProvider{id:"claude-api", apiKey}` |
+| `gemini` | OAuth ⇒ `GeminiProvider{id:"gemini", accessToken, projectId?}`; else `{apiKey}` |
+| `mistral`, `openrouter`, `exaone` | corresponding provider with apiKey |
+| `opencode`, `opencode-go` | `OpenCodeProvider{id, apiKey}` |
+| other id in `customProviders` | `OpenAIChatProvider{id, baseUrl, apiKey = custom.apiKey ?? stored key, headers?, requireApiKey?, excludedModels?}` |
+
+`complete`/`stream` pipeline (both):
+```
+refreshProvider(parse(model).provider)
+req = prepareVisionRequest(request)
+req = costAwareRequest(req)        # OpenAI flex auth policy, cheap-model routing for auxiliary purposes, cache cost policy
+prep = harnessCapabilities.prepareWithUsage(req)   # request capabilities (compaction etc.), returns auxiliaryUsage
+req = withReasoningPolicy(prep.request)
+complete: result = core.complete(req + signal); usage = mergeUsageWithModelCall(usageWithEstimatedCost(req, result.usage), prep.auxiliaryUsage); reply {type:"result", result:{...result, usage}}
+stream: for each StreamEvent from core.stream: if type=="finish" replace usage the same way; write {type:"event", event}; after loop write {type:"done"}
+error anywhere ⇒ {type:"error"}
+```
+`mergeUsageWithModelCall(primary, aux)`: sums `inputTokens, outputTokens, totalTokens, cachedInputTokens, cacheMeasuredInputTokens, cacheUnreportedInputTokens, cacheWriteInputTokens, costEquivalentInputTokens, reasoningTokens, estimatedCostUsd` with undefined+undefined=undefined else `(a??0)+(b??0)`; `modelCalls = (primary.modelCalls ?? 1) + (aux.modelCalls ?? 0)`; drops undefined keys. NB: always returns an object (modelCalls ≥1) even when primary usage undefined.
+`usageWithEstimatedCost`: if usage undefined → undefined; pricing from `ModelMetadataCatalog.pricing(model)`; adds `estimatedCostUsd` and `costEquivalentInputTokens` when computable.
+`auxiliaryPurpose(request)` = `metadata.purpose ∈ {"session-title","context-compaction"}`; for those, `costAwareRequest` tries to reroute to the cheapest text-generation model from the same provider (restricted to same vendor prefix `vendor/` if model id has one) with enough context for `estimatedRequestTokens + (maxTokens ?? 1024)`; on route sets `metadata.costRoutedFrom/costRoutedTo`. Failures are swallowed.
+`embedding-models`: candidates `openai/text-embedding-3-small`, `gemini/gemini-embedding-001`, `openrouter/openai/text-embedding-3-small` included only when that provider has an **api-key** credential; plus every custom-provider model whose id matches `/embed|(?:^|[-/])(?:bge|e5|nomic)(?:[-/]|$)/i`.
+`context-length{model}`: refresh provider; `core.listModelInfo(provider)` find by model id → `contextLength`; fallback `ModelMetadataCatalog.contextLength(model)` (models.dev). Reply omits `contextLength` when unknown.
+`save-provider-configuration`: kind must be `openai-compatible` (`Unsupported provider kind: {k}`); persists `{id,baseUrl,headers?,requireApiKey?,excludedModels?(kept from existing if not supplied)}` via `auth.setCustomProvider`; non-blank `apiKey` stored via `auth.setApiKey`; returns config WITHOUT the key echo as stored. `remove-provider-configuration` replies type `unregistered{provider,removed}` (not a dedicated type) and also logs out the provider.
+
+## 5. Sidecar shared infrastructure (TypeScript)
+
+### 5.1 Model id
+`parseModelId(v)`: first `/` at index >0 and not last char; `provider = v[:slash].trim()`, `model = v[slash+1:].trim()`, both non-empty else `TypeError("Model must use provider/model form, got: {v}")`. Provider ids contain no `/`; models may (`openrouter/anthropic/claude-sonnet-5` ⇒ provider `openrouter`, model `anthropic/claude-sonnet-5`). `CallCore.complete` replaces `request.model` with the provider-local model for the adapter and restores `provider`/canonical `model` on the result; `stream` rewrites only the `start` event (`provider`, canonical `model`). Unknown provider ⇒ `UnknownProviderError` `Unknown provider: {id}`. `listModels` without `listModelInfo|listModels` ⇒ `ProviderError("Provider {p} does not support model discovery")`. `embed`: `Provider {p} does not support embeddings`.
+
+### 5.2 HTTP policy (`http.ts: providerFetch`)
+Defaults `DEFAULT_RETRY = {maxAttempts:3, baseDelayMs:300, maxDelayMs:5000, jitter:0.2}` (merged with request `retry`; `maxAttempts<1`→1). Per attempt: signal = any(request abort, timeout `timeoutMs` if set).
+```
+for attempt in 1..maxAttempts:
+  resp = fetch(url, init+signal)
+  if resp.ok: log success; remember attempt count (→ Usage.transportAttempts); return resp
+  body = (status==429) ? text(resp) : nil
+  retryable = status in {408,409,425,429} or status>=500, AND NOT (status==429 and isQuotaExhausted(body))
+  if retryable and attempt<maxAttempts:
+      delay = googleRetryInfo(body) ? min(that, retry.maxDelayMs ?? 60000)
+              : (retry-after-ms header | retry-after header (seconds or HTTP date) → min(.., maxDelayMs))
+                else min(maxDelayMs, baseDelayMs*2^(attempt-1)) ± jitter*(random in [-1,1])
+      cancel body; sleep(delay, abortable); continue
+  if status!=429: body = text(resp)
+  throw ProviderHTTPError{provider,status,statusText,retryable,responseBody,requestId=x-request-id}
+network error (non-HTTPError): log; if aborted → rethrow; lastError=e; if last attempt break; sleep(delayForAttempt)
+after loop: throw ProviderError("{provider} request failed", retryable:true, cause)
+```
+`googleRetryInfo`: parse body JSON `.error.details[]` entry with `@type` ending `google.rpc.RetryInfo`, `retryDelay` matching `^\d+(\.\d+)?s$` → `ceil(seconds*1000)` ms.
+`isQuotaExhausted(body)`: JSON `.error.code` or `.error.type` ∈ {`insufficient_quota`,`credit_balance_exhausted`}, or any `error.details[]` of type ending `google.rpc.QuotaFailure` whose `violations[].quotaId` matches `/(?:per.?day|daily)/i`.
+`ProviderHTTPError.message`: quota exhausted ⇒ `{provider} API quota or credits exhausted. Check the API account billing and usage limits before retrying.` (retryable=false); else `{provider} request failed with HTTP {status} {statusText}`. `name="ProviderHTTPError"`; `ProviderError.name="ProviderError"`.
+Logging: one stderr line per attempt `api-call {"timestamp":ISO,"provider","method","url":"<origin><path> only (no query)","attempt","outcome":"success|retry|error","durationMs","status?","statusText?","requestId?","retryDelayMs?","error?"}`. Never bodies/credentials.
+
+### 5.3 SSE parser (`sse.ts`)
+Standard WHATWG SSE: split on `\r\n|\r|\n` (a trailing `\r` at buffer end waits for next chunk); blank line flushes a message `{event?, data: dataLines.join("\n"), id?}` only if ≥1 data line; lines starting `:` are comments; field/value split at first `:`, one leading space of value stripped; fields `event`,`data`,`id` used, others ignored. At EOF a pending final line starting `data:` is appended; then flush. The stream reader is cancelled on exit.
+
+### 5.4 Util (`util.ts`)
+- `splitSystem(messages, explicit)`: system = `[explicit?, ...every system message content]` joined `"\n\n"`; remaining messages = non-system. `splitLeadingSystem`: hoists only the contiguous leading system messages (later system messages stay in place — they are request-local guidance and must not break prefix-cache locality).
+- `selectStableAndRecentIndexes(indexes ascending, limit)`: empty if limit<=0/none; always includes `indexes[0]`; then newest-first from the end until size==limit.
+- `safeJsonParse(s)`: `""`→`{}`; parse error → returns the raw string.
+- `normalizeFinishReason(v)`: lowercased: `stop|end_turn|stop_sequence`→`stop`; `length|max_tokens|max_output_tokens`→`length`; `model_context_window_exceeded|context_length_exceeded|context_window_exceeded|max_prompt_tokens|max_input_tokens`→`context_length`; `tool_calls|tool_use`→`tool_call`; `content_filter|safety|recitation`→`content_filter`; `error|failed`→`error`; else `unknown` (non-string ⇒ unknown). FinishReason values: `stop|length|context_length|tool_call|content_filter|error|unknown`.
+- `usage(input,output,total,cached,cacheWrite,reasoning,transportAttempts)`: undefined if all undefined; sets `cacheMeasuredInputTokens=input` if input&&cached defined; `cacheUnreportedInputTokens=input` if input defined & cached undefined.
+- `normalizeToolCall(id,name,args)`: id default `tool-<uuid>`, name default `"unknown"`.
+- `toolResultContent(msg)`: `msg.content` if defined; else `toolResult.content`; else `toolResult.result` (string as is; else JSON.stringify; fallback String()); else `""`.
+- `normalizeModelInfo(raw)`: entries = raw array | `raw.data` | `raw.models`; string entries or objects with `id|slug|name`; id trimmed, `models/` prefix stripped; dedupe by id (later duplicates only fill missing contextLength/pricing). contextLength = first positive safe integer (number or digit-string) among `context_length, contextLength, context_window, contextWindow, max_context_length, maxContextLength, inputTokenLimit, input_token_limit, limits.context, limits.contextLength, metadata.context_length, metadata.contextLength`. Pricing (OpenRouter-style `pricing.prompt/completion/input_cache_read/input_cache_write` per-token strings → ×1e6 per-million; `overrides[]` with `min_prompt_tokens` → tiers with `thresholdTokens=min-1`), `source:"provider"`.
+
+### 5.5 Reasoning policy (`request-policy.ts: withReasoningPolicy`) — applied to every request after capability prep
+`requested` = `metadata.reasoningLevel` trimmed/lowercased if ∈ {low,medium,high,xhigh,max} (`auto` ⇒ none). `auxiliary` = `metadata.purpose ∈ {session-title, context-compaction}`. `routedModel` = model after the first `/` if it contains one else model. Existing `providerOptions` are never overridden when explicitly set.
+1. **OpenAI-style** (provider ∈ {openai, codex-cli, opencode, opencode-go} and routedModel matches `^(gpt-|o\d|muse-spark-|grok-)`): if `providerOptions.reasoning` exists → only add `summary:"auto"` if missing. Else `effort = requested ? normalizeOpenAIEffort : auxiliary ? openAIAuxiliaryEffort : "low"`; set `providerOptions.reasoning={effort, summary:"auto"}`. `normalizeOpenAIEffort`: xhigh/max → `high` unless gpt version ≥5.6 (regex `^gpt-(\d+)(?:\.(\d+))?`). `openAIAuxiliaryEffort`: not gpt → `minimal`; major>5 → `low`; 5.x with minor≥6 → `none`; else `minimal`.
+2. **Anthropic route** (provider ∈ {anthropic, claude, claude-api} or opencode* with routedModel starting `claude-`): `claudeVersion` regex `^claude-(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?:[.-](\d{1,2}))?(?!\d)` (case-insens.). `anthropicEffort`: modern = major≥5 or (major==4 && minor≥6 && family≠haiku); not modern ⇒ undefined; xhigh/max with 4.6 ⇒ `high`; else requested (default `requested ?? (auxiliary?"low":"high")`). `adaptive = effort defined || routedModel matches ^claude-mythos-preview`. `manual = ^claude-(sonnet|opus|haiku)-4(?:[.-](1|5))?(-|$) or ^claude-3[.-]7-sonnet`. `thinking` is set only if not auxiliary, `toolChoice` is neither `"required"` nor an object, temperature undefined or 1, and `providerOptions.thinking` undefined: adaptive ⇒ `{type:"adaptive","display":"updates"}` if `supportsAnthropicProgressUpdates` (`^claude-(fable|mythos)-5(\.|-|$)`, or `^claude-(opus|sonnet)-5[.-](5|[6-9]|\d{2,})(-|$)`, or `^claude-(fable|mythos|opus|sonnet)-[6-9](\.|-|$)`) else `{type:"adaptive"}`; manual ⇒ `budget=min(desired, floor((maxTokens??4096)/2))` with desired = 8192 (medium) | 24576 (requested other than low) | 1024; set `{type:"enabled",budget_tokens:budget}` only if budget≥1024. `output_config.effort=effort` added only if effort defined, `output_config.effort` unset and (requested or auxiliary). No change ⇒ request returned as is.
+3. **Gemini route** (provider ∈ {gemini, gemini-web} or opencode* with routedModel `gemini-*`): `geminiThinkingConfig(routedModel, requested ?? "low")`: `gemini-3(.|-|$)` ⇒ `{thinkingLevel: low|medium|high}` (xhigh/max→high; `gemini-3-pro-preview` medium→high; `gemini-3.1-flash-lite-image` non-high→high); `gemini-2.5-(pro|flash|flash-lite)` ⇒ `{thinkingBudget: 1024 (low) | 8192 (medium) | 24576}`; else unsupported ⇒ request unchanged. `providerOptions.generationConfig.thinkingConfig` = explicit (kept) or (supported if requested/auxiliary else {}), plus `includeThoughts:true` unless auxiliary or already set. Auxiliary with explicit thinkingConfig ⇒ unchanged.
+4. **exaone**: `reasoning_effort` (unless set): low→low; medium|high→high; xhigh|max→max; auxiliary→low; else unset. Always `chat_template_kwargs={preserve_thinking:true, ...existing}`.
+5. **openrouter**: if `providerOptions.reasoning` set: unchanged when it has `enabled|effort|max_tokens`, else add `enabled:true`. Else `[vendor, ...rest] = model.split("/")`; `effort = requested ?? "low"` (normalized as OpenAI when vendor=="openai" and rest non-empty); `reasoning = (requested||auxiliary) ? {effort} : {enabled:true}`.
+6. Any other known built-in provider id (openai, codex-cli, opencode, opencode-go, openrouter, exaone, anthropic, claude, claude-api, antigravity, gemini, gemini-web) ⇒ unchanged.
+7. Custom providers: if `requested` and `providerOptions.reasoning` unset ⇒ `reasoning:{effort: requested}` (the OpenAI-chat adapter retries without it if the server rejects it).
+
+## 6. Provider adapters (HTTP wire formats)
+
+All adapters implement `{id, complete(req), stream(req), listModels?/listModelInfo?, embed?}` and go through `providerFetch` (5.2) with `{provider: id, timeoutMs, retry, signal}` from the request. Common rules: `transportAttempts = providerFetchAttempts(response)` is put in `Usage.transportAttempts`. Streams MUST yield `start` first, any number of deltas, then `tool-call` events (index-ascending, after the stream body ends), then exactly one `finish`.
+
+### 6.0 Prompt-cache capability table (`cache-capabilities.ts: promptCacheCapabilities(provider, model)`)
+| provider | result |
+|---|---|
+| `openai` & gpt ≥ 5.6 (`^gpt-(\d+)(?:\.(\d+))?`) | modes [implicit, explicit]; maxLookupBreakpoints 80; maxExplicitBreakpoints 80; maxNewWritesPerRequest 4; ttl ["30m"] default "30m"; writeMult 1.25; readMult 0.1 |
+| `openai` other | modes [implicit] |
+| `anthropic`/`claude`/`claude-api` | modes [implicit, explicit, hybrid]; maxExplicitBreakpoints 4; maxNewWritesPerRequest 4; ttl ["5m","1h"] default "5m"; writeMult 1.25; readMult 0.025 for `^claude-(fable|mythos)-5\.1(-|$)` else 0.1; `minCacheablePrefixTokens` = 512 for `^claude-(fable\|mythos)-5(\.1)?(-\|$)` or `^claude-opus-5(-\|$)`; 2048 for `^claude-mythos-preview` or `^claude-opus-4[-.]7`; 4096 for `^claude-opus-4[-.](5\|6)`; 1024 for `claude-opus-4[-.]8`, `claude-sonnet-5`, `claude-sonnet-4[-.](5\|6)`, `claude-opus-4(?:[-.]1)?`, `claude-sonnet-4`; 4096 `claude-haiku-4[-.]5`; 2048 `claude-haiku-3[-.]5`; else unset |
+| `gemini`,`gemini-web` | modes [implicit, resource]; min tokens 4096 for `^gemini-(3.8\|3.7\|3.6\|3.5)-flash` or `^gemini-3.1-pro-preview`, 2048 for `^gemini-2.5-(flash\|pro)` |
+| `openrouter` & model `^~?openai/` | modes [implicit]; min 1024; sessionAffinity true |
+| `openrouter` other | modes [implicit, explicit]; maxExplicitBreakpoints 4; sessionAffinity true |
+| else | modes ["none"] |
+`supportsOpenAIHostedToolSearch(model)`: gpt major>5, or 5.x with minor≥5 → true; 5.4 → true unless starts `gpt-5.4-mini`/`gpt-5.4-nano`; else false. `supportsAnthropicDeferredToolReferences(model)`: `^claude-(fable|mythos|opus)-5(-|$)` true; or `^claude-(opus|sonnet|haiku)-4[-.](\d+)` with minor ≥5.
+
+### 6.1 Anthropic Messages (`providers/anthropic.ts`) — ids `claude` (subscription OAuth), `claude-api` (API key)
+**Endpoints**: base `https://api.anthropic.com` (trailing `/` stripped). `POST {base}/v1/messages`; `GET {base}/v1/models[?after_id=…]` (paginate while `has_more && last_id` differs from previous `after_id`).
+**Headers**: if neither apiKey nor accessToken ⇒ throw `Claude subscription OAuth token is missing or expired. Run \`claude auth login\` to sign in again.` (id `claude`) or `Missing API key or OAuth token for {id}`. OAuth ⇒ `authorization: Bearer <token>`; else `x-api-key`. `anthropic-version: 2023-06-01`, `content-type: application/json`. `anthropic-beta` = comma-join of: `oauth-2025-04-20` (OAuth); `context-management-2025-06-27` (if context_management present); `thinking-binding-controls-2026-08-01` (if thinking binding computed or `providerOptions.thinking.block_binding` set); `thinking-display-updates-2026-08-18` (if `thinking.display=="updates"`). For id `claude` with OAuth: `user-agent: claude-cli/{clientVersion} (external, cli)` and `x-app: cli`; clientVersion = installed Claude Code version else fallback `2.1.296`.
+**Request body** `requestBody(req, stream)` (order of precedence; later keys override):
+```
+split = splitLeadingSystem(messages, req.system)               # only leading system messages hoisted
+promptCacheEnabled = req.promptCache !== false                  # NOTE: default ENABLED
+cacheControl = {type:"ephemeral"} (+ttl:"1h" iff providerOptions.cache_control.ttl=="1h")
+contextManagement = metadata.contextManagement=="recoverable-windows" ? none : providerOptions.context_management
+thinkingBinding = (thinking.type in {enabled,adaptive} AND some assistant message has replayable thinking blocks) ?
+                  {...thinking, block_binding:{...(binding minus mismatch_behavior), prefix_mismatch_behavior:"drop_block"}} : none
+body = { ...providerOptions minus {cache_control, context_management},
+         thinking: thinkingBinding?,                            # overrides providerOptions.thinking only when set
+         model, max_tokens: req.maxTokens ?? defaultMax(model),   # 4096 for ^claude-3-(haiku|opus|sonnet); 8192 for ^claude-3-5-; else 32000
+         messages: mapMessages(...), stream,
+         system: mapSystem(...) (present iff split.system or claude-subscription),
+         temperature?, tools?, tool_choice?: mapToolChoice, metadata?: req.providerMetadata,
+         context_management?, cache_control?: automatic marker }
+```
+`mapToolChoice(choice, model)`: for `^claude-sonnet-5-5(-|$)` and choice `required`/object ⇒ `{type:"auto"}`; undefined/`auto`⇒`{type:"auto"}`; `none`⇒`{type:"none"}`; `required`⇒`{type:"any"}`; `{name}`⇒`{type:"tool",name}`. (Only emitted if `req.toolChoice` truthy.)
+`mapSystem`: for subscription (`claudeCodeIdentity`) system = `[ {type:"text",text:"You are Claude Code, Anthropic's official CLI for Claude."}, ...]` as its OWN first text block (required or non-Haiku OAuth requests 429). With cache enabled or identity: array of blocks, user system block gets `cache_control`; no cache & no identity: plain string.
+`mapTools`: each tool `{name, description?(if non-empty), input_schema: anthropicToolSchema(inputSchema)}`; deferred tools (only when `toolChoice!="none"`, model supports deferred refs, a loaded tool named `search_tools` exists; excluding names already loaded) appended with `defer_loading:true`. `anthropicToolSchema`: copy; delete root `oneOf/anyOf/allOf`; ensure `type` string (default `"object"`); object type without object `properties` ⇒ `properties:{}`. If cache enabled and tools non-empty: `cache_control` on the last **eagerly loaded** tool (index `loaded.length-1`; if none loaded, last mapped).
+Breakpoint budget: `explicitBreakpointCount` = messages (after split) with `cacheBreakpoint==true`; `automaticCacheEnabled = promptCacheEnabled && explicitCount==0`; `reserved = (cache&&tools>0 ?1:0) + (cache&&system?1:0)`; `maxMessageBreakpoints = automatic ? 0 : max(0, 4 - reserved)` (4 = `maxExplicitBreakpoints`). When automatic: top-level `cache_control: cacheControl` is added to the body (Anthropic auto-caches). Selected message breakpoints = `selectStableAndRecentIndexes(indexes with cacheBreakpoint, maxMessageBreakpoints)` (oldest always kept + newest ones).
+`mapMessages`:
+- `tool` role ⇒ content block `{type:"tool_result", tool_use_id: toolCallId ?? toolResult.toolCallId ?? "", content: toolResultWithDeferredReferences(msg), is_error?: toolResult.isError, cache_control?}`; consecutive tool messages are merged into the previous `user` message's block array, else new `{role:"user",content:[block]}`.
+- `toolResultWithDeferredReferences`: for tool name `search_tools` when deferred names exist: parse content JSON; `deferred[]` names present in deferred set become blocks `{type:"tool_reference", tool_name}`, followed by a `{type:"text", text: JSON.stringify({loaded?, moreMatches?})}` block when any remainder; else plain text.
+- `assistant` ⇒ blocks: replayable thinking blocks (only if thinking is active for this request: `thinking.type ∈ {enabled,adaptive}`; taken from `providerState` only when `provider==this.id`, `protocol=="anthropic-messages"`, and `state.model` absent or equal), then `{type:"text",text}` if content, then `{type:"tool_use",id,name,input: arguments}` per tool call. `cache_control` on the LAST block if this index is a selected breakpoint. If thinking inactive and the message had thinking blocks and ends up empty ⇒ message omitted.
+- `user` with images ⇒ `[{type:"text",text}?, ...{type:"image",source:{type:"base64",media_type,data}}]` (+cache_control on last); user with breakpoint and no images ⇒ `[{type:"text",text,cache_control}]`; else `{role:"user",content: content ?? ""}`.
+**Response (non-stream)**: `text` = join of `content[type=text].text`; `reasoningSummary` = `"\n\n"`-join of non-empty `thinking` block texts joined with `summary` strings (`[thinking..., summary].filter(Boolean).join("\n\n")`); `toolCalls` from `tool_use` blocks (`normalizeToolCall(id,name,input)`); `providerState = {provider:id, protocol:"anthropic-messages", model, data:{thinkingBlocks:[thinking|redacted_thinking blocks verbatim]}}` iff ≥1 such block; `finishReason = normalize(stop_reason)`; `model = raw.model ?? req.model`; `id = raw.id`.
+**Usage**: `cached = usage.cache_read_input_tokens`; `cacheWrite = cache_creation_input_tokens` or `cache_creation.ephemeral_5m_input_tokens + ephemeral_1h_input_tokens` (undefined if sum 0); **`inputTokens = (input_tokens ?? 0) + (cached ?? 0) + (cacheWrite ?? 0)`** (inclusive; undefined only if all three undefined); `output = output_tokens`; `total = input + output`; `reasoning = output_tokens_details.thinking_tokens`.
+**Stream** events (SSE `data` JSON, unparsable skipped):
+- `message_start`: `model`, `id`, usage input/cache fields; emit `start` once.
+- any other first event: emit `start{model}` if not yet started.
+- `error` ⇒ throw `ProviderError(raw.error.message ?? "Anthropic stream failed", retryable = error.type=="overloaded_error")`.
+- `content_block_start`: `server_tool_use` ⇒ `activity{title: web_search→"Searching web" | web_fetch→"Reading web page" | "Running {name with _→space}", detail:"Provider-managed tool"}`; `tool_use` ⇒ remember `{id,name,json: JSON.stringify(input) if non-empty object else ""}` and emit `tool-call-delta{index,id,name}`; `thinking|redacted_thinking` ⇒ store block copy, emit `reasoning-start`, and `reasoning-summary-delta` for non-empty `thinking`/`summary`; `text` ⇒ emit `text-delta` if non-empty text.
+- `content_block_delta`: `text_delta`→`text-delta`; `thinking_delta`→append to block.thinking + `reasoning-summary-delta`; `signature_delta`→append block.signature; `thinking_summary_delta`→append block.summary + `reasoning-summary-delta`; `input_json_delta`→append `partial_json` to tool json + `tool-call-delta{index,argumentsDelta}`.
+- `message_delta`: `finishReason=normalize(delta.stop_reason)`, `output_tokens`, thinking_tokens.
+- End: `tool-call` per tool (index ascending, `safeJsonParse(json)`), then `finish{finishReason, usage?, providerState?(thinking blocks sorted by index)}`. NOTE: Anthropic never emits `reasoning-delta`; reasoning text goes through `reasoning-summary-delta`.
+
+### 6.2 OpenAI Responses (`providers/openai.ts`) — ids `openai` (API key) and `codex-cli`/`openai` with ChatGPT OAuth ("Codex mode")
+**Base URL**: `https://api.openai.com/v1` (API key) or `https://chatgpt.com/backend-api/codex` when `accessToken` present (Codex mode). Endpoints: `POST {base}/responses`; `GET {base}/models` (Codex: `{base}/models?client_version={urlencoded clientVersion, default "0.151.0"}`; hard deadline `AbortSignal.timeout(15000)` over retries+body); embeddings via `fetchEmbeddings(format:"openai")` (6.9).
+**Headers**: token = accessToken ?? apiKey else error `Missing API key or OAuth token for {id}`; OAuth without accountId ⇒ `Missing ChatGPT account id for {id} OAuth credentials`. `authorization: Bearer`, `content-type: application/json`; Codex: `ChatGPT-Account-ID`, `originator: codex_cli_rs`, `session-id` = `metadata.sessionId ?? contextKey`, `thread-id` and `x-client-request-id` = `metadata.threadId ?? metadata.cacheFamily ?? contextKey ?? metadata.sessionId`; optional `OpenAI-Organization`, `OpenAI-Project`.
+**Request body** (`bodyFor(req, stream, codex, comparisonResponseId, providerId)`):
+```
+split = splitLeadingSystem(messages, system)
+cacheCaps = promptCacheCapabilities("openai", model)
+promptCacheSupported = !codex && req.promptCache !== false && "explicit" in cacheCaps.modes      # gpt>=5.6 only
+cacheOptions = promptCacheSupported ? {prompt_cache_options:{mode:"explicit", ttl:"30m", comparison_response_id?}} : {}
+deferred = (!codex && supportsOpenAIHostedToolSearch(model)) ? req.deferredTools : []
+promptCacheKey: if promptCache===false none; family = metadata.cacheFamily ?? contextKey ?? metadata.sessionId; none if absent;
+                "yeet-v2-" + sha256(JSON.stringify({version:2, model, family})).hex[:48]
+stableSystemBreakpoint = promptCacheSupported && metadata.contextManagement=="recoverable-windows" && system non-empty
+maxMessageBreakpoints = max(0, min(80, 80) - (stableSystemBreakpoint?1:0))
+tools = [...tools as {type:"function", name, description?, parameters:inputSchema, strict: strictToolSchema(schema)},
+         ...deferred same + defer_loading:true, ...(deferred nonempty ? [{type:"tool_search"}] : [])]
+include = (!codex && providerId=="openai") ? uniq(providerOptions.include(strings) + "reasoning.encrypted_content") : providerOptions.include strings
+body = {...providerOptions, model, include?(if non-empty), input:[stableSystemCacheInput?, ...mapInput], stream,
+        instructions: split.system (only if no stableSystemBreakpoint), temperature?, max_output_tokens: maxTokens?, tools?, tool_choice?,
+        metadata: providerMetadata?, prompt_cache_key?, ...cacheOptions}
+codex: body.store=false; body.stream=true; body.instructions ??= ""; delete temperature, top_p, max_output_tokens, metadata, prompt_cache_options, service_tier
+```
+`toolChoice` mapping: string passes through (`auto|none|required`); `{name}` ⇒ `{type:"function", name}`.
+`strictToolSchema(schema)` is true only if: no `oneOf/anyOf/allOf/not/patternProperties/$ref` keys; `type` (if present) is a string; for `object` (or untyped with `properties`): `additionalProperties===false`, every property name in `required`, and every nested object-valued property schema also strict; for `array`: `items` is an object that is strict; other scalar types ⇒ true.
+`stableSystemCacheInput(system)` = `{"role":"system","content":[{"type":"input_text","text":system,"prompt_cache_breakpoint":{"mode":"explicit"}}]}`.
+`mapInput(messages, promptCacheSupported, provider, model, cacheHistory=(promptCache===true), maxLookup)`:
+```
+hasStable = any message.cacheBreakpoint
+synthesize = cacheHistory && !hasStable
+candidates = promptCacheSupported ? indexes where message.cacheBreakpoint || (synthesize && !requestOnly && role in {user,tool}) : []
+cacheIdx = selectStableAndRecentIndexes(candidates, maxLookup)
+for each message (with cacheBreakpoint := index in cacheIdx):
+  tool      -> {type:"function_call_output", call_id: toolCallId ?? toolResult.toolCallId ?? "", output: bp&&supported ? [{type:"input_text",text,prompt_cache_breakpoint:{mode:"explicit"}}] : text}
+  assistant -> first emit each providerState.data.reasoningItems[] verbatim (state.provider==provider, protocol=="openai-responses", model matches or absent)
+  if content || images: {role, content: responseContent}  # string if no images and no breakpoint; else [{type:"input_text",text}, ...{type:"input_image", image_url:"data:{mediaType};base64,{data}"}] with last part += prompt_cache_breakpoint {mode:"explicit"}
+  assistant tool calls -> {type:"function_call", call_id: id, name, arguments: string as-is | JSON.stringify(args)}
+```
+**Stream** (SSE, `data:[DONE]` stops): `error`|`response.failed` ⇒ throw `ProviderError(response.error?.message ?? error.message ?? "OpenAI response failed")`. `response.created` ⇒ `start{model: response.model, id}`; other first event ⇒ `start`. Mapping: `response.output_text.delta`→`text-delta`; `response.reasoning_text.delta`→`reasoning-delta`; `response.reasoning_summary_text.delta` / `.done` → `reasoning-summary-delta` (part key = `item_id|output_index : summary_index`; `.done` emits only the suffix beyond already-streamed text; when the part key changes from the previous one a `"\n\n"` delta is emitted first); `response.output_item.added` with `reasoning`→`reasoning-start`; `response.{web_search|file_search|code_interpreter}_call.in_progress`→`activity{title:"Searching web"|"Searching files"|"Running remote code", detail:"Provider-managed tool"}`; `output_item.added` of `shell_call|local_shell_call`→`activity{title:"Running shell"|"Running local shell", detail: action.commands joined " && "}`; `output_item.added` `function_call`→ record `{id:call_id??id, name, argumentsText:arguments??""}` at `output_index` + `tool-call-delta{index,id?,name?}`; `response.function_call_arguments.delta`→append + `tool-call-delta{index,argumentsDelta}`; `.done`→replace argumentsText; `response.completed|incomplete`→`completedRaw=response`, **break** (don't wait for connection close). No completed ⇒ throw `ProviderError("OpenAI stream ended before a completed response", retryable:true)`. After: `tool-call` per index asc; `finish{finishReason: tools.size>0 ? "tool_call" : finishReason(raw), usage, promptCacheDiagnostics?, providerState?, raw}`.
+`finishReason(raw)`: any `output[].type=="function_call"`⇒`tool_call`; status `completed`⇒`stop`; `incomplete`⇒`normalize(incomplete_details.reason)`; else `unknown`.
+Usage: `usage(input_tokens, output_tokens, total_tokens, input_tokens_details.cached_tokens, input_tokens_details.cache_write_tokens, output_tokens_details.reasoning_tokens, transportAttempts)`. Diagnostics (`raw.prompt_cache_diagnostics.{type∈cache_hit|cache_miss|comparison_response_not_found|unavailable, cache_missed_tokens, reason, comparison_reusable_tokens}`) copied to `Usage.providerCacheDiagnosticType/MissReason/MissedTokens/ComparisonReusableTokens`.
+`providerState` = `{provider:id, protocol:"openai-responses", model, data:{reasoningItems:[output items of type reasoning]}}` iff any. `promptCacheComparisonIds`: in non-Codex mode remember last `response.id` per `prompt_cache_key` and send it as `comparison_response_id` next time.
+**`complete` in Codex mode** is implemented by consuming `stream` (Codex endpoint is stateless and streaming only), accumulating text/reasoning/summary/tool calls; non-Codex posts `stream:false` and reads JSON: `text = output_text` or concatenated `output[message].content[output_text].text`; `reasoningSummary` = summary parts' text joined `"\n\n"`; `reasoning` = reasoning items `content|reasoning` parts text concatenated; tool calls from `output[function_call]` (`call_id ?? id`, `safeJsonParse(arguments)`).
+
+### 6.3 OpenAI-compatible Chat Completions (`providers/openai-chat.ts`) — custom providers + base for openrouter/opencode/mistral/exaone
+Options: `{id, apiKey?, baseUrl (default https://api.openai.com/v1, trailing / stripped), headers?, requireApiKey=false, excludedModels?, useContextSessionId=false, useContentCacheBreakpoints=false}`. Headers: `authorization: Bearer <key>` (if key), `content-type: application/json`, then custom `headers` (override). `requireApiKey && !apiKey` ⇒ `Missing API key for {id}`. `GET {base}/models` (filtered by `excludedModels`), `POST {base}/chat/completions`, embeddings `fetchEmbeddings(format:"openai")`.
+**Request body**:
+```
+caps = promptCacheCapabilities(providerId, model)
+sessionId = useContextSessionId && caps.sessionAffinity!==false ? stableSessionId(metadata.sessionId ?? contextKey) : none   # >256 chars → "yeet-"+sha256 hex
+body = {...providerOptions, model, messages: mapMessages(...), stream,
+        stream_options:{include_usage:true} (only when stream), temperature?, max_tokens?, metadata: providerMetadata?, session_id?, tools?, tool_choice?}
+then for each suppressed parameter: delete body[top-level name of param]
+```
+`tool_choice`: string passes through; `{name}` ⇒ `{type:"function",function:{name}}`. Tools: `{type:"function",function:{name, description?, parameters}}`; `parameters` = `geminiToolSchema(schema)` when model matches `(?:^|/)gemini(?:[-.:/]|$)` (after lowercase and `models/` strip), else `chatToolSchema` (if root has oneOf/anyOf/allOf: drop them and force `type:"object"`).
+`mapMessages(messages, explicitSystem, useContentCacheBreakpoints, maxBreakpoints=caps.maxExplicitBreakpoints??4, providerId, model)` where `useContentCacheBreakpoints = option && "explicit" in caps.modes && promptCache!==false`: if breakpoints enabled AND any leading system message has `cacheBreakpoint`, leading system messages are preserved as separate messages (and `explicitSystem` becomes a first system message); else `splitLeadingSystem` merges them into one `{role:"system",content}`. Breakpoint messages (by index in remaining list, `selectStableAndRecentIndexes`) get content as `[{type:"text",text,cache_control:{type:"ephemeral"}}]` (cache_control on the last part when images present). `tool` ⇒ `{role:"tool",content,tool_call_id,name?}`. Assistant with tool calls ⇒ `{role:"assistant",content: content ?? null, reasoning_details?, reasoning_content?, tool_calls:[{id,type:"function",function:{name,arguments: string|JSON.stringify}}]}`. Images ⇒ `{type:"image_url",image_url:{url:"data:{mt};base64,{d}"}}`. Assistant reasoning replay: `providerState` with `provider==id`, `protocol=="openai-chat-completions"`, model match ⇒ `data.reasoningDetails[]` → `reasoning_details`, `data.reasoningContent` → `reasoning_content`.
+**Unsupported-parameter adaptive retry** (400 only): `unsupportedParameter(err)`: body `error.code=="unsupported_parameter"` or message matches `/unsupported[_ ]parameter|not supported/i`; parameter = `error.param` (trimmed) else first of `{stream_options, stream, metadata, reasoning, temperature, max_tokens, tool_choice, tools, session_id}` appearing in the lowercased message (also with `_`→space), else `streaming (is)? not supported`⇒`stream`, else regex `(?:unsupported[_ ]parameter|parameter|param)\s*[`'"=: ]+([A-Za-z0-9_.\-[\]]+)`, else sentinel unknown. `topLevelParameter` = text before first `.`/`[`/`]`, accepted only if in the suppressible set else unknown.
+```
+loop (max 6 compatibility attempts total):
+  try send
+  catch: p = topLevel(unsupported)
+    if p == "tools" and not strict yet: strict = true; remember model in strictCompatibilityModels (forever, in-process); candidate = strictCompatibilityRequest(request); retry
+    if p == "tools" or unknown: rethrow
+    if p already suppressed or attempts>=6: rethrow
+    suppressed.add(p); remember (model → set, 10 minute TTL); retry
+transportAttempts = providerFetchAttempts + compatibilityAttempts
+```
+Streaming additionally: `tools` rejection ⇒ switch to strict mode non-streaming (`#completeAsStream`); `stream` rejected or already suppressed ⇒ non-stream `complete` replayed as events (start, reasoning-start/reasoning-delta/reasoning-summary-delta, text-delta, tool-call*, finish).
+**Strict (JSON-protocol) compatibility mode** for endpoints without native tools: request loses `tools, deferredTools, temperature, maxTokens, metadata, providerMetadata, providerOptions, promptCache`; system = `[request.system, merged system messages, toolProtocol]` joined `"\n\n"`; tool-role messages become user messages `{"tool_result":{"name"?,"content":...}}` (JSON.stringify); assistant tool calls become assistant text `{"tool_calls":[{"name","arguments"}]}`. **Model-visible tool protocol text (verbatim, joined with `\n`)**; omitted when no tools or `toolChoice=="none"`; with `toolChoice={name}` only that tool is listed:
+```
+Yeet tool protocol. Return exactly one JSON object and nothing else.
+Available tools: <JSON.stringify([{name, description?, input_schema}])>
+<required ? "You must use an available tool before giving a final answer." : "Use tools whenever external inspection or action is needed; otherwise finish the task directly.">
+For tool use: {"tool_calls":[{"name":"tool_name","arguments":{"key":"value"}}]}
+For a completed answer: {"final":"your answer"}
+Use exactly one of "tool_calls" or "final". Do not include call IDs; Yeet creates and tracks them.
+You may put multiple independent calls in tool_calls. Each arguments value must be one complete JSON object matching the tool input_schema.
+Tool results arrive in later user messages as {"tool_result":{"name":"tool_name","content":"..."}}. Never invent a tool result.
+Do not wrap the JSON in Markdown or add prose outside it.
+```
+(`required` = toolChoice is `"required"` or an object.) Response parsing in strict mode: strip a single ```` ```json ``` ```` fence; parse JSON object; `tool_calls[]` (name non-empty; `arguments` object or JSON-string-of-object; id = `{responseId}-tool-{i}` or `compat-tool-<uuid>`); if no valid calls and no string `final` ⇒ recognized with empty text; `final` string ⇒ text. Unrecognized JSON ⇒ legacy `<tool_call>{json}</tool_call>` blocks (`name`|`function.name`, `arguments`|`function.arguments`, optional `id`) ⇒ tool calls and text `""`; none ⇒ raw text.
+**Response parsing (non-stream)**: `choices[0].message`; `content` string; native `tool_calls[]` ⇒ `normalizeToolCall(id, function.name, safeJsonParse(function.arguments))`; reasoning text = first non-empty of `reasoning_content|reasoning|reasoning_text|thinking` else `reasoning_details[].text` concatenated; reasoning summary = first of `reasoning_summary|reasoning_summary_text|thinking_summary` else `reasoning_details[].summary` joined `"\n\n"`; reasoning tokens from first finite ≥0 of `completion_tokens_details.{reasoning,thinking}_tokens, output_tokens_details.*, reasoning_tokens, thinking_tokens`; usage = `usage(prompt_tokens, completion_tokens, total_tokens, prompt_tokens_details.cached_tokens, prompt_tokens_details.cache_write_tokens, reasoning, transportAttempts)`; `providerState = {provider:id, protocol:"openai-chat-completions", model, data:{reasoningDetails:[merged details], reasoningContent?}}` when details non-empty or reasoning_content present; finish = `tool_call` if any tool calls else `normalize(finish_reason)`.
+`appendReasoningDetails` merges consecutive `reasoning.text`/`reasoning.summary` fragments with same type (and compatible id/index) by concatenating `text`/`summary`, filling missing `signature,id,format,index`; other details appended as is.
+**Stream**: SSE `data:[DONE]` ends. First parsed chunk ⇒ `start{model: raw.model ?? req.model, id}`. `raw.usage` ⇒ final usage. `choices[0]`: `finish_reason` non-null ⇒ finishReason. `delta.reasoning_details` merged; `delta.reasoning_content` accumulates into `reasoningContent`. When reasoning text/summary/encrypted detail appears and not `inReasoning`: emit `reasoning-start` (each contiguous reasoning run is its own phase; text or tool deltas end the run). `reasoning-delta` for reasoning text; `reasoning-summary-delta` for summary (a `"\n\n"` delta precedes when the summary detail `index ?? id` changes). `delta.content` ⇒ `text-delta`. `delta.tool_calls[]` ⇒ accumulate by `index` (id, function.name, function.arguments) + `tool-call-delta`. End: `tool-call` per index; finish reason = `tool_call` if tools else (`unknown` and started ⇒ `stop`) else normalized; `finish{usage?, providerState?}`.
+
+### 6.4 Thin OpenAI-chat derivatives
+All are `OpenAIChatProvider` subclasses (6.3) with fixed options:
+| id | baseUrl | options |
+|---|---|---|
+| `openrouter` | `https://openrouter.ai/api/v1` | `requireApiKey:true, useContextSessionId:true, useContentCacheBreakpoints:true`; optional headers `HTTP-Referer`(appUrl), `X-Title`(appName) (the bridge passes neither) |
+| `mistral` | `https://api.mistral.ai/v1` | `requireApiKey:true` |
+| `exaone` | `https://api.exaone.ai/v1` | `requireApiKey:true`; `listModelInfo()` returns the static list `[{id:"k-exaone_v2.5", contextLength:524288}]` (no `/models` call); every response's headers `x-{second,minute,day}-rate-limit` and `…-remaining` are recorded as a process-wide snapshot `{observedAt, windows:[{window,limit,remaining clamped to [0,limit]}]}` (windows with limit ≤0 / missing dropped) |
+| custom (`openai-compatible`) | user `baseUrl` | `requireApiKey` as configured (default false), custom `headers`, `excludedModels` |
+
+### 6.5 OpenCode router (`providers/opencode.ts`) — ids `opencode`, `opencode-go`
+Base `https://opencode.ai/zen/v1` (`opencode`) or `https://opencode.ai/zen/go/v1` (`opencode-go`). Holds four sub-adapters sharing the apiKey and id: Chat (`requireApiKey:true`), Responses (`OpenAIProvider{baseUrl}`), Anthropic (`baseUrl` with trailing `/v1` removed), Google (`GeminiProvider{baseUrl}`). Per request the protocol is chosen by model id:
+1. Catalog `GET https://models.dev/api.json` (`accept: application/json`; memoized promise, reset on failure): `root[providerId].models[*]`; id = `model.id` (trimmed) or key; package = `model.provider.npm ?? provider.npm`; `@ai-sdk/openai`→responses, `@ai-sdk/anthropic`→anthropic, `@ai-sdk/google`→google, else chat; `limit.context` positive int = contextLength.
+2. Catalog failure/unknown model ⇒ fallback: `gemini-*`→google; `claude-*`→anthropic; `qwen*`→anthropic; (`opencode-go` and `minimax-*`)→anthropic; `^(gpt-|grok-|muse-spark-)`→responses; else chat.
+`listModelInfo`: chat `/models` list, with `contextLength` filled from catalog when missing (catalog errors ignored).
+
+### 6.6 Embeddings (`embeddings.ts`)
+Validation: `input` array of 1..64 strings, each non-blank and ≤32000 chars else error `Embedding input must contain 1..64 nonempty strings of at most 32000 characters`. OpenAI format: `POST {base}/embeddings` body `{model: <full request.model>, input, encoding_format:"float"}` — NOTE `model` here is the provider-local model (CallCore passes the stripped one). Gemini format: `POST {base}/models/{urlencode(model sans "models/")}:batchEmbedContents` body `{requests:[{model:"models/{model}", content:{parts:[{text}]}}]}`; vectors = `embeddings[].values`. OpenAI vectors: `data[]` sorted by `index`, indices must be exactly 0..n-1 (`Embedding indices are missing or duplicated`), `data` must be array (`Embedding response has no data`). Validation: count == inputs, dims 1..65536 and equal, all finite numbers, no all-zero vector else `Invalid embedding vectors or dimensions`. Timeout 60000ms. Result `{model, resolvedModel: raw.model ?? model, source: sha256(format + "\0" + baseUrl).hex, vectors}`.
+
+### 6.7 Vision (`vision.ts`)
+`prepareVisionRequest`: every image must have media type ∈ {png,jpeg,webp,gif} else `TypeError("Unsupported vision image media type: {t}")`, and `data` non-empty matching `^[A-Za-z0-9+/]*={0,2}$` else `TypeError("Vision image data must be non-empty base64")`. Request otherwise unchanged. (`vision` capability: id `vision`, name `Vision`, description `Allows PNG, JPEG, WebP, or GIF images to be attached to model requests for multimodal models.`, defaultAttached true.)
+
+### 6.8 Default core
+`createDefaultCore` registers (env fallbacks `OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY, OPENCODE_API_KEY, OPENROUTER_API_KEY, EXAONE_API_KEY`): mistral, openai, antigravity, claude-api, gemini, opencode, opencode-go, openrouter, exaone. The bridge immediately re-registers all of them via `refreshProvider` with stored credentials, so the env vars matter only for the unauthenticated defaults.
+
+### 6.9 Gemini
+id `gemini` (also `gemini-web`, and the Google sub-adapter of OpenCode). Options `{id, apiKey?, accessToken?, projectId?, baseUrl?, codeAssist=false}`.
+**Base URL**: `https://generativelanguage.googleapis.com/v1beta`; with `codeAssist` (Gemini OAuth, Code Assist) `https://cloudcode-pa.googleapis.com/v1internal`.
+**Headers**: OAuth ⇒ `authorization: Bearer`, `content-type: application/json`, plus `x-goog-user-project: {projectId}` when projectId and not codeAssist. Else apiKey ⇒ `x-goog-api-key`, `content-type`. Neither ⇒ `Missing API key or OAuth token for gemini`.
+**URLs**: public: `{base}/models/{urlencode(model sans "models/")}:generateContent` or `:streamGenerateContent?alt=sse`. Code Assist: `{base}:generateContent` / `{base}:streamGenerateContent?alt=sse`, body wrapper `{model: <model sans models/>, project: <projectId (required: "Gemini Code Assist OAuth requires a project id")>, user_prompt_id: <uuid>, request: <body>}`; responses wrapped as `{response:{…}}`; embeddings unsupported in Code Assist (`Gemini Code Assist OAuth does not expose the public embedding endpoint`).
+**Errors**: response/envelope with `error` ⇒ `ProviderError(error.message ?? "Gemini generation failed", retryable = error.code ∈ {429,500,502,503,504})`.
+**Models list**: public: `GET {base}/models?pageSize=1000[&pageToken=…]` paginate on `nextPageToken` (stop if same as previous); keep entries whose `supportedGenerationMethods` is missing or includes `generateContent`; `models/` prefix stripped. Code Assist: `POST {base}:retrieveUserQuota` body `{project}` ⇒ ids from `buckets[].modelId|model_id`, deduped.
+**Body** (`bodyFor`):
+```
+split = splitLeadingSystem(messages, system)
+body = { safetySettings: providerOptions.safetySettings?, cachedContent: providerOptions.cachedContent (string)?,
+         contents: mapContents(...),
+         systemInstruction: {parts:[{text: system}]}?,
+         tools: [{functionDeclarations:[{name, description?, parameters: geminiToolSchema(inputSchema)}]}]  (iff tools non-empty),
+         toolConfig: functionCallingConfig mode (only when tools non-empty and toolChoice defined): auto/undefined→AUTO, none→NONE, required→ANY, {name}→ANY+allowedFunctionNames:[name],
+         generationConfig: {...generationConfigForModel(model, providerOptions.generationConfig), temperature?, maxOutputTokens: maxTokens?} (only if non-empty) }
+named tool choice not in tools ⇒ Error "Gemini named tool choice refers to an undeclared tool: {name}"
+```
+`generationConfigForModel`: `gemini-3(.|-|$)` ⇒ delete `candidateCount|candidate_count`. `gemini-3.8-flash(-|$)` ⇒ delete `temperature, topP, top_p, topK, top_k` (and request `temperature` is NOT sent); `thinkingConfig.thinkingLevel=="minimal"`→`"low"`; if `thinkingLevel` undefined, migrate `thinkingBudget|thinking_budget` ≤1024→low, ≤8192→medium, else high; then delete the budget keys.
+`mapContents`: tool names by tool-call id from all assistant messages. `tool` ⇒ part `{functionResponse:{name: toolNames[toolCallId] ?? name ?? toolResult.name ?? (toolCallId "gemini:{name}:…"→name) ?? toolCallId ?? "unknown", id?: remembered provider id, response: parsed JSON object, else {result: parsed}}}`; consecutive functionResponse parts merge into the previous user content. `assistant` ⇒ role `model` parts: `{text, thoughtSignature?}` then `{functionCall:{name,id?,args}, thoughtSignature?}` (metadata keyed by our tool-call id from `providerState.data.functionMetadata` + in-process LRU map of 512 entries); empty parts omitted. user ⇒ `{role:"user", parts:[{text}?, ...{inlineData:{mimeType,data}}]}` (omitted if no parts).
+`providerState = {provider:id, protocol:"gemini-generate-content", model, data:{functionMetadata:{<callId>:{providerId?,thoughtSignature?}}, textThoughtSignature?}}` when either non-empty. Signature = last non-thought, non-functionCall part with `thoughtSignature`.
+**`geminiToolSchema(schema)`** (also used for Gemini models behind OpenAI-chat routes): lower to Gemini's OpenAPI subset. `lowerGeminiSchema`: keep `type` (inferred `object` if `properties` present; lowercased), `description` (non-blank), `format`, `nullable`, `enum`, `const`→`enum:[const]`, numeric `minimum,maximum,minLength,maxLength,minItems,maxItems`, `pattern`, recursively `properties` and `items`; `required` only for objects, filtered to known properties (when any), deduped. `oneOf`/`anyOf` alternatives are each lowered; empty results dropped; the rest merged via `mergeGeminiSchemas` (type conflict ⇒ `{}`; descriptions joined with space & deduped; enums unioned; object properties unioned with recursive merge; `required` = intersection; array items merged) and merged into the base (base `required` re-added). Root: non-object ⇒ if empty `{type:"object",properties:{}}` else `Error("Gemini function parameters must use an object input schema")`. `assertGeminiSchema` rejects any key outside `{type,description,enum,format,nullable,properties,required,items,minimum,maximum,minLength,maxLength,pattern,minItems,maxItems}` (`Unsupported Gemini tool-schema key at {path}: {key}`), `required` on non-object, `properties` on non-object.
+**Finish mapping** `geminiFinish(v, hasTools)`: hasTools ⇒ `tool_call`; `STOP`⇒stop; `MAX_TOKENS`⇒length; `SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST`⇒content_filter; else generic normalize.
+**Usage**: `input = promptTokenCount + toolUsePromptTokenCount` (either may be absent; undefined if both absent); `reasoning = thoughtsTokenCount (≥0)` else derived `total - prompt - candidates - toolUsePrompt` when all numbers and ≥0; `output = candidatesTokenCount + reasoning`; `total = totalTokenCount`; `cached = cachedContentTokenCount`; no cache-write.
+**Non-stream** result: `text` = non-thought text parts joined; `reasoningSummary` = thought text parts joined (`""` join); tool calls from `functionCall` parts (`id` = functionCall.id or `tool-<uuid>`; args default `{}`); `model` = request model (canonical later).
+**Stream**: emits `start` immediately after HTTP success; per SSE message (invalid JSON ⇒ `ProviderError("Invalid JSON in Gemini stream")`); `promptFeedback.blockReason` ⇒ finish `content_filter`; usage from `usageMetadata`; for each part: thought text ⇒ `reasoning-start` (once per contiguous run) + `reasoning-summary-delta`; non-thought text ⇒ `text-delta` (ends run); functionCall ⇒ `tool-call-delta{index,id,name}` then immediately `tool-call{index,toolCall}` (index increments per call across chunks). No candidate at all and not content_filter ⇒ `ProviderError("Gemini stream ended without a candidate", retryable:true)`. `finish{finishReason, usage?, providerState?}`.
+
+### 6.10 Antigravity (providers/antigravity*.ts) 
+**API-key Antigravity** (`providers/antigravity.ts`, id `antigravity`): Google "Interactions" API. Single model/agent id `antigravity-preview-09-2026` (`listModels` returns it; no HTTP). Base `https://generativelanguage.googleapis.com/v1beta`; `POST {base}/interactions`; headers `content-type: application/json`, `x-goog-api-key` (missing ⇒ `Missing API key for antigravity`), stream adds `accept: text/event-stream`.
+Body: `{...providerOptions, agent: model, input, environment: state.environmentId ?? "remote", previous_interaction_id?, system_instruction, tools, labels?: providerMetadata (if non-empty), stream?: true}`. No `tool_choice` (API rejects it): `toolChoice=="none"` ⇒ `tools: []`.
+- `system_instruction` = `(system) + "\n\n" + HARNESS_INSTRUCTION` (or just HARNESS_INSTRUCTION). **Verbatim HARNESS_INSTRUCTION** (single line, sentences joined by a space):
+```
+You are running as a reasoning provider inside the Yeet harness. The Antigravity remote environment is scratch space only and is not the user's local workspace. Use the caller-provided Yeet function tools for local workspace or external-system operations. Do not claim that a local side effect succeeded unless the corresponding function result confirms it.
+```
+- Tools: `{type:"function", name: providerToolName(name), description?, parameters: geminiToolSchema(schema)}`; `providerToolName(n)` = `"yeet_" + sha256(n).hex[:12] + "_" + (n with [^A-Za-z0-9_]→"_", leading/trailing "_" trimmed, first 40 chars; "tool" if empty)`.
+- Continuation: the last assistant message whose `providerState` (`protocol:"gemini-interactions-antigravity"`, `data.interactionId` string, `provider==id`, model match) ⇒ `previous_interaction_id`, `environment`, and only messages after it are sent. `providerState.data = {interactionId, environmentId?, providerFunctionNames?:{callId→providerName}}`.
+- `input`: with continuation and tool messages after it: array of steps — `{type:"function_result", call_id, name?: stored provider name, result: toolResult.result ?? safeJsonParse(content), is_error?:true}` per tool message and `{type:"user_input", content:[…]}` per user message; with continuation without tools: user content blocks (`{type:"text",text}` / `{type:"image",data,mime_type}`); no continuation and only user messages: content blocks; else a single text transcript `[{type:"text",text: transcript || "Continue."}]` where transcript lines (blank-line separated) are `User: …`, `User attached N image(s).`, `Assistant: …`, `Assistant requested tool {name} with {json args}.`, `Tool {name|toolCallId|unknown}: {content}`.
+Response: `status` `failed|cancelled` ⇒ throw `Error(errors[0].message ?? "Antigravity interaction {status}")`. Text = `output_text` or concatenation of `steps[type=model_output].content[text]`; reasoningSummary = `steps[type=thought].summary` texts joined `"\n"`; pending tool calls = `steps[type=function_call]` with no matching `function_result.call_id`, name mapped back to the original tool name (unmapped dropped), arguments default `{}`. Usage: `total_input_tokens,total_output_tokens,total_tokens,total_cached_tokens,total_thought_tokens`. Finish: tools ⇒ tool_call; `incomplete|budget_exceeded` ⇒ length; `failed|cancelled` ⇒ error; `completed` ⇒ stop; else unknown.
+Stream events (`event_type` or SSE `event`): `interaction.created|start` ⇒ `start`; `step.start` of `model_output` (initial text), `thought` (`reasoning-start` + initial summary), `function_call` (`tool-call-delta` id/name (+initial args)), any `*_call` ⇒ `activity{title: google_search_call→"Searching web" | code_execution_call→"Running remote code" | url_context_call→"Reading web page" | "Running {type minus _call, _→space}", detail:"Antigravity remote environment"}`; `step.delta`: `text`→text-delta, `thought_summary`→reasoning-summary-delta, `arguments_delta`→append+tool-call-delta; `metadata.total_usage` ⇒ latest usage; `step.stop` ⇒ `tool-call` for that index; terminal `interaction.{completed,requires_action,incomplete,budget_exceeded,failed,cancelled}` ⇒ (failure ⇒ throw) `finish{raw: interaction}` and return. EOF without terminal ⇒ synthesized finish.
+**Local Antigravity** (`providers/antigravity-local.ts`, `antigravity-local.ts`): talks to a locally running Antigravity language-server (used when the local client reports valid auth or no API key is stored). **UNVERIFIED** — not read in detail for this spec (checked: file sizes 226 + 330 lines; registered in `refreshProvider` only). A Swift port may omit it (provider `antigravity` then uses API-key mode only).
+
+### 6.11 `list-models` / `list-model-info` / metadata
+`ModelMetadataCatalog` (`model-metadata.ts`, 242 lines) enriches context length and pricing from `https://models.dev/api.json`; **UNVERIFIED details** (see §9). `provider-usage` and `auth.ts` are in §8.
+
+## 8. Authentication & credentials (`RuntimeSource/src/auth.ts` and helpers)
+
+### 8.1 Config directory (`platform.ts: defaultConfigDirectory`)
+1. env `YEET_CONFIG_DIR` (trimmed, non-empty) wins.
+2. `~/.yeet` if it exists, or on macOS always.
+3. Windows: `%APPDATA%\Yeet` (default `~\AppData\Roaming\Yeet`).
+4. Linux: `$XDG_CONFIG_HOME/yeet` if absolute, else `~/.config/yeet`.
+Directory is mode `0700`; `config.json` and `credentials.json` mode `0600`. All writes are atomic: write `{path}.tmp-{pid}-{6 random bytes hex}` (JSON pretty-printed with 2 spaces + `\n`), chmod, rename, chmod. Created on `ensure()`: `config.json = {"version":1}`, `credentials.json = {"version":1,"providers":{},"oauthClients":{}}`.
+
+### 8.2 `credentials.json`
+```json
+{"version":1,
+ "providers":{
+   "openrouter":{"type":"api-key","value":"sk-…","source":"manual"|"browser","createdAt":"ISO"},
+   "codex-cli":{"type":"oauth","accessToken":"…","refreshToken":"…","idToken":"…","tokenType":"…","scope":"…","expiresAt":"ISO","accountId":"…","source":"browser","createdAt":"ISO"}},
+ "oauthClients":{"gemini-web":{"clientId":"…","clientSecret":"…","projectId":"…","scopes":["…"]}}}
+```
+Migrations on read: `providers.openai` of type oauth ⇒ moved to `providers["codex-cli"]` (if absent); `providers.gemini` oauth ⇒ `providers["gemini-web"]` and `oauthClients.gemini` ⇒ `oauthClients["gemini-web"]`; file rewritten.
+Credential aliases for lookup: `antigravity→[gemini]`, `opencode→[opencode-go]`, `opencode-go→[opencode]`.
+Env key map: openai→`OPENAI_API_KEY`; anthropic,claude-api→`ANTHROPIC_API_KEY`; gemini→`GEMINI_API_KEY`; mistral→`MISTRAL_API_KEY`; antigravity→`GEMINI_API_KEY`; opencode,opencode-go→`OPENCODE_API_KEY`; openrouter→`OPENROUTER_API_KEY`; exaone→`EXAONE_API_KEY`.
+Reserved (cannot be custom ids): `openai, codex-cli, anthropic, antigravity, gemini, gemini-web, mistral, claude, claude-api, openrouter, opencode, opencode-go, exaone`.
+
+### 8.3 `config.json` custom providers
+`{"version":1,"providers":{"<id>":{"id","baseUrl","headers?","requireApiKey?","excludedModels?"}}}` (unknown top-level keys preserved). Validation (`normalizeStoredProvider`): id `^[A-Za-z0-9][A-Za-z0-9._-]*$` else `Provider id must use only letters, numbers, '.', '_' or '-' and cannot contain '/'`; reserved ⇒ `Provider id {id} is reserved by a built-in provider`; baseUrl must parse (`Invalid provider base URL: {v}`), http/https (`Provider base URL must use http:// or https://`), host (`…must include a host`), no userinfo (`…must not embed credentials`), no query/fragment (`…must not include a query or fragment`); stored as `url.toString()` minus one trailing `/`. Header names non-empty, no CR/LF in name or value (`Provider header {name} must not contain line breaks`). `excludedModels` trimmed, deduped, sorted. Listing sorted by id; malformed hand-edited entries silently skipped. The Rust-side `ProviderConfigurationItem.header_count` = number of headers; the api key never travels back.
+
+### 8.4 Status / resolve
+`status(p)`: if `antigravity`: local app valid auth ⇒ `{authenticated:true, method:"browser"}` (stored oauth for antigravity is ignored); `anthropic|claude-api` with `ANTHROPIC_API_KEY` set and no stored cred ⇒ environment; stored ⇒ `authenticated = type=="api-key" || refreshToken present || not expired`, `method = source=="browser" ? "browser" : "api-key"`, `expiresAt` for oauth; `claude` with no stored ⇒ resolve Claude Code token (below) ⇒ `browser`/`none`; else env var ⇒ `environment`/`none`. `AuthStatus = {provider, authenticated, method: none|api-key|browser|environment, expiresAt?, configDir}`.
+`resolve(p)`: stored oauth expiring within 60s is refreshed first (`openai|codex-cli` with refresh token ⇒ OpenAI refresh; `gemini-web` ⇒ Google refresh); api-key ⇒ `{kind:"api-key", value}`; valid oauth ⇒ `{kind:"oauth", accessToken, expiresAt?, projectId (from oauthClients[p].projectId), accountId}`; expired oauth w/o refresh ⇒ throw `{p} OAuth session expired. Sign in again to continue using your subscription.`; `claude` ⇒ Claude Code token; env key ⇒ api-key.
+**Claude Code token** (`provider-usage.ts: resolveClaudeOAuthToken`): env `CLAUDE_CODE_OAUTH_TOKEN`; else `~/.claude/.credentials.json` (or env `CLAUDE_CREDENTIALS_PATH`); else on macOS Keychain `/usr/bin/security find-generic-password -s "Claude Code-credentials" -w` (JSON payload); expired ⇒ unless env `YEET_CLAUDE_CODE_AUTO_REFRESH=="0"`, run the Claude Code CLI to refresh (`refreshClaudeCodeCredential`, **UNVERIFIED** details) and re-read. Claude CLI binary: env `CLAUDE_CODE_BIN` or `claude`; version via `claude --version` (regex `\bv?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b`, 60s cache; env override `YEET_CLAUDE_CODE_CLIENT_VERSION`; candidate paths `claude`, `~/.local/bin/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`, `~/.claude/local/claude`). Codex CLI version: env `YEET_CODEX_CLIENT_VERSION` or `codex --version` over candidates (env `YEET_CODEX_BIN`, `codex`, node bin dir, `$NVM_BIN`, `$PNPM_HOME`, brew/local/npm-global/volta paths), regex `\b(?:codex-cli\s+)?v?(\d+\.\d+\.\d+…)\b`, 60 s cache, 2 s exec timeout.
+
+### 8.5 Login flows (`auth-login-browser`)
+Common: PKCE verifier = 48 random bytes base64url; challenge = base64url(sha256(verifier)); loopback HTTP server on `127.0.0.1` serving one path (200 `Authentication complete. You can close this window.`; other paths 404); default timeout 180000 ms (`Browser authentication timed out`); browser opened via `open` (macOS) / `explorer.exe`/powershell (Windows) / `xdg-open`,`gio open` (Linux; WSL: `wslview`,`explorer.exe`,`xdg-open`); failure to open prints `Unable to open a browser automatically. Open this URL manually:\n{url}` to stderr. `options.noBrowser` ⇒ URL emitted as `auth-login-url` frame and no opener; unsupported for `claude` (`Headless Claude login is managed by Claude Code. Run \`claude auth login\` on this host or set CLAUDE_CODE_OAUTH_TOKEN.`) and `antigravity` (`Antigravity login requires the local Antigravity application; headless browser login is not supported.`).
+| provider | flow |
+|---|---|
+| `openai`/`codex-cli` | stored under `codex-cli`. Authorize `https://auth.openai.com/oauth/authorize?response_type=code&client_id={CODEX_APP_SERVER_LOGIN_CLIENT_ID or app_EMoamEEZ73f0CkXaXp7hrann}&redirect_uri=http://localhost:{port}/auth/callback&scope=openid profile email offline_access api.connectors.read api.connectors.invoke&code_challenge=…&code_challenge_method=S256&id_token_add_organizations=true&codex_cli_simplified_flow=true&state={32 random bytes b64url}&originator=codex_cli_rs`; loopback port 1455, fallback 1457 on EADDRINUSE. State mismatch ⇒ `OpenAI OAuth callback state mismatch`. Token: `POST https://auth.openai.com/oauth/token` form `grant_type=authorization_code&code&redirect_uri&client_id&code_verifier`; needs `access_token`+`refresh_token`; `accountId` from `id_token` (else access token) JWT claim `["https://api.openai.com/auth"].chatgpt_account_id` (required); `expiresAt` from JWT `exp`. Refresh: `POST …/oauth/token` JSON `{client_id, grant_type:"refresh_token", refresh_token}`. |
+| `openrouter` | Authorize `https://openrouter.ai/auth?callback_url={loopback}&code_challenge&code_challenge_method=S256` (loopback path `/oauth/openrouter/{18 random bytes b64url}`); exchange `POST https://openrouter.ai/api/v1/auth/keys` JSON `{code, code_verifier, code_challenge_method:"S256"}` ⇒ `key` stored as api-key `source:"browser"`. |
+| `mistral` | `loginMistral` (mistral-auth.ts) returns an API key ⇒ stored api-key browser. **UNVERIFIED** flow details (file not read). |
+| `gemini`/`gemini-web` | Google OAuth via `gemini-oauth.ts` (`loginGeminiOAuth`, `refreshGeminiOAuth`, `setupGeminiCodeAssist` returning projectId; project from options/env `GEMINI_PROJECT_ID|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_PROJECT_ID`); stored under `gemini-web` with `oauthClients["gemini-web"]={clientId,clientSecret?,projectId,scopes}`. **UNVERIFIED** endpoints/scopes (file not read; 369 lines). Provider `gemini` registration uses `projectId` for Code Assist but `GeminiProvider` is built with `codeAssist` default false — NOTE `refreshProvider("gemini")` only sees the stored `gemini` slot; the OAuth slot is `gemini-web`; checked `bridge.ts` (no `gemini-web` registration). |
+| `claude` | runs `claude auth login` (stdio ignored; failure `Claude Code auth login failed (…)`). logout runs `claude auth logout`. |
+| `claude-api` | no-op status. |
+| `antigravity` | local app login (`AntigravityLocalClient.loginInBrowser`). **UNVERIFIED**. |
+| other | `Browser authentication is not configured for provider {p}`. |
+`logout(p)`: `claude` ⇒ CLI logout; `antigravity` ⇒ local logout (errors ignored); delete `providers[p]` (and `oauthClients["gemini-web"]` for gemini-web).
+`auth-set-api-key`: provider non-blank (`Provider id is required`), key non-blank after trim (`API key must not be empty`); stored `{type:"api-key", value:trimmed, source:"manual", createdAt}`.
+
+### 8.6 Provider plan usage (`provider-usage` op)
+Cached per provider (lower-cased): TTL claude 5 min, exaone 0, others 60 s. Errors become `unavailableUsage(provider, source, message)`. All HTTP timeouts 3–4 s.
+- `openai|codex-cli`: requires OAuth with accountId; `GET ${YEET_CODEX_USAGE_URL ?? "https://chatgpt.com/backend-api/wham/usage"}` headers `authorization: Bearer`, `chatgpt-account-id`, `accept: application/json`, `user-agent: yeet/0.1.0`. Parses `rate_limit|rateLimit|rate_limits` `{primary_window|primary, secondary_window|secondary}` (+ `additional_rate_limits[]` with `metered_feature|limit_id`, `limit_name`), each window `used_percent|usedPercent`, `limit_window_seconds|window_seconds`, `reset_at|resets_at|reset_after_seconds`; windows sorted by remainingPercent asc then label; source `codex-usage-api`; plan `plan_type|planType`.
+- `claude`: `GET https://api.anthropic.com/api/oauth/usage` headers `authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, `accept`, `user-agent: yeet/0.1.0`; windows `seven_day`→id `seven_day` label `Week`, `five_hour`→`5h` from `utilization|used_percentage|usedPercent|percent`, `resets_at|resetsAt`; plan = `subscription_type`; source `anthropic-oauth-api`.
+- `gemini-web`: `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` body `{project}`; buckets `remainingFraction`→used=100−remaining; source `gemini-code-assist-api`.
+- `antigravity`: local app model quotas (UNVERIFIED helper details); grouped into `weekly`(label "Week") and `five_hour`("5h") using the lowest remaining quota; source `antigravity-local`.
+- `mistral`: `GET https://api.mistral.ai/v1/billing/{subscription,budget}` (Bearer, redirect error, 3 s): `vibe_budget.usage_percentage` → window `vibe_monthly` "Vibe monthly"; plan `plan_name`; message when pay-as-you-go: `Pay-as-you-go is enabled; usage beyond the allowance is billed.`; source `mistral-billing-api`.
+- `exaone`: from recorded response headers (6.4): windows `exaone_{second|minute|day}` labelled `Per second|Per minute|Daily ({remaining}/{limit} requests left)`; source `exaone-rate-limit-headers`; messages `Add an EXAONE API key to view rate limits.` / `EXAONE reports rate limits on API responses; they appear after the first request.`
+- other: `unavailableUsage(provider,"none","No plan-usage adapter is available for this provider.")`.
+`ProviderUsageStatus.windows[]` `{id,label,usedPercent:u8,remainingPercent:u8,resetsAt?}`. Helper semantics of `percent()/usageWindow()/durationLabel()/resetIso()` — **UNVERIFIED** (provider-usage.ts lines 1–121 not read).
+
+### 8.7 Pricing & cost policy (`pricing.ts`) used by the bridge
+- `effectiveRates(pricing, inputTokens, mode?)`: `pricing.modes[mode]` if present; else last tier whose `thresholdTokens < inputTokens`; else base rates. `requestPricingMode`: `providerOptions.service_tier=="priority"` ⇒ `"fast"`.
+- `estimateUsageCostUsd(pricing, usage, req)`: `cached = min(input, cachedInputTokens)`, `cacheWrite = min(max(0,input−cached), cacheWriteInputTokens)`, `ordinary = input−cached−cacheWrite`; flex multiplier 0.5 for `service_tier=="flex"`; cache write rate = for Anthropic-family providers with `providerOptions.cache_control.ttl=="1h"` ⇒ `2×input rate`, else `rates.cacheWrite ?? rates.input`; `cost = mult × (ordinary×input + cached×(cacheRead ?? input) + cacheWrite×cwRate + output×outputRate) / 1e6`. `inputCostEquivalentTokens` = `round(ordinary + cached×cacheRead/input + cacheWrite×cwRate/input)` (returns input if rate ≤0).
+- `cacheBreakEvenReuses`: needs cacheRead & cacheWrite rates and cacheRead<input; `ceil((cwRate−input)/(input−cacheRead))` (0 if no premium).
+- `applyCacheCostPolicy(req, pricing)`: only when `req.promptCache===true` and pricing known: purpose `session-title|context-compaction` ⇒ `promptCache=false`; else if `metadata.expectedCacheReuses` (default 0) < breakEven ⇒ `promptCache=false`.
+- `applyOpenAIFlexAuthPolicy`: for provider openai with `service_tier=="flex"`: allowed only when auth method is `api-key`|`environment`; otherwise delete `service_tier` and set `metadata.flexSuppressed = "browser-auth"` (method browser) or `"non-api-key-auth"`.
+- `estimatedRequestTokens = max(1, ceil((len(JSON(messages)) + len(JSON(tools)))/3))`; `estimatedRequestCostUsd = mult×(inTok×input + (maxTokens ?? 1024)×output)/1e6`; `cheapestModel(models, req, minContext)` = lowest estimated cost among models with pricing and `contextLength ≥ minContext`, tie → id lexical.
+
+### 8.8 Harness capability registry
+`createRequestCapabilityRegistry()` registers **no modules** (vision is validated inline by `prepareVisionRequest`). `prepareWithUsage`: ids = `request.attachedCapabilities ?? defaultAttached()` (none); an unknown id ⇒ `Error("Unknown attached harness capability: {id}")` except legacy `"vision"` which is ignored. So `list-harness-capabilities` returns `[]` in this build; Rust's `attachedCapabilities` should normally be empty/absent.
+**The TS `compact/` module is exported from the package index but NOT used by the bridge** (verified: `bridge.ts` imports no compact module; `context-compaction` is only a request `metadata.purpose` value). Compaction is performed host-side (chapter 02).
+
+## 9. Event queue (`Harness/event_queue.rs`) — snapshot coalescing between runtime and frontends
+A multi-producer/single-consumer queue of `HarnessEvent` with a 1-slot wake signal (`sync_channel(1)`); sends never block.
+```
+send(event):
+  lock pending
+  if event.kind=="state" && event.message==nil
+     && queue non-empty && back.kind=="state" && back.message==nil
+     && both states present && back.state.current_session_id == event.state.current_session_id:
+       if event.state.conversation == nil: event.state.conversation = back.state.conversation (take)   # keep the last full history
+       replace back with event; coalesced += 1
+       log to stderr when coalesced>=4096 and is power of two: "yeet: backend snapshot coalescing pending_events={n} coalesced_snapshots={count}"
+  else:
+       push_back(event); depth=len; log when depth>=64 and power of two: "yeet: backend event backlog pending_events={depth} coalesced_snapshots={coalesced}"
+  try_send(wake) — Full is fine; Disconnected ⇒ pop the event back and return SendError
+try_recv(): pop_front if any; else drain wake token and return Empty (or Disconnected if the sender side is gone).
+```
+Invariants (tested): discrete events (kind != "state" or with `message`) are never merged and keep order; a state snapshot is never merged across a different `current_session_id` (a new session's first snapshot must NOT inherit the previous session's conversation); a paused consumer retains exactly one pending snapshot even over 4096+ sends (hence the final snapshot's transient fields such as `pending_shell_permission` survive). Two hops (producer→forwarder→consumer) each use this queue.
+
+## 10. Permissions (`Harness/permission.rs`)
+`PermissionBroker` (cloneable, shared via Arc): one monitor `(Mutex<State>, Condvar)` + notifier callback + `session_grants: Set<String>`.
+State: `pending: Option<Request{Shell(ShellPermission)|NativeApp(NativeAppPermission)}>`, `decision: Option<Deny|Once|Session>`, `closed: bool`, `question: Option<UserQuestion>`, `answer: Option<Option<String>>` (`Some(None)` = dismissed).
+`PermissionDecision.allowed()` = not Deny.
+**Grant key**: Shell ⇒ `"{kind}\u{1}{operation}"` (command NOT part of the key); NativeApp ⇒ `"native\u{1}{server}\u{1}{bundle_id or ""}\u{1}{operation}"`.
+Algorithms:
+```
+request(kind, command, operation, reason) -> bool:       # shell/capability prompts; blocks the calling (tool) thread
+  req = Shell{id: uuid v4, kind, command, operation, reason}; return ask_user(req)
+request_native(NativeAppPermission) -> bool: ask_user(NativeApp)
+ask_user(req): if session_grants contains req.grant_key: return true; return wait_for(req).allowed
+wait_for(req):
+  lock; while pending != nil && !closed: wait               # one prompt at a time; later askers queue here
+  if closed: return Deny
+  pending=req; decision=nil; notify_all; unlock; notifier()
+  lock; while decision==nil && !closed: wait
+  d = decision.take() or Deny; pending=nil; notify_all; unlock; notifier(); return d
+resolve_matching(decision, accepts):                     # called by the frontend command handlers
+  false if decision already set or pending==nil or !accepts(pending)
+  if decision==Session: session_grants.insert(pending.grant_key)
+  state.decision = decision; notify_all; notifier(); true
+resolve(granted) -> any pending; resolve_request(id, granted) -> only if pending.id==id (prevents delayed UI input approving a replacement request);
+resolve_request_scoped(id, decision); resolve_shell(granted)/resolve_native_app(granted) -> only matching kind.   granted ⇒ Once, else Deny.
+ask(question, cancel: AtomicBool) -> Option<String>:     # main-agent user question (never from Group agents)
+  lock; while question!=nil && !closed: if cancel -> return nil; wait_timeout 200ms
+  if closed: nil; question=q; answer=nil; notify_all; notifier()
+  loop wait_timeout 200ms until answer!=nil || closed || cancel
+  ans = answer.take().flatten(); question=nil; notify_all; notifier(); return ans
+answer_question(id, answer?) -> bool: false if answer already set or question==nil or question.id != id; else answer=Some(answer)  (None dismisses)
+dismiss_question(): answer_question(current id, None)       # used by interrupts
+close(): closed=true; decision=Deny; notify_all; notifier()      # unblocks everything with Deny/None
+session_grants() -> sorted list ; restore_session_grants(list) ; clear_session_grants()   # persisted with the session (see §12 `permission_grants`)
+```
+`notifier` is invoked outside the lock after every state change so the service can publish a new state snapshot (`pending_shell_permission`, `pending_native_app_permission`, `pending_user_question`). Frontend commands `resolve_permission{request_id, granted, session}` ⇒ `resolve_request_scoped(id, granted? (session? Session : Once) : Deny)`; legacy `allow_shell/deny_shell` ⇒ `resolve_shell`; `allow_native_app/deny_native_app` ⇒ `resolve_native_app`; `answer_question` ⇒ `answer_question` (mapping done in chapter 04 `commands.rs`; **UNVERIFIED** here — confirm in ch04).
+
+
+## 11. Workers & scheduled tasks
+
+### 11.1 Workers (`workers.rs`) — pluggable in-process tool providers
+`HarnessWorker` interface: `descriptor() -> {id,name,version,description}`, `tools() -> [ToolDefinition]`, `execute(tool_name, arguments: object, workspace_root) -> Result<String>`, `cancel_task(task_id)` (default no-op), `shutdown()` (default no-op).
+`WorkerRegistry::new(workers)`: error `duplicate or empty worker id: {id}` if id blank/duplicate. `descriptors()` sorted by id. `activate(id)` ⇒ worker tools or `Unknown worker: {id}`. `execute(id, tool, args, root)` ⇒ `Unknown worker: {id}` or worker result. `finish_task(task_id)` ⇒ `cancel_task` on every worker. `shutdown()` ⇒ each worker. (No built-in workers are registered in the files covered by this chapter — **UNVERIFIED** where `WorkerRegistry::new` is populated; see ch03/ch05 for how tools reach it.)
+
+### 11.2 Scheduled tasks (`tasks.rs`)
+Wire/JSON shapes (stored verbatim as the `body` column; `TaskAction` also travels in `manage_task`):
+```json
+Schedule: {"kind":"at","at":"2026-12-01T09:00:00Z"} | {"kind":"interval","seconds":3600} | {"kind":"quota_reset"}
+TaskDraft: {"name":"…","prompt":"…","folder":"/abs/path","model":"provider/model","schedule":Schedule}
+Task: {"id":"uuid","draft":TaskDraft,"enabled":true,"next_run":"RFC3339|null","running":false,"last_run":"RFC3339|null","last_result":"string|null","session_id":"uuid|null"}
+TaskAction (tag "action", snake_case): {"action":"save","id":null|"uuid","draft":TaskDraft} | {"action":"set_enabled","id":"…","enabled":true} | {"action":"delete","id":"…"}
+```
+(`Task` field names are snake_case; `Schedule` tag is `kind`; `at` is chrono `DateTime<Utc>` ⇒ RFC 3339 with `Z`.)
+**SQLite** (`<config dir>/tasks.sqlite3`, file chmod private, `busy_timeout 5000 ms`):
+```sql
+CREATE TABLE IF NOT EXISTS scheduled_tasks (id TEXT PRIMARY KEY, body TEXT NOT NULL)
+```
+List = `SELECT body FROM scheduled_tasks ORDER BY rowid`. Upsert = `INSERT INTO scheduled_tasks(id, body) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET body=excluded.body`. All mutations use `BEGIN IMMEDIATE` transactions. Config dir = `ConfigStore::default().directory` (see §12.1).
+**`apply(action, quota_reset: Option<DateTime>, now)`**:
+```
+Save{id, draft}:
+  draft.name = trim; require 1..=200 BYTES  else "Name must be 1–200 bytes"
+  prompt: trim non-empty, ≤100000 bytes, must not start (after trim_start) with '/'   else "Enter an agent prompt (not a slash command), up to 100 KB"
+  model ≤500 bytes else "Model must be provider/model"; model = config::validate_model_id(model)  (see §12.1)
+  folder = canonicalize (error propagates); must be dir else "Folder must be a directory"
+  next = match schedule:
+     At{at} if at > now            -> at
+     Interval{s} if 1<=s<=315360000 -> now + s seconds
+     QuotaReset                    -> quota_reset (must be Some and > now) else "Provider has no future 5h quota reset; use a timestamp or interval"
+     else -> "Choose a future timestamp or interval of 1–315360000 seconds"
+  task = id ? load(id) (error "Task no longer exists") : new{uuid v4, enabled:true, next_run:null, running:false, last_run/result/session:null}
+  if task.running: "Cannot edit a running task"
+  task.draft = draft; task.next_run = Some(next); write   # NOTE: enabled flag is NOT reset on edit
+SetEnabled{id, enabled}: load; if enabled && next_run==null: "Edit the completed task to schedule it again"; set enabled; write
+Delete{id}: load; if running: "Cannot delete a running task; pause it first and wait for completion"; DELETE
+```
+**`claim(now)`** (tx immediate): choose among tasks `enabled && !running && next_run <= now` the one with the smallest `next_run`; set `running=true`, `last_run=now`, `session_id=uuid v4` (reservation), `last_result="Running"`; **advance before dispatch**: `next_run = now+seconds` for Interval, else `null` (a crash must never replay a side effect); write; return it.
+**`finish(id, result, session_id)`**: `running=false`, `last_result=result`, `session_id=session_id`; if `next_run==null` ⇒ `enabled=false`; for Interval ⇒ `next_run = Utc::now()+seconds` (coalesces missed ticks, no catch-up burst).
+`ensure_session_available(session_id)`: error `This session belongs to a running scheduled task. Wait for the task to finish.` if any task is `running` with that session id (also checked by `LoadSession`/etc. via `ensure_task_session_available`, which opens the store only if `tasks.sqlite3` exists).
+`five_hour_reset(usage: ProviderUsageStatus, now)`: None if `!usage.available`; else the minimum `resets_at` (RFC3339 parsed) strictly `> now` among windows whose `label` equals `"5h"` (ASCII case-insensitive) or `id=="five_hour"`; never weekly windows.
+**Scheduler** (`Scheduler::start()` — only in a durable host): lease file `<config dir>/tasks.scheduler.lock` (created, not truncated), exclusive advisory lock (`fs2::try_lock_exclusive`); `scheduler_running()` = lock attempt fails with contention. Worker thread `yeet-tasks`, loop every **1 s**:
+```
+store = open; busy = any(task.enabled || task.running)
+if !owner: try lock; ok -> for every task with running=true: finish(id, "Interrupted: scheduler restarted; not replayed", its session_id); owner=true
+                     contended -> skip this tick; other error -> log
+drain completion channel into `completions`; while any: finish(...) then pop, active -= 1   # retried across transient errors; never replays
+while active < 4:  task = claim(now) ?? break; busy=true; active += 1; spawn thread "yeet-task-run": result = catch_panic(execute(task)) or ("Failed: task runtime panicked", None); send (task.id, result, session)
+          spawn failure -> completions.push((id, "Failed to start task: {err}", None))
+on error: busy=true; eprintln "Task scheduler failed: {err:#}"; continue
+```
+`has_work()` = `busy`. **`execute(task)`** → `(result_text, session_id)`:
+```
+reserved = task.session_id or error "Task claim has no session reservation"
+harness = Harness::embedded_for_task(folder, model, reserved)    # embedded runtime; model applied via configure_scheduled_run, global default untouched
+send SetGoal{enabled:false}; send Submit{text: prompt}
+loop (30 ms sleep): drain events:
+   event.kind=="error" -> fail(message ?? "Runtime error")
+   state: remember current_session_id; saw_streaming |= is_streaming
+          any pending shell/native/user-question -> send Interrupt; fail("Needs user input/permission; unattended run interrupted (no auto-approval)")
+          error_message -> fail(it)
+          saw_streaming && !is_streaming -> success
+   elapsed > 3600 s -> send Interrupt; fail("Timed out after one hour")
+result_text = "Completed" | "Failed: {error chain}"
+```
+Frontend tasks state: `request_tasks` replies populate `scheduled_tasks`, `tasks_scheduler_running`, `tasks_notice`, `tasks_response_id` (= `request_id` of the `manage_task`); handlers live in ch04.
+
+## 12a. Theme resources (`theme_resources.rs`) — behavior only
+`PaletteState` (camelCase, `default`): `background, surface, surfaceRaised, codeBackground, selected, muted, border, borderDim, accent, accentHot, accentWarm, warning, success, text, textDim, user, userSurface, error` (all strings, presumably `#rrggbb`). `ThemeCatalogItem` (camelCase): `id,label,appearance,background,surface,accent,text`. `ThemePreferences{appearance?,dark?,light?}` (snake/plain). Built-in theme ids via `builtin_id(value)` (trim, ASCII-lowercase): `quiet-night|quietnight|quiet_night`→`quiet-night`; `yeet|ember|yeet-ember`→`yeet`; `nord`→`nord`; `catppuccin|catppuccin-mocha|mocha`→`catppuccin-mocha`; `rose-pine|rosepine`→`rose-pine`; `adwaita`→`adwaita`; `solarized-light|solarized`→`solarized-light`. Built-in palette VALUES live in the frontend/theme code (`src/theme.rs`, out of scope — **UNVERIFIED**).
+External themes: `ThemeFile::load(path)`: `~`/`~/` expanded with `$HOME`; directory ⇒ recursively collect `*.json`/`*.lua` (sorted by path), concatenate colors of every file that parses (unparsable files skipped); error `Theme directory {p} does not contain readable JSON or Lua colors`; single file read error `Could not read theme {p}: {e}`; no colors ⇒ `Theme {p} does not contain readable colors`. `parse(source)`: try JSON, else Lua-ish text. JSON: every string value that is a color becomes `(dotted.key.path, color)` (arrays keep the same path prefix), plus VS Code `tokenColors[].settings.foreground` ⇒ `("token.{scope}", color)` for each scope (string or array); JSON with no colors ⇒ `JSON theme does not contain readable colors`. Lua: per line, every `#` followed by 6 hex chars (`parse_color`) yields `(key, color)` where `key` = trailing identifier before the nearest `=` (else `:`) unless that identifier is `gui|fg|bg|sp` (then the nearest preceding quoted string, else the identifier); empty keys skipped; then Neovim aliases appended (last match of key, case-insensitive): background←bg, surface←bg_cursor, surfaceRaised←bg_visual, codeBackground←bg_float, selected←bg_visual, border←bg_visual, borderDim←bg_cursor, muted←comment, textDim←ui, text←fg, accent←blue, accentHot←cyan, accentWarm←orange, warning←yellow, success←green, user←cyan|blue, userSurface←bg_visual, error←red. Neither ⇒ `Theme is neither supported JSON nor a Lua palette with hex colors`. `parse_color`: trim and strip quotes, require `#` + 6 or 8 hex digits (alpha ignored). `validate_reference(v)`: blank ⇒ `Theme name or path cannot be empty`; builtin OK; else must load as a file/directory.
+
+## 12b. C ABI (`src/harness_ffi.rs`)
+Embedding surface for native hosts (the Swift app today links this; the Swift port should expose an equivalent Swift API instead). Strings are UTF-8 NUL-terminated; returned strings (embedded NULs replaced by U+FFFD) are owned by the library and freed with `yeet_string_free`. Errors are stored thread-locally and fetched with `yeet_harness_take_last_error` (returns NULL if none; clears).
+| function | behavior |
+|---|---|
+| `Harness* yeet_harness_create_embedded(const char* workspace)` | clears error; NULL workspace ⇒ error `workspace is null`, returns NULL; invalid UTF-8 ⇒ `workspace is not valid UTF-8: …`; `Harness::embedded(workspace)` error ⇒ stored, NULL |
+| `void yeet_harness_destroy(Harness*)` | NULL-safe; drops (shuts runtime down) |
+| `int yeet_harness_send_json(Harness*, const char* command_json)` | 0 ok, -1 error. Errors: `harness handle is null`, `command_json is null`, `decode harness command: {serde error}`, or send error |
+| `int yeet_harness_try_recv_json(Harness*, char** out)` | sets `*out=NULL`; returns 0 = no event, 1 = event (JSON of `HarnessEvent` in `*out`), -1 error (`harness handle is null`, `output pointer is null`, `encode harness event: …`) |
+| `char* yeet_harness_state_json(Harness*)` | JSON of `latest_state` or NULL if none yet / error |
+| `char* yeet_harness_take_last_error(void)` | see above |
+| `void yeet_string_free(char*)` | NULL-safe |
+The handle is not internally synchronized; the host must serialize access.
+
+## 12. Persistence
+### 12.1 Config store
+Global per-user directory (`ConfigStore.directory`) = same resolution as §8.1 (`YEET_CONFIG_DIR` → `~/.yeet` if exists or on macOS → Windows `%APPDATA%\Yeet` / Linux XDG `yeet` → `~/.yeet`), mode 0700; files 0600. Files in it (shared by the Rust host and the TS sidecar): `config.json`, `credentials.json` (sidecar), `mcp.json`, `mcpserver/external-runtime/…` (sidecar), `skills/` (sidecar), `model-catalog.json`, `tasks.sqlite3`, `tasks.scheduler.lock`, plus session storage (§12.3, location **UNVERIFIED**, see there).
+**`config.json`** (written by Rust with `serde_json::to_vec_pretty` + `\n`, tmp file `.config.json.{pid}.tmp` → chmod 600 → atomic rename; unparsable file reads as empty `{version:1}`; **unknown keys (notably the sidecar's `providers`) are preserved** through a flattened `extra` map; key `agentMode` is dropped on read):
+```json
+{"version":1,"model":"openai/gpt-5.6","reasoningLevel":"high","theme":"yeet","themeDark":"…","themeLight":"…","appearance":"dark",
+ "contextLengths":{"provider/model":128000},"contextLengthOverrides":{"provider/model":200000},
+ "agentGroup":{"autoDeploy":true,"writePolicy":"single_writer"},"providers":{…sidecar-owned…}}
+```
+`version` defaults 1 (0 ⇒ 1). Optional keys omitted when None/empty. Legacy key `"swarm"` is read as `agentGroup` and the new key is written. Behavior:
+- `theme_settings()`: `dark = themeDark ?? theme`, `light = themeLight ?? theme`, `appearance`.
+- `set_theme(mode, value)`: value trimmed non-empty (`Theme name or path cannot be empty`), `validate_reference` error propagated; `dark`→themeDark; `light`→themeLight; `both`→`theme=value`, clearing themeDark/themeLight; other ⇒ `Theme mode must be dark, light, or both`.
+- `set_appearance(a)`: trim+lowercase ∈ {auto,dark,light} else `Appearance must be auto, dark, or light`; `auto` removes the key.
+- `set_model(m)` ⇒ `validate_model_id` (trim; must contain `/`; provider and model non-empty; provider has no whitespace; else `Invalid model id: {value}. Use provider/model.`) and stores trimmed.
+- `reasoning_level()` returns normalized stored level or None; `set_reasoning_level(l)` normalizes via `normalize_reasoning_level` else `Invalid reasoning level: {l}. Use auto, low, medium, or high.` (note message omits xhigh/max).
+- `context_length(model)` / `context_length_override(model)`: positive values only; setters with None/0 remove the key; empty model ⇒ no-op.
+- `agent_group_settings()` default when absent; setter stores only if different from default (`autoDeploy:false, writePolicy:"single_writer"`), else removes the key.
+- `parse_context_length(s)`: strip `_` and `,`, lowercase; suffix `k`=×1000, `m`=×1e6; integer parse; errors `Context length cannot be empty` / `Invalid context length: {s}. Use a positive integer such as 128000, 128k, or 1m.` / `Context length is too large: {s}` / `Context length must be greater than zero`.
+**`model-catalog.json`**: `{"version":1,"models":[{"id":"provider/model","provider":"…","model":"…","context_length":N?}]}` (pretty, `\n`; tmp `.model-catalog.json.{pid}.tmp`). On read: parse failure ⇒ empty; keep only items with non-empty fields and `id == "{provider}/{model}"`; sort by lowercase id; dedupe by id.
+Windows ACL hardening / `replace_file` (rename, with remove-then-rename fallback on Windows) are platform details; on Swift/macOS use `0700/0600` + atomic rename.
+
+### 12.2 Resources (`Harness/resources/*`, 619 lines) — workspace file/git snapshots for frontends
+These are host-side helpers for workbench UIs (not model-visible, not on the harness wire). Git is always invoked as a subprocess `git` (hidden window on Windows) with `--literal-pathspecs`, `GIT_OPTIONAL_LOCKS=0`, stdin null where noted.
+- `file_preview(path)` → `{lines:[String], truncated:bool, message?:String}` (serde plain snake_case): read up to `256*1024+1` bytes; `cut = len > 262144` then truncate; NUL byte present ⇒ `message="Binary file · text preview unavailable"`; invalid UTF-8 ⇒ (if cut and the error is an incomplete trailing sequence, drop the partial char) else `message="Non-UTF-8 file · text preview unavailable"`; open/read failure ⇒ `message="File content could not be read"`; otherwise first **400** lines, `truncated = cut || more lines exist`.
+- `directory_entries(dir)` → `{name,is_dir,size,modified?}` sorted directories first, then `name.to_lowercase()`; unreadable entries skipped. `directory_entry_count`; `file_metadata` (created, accessed, unix mode); `canonical_resource_path(p)` = canonicalize, else canonicalize(parent).join(file_name), else p.
+- `git_identity(dir)` → `(branch --show-current, rev-parse --short HEAD)` (empty strings on failure); `git_changes(dir)`: needs `rev-parse --show-prefix`; `status --porcelain --untracked-files=all`; lines longer than 3 chars: path = text after `" -> "` (last), quotes trimmed, must start with the prefix (stripped) ⇒ map `relative → 2-char status`; `git_diff(dir,name)` = lines of `git diff HEAD --no-color -- name`; `git_numstat` = first two whitespace fields (added, removed) of `git diff HEAD --numstat -- name`; `count_text_lines(path)` = None if >2 MiB or not UTF-8, else `count('\n') + (non-empty and no trailing \n ? 1 : 0)`.
+- `GitSnapshot::load(workspace)` → `{workspace, root, branch, changes:[GitChange{path, previous_path?, status(XY), stats?:{added,removed}}], message?}`: `root = rev-parse --show-toplevel`; `branch = symbolic-ref --short HEAD` else `rev-parse --short HEAD`; `status --porcelain=v1 -z --untracked-files=all`; base = `HEAD` if verifiable else the empty-tree id from `git hash-object -t tree --stdin`; numstat `git diff --no-ext-diff --no-textconv --numstat -z <base>` (records `added\tremoved\tpath`; rename records have an empty path followed by two NUL-separated paths; non-numeric counts (binary) ⇒ stats None). For each status record (≥4 bytes): rename/copy (`R`/`C` in XY) consumes the next record as `previous_path`; `??` ⇒ `count_untracked` (None if >2 MiB or contains NUL; else line count, removed 0); else stats from numstat (default `{0,0}`); previous path's counts are added if present. Sorted by path. Any git error ⇒ `message=<stderr trimmed>`.
+- `GitSnapshot::patch(path)` / `review_patch(root, p, previous_path?, untracked, has_base, full)`: `git diff --no-color --no-ext-diff --no-textconv --unified=3` (`--unified=1000000` when `full`); untracked ⇒ `--no-index -- /dev/null <path>` (exit code 1 is success); tracked ⇒ `<HEAD | empty-tree id> -- <path> [<previous path>]`; stdout lines returned; failure ⇒ stderr trimmed.
+- `GitRefresh::refresh_git(workspace, force)`: non-blocking: workspace change resets to snapshot `{message:"Loading Git changes…"}`; polls a worker channel (disconnected ⇒ `message="Git scan unavailable"`); at most one scan per **5 s** unless `force`; scan runs on thread `workbench-git`.
+
+### 12.3 Session store (`Harness/session_store.rs` + `session_store/*`)
+`SessionStore::new(config_directory)` with `config_directory = ConfigStore.directory` (§12.1) ⇒ store root `<config>/sessions/` (0700). Sibling files in the config dir: `workspaces.json` (registry), `exports/`, `trash/`, `memory/` (ch05).
+
+#### On-disk layout (SESSION_LAYOUT_VERSION = 4)
+```
+<config>/sessions/
+  .store.lock                         # advisory lock file (0600)
+  .session-<id>.lock                  # per-session advisory lock
+  <session-id>/                       # id = [A-Za-z0-9_-]+ (validate_id; error "invalid session identifier")
+    .current.json                     # MANIFEST — the only commit point
+    .objects/<sha256-hex>             # content-addressed components, mode 0400, 64 lowercase hex chars
+    metadata.json  conversation.json  model-history.json     # hard-link "materialized views" of objects
+    runs/index.json
+    debates/knowledge.json  debates/state.json                # exist only when non-empty
+    tasks/events.jsonl                # agent event stream (append-only)  [debates/events.jsonl for debate events]
+    .event-seq                        # last sequence number (text)
+    .goal.json                        # {"enabled":bool}   (legacy name .infinity.json is read if .goal.json is absent)
+    group-checkpoint.json             # {"schemaVersion":1,"checkpoint":…} (ch05)
+```
+Legacy layouts still readable: (a) single file `<id>.json` containing the whole `StoredSession`; (b) revision layout `<id>/current` (text file naming a sibling revision directory holding metadata/conversation/model-history); (c) pre-manifest semantic layout (materialized files with no `.current.json`); also `runtime.jsonl` (⇒ merged into `tasks/events.jsonl`), `tasks.json`, `tasks/entries.json` (deleted on save).
+**Manifest**: `{"version":1,"components":{"metadata.json":"<sha256|null>","conversation.json":…,"model-history.json":…,"runs/index.json":…,"debates/knowledge.json":null,"debates/state.json":null}}` (pretty JSON, BTreeMap order). `version != 1` ⇒ `unsupported session manifest version`.
+
+#### `StoredSession` JSON (camelCase) — assembled from components
+```json
+{"version":4,"id":"uuid","title":"…","createdAt":"RFC3339","updatedAt":"RFC3339","workspaceRoot":"/abs/last/known",
+ "workspaceId":"uuid?","workingDirectory":"rel/or/abs?","contextRoots":["."],"model":"provider/model",
+ "agentMode":"single","autonomyMode":"manual","tokenUsage":{Usage},"creditUsage":0,
+ "conversation":[ConversationEntry…],"modelHistory":[Message…],"runs":[StoredRun…],
+ "debate":DebateState|null,"retainedDebateKnowledge":[…],
+ "attachedHarnessCapabilities":["…"]?,"disabledCapabilities":["…"]?,"permissionGrants":["…"]?}
+```
+Defaults on decode: `debate=null`, `agentMode=single`, `autonomyMode=manual`, `runs=[]`, `retainedDebateKnowledge=[]`, `disabledCapabilities=[]` (alias `disabledLazyCapabilities`), `permissionGrants=[]`, `attachedHarnessCapabilities=None`; omitted when None/empty: `workspaceId, workingDirectory, contextRoots, attachedHarnessCapabilities, disabledCapabilities, permissionGrants`. `StoredRun` (camelCase): `{id, kind, status, startedAt, finishedAt?, model, historyStart?, conversationStart?, userEntryId?, error?}`; `status` snake_case ∈ `running|completed|completed_unverified|paused|failed|interrupted`. `SessionExportResult` (camelCase): `{sessionId, path, sha256, bytes, sourceDeleted}`.
+Component split on save: `metadata.json` = the session object **minus** `conversation, modelHistory, debate, runs, retainedDebateKnowledge`, with `version=4` and `messageCount = conversation.len()` added; `conversation.json` = `conversation` array; `model-history.json` = `modelHistory`; `runs/index.json` = `runs`; `debates/knowledge.json` only if non-empty else component null (file removed); `debates/state.json` only if `debate` present. All serialized with `serde_json::to_vec_pretty` (2-space), no trailing newline — and hashed over exactly those bytes.
+
+#### Algorithms
+```
+serialized(exclusive, op):  process mutex → ensure dir → flock(.store.lock, exclusive|shared) → op
+serialized_session(id, exclusive, op): validate_id; process mutex; ensure; flock(.store.lock SHARED); flock(.session-<id>.lock, exclusive|shared); op
+   # Per-session writers are exclusive; unrelated sessions proceed concurrently; store-wide maintenance takes .store.lock exclusively.
+prepare():  process mutex; ensure; try-acquire .store.lock EXCLUSIVE — if contended return Ok (startup never waits);
+            migrate_legacy_layouts(); backfill_workspace_ids(); cleanup stale "*.link" files in every session dir
+save(session): serialized_session(id, exclusive) → save_unlocked; then (best-effort, errors ignored) if <config>/memory/shared.sqlite3 exists: MemoryStore::open(<config>/memory).capture_session(session) (ch05)
+save_unlocked(session):
+  mkdir root, root/tasks, root/debates, root/runs (0700)
+  build the 6 components (above); for each Some(bytes): h = sha256(bytes) hex; object=.objects/h; if absent write_private_replace(object); chmod 0400;
+        materialize_component(object → root/<component>)   # hard-link to a temp name `.<file>.<uuid>.link` then atomic rename over the target
+     for None: remove root/<component> if exists
+     manifest.components[component] = h or null
+  write_private_replace(.current.json, pretty(manifest))      # COMMIT POINT: readers see the complete old or complete new generation
+  best-effort gc: delete every file in .objects/ not referenced by the manifest
+  remove tasks/entries.json; migrate runtime.jsonl→tasks/events.jsonl; cleanup_legacy_layout (remove `current`, `tasks.json`, and any non-{tasks,debates,runs} subdir that contains metadata.json+conversation.json+model-history.json); remove stale link temp files
+write_private_replace(path, data): mkdir parent (0700); tmp = ".<name>.<uuid>.tmp" created with create_new, mode 0600; write; fsync file; atomic rename over path (replace_file); chmod 0600; fsync parent directory (unix)
+read_manifest_component(root, manifest, name): None if the hash is null/absent; hash must be 64 hex chars ("invalid session object hash for {c}"); read .objects/hash; sha256 must equal hash ("session object checksum mismatch for {c}")
+load(id): serialized_session(shared) → if `.current.json` or `metadata.json` exists: semantic layout (manifest: metadata+conversation+modelHistory required ("session manifest is missing {c}"), runs/knowledge/debate optional; no manifest: materialized files) ; else if `current` exists: revision layout; else read `<id>.json`
+rename(id, title): title trimmed non-empty ("Session name cannot be empty"), no control chars ("Session name must be a single line"); load, set title, updatedAt=now, save
+move_to_workspace(id, dest): dest canonicalize ("Workspace path does not exist") and dir ("Workspace must be a directory"); ensure_workspace_id(dest); same id ⇒ "Session already belongs to this workspace"; set workspaceRoot, workspaceId; workingDirectory=None; contextRoots=[]; updatedAt=now; save
+list(workspace_root) -> [SessionSummary]: scan_records; sessions whose workspace identity == current workspace id, newest updatedAt first
+list_workspace_catalog(current) -> ([WorkspaceSummary], [WorkspaceSessionGroup]): group records by resolved workspace id (current workspace always present with count 0), sort workspaces: current first, then updated_at desc, then display_name, then path; one group per workspace
+scan_records(): for every directory (or *.json file) in sessions/ whose stem is a valid id (dedupe): read metadata via manifest (or metadata.json); decode {id,title,updatedAt,workspaceRoot,workspaceId?,model,messageCount?}; messageCount missing ⇒ length of conversation.json; unreadable ⇒ skipped; legacy single-file ⇒ full load
+is_debate_session(id): debates/state.json (via manifest, else file, else full load) decodes as DebateState with non-blank `topic`
+goal_mode(id)/set_goal_mode(id, enabled): `.goal.json` {"enabled":bool} (reads legacy `.infinity.json`)
+new_id() = UUID v4 string
+```
+`SessionSummary.updated_at` = `updatedAt.to_rfc3339()`, `message_count` = conversation length (entries, not model messages), `title` raw.
+
+#### Workspace identity (`session_store/workspace.rs`)
+Marker file `<root>/.yeet/workspace.json` = `{"id":"<uuid v4>"}`. `read_workspace_id` requires a parseable UUID. `ensure_workspace_id(root)`: existing id ⇒ return; else refuse when `.yeet` is a symlink (`Refusing to use symlinked workspace directory {p}`); mkdir `.yeet` (0700); write temp `.workspace.json.<uuid>.tmp`, then **hard-link** it to `workspace.json` (fails if another opener won ⇒ read theirs; an unreadable leftover marker is replaced); temp removed.
+Registry `<config>/workspaces.json`: `{"workspaces":{"<workspace-id>":{"path":"/abs","lastSeen":"RFC3339"}}}` (pretty). `WorkspaceResolver` (one listing pass): current workspace canonicalized and registered (removing any other id claiming that path); `locate(id, hint)` tries the registered path then the session's recorded `workspaceRoot`, accepting a path only if its marker still has the same id; found-at-new-path updates the registry (keeps `lastSeen`); registered-but-gone ⇒ entry removed (sessions kept; reappear when the workspace is opened at its new location); sessions lacking `workspaceId` are matched by stamping the folder at their recorded root (legacy_id) if it still exists; the registry is rewritten only if dirty. `backfill_workspace_ids` stamps pre-identity sessions (when their folder exists) with the id and converts `workingDirectory`/`contextRoots` to workspace-relative.
+`workspace_relative_path(root, path)`: inside root ⇒ `"."` or relative path with `/` separators; else unchanged. `resolve_workspace_path(root, stored_root, path)`: relative ⇒ `root/path`; absolute under `stored_root` ⇒ rebased onto `root`; else unchanged; then lexical normalization (`.` dropped, `..` pops). `workspace_display_name(path)` = last path component, or the full path if empty.
+
+#### Event log (`session_store/events.rs`)
+`append_event(id, run_id?, event: JSON object)` (exclusive session lock): category = `debates` if `event.type` string starts with `"debate"` else `tasks`; file `<id>/<category>/events.jsonl` (append, 0600). `seq = next_event_sequence`: read `.event-seq` (text integer); missing/corrupt ⇒ rebuild as `max(max seq parsed from both logs, total line count)`; `next = current+1` written back with `write_private_replace`. If the log's last byte is not `\n` (crash mid-append) a `\n` is written first. Record (one JSON per line, compact):
+```json
+{"schemaVersion":1,"seq":42,"eventId":"uuid","timestamp":"RFC3339 UTC","sessionId":"…","runId":"…|null","stream":"agent"|"debate","type":"<event.type or 'unknown'>","payload":{…event without its "type" key…}}
+```
+`read_events(id)` (shared lock): reads `tasks/events.jsonl` then `debates/events.jsonl`; skips lines that are not JSON objects with a numeric `seq` (so a truncated trailing record is ignored); returns all sorted by `seq` ascending (stable merge of the two streams).
+`save_group_checkpoint(id, value)`: `group-checkpoint.json` = `{"schemaVersion":1,"checkpoint":value}` compact; `load_group_checkpoint` ⇒ None if missing, error `unsupported Group Agent checkpoint schema version {n}` if schema ≠ 1.
+
+#### Export (`session_store/export.rs`)
+`export_session(id, destination?, delete_source, active_session_id?)` under the exclusive session lock:
+```
+root must be a dir ("Session directory does not exist: {id}"); if manifest exists, materialize all components from objects (hard links)
+delete_source && active_session_id == id => "Refusing to delete the active session {id}"
+dest = destination ?? <config>/exports/<id>.tar (absolute-ized against cwd, lexically normalized); must not be inside the source session dir ("Session exports must be written outside the source session directory"); must not exist ("Export destination already exists: {p}")
+temp = <dest parent>/.<id>.<uuid>.tmp ; build an UNCOMPRESSED tar (tar::Builder; entries under "<id>/…", sorted by name, directories included) skipping names: ".DS_Store", "._*", "exports", "*.tar", "*.tar.gz"; non-regular entries => "Refusing to export non-regular session entry {p}"
+verify by re-listing the tar: must contain "<id>/metadata.json" and "<id>/conversation.json" ("Session archive verification failed: required session files are missing") and none of the ignored names
+fsync; sha256 of the whole tar file; bytes = file size; rename temp -> dest ("publish session archive")
+if delete_source: re-check not active ("Session became active again before deletion; export kept and source preserved"); move root -> <config>/trash/<id>-<uuid>; remove_dir_all(trash) (failure => error "Export succeeded at {dest}, but cleanup of quarantined source {trash} failed")
+return {sessionId, path, sha256, bytes, sourceDeleted}
+```
+(`.tar.gz` is mentioned in comments but the written file is a plain `.tar`.) `DeleteSession` in the service layer is implemented in ch04 (**UNVERIFIED** whether it uses `export_session(delete_source=true)` or a direct delete — no delete function exists in `SessionStore`).
