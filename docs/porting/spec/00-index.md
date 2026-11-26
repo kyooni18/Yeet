@@ -64,7 +64,7 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 
 | Id | Item | Chapter |
 |---|---|---|
-| 01-a | Local Antigravity client (`antigravity-local.ts`, `providers/antigravity-local.ts`): only registration conditions read; port may omit (API-key mode only) | 01 §14 |
+| 01-a | RESOLVED: local Antigravity client/provider (Ch01 §6.10) | 01 |
 | 01-b | RESOLVED: gemini-oauth §8.G, mistral-auth §8.V | 01 |
 | 01-c | RESOLVED: provider-usage helpers, Ch01 §8.U | 01 §8.U |
 | 01-d | RESOLVED: model-metadata §8.M, mcp-auth §8.O, open-computer-use §8.C, skills §8.S | 01 |
@@ -100,4 +100,4 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 - Ch01 wire-type audit: all 35 public types and 170 public field names of `Harness/model.rs` were looked up in the chapters; the only absences were spelling differences (camelCase on the wire vs snake_case in Rust), covered in Ch01 §2.
 - Ch05 store audit: every `CREATE TABLE/INDEX/VIRTUAL TABLE` of `store.rs` and every public function of `Harness/agents/**` and `Harness/memory/*` is named in Ch05's prose.
 - Not done: a full line-by-line proof-read of every chapter against the source, and execution of any code from this spec.
-- Sidecar re-read (this pass): `gemini-oauth.ts`, `model-metadata.ts`, `provider-usage.ts`, `mcp-auth.ts`, `open-computer-use.ts`, `skills.ts`, `mistral-auth.ts`, `pricing.ts` (already covered) and GenericAI `Provider.swift`/`Formats/*` were read in full and written into Ch01 §8.G–§8.V and Ch07 §4. Remaining unread sidecar files: `antigravity-local.ts` (×2, optional provider), covered only at registration level.
+- Sidecar re-read (this pass): `gemini-oauth.ts`, `model-metadata.ts`, `provider-usage.ts`, `mcp-auth.ts`, `open-computer-use.ts`, `skills.ts`, `mistral-auth.ts`, `pricing.ts` (already covered) and GenericAI `Provider.swift`/`Formats/*` were read in full and written into Ch01 §8.G–§8.V and Ch07 §4. `antigravity-local.ts` (client and provider) was also read and specified in Ch01 §6.10; no sidecar source file in `RuntimeSource/src` remains unread except edit-backend/compact internals covered in Ch03/Ch06.
