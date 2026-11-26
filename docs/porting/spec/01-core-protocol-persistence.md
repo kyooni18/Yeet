@@ -1088,7 +1088,7 @@ fsync; sha256 of the whole tar file; bytes = file size; rename temp -> dest ("pu
 if delete_source: re-check not active ("Session became active again before deletion; export kept and source preserved"); move root -> <config>/trash/<id>-<uuid>; remove_dir_all(trash) (failure => error "Export succeeded at {dest}, but cleanup of quarantined source {trash} failed")
 return {sessionId, path, sha256, bytes, sourceDeleted}
 ```
-(`.tar.gz` is mentioned in comments but the written file is a plain `.tar`.) `DeleteSession` in the service layer is implemented in ch04 (**UNVERIFIED** whether it uses `export_session(delete_source=true)` or a direct delete — no delete function exists in `SessionStore`).
+(`.tar.gz` is mentioned in comments but the written file is a plain `.tar`.) `DeleteSession` in the service layer (Ch04) is implemented as `ensure_session_not_loaded` then `export_session(id, None, true, None)` — a verified recovery archive in `<config>/exports/` plus quarantined deletion; `SessionStore` has no separate delete function.
 
 ## 13. Porting notes (Swift)
 | Rust/TS piece | Swift replacement |
@@ -1110,12 +1110,12 @@ return {sessionId, path, sha256, bytes, sourceDeleted}
 ## 14. UNVERIFIED items in this chapter
 | item | what was checked |
 |---|---|
-| `antigravity-local.ts`, `providers/antigravity-local.ts` (local Antigravity app client) | not read; only its registration conditions in `bridge.ts:refreshProvider` and `auth.ts` call sites |
+| (resolved) `antigravity-local.ts`, `providers/antigravity-local.ts` | read later; see §6.10 |
 | (resolved) `gemini-oauth.ts` §8.G, `mistral-auth.ts` §8.V | — |
 | `provider-usage.ts` provider-specific usage API calls (Anthropic/OpenAI usage endpoints live in `auth.ts`) | helpers and token resolution now in §8.U |
 | `mcp.ts` (see Ch06 §8); `skills.ts` is now §8.S, `edit-backend/*` (edit daemon) | not read in ch01 (MCP/web covered in ch06; skill/edit usage covered where the Rust host calls them) |
 | Built-in theme palette values | live in `src/theme.rs` (outside the chapter scope) |
-| Where `WorkerRegistry::new` is populated | not found in ch01 files |
-| Mapping of `resolve_permission` & friends onto `PermissionBroker` | implemented in `Harness/service` (ch04) — confirm there |
-| Whether `DeleteSession` uses `export_session(delete_source=true)` | see ch04 |
+| (resolved) Where `WorkerRegistry::new` is populated | only call in production code: `Harness/service.rs:194` `WorkerRegistry::new(Vec::new())` — no workers are ever registered; the Worker mechanism is an empty extension point (other call sites are tests) |
+| (resolved) Mapping of `ResolvePermission` & friends onto `PermissionBroker` | specified in Ch04 (`ResolvePermission` → `resolve_request_scoped`) |
+| (resolved) `DeleteSession` | uses `export_session(id, None, true, None)` (Ch04) |
 | `HarnessService` behavior of the `Shared` transport (`BackgroundConnection`: socket path, framing) | belongs to `src/background*` (not in the assigned scope) |
