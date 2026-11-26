@@ -96,6 +96,7 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 
 ## 7. Verification performed on this spec
 - Verbatim-string audit: every Rust string literal ≥40 chars in the non-test sources of Ch02 (`Harness/agent*`), Ch04, Ch05 (agents, memory, CLI) and Ch03 (`Harness/tools*`) was checked (whitespace-normalised, format holes split out) for presence in its chapter. Residual misses were either regex artifacts of raw strings, internal `expect`/error contexts, or multi-line `concat!` tool descriptions that are present verbatim in the Ch03 §15 source block; the genuine gaps found (worker prompt, context-root errors) were added.
+- Ch06 literal audit (shell, sandbox, edit, web search, MCP server/runtime sources): only 3 long literals absent from the prose — the `yeet mcpserver attach` usage text, the SearXNG `settings.yml` template, and a Windows-only batch-file error — all reproduced in the Ch06 §13 source appendix (U-06-03) or irrelevant to macOS.
 - Ch01 wire-type audit: all 35 public types and 170 public field names of `Harness/model.rs` were looked up in the chapters; the only absences were spelling differences (camelCase on the wire vs snake_case in Rust), covered in Ch01 §2.
 - Ch05 store audit: every `CREATE TABLE/INDEX/VIRTUAL TABLE` of `store.rs` and every public function of `Harness/agents/**` and `Harness/memory/*` is named in Ch05's prose.
 - Not done: a full line-by-line proof-read of every chapter against the source, and execution of any code from this spec.
