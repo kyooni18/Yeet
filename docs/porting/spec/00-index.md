@@ -65,9 +65,9 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 | Id | Item | Chapter |
 |---|---|---|
 | 01-a | Local Antigravity client (`antigravity-local.ts`, `providers/antigravity-local.ts`): only registration conditions read; port may omit (API-key mode only) | 01 §14 |
-| 01-b | `gemini-oauth.ts` (endpoints, scopes, client ids, Code Assist onboarding) and `mistral-auth.ts` login flow | 01 §14 |
+| 01-b | `mistral-auth.ts` login flow (gemini-oauth.ts RESOLVED, Ch01 §8.G) | 01 §14 |
 | 01-c | `provider-usage.ts` helpers (`percent`, `usageWindow`, `durationLabel`, `resetIso`, `unavailableUsage`, `refreshClaudeCodeCredential`) | 01 §14 |
-| 01-d | `model-metadata.ts` (models.dev fetch fields/TTL/pricing mapping), `skills.ts` format and install sources, `mcp-auth.ts`, `open-computer-use.ts` | 01 §14 |
+| 01-d | `skills.ts` format/install sources, `mcp-auth.ts`, `open-computer-use.ts` (model-metadata.ts RESOLVED, Ch01 §8.M) | 01 §14 |
 | 01-e | Built-in theme palette values (`src/theme.rs`); where `WorkerRegistry::new` is populated; `Shared` transport (`BackgroundConnection` socket path/framing, `src/background*`) | 01 §14 |
 | 01-f | Permission-command mapping and `DeleteSession` semantics — resolved in Ch04 §3 (see §5 above) | 01/04 |
 | 02-U02..U05 | ToolRegistry behaviours referenced by the loop (specified in Ch03); `AgentCoordinator::sync/flush` and agent `tests.rs` not read; `GoalRetry`/`GoalCheckpoint` → HarnessEvent mapping is in Ch04; `WEB_SEARCH_CAPABILITY_ID` = `web-search` (Ch06) | 02 §16 |
