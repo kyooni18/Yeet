@@ -302,6 +302,13 @@ pub fn run_shell_session(
     if allow_write {
         effective.workspace_writable = true;
     }
+    // Default project writability stops at `.git` and `.yeet`: git hooks and
+    // config, and the sandbox policy itself, would otherwise let a sandboxed
+    // command arrange to run unsandboxed later. A command the user approved as
+    // a classified operation (such as `git commit`) keeps full access.
+    let protect_metadata = effective.workspace_writable
+        && options.direct.is_none()
+        && restricted_operation(command).is_none();
     if !unrestricted && timeout_seconds != 0 {
         effective.limits.wall_time_seconds = effective
             .limits
@@ -325,6 +332,11 @@ pub fn run_shell_session(
 
         #[cfg(target_os = "windows")]
         {
+            // AppContainer grants the workspace as a whole, so it cannot keep
+            // `.git` and `.yeet` read-only; fall back to a read-only project.
+            if protect_metadata {
+                effective.workspace_writable = false;
+            }
             if let Some(log) = progress.as_ref().and_then(|p| p.log.as_ref()) {
                 log.incomplete("Full transcripts are not supported by the Windows sandbox backend");
             }
@@ -390,6 +402,7 @@ pub fn run_shell_session(
             &cwd,
             scratch.path(),
             terminal_path.as_deref(),
+            protect_metadata,
         )?
     };
     if !options.load_config {
@@ -661,6 +674,7 @@ fn sandboxed_shell_command(
     cwd: &Path,
     scratch: &Path,
     terminal_path: Option<&Path>,
+    protect_metadata: bool,
 ) -> Result<Command> {
     #[cfg(not(target_os = "macos"))]
     let _ = terminal_path;
@@ -669,7 +683,7 @@ fn sandboxed_shell_command(
         if !Path::new("/usr/bin/sandbox-exec").exists() {
             bail!("macOS sandbox-exec is unavailable; refusing unsandboxed model shell execution.");
         }
-        let profile = sandbox_profile(policy, root, scratch, terminal_path)?;
+        let profile = sandbox_profile(policy, root, scratch, terminal_path, protect_metadata)?;
         let mut value = Command::new("/usr/bin/sandbox-exec");
         value
             .arg("-p")
@@ -685,7 +699,7 @@ fn sandboxed_shell_command(
     #[cfg(target_os = "linux")]
     {
         let command = serde_json::to_string(spec)?;
-        let plan = linux_sandbox_plan(policy, root, scratch)?;
+        let plan = linux_sandbox_plan(policy, root, scratch, protect_metadata)?;
         let plan_path = scratch.join("sandbox-plan.json");
         std::fs::write(&plan_path, serde_json::to_vec(&plan)?)?;
         let executable =
@@ -728,7 +742,7 @@ fn sandboxed_shell_command(
 
     #[cfg(target_os = "windows")]
     {
-        let _ = (spec, policy, root, cwd, scratch);
+        let _ = (spec, policy, root, cwd, scratch, protect_metadata);
         bail!("internal error: Windows sandboxed shell must use the AppContainer path")
     }
 
@@ -755,6 +769,7 @@ fn linux_sandbox_plan(
     policy: &SandboxPolicy,
     root: &Path,
     scratch: &Path,
+    protect_metadata: bool,
 ) -> Result<LinuxSandboxPlan> {
     let mut grants = Vec::new();
     let mut seen = HashSet::new();
@@ -780,9 +795,41 @@ fn linux_sandbox_plan(
     }
     push(scratch.to_path_buf(), policy.scratch_writable);
 
+    // Landlock grants whole subtrees and cannot carve out `.git` or `.yeet`,
+    // so a protected workspace is granted entry by entry: everything but
+    // those directories is writable, and the root itself stays read-only
+    // (new top-level files cannot be created).
+    let mut push_workspace = |path: PathBuf| {
+        if !(protect_metadata && policy.workspace_writable) {
+            push(path, policy.workspace_writable);
+            return;
+        }
+        if is_protected_metadata(&path) {
+            push(path, false);
+            return;
+        }
+        let entries = std::fs::read_dir(&path).into_iter().flatten().flatten();
+        // Grants follow symlinks, so an entry pointing at `.git` or out of
+        // the workspace is left read-only.
+        let writable: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.path().canonicalize().ok())
+            .filter(|entry| {
+                entry.starts_with(&path)
+                    && !entry.strip_prefix(&path).is_ok_and(|relative| {
+                        relative
+                            .iter()
+                            .any(|part| part == ".git" || part == ".yeet")
+                    })
+            })
+            .collect();
+        push(path, false);
+        for entry in writable {
+            push(entry, true);
+        }
+    };
     match &policy.workspace_read {
         WorkspaceRead::None => {}
-        WorkspaceRead::All => push(root.to_path_buf(), policy.workspace_writable),
+        WorkspaceRead::All => push_workspace(root.to_path_buf()),
         WorkspaceRead::Paths(paths) => {
             for relative in paths {
                 let candidate = root.join(relative);
@@ -790,7 +837,7 @@ fn linux_sandbox_plan(
                 if !canonical.starts_with(root) {
                     bail!("workspace read grant escaped workspace root: {relative}");
                 }
-                push(canonical, policy.workspace_writable);
+                push_workspace(canonical);
             }
         }
     }
@@ -1156,6 +1203,7 @@ fn sandbox_profile(
     root: &Path,
     scratch: &Path,
     terminal_path: Option<&Path>,
+    protect_metadata: bool,
 ) -> Result<String> {
     let mut rules = vec![
         "(version 1)".into(),
@@ -1198,7 +1246,12 @@ fn sandbox_profile(
     ));
     match &policy.workspace_read {
         WorkspaceRead::None => {}
-        WorkspaceRead::All => add_workspace_rule(&mut rules, root, policy.workspace_writable),
+        WorkspaceRead::All => add_workspace_rule(
+            &mut rules,
+            root,
+            policy.workspace_writable,
+            protect_metadata,
+        ),
         WorkspaceRead::Paths(paths) => {
             for path in paths {
                 let absolute = root
@@ -1208,7 +1261,12 @@ fn sandbox_profile(
                 if !absolute.starts_with(root) {
                     bail!("workspace read grant escaped workspace root: {path}");
                 }
-                add_workspace_rule(&mut rules, &absolute, policy.workspace_writable);
+                add_workspace_rule(
+                    &mut rules,
+                    &absolute,
+                    policy.workspace_writable,
+                    protect_metadata,
+                );
             }
         }
     }
@@ -1216,7 +1274,12 @@ fn sandbox_profile(
 }
 
 #[cfg(target_os = "macos")]
-fn add_workspace_rule(rules: &mut Vec<String>, path: &Path, writable: bool) {
+fn add_workspace_rule(
+    rules: &mut Vec<String>,
+    path: &Path,
+    writable: bool,
+    protect_metadata: bool,
+) {
     let escaped = escape_path(path);
     rules.push(format!(
         "(allow file-read-metadata file-test-existence (path-ancestors \"{escaped}\"))"
@@ -1224,9 +1287,20 @@ fn add_workspace_rule(rules: &mut Vec<String>, path: &Path, writable: bool) {
     rules.push(format!(
         "(allow file-read* file-test-existence file-map-executable (subpath \"{escaped}\"))"
     ));
-    if writable {
+    if writable && protect_metadata {
+        // Any `.git` or `.yeet` component, including nested repositories.
+        rules.push(format!(
+            "(allow file-write* (require-all (subpath \"{escaped}\") (require-not (regex #\"/\\.(git|yeet)(/|$)\"))))"
+        ));
+    } else if writable {
         rules.push(format!("(allow file-write* (subpath \"{escaped}\"))"));
     }
+}
+
+#[cfg(target_os = "linux")]
+fn is_protected_metadata(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name == ".git" || name == ".yeet")
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

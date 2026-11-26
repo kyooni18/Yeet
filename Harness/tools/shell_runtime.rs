@@ -1050,6 +1050,18 @@ mod sandbox_write_tests {
             .run_shell_tool(write("built.txt").as_object().unwrap(), "", &cancel)
             .unwrap();
         assert!(root.join("built.txt").exists());
+        // The sandbox policy and git metadata stay out of reach, or a command
+        // could switch the sandbox off or plant a hook that runs unsandboxed.
+        let policy_file = root.join(".yeet/sandbox.json");
+        let saved_policy = std::fs::read(&policy_file).unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        for target in [".yeet/sandbox.json", ".git/config"] {
+            registry
+                .run_shell_tool(write(target).as_object().unwrap(), "", &cancel)
+                .unwrap();
+        }
+        assert_eq!(std::fs::read(&policy_file).unwrap(), saved_policy);
+        assert!(!root.join(".git/config").exists());
 
         registry.restrict_execution(true, false);
         let result: Value = serde_json::from_str(
