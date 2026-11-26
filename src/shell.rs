@@ -26,6 +26,7 @@ use crate::harness::sandbox::{
 };
 use crate::platform::{TrackedChild, configure_process_group, display_path};
 
+mod environment;
 pub mod log;
 pub mod selection;
 use log::ShellOutputLog;
@@ -393,6 +394,16 @@ pub fn run_shell_session(
     };
     if !options.load_config {
         launch.env_remove("ENV").env_remove("BASH_ENV");
+    }
+    launch.envs(environment::non_interactive_environment(options.pty));
+    // A clean shell reads no profile, so give it the login PATH that a GUI
+    // launch of Yeet would otherwise lack. Sandboxes keep their own PATH.
+    if unrestricted
+        && !options.load_config
+        && !options.login
+        && let Some(path) = environment::command_path()
+    {
+        launch.env("PATH", path);
     }
     if let Some(file) = &cwd_report
         && select(options.shell.as_deref().unwrap_or("auto"))?.kind == selection::ShellKind::Cmd

@@ -670,11 +670,9 @@ impl McpServer {
                 }
                 arguments = job;
                 execution_name = "shell_job".into();
-            } else {
-                // Native execution performs the same command/argv validation
-                // and sandbox checks for both native and MCP callers.
-                arguments.entry("mode").or_insert_with(|| json!("direct"));
             }
+            // Native execution performs the same command/argv validation and
+            // sandbox checks for both native and MCP callers.
         } else if name == "web" {
             let action = arguments
                 .remove("action")

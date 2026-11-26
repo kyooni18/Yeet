@@ -371,16 +371,11 @@ fn render_known_result(tool_name: &str, value: &Value) -> Option<String> {
     {
         let mut out = String::new();
         append_shell_receipt(&mut out, object);
-        if let Some(stdout) = text("stdout") {
-            if !stdout.trim_end().is_empty() {
-                push_line(&mut out, stdout.trim_end());
-            }
+        if let Some(stdout) = text("stdout").filter(|value| !value.trim_end().is_empty()) {
+            push_line(&mut out, stdout.trim_end());
         }
         if let Some(stderr) = text("stderr").filter(|value| !value.trim().is_empty()) {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(stderr.trim_end());
+            push_line(&mut out, &format!("[stderr]\n{}", stderr.trim_end()));
         }
         if let Some(summary) = text("summary") {
             push_line(&mut out, summary);
@@ -394,7 +389,10 @@ fn render_known_result(tool_name: &str, value: &Value) -> Option<String> {
         {
             push_line(&mut out, diagnostic);
         }
-        if let Some(artifact) = text("artifactId") {
+        let shown_in_full = shell_output_shown_in_full(object);
+        if let Some(artifact) = text("artifactId")
+            && !shown_in_full
+        {
             push_line(
                 &mut out,
                 &format!(
@@ -411,7 +409,18 @@ fn render_known_result(tool_name: &str, value: &Value) -> Option<String> {
         {
             push_line(&mut out, "[output truncated]");
         }
-        if let Some(cwd) = text("shellCwd") {
+        if let Some(note) = text("sandboxNote") {
+            push_line(&mut out, &format!("[sandbox: {note}]"));
+        }
+        if let Some(note) = text("cdNote") {
+            push_line(&mut out, &format!("[{note}]"));
+        }
+        // The cwd only matters to the model when it moved.
+        if let Some(note) = text("cwdNote") {
+            push_line(&mut out, &format!("[shell cwd: {note}]"));
+        } else if text("cdNote").is_some()
+            && let Some(cwd) = text("shellCwd")
+        {
             push_line(&mut out, &format!("[shell cwd: {cwd}]"));
         }
         return Some(if out.is_empty() {
@@ -547,7 +556,9 @@ fn render_known_result(tool_name: &str, value: &Value) -> Option<String> {
 
 fn append_shell_receipt(out: &mut String, object: &serde_json::Map<String, Value>) {
     let text = |key: &str| object.get(key).and_then(Value::as_str);
-    if let Some(job) = text("jobId") {
+    if let Some(job) = text("jobId")
+        && !shell_output_shown_in_full(object)
+    {
         let state = text("state")
             .or_else(|| text("status"))
             .unwrap_or("unknown");
@@ -559,9 +570,17 @@ fn append_shell_receipt(out: &mut String, object: &serde_json::Map<String, Value
         );
     }
     if let Some(code) = object.get("exitCode").and_then(Value::as_i64)
-        && (code != 0 || object.contains_key("jobId"))
+        && code != 0
     {
-        push_line(out, &format!("[exit code {code}]"));
+        let no_matches = object.get("noMatches").and_then(Value::as_bool) == Some(true);
+        push_line(
+            out,
+            &if no_matches {
+                "[exit code 1: no matches]".to_owned()
+            } else {
+                format!("[exit code {code}]")
+            },
+        );
     }
     if object.get("timedOut").and_then(Value::as_bool) == Some(true) {
         push_line(out, "[timed out]");
@@ -584,6 +603,21 @@ fn append_shell_receipt(out: &mut String, object: &serde_json::Map<String, Value
     if let Some(error) = text("captureError") {
         push_line(out, &format!("[capture error: {error}]"));
     }
+}
+
+/// A finished command whose whole output is already shown needs no job
+/// handle; pointing at retained output only invites a redundant read.
+fn shell_output_shown_in_full(object: &serde_json::Map<String, Value>) -> bool {
+    let flag = |key: &str| object.get(key).and_then(Value::as_bool);
+    object.contains_key("exitCode")
+        && object
+            .get("state")
+            .and_then(Value::as_str)
+            .is_none_or(|state| state == "exited")
+        && flag("responseTruncated") != Some(true)
+        && flag("captureComplete") != Some(false)
+        && flag("stdoutTruncated") != Some(true)
+        && flag("stderrTruncated") != Some(true)
 }
 
 fn push_line(out: &mut String, line: &str) {
@@ -872,7 +906,33 @@ mod tests {
                 "run_shell",
                 json!({"exitCode": 2, "stdout": null, "stderr": "boom\n"})
             ),
-            "[exit code 2]\nboom"
+            "[exit code 2]\n[stderr]\nboom"
+        );
+        // A complete, finished command shows only its output; job handles,
+        // artifacts and an unchanged cwd would just invite redundant reads.
+        assert_eq!(
+            render(
+                "run_shell",
+                json!({"jobId": "j", "state": "exited", "exitCode": 0, "stdout": "ok\n",
+                    "captureComplete": true, "responseTruncated": false,
+                    "artifactId": "a", "artifactComplete": true, "shellCwd": "/repo"})
+            ),
+            "ok"
+        );
+        assert_eq!(
+            render(
+                "run_shell",
+                json!({"exitCode": 1, "noMatches": true, "stdout": null, "stderr": null})
+            ),
+            "[exit code 1: no matches]"
+        );
+        assert_eq!(
+            render(
+                "run_shell",
+                json!({"exitCode": 1, "stderr": "Operation not permitted\n",
+                    "sandboxNote": "Ran in Yeet's sandbox."})
+            ),
+            "[exit code 1]\n[stderr]\nOperation not permitted\n[sandbox: Ran in Yeet's sandbox.]"
         );
         assert_eq!(
             render(

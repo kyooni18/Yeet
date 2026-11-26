@@ -12,7 +12,7 @@ use super::shell_jobs::{
 use std::time::Duration;
 
 impl ToolRegistry {
-    /// Executes a shell command under sandbox/approval policy and selects direct or actor output.
+    /// Executes a shell command under sandbox/approval policy.
     pub(super) fn run_shell_tool(
         &mut self,
         object: &Map<String, Value>,
@@ -261,12 +261,16 @@ impl ToolRegistry {
             allow_write = true;
         }
         let cache_safe_inspection = restricted.is_none() && shell_is_inspection(&command);
+        // Sandboxed commands may write inside the project, as builds and
+        // generators need to; outside writes and network stay blocked, and the
+        // operations classified above still asked first. Read-only agents keep
+        // a read-only workspace.
+        let workspace_writable = allow_write || !self.catalog.deny_writes;
+        // `mode` no longer changes anything; older callers may still send it.
         let requested_mode = object.get("mode").and_then(Value::as_str).unwrap_or("auto");
         if !matches!(requested_mode, "auto" | "direct" | "actor") {
             bail!("run_shell mode must be auto, direct, or actor");
         }
-        let actor =
-            requested_mode == "actor" || (requested_mode == "auto" && shell_actor_route(&command));
         // A foreground command that outlives its window keeps running as a job
         // instead of being killed, so the window only bounds how long the model
         // is blocked. An explicit timeoutSeconds is a real deadline.
@@ -303,7 +307,7 @@ impl ToolRegistry {
             timeout_seconds: job_timeout,
             capture_bytes: 64 * 1024,
             track_cwd: !background,
-            allow_write,
+            allow_write: workspace_writable,
             unrestricted,
             force_sandboxed: hard_confined,
             artifacts: self.artifacts_enabled.then(|| self.artifacts.clone()),
@@ -345,7 +349,7 @@ impl ToolRegistry {
                     &AtomicBool::new(false),
                 );
                 let _ = self.shell_jobs.take_finished(&job_id);
-                if allow_write || unrestricted {
+                if workspace_writable || unrestricted {
                     self.evidence.workspace_write_generation =
                         self.evidence.workspace_write_generation.wrapping_add(1);
                     self.invalidate_workspace_cache();
@@ -397,7 +401,7 @@ impl ToolRegistry {
         // A failed or timed-out command may already have changed files. Do not
         // keep cached workspace evidence merely because no ShellResult arrived.
         let output = result.map_err(|error| {
-            if allow_write || unrestricted {
+            if workspace_writable || unrestricted {
                 self.evidence.workspace_write_generation =
                     self.evidence.workspace_write_generation.wrapping_add(1);
                 self.invalidate_workspace_cache();
@@ -431,13 +435,30 @@ impl ToolRegistry {
         let result = self.shell_result(
             &command,
             output,
-            actor,
             allow_write,
             restricted.is_some(),
-            unrestricted,
+            unrestricted || workspace_writable,
             cache_safe_inspection,
         )?;
         let mut value: Value = serde_json::from_str(&result)?;
+        // grep-like commands exit 1 for "nothing found", which is not a failure.
+        if value["exitCode"] == json!(1)
+            && value["stdout"]
+                .as_str()
+                .is_none_or(|text| text.trim().is_empty())
+            && value["stderr"]
+                .as_str()
+                .is_none_or(|text| text.trim().is_empty())
+            && is_search_command(&command)
+        {
+            value["noMatches"] = json!(true);
+        }
+        if !unrestricted
+            && value["succeeded"] == json!(false)
+            && let Some(note) = sandbox_denial_note(&value, &shell_root, workspace_writable)
+        {
+            value["sandboxNote"] = json!(note);
+        }
         let capture = event_log.snapshot();
         value["jobId"] = json!(job_id);
         value["state"] = json!("exited");
@@ -536,26 +557,26 @@ impl ToolRegistry {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// `may_write` is whether the command could change the workspace at all
+    /// (unrestricted, or a writable sandbox).
     fn shell_result(
         &mut self,
         command: &str,
         output: crate::shell::ShellResult,
-        actor: bool,
         allow_write: bool,
         restricted: bool,
-        unrestricted: bool,
+        may_write: bool,
         cache_safe_inspection: bool,
     ) -> Result<String> {
         let command = command.to_owned();
-        if allow_write || (unrestricted && !cache_safe_inspection) {
+        if allow_write || (may_write && !cache_safe_inspection) {
             if allow_write || restricted {
                 self.evidence.workspace_write_generation =
                     self.evidence.workspace_write_generation.wrapping_add(1);
             }
             self.invalidate_workspace_cache();
         }
-        self.shell_output_result(&command, output, actor)
+        self.shell_output_result(&command, output)
     }
 
     /// Shows the model the real output: whole when it fits, otherwise a head
@@ -567,7 +588,6 @@ impl ToolRegistry {
         &mut self,
         command: &str,
         output: crate::shell::ShellResult,
-        actor: bool,
     ) -> Result<String> {
         let stdout = output.stdout.clone().unwrap_or_default();
         let stderr = output.stderr.clone().unwrap_or_default();
@@ -575,9 +595,6 @@ impl ToolRegistry {
         if complete && stdout.len() + stderr.len() <= SHELL_INLINE_OUTPUT_BYTES {
             let mut value = serde_json::to_value(&output)?;
             value["responseTruncated"] = json!(false);
-            if actor {
-                value["route"] = json!("actor");
-            }
             return Ok(value.to_string());
         }
         let diagnostics = if output.succeeded {
@@ -585,7 +602,7 @@ impl ToolRegistry {
         } else {
             shell_diagnostic_lines(&output, 8)
         };
-        let mut value = json!({
+        let value = json!({
             "command": command,
             "workingDirectory": output.working_directory,
             "exitCode": output.exit_code,
@@ -601,9 +618,6 @@ impl ToolRegistry {
             "stderr": output_window(&stderr, SHELL_STDERR_WINDOW_BYTES),
             "diagnostics": diagnostics,
         });
-        if actor {
-            value["route"] = json!("actor");
-        }
         Ok(value.to_string())
     }
 }
@@ -781,80 +795,105 @@ fn take_cwd_report(stdout: &mut String) -> Option<String> {
     (!path.is_empty()).then_some(path)
 }
 
-/// Returns whether a command should default to actor-mode evaluation.
-fn shell_actor_route(command: &str) -> bool {
-    let lower = command.trim().to_ascii_lowercase();
-    [
-        "cargo test",
-        "cargo build",
-        "swift test",
-        "swift build",
-        "npm test",
-        "npm run",
-        "pnpm ",
-        "yarn ",
-        "bun test",
-        "xcodebuild",
-        "make",
-        "cmake",
-        "pytest",
-        "go test",
-        "gradle",
-    ]
-    .iter()
-    .any(|prefix| lower.starts_with(prefix))
-        || lower.contains(" | ")
-        || lower.contains("&&")
-        || lower.contains('\n')
+fn is_search_command(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    match words.next() {
+        Some("grep" | "egrep" | "fgrep" | "rg") => true,
+        Some("git") => words.next() == Some("grep"),
+        _ => false,
+    }
 }
 
-/// Returns whether a command is a cache-safe read-only inspection.
-pub(super) fn shell_is_inspection(command: &str) -> bool {
-    let lower = command.trim().to_ascii_lowercase();
-    [
-        "cat ",
-        "head ",
-        "tail ",
-        "sed ",
-        "awk ",
-        "grep ",
-        "rg ",
-        "ls",
-        "find ",
-        "tree ",
-        "pwd",
-        "git status",
-        "git diff",
-        "git log",
-        "git show",
-        "git rev-parse",
-        "git ls-files",
-        "git ls-tree",
-        "git grep",
-        "stat ",
-        "wc ",
-        "file ",
-        "ps ",
-        "pgrep ",
-        "lsof ",
-        "shasum ",
-        "sha256sum ",
-        "md5 ",
-        "which ",
-        "command -v ",
-        "type -a ",
-        "test ",
-        "uname",
-        "sw_vers",
-    ]
-    .iter()
-    .any(|prefix| {
-        lower.starts_with(prefix)
-            || lower.contains(&format!("; {prefix}"))
-            || lower.contains(&format!("&& {prefix}"))
-            || lower.contains(&format!("| {prefix}"))
-            || lower.contains(&format!("\n{prefix}"))
+/// Names the sandbox rule behind a failed sandboxed command, so the model
+/// can ask for the right permission instead of guessing at EPERM.
+fn sandbox_denial_note(result: &Value, root: &Path, workspace_writable: bool) -> Option<String> {
+    const NETWORK: &[&str] = &[
+        "Could not resolve host",
+        "nodename nor servname",
+        "Name or service not known",
+        "Temporary failure in name resolution",
+        "Network is unreachable",
+        "getaddrinfo",
+        "ENOTFOUND",
+        "EAI_AGAIN",
+    ];
+    const FILES: &[&str] = &[
+        "Operation not permitted",
+        "Permission denied",
+        "Read-only file system",
+        "EPERM",
+        "EACCES",
+    ];
+    let output = [&result["stderr"], &result["stdout"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let ask = "If the command needs it, call request_shell_permission with the exact command and a reason.";
+    if NETWORK.iter().any(|marker| output.contains(marker)) {
+        return Some(format!(
+            "Ran in Yeet's sandbox, which blocks network access. {ask}"
+        ));
+    }
+    FILES.iter().any(|marker| output.contains(marker)).then(|| {
+        let writes = if workspace_writable {
+            format!("writes are allowed only inside {}", root.display())
+        } else {
+            format!("{} is read-only for this session", root.display())
+        };
+        format!(
+            "Ran in Yeet's sandbox: {writes} and in a scratch HOME/TMPDIR, and most files outside the project (including your home directory) are not readable. {ask}"
+        )
     })
+}
+
+/// Returns whether a command is a cache-safe read-only inspection: every
+/// segment is a known reader, with no redirection or substitution that could
+/// write files or run something else.
+pub(super) fn shell_is_inspection(command: &str) -> bool {
+    if command.contains(['>', '`']) || command.contains("$(") || command.contains("<(") {
+        return false;
+    }
+    let segments = crate::shell::split_shell_segments(command);
+    !segments.is_empty()
+        && segments
+            .iter()
+            .all(|segment| segment_is_inspection(&crate::shell::command_words(segment)))
+}
+
+fn segment_is_inspection(words: &[String]) -> bool {
+    let Some(first) = words.first() else {
+        return true;
+    };
+    let name = Path::new(first)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(first)
+        .to_ascii_lowercase();
+    let rest = &words[1..];
+    let has = |flags: &[&str]| rest.iter().any(|word| flags.contains(&word.as_str()));
+    match name.as_str() {
+        "cat" | "head" | "tail" | "grep" | "rg" | "ls" | "tree" | "pwd" | "stat" | "wc"
+        | "file" | "ps" | "pgrep" | "lsof" | "shasum" | "sha256sum" | "md5" | "which" | "test"
+        | "uname" | "sw_vers" => true,
+        "sed" => !rest
+            .iter()
+            .any(|word| word.starts_with("--in-place") || word.starts_with("-i")),
+        "awk" => !rest.iter().any(|word| word.contains("system(")),
+        "find" => !has(&[
+            "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf",
+            "-fls",
+        ]),
+        "git" => matches!(
+            rest.first().map(String::as_str),
+            Some(
+                "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "ls-tree" | "grep"
+            )
+        ),
+        "command" => rest.first().is_some_and(|word| word == "-v"),
+        "type" => true,
+        _ => false,
+    }
 }
 
 impl ToolRegistry {
@@ -985,6 +1024,50 @@ mod process_execution_tests {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod sandbox_write_tests {
+    use super::*;
+
+    #[test]
+    fn sandboxed_commands_write_the_project_unless_the_agent_is_read_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let store = SandboxStore::new(&root).unwrap();
+        let mut policy = store.load().unwrap();
+        policy.mode = SandboxMode::Sandboxed;
+        policy.workspace_read = crate::harness::sandbox::WorkspaceRead::All;
+        store.save(&policy).unwrap();
+        let mut registry = ToolRegistry::new_with_bridge_handle(
+            BridgeHandle::lazy_for_workspace(root.clone()),
+            root.clone(),
+            WorkerRegistry::new(Vec::new()).unwrap(),
+            PermissionBroker::default(),
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let write = |name: &str| json!({"command": format!("echo built > {name}")});
+        registry
+            .run_shell_tool(write("built.txt").as_object().unwrap(), "", &cancel)
+            .unwrap();
+        assert!(root.join("built.txt").exists());
+
+        registry.restrict_execution(true, false);
+        let result: Value = serde_json::from_str(
+            &registry
+                .run_shell_tool(write("denied.txt").as_object().unwrap(), "", &cancel)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!root.join("denied.txt").exists());
+        assert!(
+            result["sandboxNote"]
+                .as_str()
+                .unwrap()
+                .contains("read-only")
+        );
+    }
+}
+
 #[cfg(all(test, unix))]
 mod redundant_cd_tests {
     use super::leading_cd_target;
@@ -1045,5 +1128,33 @@ mod redundant_cd_tests {
             None
         );
         assert_eq!(leading_cd_target("cd ~root && ls", &cwd, Some(&cwd)), None);
+    }
+}
+
+#[cfg(test)]
+mod inspection_tests {
+    use super::shell_is_inspection;
+
+    #[test]
+    fn only_pure_readers_skip_workspace_cache_invalidation() {
+        for command in [
+            "ls -la",
+            "git status && git diff",
+            "rg foo | head -5",
+            "find . -name '*.rs'",
+        ] {
+            assert!(shell_is_inspection(command), "{command}");
+        }
+        for command in [
+            "cat a > b",
+            "ls; python3 -c 'open(\"x\",\"w\")'",
+            "find . -name '*.tmp' -delete",
+            "grep x $(touch y)",
+            "sed -i '' s/a/b/ f",
+            "git checkout main",
+            "cargo build",
+        ] {
+            assert!(!shell_is_inspection(command), "{command}");
+        }
     }
 }

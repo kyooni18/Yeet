@@ -88,7 +88,9 @@ pub struct SandboxLimits {
 impl Default for SandboxLimits {
     fn default() -> Self {
         Self {
-            wall_time_seconds: 30,
+            // Foreground waits already yield to a job handle, so the sandbox
+            // does not need a short deadline; builds and test suites run long.
+            wall_time_seconds: 86_400,
             max_stdout_bytes: 1_048_576,
             max_stderr_bytes: 1_048_576,
             max_memory_bytes: 536_870_912,
@@ -98,6 +100,16 @@ impl Default for SandboxLimits {
 }
 
 impl SandboxLimits {
+    /// The built-in limits before November 2026. Saved policies still holding
+    /// exactly these were never tuned by the user, so they load as the current
+    /// defaults instead of killing sandboxed commands after 30 seconds.
+    fn legacy_default() -> Self {
+        Self {
+            wall_time_seconds: 30,
+            ..Self::default()
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !(1..=86_400).contains(&self.wall_time_seconds) {
             bail!("invalid wallTimeSeconds");
@@ -302,6 +314,11 @@ impl TryFrom<PolicyDocument> for SandboxPolicy {
             validate_secret_id(id)?;
         }
         document.limits.validate()?;
+        let limits = if document.limits == SandboxLimits::legacy_default() {
+            SandboxLimits::default()
+        } else {
+            document.limits
+        };
         let mut policy = Self {
             mode: document.mode,
             auto_approve: document.auto_approve,
@@ -311,7 +328,7 @@ impl TryFrom<PolicyDocument> for SandboxPolicy {
             network_allow,
             environment: document.environment,
             secret_ids: document.secret_ids.into_iter().collect(),
-            limits: document.limits,
+            limits,
         };
         policy.normalize_network();
         Ok(policy)
@@ -532,4 +549,24 @@ fn reject_symlink(path: &Path) -> Result<()> {
         bail!("Refusing sandbox policy symlink: {}", path.display());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn untouched_legacy_limits_load_as_current_defaults() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = SandboxStore::new(directory.path()).unwrap();
+        let mut policy = SandboxPolicy {
+            limits: SandboxLimits::legacy_default(),
+            ..SandboxPolicy::default()
+        };
+        store.save(&policy).unwrap();
+        assert_eq!(store.load().unwrap().limits, SandboxLimits::default());
+        policy.limits.wall_time_seconds = 60;
+        store.save(&policy).unwrap();
+        assert_eq!(store.load().unwrap().limits.wall_time_seconds, 60);
+    }
 }

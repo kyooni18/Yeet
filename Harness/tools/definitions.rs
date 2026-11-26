@@ -39,7 +39,7 @@ pub(super) const BUILTIN_CAPABILITIES: &[BuiltinCapabilityDescriptor] = &[
     BuiltinCapabilityDescriptor {
         id: "builtin:shell",
         name: "Shell",
-        description: "Run commands with run_shell. In sandboxed mode, mutating or outside-project execution asks for approval; unlimited mode runs without sandbox restrictions. Builds/tests/noisy commands can use actor mode. Use run_shell background=true for detached work, then shell_job action=wait for event-driven completion or fixed-rate monitoring without model polling.",
+        description: "Run commands with run_shell. In sandboxed mode, commands can write inside the project but not outside it or to the network, and destructive or repository-changing commands (rm, git commit, installs) ask for approval; unlimited mode runs without sandbox restrictions. Use run_shell background=true for detached work, then shell_job action=wait for event-driven completion or fixed-rate monitoring without model polling.",
     },
     BuiltinCapabilityDescriptor {
         id: "builtin:computer-use",
@@ -153,7 +153,7 @@ pub(super) fn base_tool_definitions() -> Vec<ToolDefinition> {
         ),
         ToolDefinition::new(
             "run_shell",
-            "Run one command: `command` (shell syntax) or `executable` with literal `args` (no shell parsing). Both run under the same sandbox and approval rules. The shell starts clean and non-interactive; loadConfig and login opt in. Only the working directory persists between calls, not variables or functions; commands already start in the current directory (see shellCwd), so never prefix `cd <dir> &&` (write `ls`, not `cd /repo && ls`; a leading cd is rewritten and flagged in cdNote); workingDirectory sets the directory for this call. yieldSeconds (default 120) ends the foreground wait and leaves the process running under its jobId; timeoutSeconds is a hard deadline. Output of finished and running commands is retained under jobId: page it with shell_job action=output, or wait with action=wait. Check the capture fields before treating an excerpt as complete. mode routes output; it does not change how the process launches.",
+            "Run one command: `command` (shell syntax) or `executable` with literal `args` (no shell parsing). Both run under the same sandbox and approval rules. The shell starts clean and non-interactive; loadConfig and login opt in. Only the working directory persists between calls, not variables or functions; commands already start in the current directory (see shellCwd), so never prefix `cd <dir> &&` (write `ls`, not `cd /repo && ls`; a leading cd is rewritten and flagged in cdNote); workingDirectory sets the directory for this call. yieldSeconds (default 120) ends the foreground wait and leaves the process running under its jobId; timeoutSeconds is a hard deadline. Output of finished and running commands is retained under jobId: page it with shell_job action=output, or wait with action=wait. Check the capture fields before treating an excerpt as complete. Commands run without pagers or prompts (PAGER=cat, GIT_EDITOR=true, GIT_TERMINAL_PROMPT=0).",
             shell_execution_schema(),
         ),
         ToolDefinition::new(
@@ -283,7 +283,6 @@ fn shell_execution_schema() -> serde_json::Value {
             "login":{"type":"boolean"},
             "purpose":{"type":"string"},
             "workingDirectory":{"type":"string"},
-            "mode":{"type":"string","enum":["auto","direct","actor"]},
             "timeoutSeconds":{"type":"integer","minimum":1,"maximum":86400},
             "yieldSeconds":{"type":"integer","minimum":1,"maximum":86400},
             "background":{"type":"boolean"},

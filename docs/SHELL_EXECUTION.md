@@ -42,3 +42,36 @@ truncated output or an explicit shell exit can prevent reporting. Git Bash uses
 its native Windows-path `pwd -W` for this trailer. Windows AppContainer also has its existing output/transcript and
 job cancellation limitations. No fallback to an unrestricted process is made
 when a sandbox cannot run the selected executable.
+
+## Environment and sandbox defaults
+
+Every model-run command gets `PAGER`, `GIT_PAGER`, `GH_PAGER` and `MANPAGER`
+set to `cat`, plus `NO_COLOR=1`, `PIP_PROGRESS_BAR=off`, `TQDM_DISABLE=1` and
+`YEET_AGENT=1`. Pipe-mode commands also get `TERM=dumb`,
+`GIT_TERMINAL_PROMPT=0` and `GIT_EDITOR=true` (git keeps its prepared message
+instead of waiting on an editor); PTY jobs keep their terminal and may prompt.
+The Windows AppContainer path does not apply these yet.
+
+Unsandboxed Unix commands that start clean (no `loadConfig`/`login`) get the
+user's login-shell `PATH` in front of Yeet's own, so a Yeet started from Finder,
+the Dock or launchd still finds Homebrew, cargo, nvm and similar tools. The
+`PATH` is captured once per process from `$SHELL -l -i` (falling back to the
+passwd entry) with a 5-second limit; only `PATH` is taken, never aliases or
+functions. Set `YEET_SHELL_LOGIN_PATH=0` to skip it. Sandboxed commands keep
+their own `PATH` of trusted tool directories.
+
+In sandboxed mode the project is writable, so builds, generators and test
+outputs work; writes outside the project, network access and most reads
+outside it remain blocked, and classified operations (`rm`, mutating git,
+dependency installs) still ask first. Agents restricted to read-only keep a
+read-only project. When a sandboxed command fails with a permission or
+name-resolution error, the result carries `sandboxNote` naming the rule and
+the escalation path. Sandbox wall time defaults to 24 hours, since foreground
+waits already yield to job handles; saved policies whose limits exactly match
+the old built-in defaults (30 seconds) load with the new defaults.
+
+The model sees a finished command's output alone when it was shown in full:
+the job handle, retained-artifact pointer, `[exit code 0]` and an unchanged cwd
+are omitted. Non-zero exits are shown, stderr is labeled `[stderr]`, and an
+empty `grep`/`rg`/`git grep` exit 1 renders as `no matches`. The `mode`
+argument no longer exists in the schema and is ignored if sent.
