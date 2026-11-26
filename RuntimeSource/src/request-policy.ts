@@ -41,14 +41,19 @@ function normalizeOpenAIEffort(model: string, requested: ReasoningLevel): Reason
   return requested;
 }
 
+/** Parse `claude-<family>-<major>[.-<minor>]` ignoring dated suffixes (8 digits) and case. */
+function claudeVersion(model: string): { family: string; major: number; minor: number } | undefined {
+  const match = /^claude-(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?:[.-](\d{1,2}))?(?![\d])/i.exec(model.trim());
+  if (!match) return undefined;
+  return { family: (match[1] ?? "").toLowerCase(), major: Number(match[2]), minor: Number(match[3] ?? 0) };
+}
+
 function anthropicEffort(model: string, requested: ReasoningLevel): ReasoningLevel | undefined {
-  const modern = /^claude-(?:fable|mythos|opus)-5(?:\.|-|$)/.test(model)
-    || /^claude-sonnet-5(?:\.|-|$)/.test(model)
-    || /^claude-opus-4[.-](?:7|8)(?:-|$)/.test(model)
-    || /^claude-(?:sonnet|opus)-4[.-]6(?:-|$)/.test(model);
+  const version = claudeVersion(model);
+  if (!version) return undefined;
+  const modern = version.major >= 5 || (version.major === 4 && version.minor >= 6 && version.family !== "haiku");
   if (!modern) return undefined;
-  if ((requested === "xhigh" || requested === "max")
-      && /^claude-(?:sonnet|opus)-4[.-]6(?:-|$)/.test(model)) return "high";
+  if ((requested === "xhigh" || requested === "max") && version.major === 4 && version.minor === 6) return "high";
   return requested;
 }
 
