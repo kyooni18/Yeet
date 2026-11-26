@@ -226,7 +226,7 @@ Output is pretty-printed JSON (`serde_json::to_string_pretty`) to stdout; worksp
 ## B.13 UNVERIFIED (Part B)
 | ID | Item | What was checked |
 |---|---|---|
-| U-05-01 | Exact BERT hyper-parameters/tokenizer behaviour of `config.json`/`tokenizer.json` | Files are downloaded artifacts with pinned SHA-256; contents not inspected here (standard all-MiniLM-L6-v2) |
+| U-05-01 | Exact BERT hyper-parameters/tokenizer behaviour of `config.json`/`tokenizer.json` | Files are downloaded artifacts with pinned SHA-256 (612 B config, 466 247 B tokenizer); not present in the repo, so not inspected. Porting hint from the public all-MiniLM-L6-v2 model card (NOT verified against these artifacts): BERT-base-style uncased WordPiece, 6 layers, hidden 384, 12 heads, intermediate 1536, vocab 30522, max positions 512, GELU, layer-norm eps 1e-12. Code-verified facts: dims 384, max 256 tokens incl. [CLS]/[SEP], no padding/truncation, zero token-type ids, no attention mask, mean over all token states, L2 norm. A port must download the same pinned files and verify the hashes |
 | U-05-02 | Sidecar `embed` request implementation | Only the Rust caller (`probe_cloud_profile`) was read; sidecar TS provider code is Ch07 territory |
 | U-05-03 | `ensure_workspace_id` (workspace identity file) | Defined in the session store (Ch01 §session_store); only its call sites were read here |
 | U-05-04 | Memory TUI rendering and `/memories` flows | Out of scope (frontend); `LocalMemoryManager` API is specified above |
