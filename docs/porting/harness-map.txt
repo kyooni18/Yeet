@@ -1,0 +1,2916 @@
+# Yeet harness item map (Rust -> Swift porting). Regenerate: see docs/porting/rsmap.py header.
+# @file | S struct{f:T} | E enum{V,V(T),V{f:T}} | T trait (+ "  .method") | I Type[:Trait] (+ "  .method")
+# F free fn | A type alias | C const/static | M module. pub/bodies/tests stripped.
+@Harness/agent.rs
+M api
+M cache
+M context
+M coordinator_support
+M goal
+M history
+M hooks
+M job
+M limits
+M loop_budget
+M model_stream
+M nested_instructions
+M phase
+M policy
+M progress
+M repo_context
+M request_assembly
+M session
+M session_controls
+M tool_discovery
+M tool_protocol
+M tool_round
+M turn_setup
+M turn_state
+F model_call_cache_diagnostics(request:&CallRequest,usage:Option<&crate::core::Usage>,)->Value
+S AgentCoordinator{runtime_agent_id:Option<crate::agents::AgentId>,bridge:BridgeHandle,registry:ToolRegistry,history:Vec<Message>,retained_debate_knowledge:Vec<crate::debate::RetainedDebateKnowledge>,context_key:String,context_memory:context::ContextMemory,cache_continuity:cache::ContinuityTracker,submitted_context_updates:Vec<Message>,previous_turn_working_state:Option<String>,attached_skills:HashSet<String>,skill_instruction_history:HashSet<String>,warm_tool_names:Vec<String>,warm_tool_search_enabled:bool,stream_idle_timeout:std::time::Duration,hooks:hooks::HookEngine}
+I AgentCoordinator
+  .run_turn<F>(&mut self,request:AgentTurnRequest<'_>,goal_mode:&AtomicBool,infinite_goal:&AtomicBool,goal_input:&str,emit:&mut F,)->Result<AgentRunOutcome> where F:FnMut(AgentEvent),
+  .rollover(&mut self,current_request:&Message,handoff:Message,loop_budget:&mut LoopBudget,)->Result<()>
+@Harness/agent/api.rs
+E AgentRunOutcome{Completed,CompletedUnverified{reason:String,},GoalPaused{reason:String,},AutonomousIdle{reason:String,}}
+E AgentEvent{ModelAttemptStarted{diagnostics:Value,},ModelAttemptFinished(Value,Option<Usage>),Start,ReasoningStart,ProviderActivity{title:String,detail:Option<String>,},ReasoningDelta(String),ReasoningSummaryDelta(String),TextDelta(String),PromoteAssistantText(String),DiscardAssistantText(String),ToolCallDelta{index:usize,id:Option<String>,name:Option<String>,arguments_delta:Option<String>,},ToolCall{index:usize,call:ToolCall,},ToolExecutionStarted(ToolCall),ToolExecutionFinished{call:ToolCall,succeeded:bool,result:String,raw:Option<String>,},ToolProgress{call:ToolCall,result:String,},ToolExecutionSuppressed{call:ToolCall,reason:String,},AuxiliaryUsage{usage:Usage,already_counted_calls:u64,},GoalCheckpoint{epoch:u64,reason:String,},GoalJudge{passed:bool,reason:String,},GoalRetry{attempt:u32,delay_ms:u64,error:String,},Finished{reason:String,usage:Option<Usage>,}}
+S AgentRunRequest<'a>{input:&'a str,images:Vec<ImageAttachment>,model:&'a str,reasoning_level:&'a str,attached_capabilities:Option<Vec<String>>,disabled_capabilities:Vec<String>,goal_mode:Arc<AtomicBool>,infinite_goal:Arc<AtomicBool>,cancel:Arc<AtomicBool>,continuation:bool}
+S AgentTurnRequest<'a>{input:&'a str,images:Vec<ImageAttachment>,model:&'a str,reasoning_level:&'a str,attached_capabilities:Option<Vec<String>>,cancel:&'a AtomicBool,continuation:bool,goal_retry_reason:Option<&'a str>}
+@Harness/agent/cache.rs
+S ContinuityTracker{scope:Option<String>,previous_history:Option<Vec<Message>>,previous_wire_history:Option<Vec<Message>>,previous_base_prefix:Option<Vec<Message>>,previous_tool_envelope_hash:Option<String>,previous_tool_names:Vec<String>,cache_epoch:u64}
+I ContinuityTracker
+  .rebind_session(&mut self,previous:Option<&str>,next:Option<&str>)
+  .diagnostics(&mut self,request:&CallRequest)->Value
+F prefix_continuity(previous:Option<&[Message]>,current:&[Message],)->(Option<bool>,Option<usize>,Option<usize>,Option<usize>)
+F canonical_wire_history(request:&CallRequest)->Vec<Message>
+F canonical_history(request:&CallRequest)->Vec<Message>
+F canonical_base_prefix(request:&CallRequest)->Vec<Message>
+F insert_turn_stable_overlays(messages:&mut Vec<Message>,input:&str,overlays:&[Message],)
+F advance_turn_cache_breakpoints(messages:&mut[Message],input:&str)
+F canonical_tool_schema_json(tools:&[ToolDefinition])->Vec<u8>
+F diagnostics(request:&CallRequest)->Value
+F usage_diagnostics(request_diagnostics:&Value,usage:Option<&Usage>)->Value
+F sha256_hex(bytes:&[u8])->String
+@Harness/agent/context.rs
+C CONTEXT_COMPACTION_RESERVE_TOKENS:u64
+S Window{id:String,number:usize}
+S State{windows:Vec<Window>,active:Vec<Message>,goal:Option<super::goal::GoalJob>}
+I State: Default
+  .default()->Self
+S ContextMemory{state:State,root:Option<PathBuf>,loaded:bool,dirty:bool,rollover_requested:bool,estimated_tokens:u64,capacity:Option<u64>,policy:crate::project_settings::ContextSettings}
+I ContextMemory
+  .goal(&self)->Option<&super::goal::GoalJob>
+  .goal_mut(&mut self)->Option<&mut super::goal::GoalJob>
+  .start_goal(&mut self,objective:&str,continuation:bool)->String
+  .bind(&mut self,root:Option<PathBuf>)
+  .load(&mut self,history:&mut Vec<Message>)->Result<()>
+  .sync(&mut self,history:&[Message])->Result<()>
+  .flush(&mut self)->Result<()>
+  .persist(&self)->Result<()>
+  .id(&self)->&str
+  .session_id(&self)->Option<&str>
+  .number(&self)->usize
+  .rollover(&mut self,history:&mut Vec<Message>,objective:Option<&Message>,)->Result<()>
+  .rollover_with_handoff(&mut self,history:&mut Vec<Message>,objective:Option<&Message>,handoff:Option<&Message>,)->Result<()>
+  .orientation(&self)->String
+  .working_budget(&self)->u64
+  .rollover_budget(&self)->u64
+  .compaction_pressure_budget(&self)->u64
+  .status(&self)->Value
+  .execute(&mut self,call:&ToolCall)->Result<String>
+F arg<'a>(a:&'a Value,key:&str)->Result<&'a str>
+F bounded(s:&str,bytes:usize)->String
+F page(s:&str,a:&Value)->Value
+F write_json(path:PathBuf,value:&(impl Serialize + ?Sized))->Result<()>
+F write_json_new(path:PathBuf,value:&(impl Serialize + ?Sized))->Result<()>
+F estimate_messages(messages:&[Message])->Result<u64>
+F is_context_tool(name:&str)->bool
+F tools()->Vec<ToolDefinition>
+C CARRYOVER_MAX_MESSAGES:usize
+C CARRYOVER_MAX_MESSAGE_CHARS:usize
+C CARRYOVER_MAX_TOTAL_CHARS:usize
+C CARRYOVER_HEADER:&str
+F conversation_carryover(history:&[Message],objective:Option<&Message>)->Option<Message>
+F current_run_progress(messages:&[Message])->Option<Message>
+F truncate_chars(text:&str,max_bytes:usize)->String
+F resolve_window_id<'a>(windows:impl Iterator<Item=&'a str>,requested:&str,)->Result<String>
+@Harness/agent/coordinator_support.rs
+F is_internal_coordinator_system_message(message:&Message)->bool
+F render_matching_debate_memory(knowledge:&[crate::debate::RetainedDebateKnowledge],workspace_root:&str,workspace_revision:Option<&str>,)->Option<String>
+F explicit_skill_name(input:&str)->Option<&str>
+F supports_native_deferred_tools(model:&str)->bool
+F supports_anthropic_deferred_tool_references(model:&str)->bool
+F attached_harness_flags(attached:Option<&[String]>)->(bool,bool,bool)
+F capability_guidance(mut snapshot:Value)->String
+F settle_interrupted_context_batch(history:&mut Vec<Message>)
+F check_cancel(cancel:&AtomicBool)->Result<()>
+F configure_tool_access(request:&mut CallRequest,tools:Vec<ToolDefinition>)
+F attached_web_search_capability_result(call:&ToolCall,enabled:bool,)->Option<String>
+@Harness/agent/goal.rs
+C GOAL_JUDGE_SYSTEM_INSTRUCTION:&str
+S GoalJudgeResponse{verdict:String,evidence:Vec<String>,remaining:Vec<String>}
+S GoalVerdict{passed:bool,blocked:bool,reason:String,evidence:Vec<String>,remaining:Vec<String>}
+F parse_goal_verdict(text:&str)->GoalVerdict
+F normalized_items(items:&[String])->Option<Vec<String>>
+F render_goal_evidence(history:&[Message])->String
+S GoalProgress{generation:u64,checkpoint_generation:u64,idle_checkpoints:usize,recoveries:usize}
+E GoalCheckpointAction{Continue,Recover}
+I GoalProgress
+  .record_progress(&mut self)
+  .checkpoint(&mut self,force_recovery:bool)->GoalCheckpointAction
+S GoalJob{objective:String,status:GoalStatus,progress:GoalProgress,epoch:u64,remaining:Vec<String>,assessed_evidence:Vec<String>,observations:Vec<GoalObservation>,next_action:Option<String>,reason:Option<String>,amendments:Vec<String>,blocked_checkpoints:usize}
+E GoalStatus{Running,Recovering,Paused,Succeeded,Cancelled}
+S GoalObservation{window_id:String,item:usize,tool_call_id:String,tool_name:String,succeeded:bool,workspace_mutated:bool,validation_call:bool,excerpt:String}
+I GoalJob
+  .new(objective:&str)->Self
+  .amend(&mut self,instruction:&str)
+  .brief(&self)->String
+  .resumable(&self)->bool
+  .checkpoint(&mut self,verdict:&GoalVerdict)
+  .needs_user(&self)->bool
+  .observe(&mut self,mut observation:GoalObservation)
+@Harness/agent/history.rs
+C TURN_CONTEXT_BOUNDARY:&str
+F append_skill_instruction(history:&mut Vec<Message>,name:&str,instructions:&str)
+F append_context_updates(history:&mut Vec<Message>,previous:&mut Vec<Message>,updates:&[Message],)
+@Harness/agent/hooks.rs
+C DEFAULT_TIMEOUT_SECS:u64
+C MAX_OUTPUT_BYTES:u64
+C STOP_CONTINUATION_LIMIT:usize
+E HookEvent{UserPromptSubmit,PostToolRound,Stop}
+I HookEvent
+  .name(self)->&'static str
+S HookFile{hooks:HashMap<String,Vec<HookDef>>}
+S HookDef{command:String,timeout_secs:Option<u64>,min_interval_secs:Option<u64>}
+S Entry{def:HookDef,last_run:Option<Instant>,last_output:Option<String>}
+S HookEngine{entries:HashMap<&'static str,Vec<Entry>>}
+I HookEngine
+  .load(config_dir:&Path)->Self
+  .from_file(file:HookFile)->Self
+  .run(&mut self,event:HookEvent,cwd:&str,session_id:Option<&str>,)->Option<String>
+F run_command(command:&str,cwd:&str,input:&str,timeout:Duration)->Option<String>
+I AgentCoordinator
+  .run_hooks(&mut self,event:HookEvent)->Option<String>
+@Harness/agent/job.rs
+I AgentCoordinator
+  .run<F>(&mut self,request:AgentRunRequest<'_>,mut emit:F)->Result<AgentRunOutcome> where F:FnMut(AgentEvent),
+  .judge_goal<F>(&self,input:&str,model:&str,reasoning_level:&str,execution_evidence:&turn_state::TurnExecutionEvidence,cancel:&AtomicBool,emit:&mut F,)->Result<(GoalVerdict,Usage,usize)> where F:FnMut(AgentEvent),
+@Harness/agent/limits.rs
+C MALFORMED_TOOL_REPAIR_LIMIT:usize
+C LENGTH_CONTINUATION_LIMIT:usize
+C MODEL_ATTEMPT_TIMEOUT_MS:u64
+C MODEL_STREAM_IDLE_TIMEOUT:Duration
+C GOAL_CONTINUATION_DELAY:Duration
+C GOAL_CONTINUATION_PROMPT:&str
+C GOAL_JOB_INSTRUCTION:&str
+@Harness/agent/loop_budget.rs
+C PROACTIVE_ROLLOVER_PERCENT:u64
+C ROLLOVER_CUMULATIVE_INPUT_TOKENS:u64
+S LoopBudget{cumulative_input_tokens:u64,cumulative_cost_equivalent_input_tokens:u64,cumulative_sent_request_chars:u64,cumulative_estimated_cost_microusd:u64,peak_request_chars:usize,window_min_request_chars:Option<usize>,last_request_chars:usize,last_rollover_input_tokens:u64,rollovers:usize,window_model_calls:usize}
+I LoopBudget
+  .observe_request(&mut self,request_chars:usize)
+  .record_sent_request(&mut self,request_chars:usize)
+  .cumulative_sent_request_chars(&self)->u64
+  .observe_usage(&mut self,usage:Option<&Usage>)
+  .cumulative_input_tokens(&self)->u64
+  .cumulative_cost_equivalent_input_tokens(&self)->u64
+  .input_tokens_since_rollover(&self)->u64
+  .rollover_count(&self)->usize
+  .window_model_calls(&self)->usize
+  .stage_label(&self)->&'static str
+  .estimated_cost_usd(&self)->f64
+  .peak_request_chars(&self)->usize
+  .proactive_rollover_reason(&self,current_request_chars:usize,estimated_context_tokens:u64,rollover_budget:u64,)->Option<String>
+  .record_rollover(&mut self)
+F cost_equivalent_input_tokens(usage:&Usage)->u64
+@Harness/agent/model_stream.rs
+S StreamedAttempt{text:String,emitted_text:String,decoded:HashMap<usize,ToolCall>,partial:HashMap<usize,PartialToolCall>,finish_reason:String,finish_usage:Option<Usage>,finish_provider_state:Option<ProviderState>}
+F consume<F>(bridge:&BridgeClient,request:&CallRequest,cancel:&AtomicBool,idle_timeout:Duration,emit:&mut F,)->Result<StreamedAttempt> where F:FnMut(AgentEvent),
+F enter_tool_round<F>(tool_call_seen:&mut bool,attempt:&mut StreamedAttempt,emit:&mut F) where F:FnMut(AgentEvent),
+@Harness/agent/nested_instructions.rs
+C INSTRUCTION_FILES:[&str;3]
+C MAX_FILE_BYTES:u64
+F overlays_for_round(history:&[Message],workspace_root:&str,session_cwd:&str,calls:&[ToolCall],)->Vec<Message>
+F touched_paths(call:&ToolCall)->Vec<String>
+F instruction_directories(root:&Path,file:&Path)->Vec<PathBuf>
+F normalize(path:&Path)->PathBuf
+F render(root:&Path,directory:&Path)->Option<String>
+@Harness/agent/phase.rs
+E AgentPhase{Understand,Inspect,Act,Observe,Verify,Finish}
+I AgentPhase
+  .as_str(self)->&'static str
+S PhaseState{observed_tool_calls:usize,successful_mutations:usize,unresolved_failed_mutation:bool,verification_succeeded:bool,has_inspection_evidence:bool}
+F recommend(state:PhaseState,implementation_requested:bool,planning_or_documentation:bool,)->AgentPhase
+@Harness/agent/policy.rs
+C SYSTEM_INSTRUCTION:&str
+@Harness/agent/progress.rs
+F tool_execution_succeeded(call:&ToolCall,content:&str,transport_succeeded:bool,)->bool
+F is_validation_tool_result(call:&ToolCall,content:&str)->bool
+F is_validation_tool_call(call:&ToolCall)->bool
+F shell_fragment_is_validation(fragment:&str)->bool
+F tool_result_is_replay(content:&str)->bool
+F tool_made_progress(call:&ToolCall,content:&str,succeeded:bool)->bool
+F classify_tool_error(message:&str)->&'static str
+F payload_made_progress(value:&Value)->bool
+@Harness/agent/repo_context.rs
+C MIN_SOURCE_FILES:usize
+F repo_map_overlay(history:&[Message],workspace_root:&str)->Option<Message>
+F unsent_overlay(history:&[Message],text:String)->Option<Message>
+@Harness/agent/request_assembly.rs
+S ToolSelectionInput<'a>{registry:&'a ToolRegistry,context_memory:&'a context::ContextMemory,discovery:&'a ToolDiscovery,web_search_enabled:bool,deferred_discovery:bool}
+S ToolSelection{selected_tools:Vec<ToolDefinition>,deferred_tools:Vec<ToolDefinition>,deferred_names:std::collections::HashSet<String>,catalog:Vec<ToolDefinition>,working_budget:u64}
+F select_tools(input:ToolSelectionInput<'_>)->ToolSelection
+S HistoryInput<'a>{selected_tools:&'a[ToolDefinition],turn_stable_overlays:&'a[Message],turn_context_orientation:&'a str,last_context_updates:&'a mut Vec<Message>,request_input:&'a str,loop_budget:&'a mut LoopBudget}
+S PreparedHistory{request_messages:Vec<Message>,request_context_chars:usize,rollover_budget:u64,has_rolloverable_trace:bool}
+I AgentCoordinator
+  .prepare_request_history(&mut self,input:HistoryInput<'_>,)->Result<PreparedHistory>
+S FinalizationInput<'a>{model:&'a str,request_messages:Vec<Message>,selected_tools:Vec<ToolDefinition>,deferred_tools:Vec<ToolDefinition>,model_attempts:usize,tool_rounds:usize,loop_budget:&'a LoopBudget,working_budget:u64,native_deferred_tools_supported:bool,tool_discovery:&'a ToolDiscovery,workspace_revision:Option<&'a str>,reasoning_level:&'a str,attached_capabilities:Option<&'a[String]>}
+S PreparedRequest{request:CallRequest,diagnostics:Value}
+I AgentCoordinator
+  .finalize_request(&mut self,input:FinalizationInput<'_>,)->Result<PreparedRequest>
+@Harness/agent/session.rs
+F runtime_attached_capabilities(values:&[String])->Vec<String>
+I AgentCoordinator
+  .shell_job_access(&self)->crate::tools::ShellJobAccess
+  .register_runtime_agent(&mut self,name:impl Into<String>,model:impl Into<String>,spawned_by:Option<crate::agents::AgentId>,)->anyhow::Result<crate::agents::AgentId>
+  .runtime_agent_id(&self)->Option<crate::agents::AgentId>
+  .new(bridge:BridgeHandle,registry:ToolRegistry)->Self
+  .set_session_runtime(&mut self,store:crate::session_store::SessionStore,active_session_id:Option<String>,)
+  .use_volatile_group_context(&mut self)
+I AgentCoordinator: Drop
+  .drop(&mut self)
+@Harness/agent/session_controls.rs
+C API_RETRY_DELAY:Duration
+C API_RETRY_LIMIT:u32
+I AgentCoordinator
+  .restrict_execution(&mut self,deny_writes:bool,deny_shell:bool)
+  .shutdown(&self)
+  .model_history(&self)->Vec<Message>
+  .prepare_turn_history_checkpoint(&mut self)->usize
+  .rewind_model_history(&mut self,len:usize)->Result<()>
+  .replace_model_history(&mut self,restored:Vec<Message>)
+  .attach_skill_to_session(&mut self,name:&str)->Result<()>
+  .detach_skill_from_session(&mut self,name:&str)
+  .sync_attached_skills(&mut self,attached:Option<&[String]>)->Result<()>
+  .compact_model_history(&mut self)->Result<(usize,usize)>
+  .set_protected_write_paths(&mut self,paths:impl IntoIterator<Item=std::path::PathBuf>,)
+  .set_permission_label(&mut self,label:String)
+  .set_agent_group(&mut self,group:Option<crate::agents::AgentGroupHandle>)
+  .session_environment(&self)->(String,Vec<String>)
+  .set_working_directory(&mut self,path:impl AsRef<std::path::Path>,)->Result<std::path::PathBuf>
+  .add_context_root(&mut self,path:impl AsRef<std::path::Path>,)->Result<std::path::PathBuf>
+  .remove_context_root(&mut self,path:impl AsRef<std::path::Path>)->Result<bool>
+  .restore_session_environment(&mut self,working_directory:Option<&str>,context_roots:&[String],)->Result<()>
+  .configure_web_backend(&mut self,backend:crate::project_settings::ServiceBackend,server:impl Into<String>,)
+  .configure_searxng_url(&self,url:Option<String>)
+  .set_retained_debate_knowledge(&mut self,knowledge:Vec<crate::debate::RetainedDebateKnowledge>,)
+F goal_retry_delay(attempt:u32,infinite:bool)->Option<Duration>
+F wait_for_goal(cancel:&AtomicBool,enabled:&AtomicBool,delay:Duration)->bool
+F retryable_goal_error(error:&anyhow::Error)->bool
+F contains_retryable_http_status(message:&str)->bool
+F bridge_transport_error(message:&str)->bool
+@Harness/agent/tool_discovery.rs
+C SEARCH_TOOL:&str
+S ToolDiscovery{loaded:HashSet<String>,search_enabled:bool,loaded_order:Vec<String>}
+F search_tool_description(catalog:&[ToolDefinition],loaded:&HashSet<String>)->String
+I ToolDiscovery: Default
+  .default()->Self
+I ToolDiscovery
+  .basic()->Self
+  .search_enabled(&self)->bool
+  .load<I,S>(&mut self,names:I) where I:IntoIterator<Item=S>,S:AsRef<str>,
+  .load_name(&mut self,name:&str)
+  .restore_warm_surface(&mut self,names:&[String],search_enabled:bool)
+  .loaded_count(&self)->usize
+  .loaded_names(&self)->&[String]
+  .attached(&self,catalog:&[ToolDefinition])->Vec<ToolDefinition>
+  .search(&mut self,arguments:&Value,catalog:&[ToolDefinition])->String
+  .search_with_deferred(&mut self,arguments:&Value,catalog:&[ToolDefinition],deferred_candidates:&HashSet<String>,)->String
+@Harness/agent/tool_protocol.rs
+S PartialToolCall{id:String,name:String,arguments:String}
+I PartialToolCall
+  .new(_index:usize,id:Option<String>,name:Option<String>)->Self
+  .apply(&mut self,id:Option<String>,name:Option<String>,delta:Option<String>,)
+  .finish(self)->ToolCall
+F normalize_tool_output_for_model(tool_name:&str,content:&str,vision_enabled:bool,)->(String,Vec<ImageAttachment>)
+F project_tool_json_for_model(value:&Value)->Value
+F render_known_result(tool_name:&str,value:&Value)->Option<String>
+F append_shell_receipt(out:&mut String,object:&serde_json::Map<String,Value>)
+F shell_output_shown_in_full(object:&serde_json::Map<String,Value>)->bool
+F push_line(out:&mut String,line:&str)
+F render_inline(value:&Value)->String
+F strip_line_anchor(line:&str)->String
+F mcp_structured_payload(object:&serde_json::Map<String,Value>)->Option<&Value>
+F looks_like_synchronous_shell_result(object:&serde_json::Map<String,Value>)->bool
+F is_typed_builtin(tool_name:&str)->bool
+F render_model_value(tool_name:&str,value:&Value)->String
+F is_supported_image_media_type(value:&str)->bool
+F collect_tool_calls(decoded:HashMap<usize,ToolCall>,partial:HashMap<usize,PartialToolCall>,)->(Vec<ToolCall>,Vec<ToolCall>)
+F recover_text_tool_calls(text:&str)->Vec<ToolCall>
+F parse_text_tool_call_block(block:&str)->Option<ToolCall>
+F tool_call_from_json(value:&Value)->Option<ToolCall>
+@Harness/agent/tool_round.rs
+A ParallelResults=Option<std::vec::IntoIter<std::result::Result<String,String>>>
+I AgentCoordinator
+  .prepare_tool_batch<F>(&mut self,calls:&[ToolCall],cancel:&AtomicBool,model:&str,emit:&mut F,)->ParallelResults  where F:FnMut(AgentEvent),
+S DispatchInput<'a>{call:&'a ToolCall,model:&'a str,cancel:&'a AtomicBool,web_search_enabled:bool,deferred_names:&'a HashSet<String>,tool_catalog:&'a[ToolDefinition],parallel_mcp_results:&'a mut ParallelResults,tool_discovery:&'a mut ToolDiscovery,progress:&'a mut dyn FnMut(String)}
+I AgentCoordinator
+  .dispatch_tool_call(&mut self,input:DispatchInput<'_>,)->Result<(String,bool)>
+  .directory_instructions(&self,calls:&[ToolCall])->Vec<Message>
+  .finish_tool_round(&mut self,calls:&[ToolCall],tool_discovery:&ToolDiscovery,)->Result<()>
+F error_payload(message:&str)->String
+F execution_error_payload(error:&anyhow::Error)->String
+F load_activated_tools(call:&ToolCall,content:&str,discovery:&mut ToolDiscovery)
+S InsertionInput<'a>{call:&'a ToolCall,model_content:String,output_images:Vec<ImageAttachment>,goal_mode:&'a AtomicBool}
+S InsertedResult{recorded_content:String,goal_observation_item:usize}
+I AgentCoordinator
+  .insert_tool_result(&mut self,input:InsertionInput<'_>,)->Result<InsertedResult>
+S EvidenceInput<'a>{call:&'a ToolCall,content:&'a str,succeeded:bool,workspace_write_observed:bool,goal_mode:&'a AtomicBool,goal_progress:&'a goal::GoalProgress,goal_observation_item:usize,execution_evidence:&'a mut TurnExecutionEvidence}
+I AgentCoordinator
+  .observe_tool_evidence(&mut self,input:EvidenceInput<'_>)
+C MAX_DISPLAY_RAW_BYTES:usize
+F raw_for_display(call:&ToolCall,content:&str,succeeded:bool)->Option<String>
+@Harness/agent/turn_setup.rs
+S TurnSetup<'a>{model:&'a str,reasoning_level:&'a str,cancel:&'a AtomicBool,attached_capabilities:Option<Vec<String>>,goal_epoch:u64,goal_progress:goal::GoalProgress,current_request:Message,request_input:String,vision_enabled:bool,web_search_enabled:bool,native_deferred_tools_supported:bool,tool_discovery:tool_discovery::ToolDiscovery,loop_budget:LoopBudget,workspace_revision:Option<String>,turn_stable_overlays:Vec<Message>,turn_context_orientation:String,last_context_updates:Vec<Message>}
+I AgentCoordinator
+  .prepare_turn<'a>(&mut self,request:AgentTurnRequest<'a>,goal_mode:&AtomicBool,)->Result<TurnSetup<'a>>
+F promote_agent_orchestration_tool(discovery:&mut tool_discovery::ToolDiscovery,names:&[&'static str],enabled:bool,)
+F load_project_instructions(workspace_root:&str)->Option<String>
+F load_global_instructions(config_dir:&std::path::Path)->Option<String>
+C GOAL_BLOCK_HEADER:&str
+F goal_block(goal:&goal::GoalJob)->(String,String)
+F append_goal_supersession(history:&mut Vec<Message>,current_brief:Option<&str>)
+F is_stale_goal_block(message:&Message,current_brief:Option<&str>)->bool
+@Harness/agent/turn_state.rs
+C MAX_PROVENANCE_ENTRIES:usize
+C MAX_PROVENANCE_CHANGE_DETAILS:usize
+C MAX_RECENT_EXECUTION_EVIDENCE:usize
+C MAX_RECENT_INSPECTION_EVIDENCE:usize
+S InspectionEvidenceLocator{summary:String,paths:Vec<String>}
+S TurnExecutionEvidence{observed_tool_calls:usize,successful_mutations:usize,unresolved_failed_mutation:bool,verification_attempted:bool,verification_succeeded:bool,last_validation_evidence:Option<String>,recent_execution_evidence:Vec<String>,recent_inspection_evidence:Vec<InspectionEvidenceLocator>,provenance:SessionExecutionProvenance}
+I TurnExecutionEvidence
+  .last_validation_evidence(&self)->Option<&str>
+  .recommended_phase(&self,implementation_requested:bool,planning_or_documentation:bool,)->AgentPhase
+  .observe_tool(&mut self,call:&ToolCall,content:&str,succeeded:bool,workspace_write_observed:bool,validation_call:bool,mutation_tool:bool,)
+  .rollover_handoff(&self,working_state:Option<&str>)->Message
+  .goal_evidence(&self)->Value
+S RequestMetadataInput<'a>{context_key:Option<&'a str>,context_memory:&'a ContextMemory,model_attempts:usize,tool_rounds:usize,loop_budget:&'a LoopBudget,working_budget:u64,deferred_tool_count:usize,native_deferred_tools_supported:bool,search_loaded_tool_count:usize}
+F request_metadata(input:RequestMetadataInput<'_>)->HashMap<String,String>
+S SessionExecutionProvenance{exact_mutations:Vec<String>,write_capable_actions:Vec<String>,validations:Vec<String>,omitted_exact_mutations:usize,omitted_write_actions:usize,omitted_validations:usize,pending_exact_mutations:Vec<String>,pending_write_actions:Vec<String>,pending_validations:Vec<String>,pending_validation_reset:bool}
+I SessionExecutionProvenance
+  .observe_tool(&mut self,call:&ToolCall,content:&str,succeeded:bool,workspace_write_observed:bool,validation_call:bool,)
+  .goal_evidence(&self)->Value
+F push_bounded_provenance(entries:&mut Vec<String>,omitted:&mut usize,value:String)
+F push_pending_provenance(entries:&mut Vec<String>,value:String)
+F summarize_structured_mutation(call:&ToolCall)->String
+F summarize_structured_change(change:&Value)->String
+F summarize_structured_edit(edit:&Value)->String
+F rollover_handoff_message(successful_mutations:usize,unresolved_failed_mutation:bool,verification_attempted:bool,verification_succeeded:bool,last_validation_evidence:Option<&str>,working_state:Option<&str>,recent_execution_evidence:&[String],recent_inspection_evidence:&[InspectionEvidenceLocator],)->Message
+F summarize_inspection_locator(call:&ToolCall,content:&str,)->Option<InspectionEvidenceLocator>
+F invalidate_inspection_evidence(evidence:&mut Vec<InspectionEvidenceLocator>,mutation:&ToolCall,)
+F mutation_paths(call:&ToolCall)->Vec<String>
+F paths_overlap(left:&str,right:&str)->bool
+F summarize_tool_outcome(call:&ToolCall,content:&str,succeeded:bool)->String
+F bounded_text(value:&str,max_chars:usize)->String
+F usage_diagnostics(request_diagnostics:&Value,usage:Option<&Usage>)->Value
+M write_observation_tests
+@Harness/agents/actions.rs
+E FrontendCommand{RequestTasks,ManageTask{action:crate::harness::tasks::TaskAction,request_id:String,},StartDebate{topic:String,models:Option<crate::debate::DebateModels>,},Submit{text:String,images:Vec<crate::core::ImageAttachment>,attachment_ids:Vec<String>,},Interrupt,ShellJob{job_id:String,action:String,request_id:String,offset:usize,data:String,rows:u16,cols:u16,},RegenerateLast,EditLast{text:String,},ResolvePermission{request_id:String,granted:bool,session:bool,},AnswerQuestion{request_id:String,answer:Option<String>,},AllowShell,DenyShell,AllowNativeApp,DenyNativeApp,RequestModels,SelectModel{model:String,},SelectReasoning{level:String,},SetGoal{enabled:bool,},SetAgentMode{mode:AgentMode,},SetAutonomyMode{mode:AutonomyMode,},CreateAgentGroup{objective:String,},StartAgentGroup{group_id:String,},ResumeAgentGroup{group_id:String,},CancelAgentGroup{group_id:String,},StopAgentGroup{group_id:String,},InspectAgentGroup{group_id:String,},MessageAgent{agent_id:String,message:String,},SpawnAgent{role:String,description:String,prompt:String,},RemoveAgent{agent_id:Option<String>,},StopAgent{agent_id:Option<String>,},RequestSessions,RenameSession{session_id:String,title:String,},MoveSession{session_id:String,workspace_path:String,},DeleteSession{session_id:String,},LoadSession{session_id:String,},NewSession,RequestCapabilities,ToggleCapability{id:String,},RequestAuth,AuthLogin{provider:String,},AuthLogout{provider:String,},AuthSetApiKey{provider:String,key:String,},RequestProviders,SaveProvider{id:String,base_url:String,require_api_key:bool,},RemoveProvider{id:String,},RequestSettings,SetAppearance{appearance:String,},SetTheme{mode:String,value:String,},SetContextLength{length:Option<u64>,},SetAgentGroupSettings{settings:AgentGroupSettings,},SetOpenAiFlex{enabled:bool,},SetServiceBackend{service:String,backend:String,server:Option<String>,},RequestWebSearchStatus,PlanWebSearchSetup,InstallWebSearch{target:String,},TestWebSearch,SetWebSearchEndpoint{url:Option<String>,},RequestSandbox,UpdateSandbox{action:SandboxAction,},ExtensionCommand{command:String,args:Vec<String>,},Shutdown}
+@Harness/agents/group/commands.rs
+C AGENT_TOOL:&str
+C LEGACY_PROPOSE_TOOL:&str
+C TOOL_NAMES:[&str;1]
+C LEGACY_DESCRIPTION_CHARS:usize
+F tool_definitions()->Vec<ToolDefinition>
+F parse_spawn(arguments:&Map<String,Value>)->Result<SpawnRequest>
+F parse_legacy_proposals(arguments:&Map<String,Value>)->Result<Vec<SpawnRequest>>
+F required_str<'a>(arguments:&'a Map<String,Value>,key:&str)->Result<&'a str>
+@Harness/agents/group/control_commands.rs
+C CREATE_TOOL:&str
+C START_TOOL:&str
+C RESUME_TOOL:&str
+C CANCEL_TOOL:&str
+C STOP_TOOL:&str
+C INSPECT_TOOL:&str
+C TOOL_NAMES:[&str;6]
+F tool_definitions()->Vec<ToolDefinition>
+F group_id_schema()->serde_json::Value
+@Harness/agents/group/mod.rs
+M commands
+M control_commands
+M policy
+M runtime
+M scheduler
+M snapshot
+M state
+M worker
+M workspace
+@Harness/agents/group/policy.rs
+S AgentGroupPolicy{write_policy:WritePolicy,auto_deploy:bool}
+I AgentGroupPolicy: Default
+  .default()->Self
+I From<&AgentGroupSettings>for AgentGroupPolicy
+  .from(settings:&AgentGroupSettings)->Self
+I AgentGroupPolicy
+  .group_guidance(&self)->Option<String>
+@Harness/agents/group/runtime.rs
+C WAIT_CANCEL_CHECK:Duration
+A ChangeListener=Arc<dyn Fn(Vec<AgentTaskItem>,AgentGroupItem,AgentGroupCheckpoint)+ Send + Sync>
+S GroupShared{state:Mutex<GroupRuntimeState>,signal:Condvar,policy:Mutex<AgentGroupPolicy>,listener:Mutex<Option<ChangeListener>>,coordinator_cancel:Arc<AtomicBool>}
+I GroupShared
+  .lock(&self)->MutexGuard<'_,GroupRuntimeState>
+  .policy(&self)->AgentGroupPolicy
+  .wait<'a>(&self,guard:MutexGuard<'a,GroupRuntimeState>,timeout:Duration,)->MutexGuard<'a,GroupRuntimeState>
+  .changed(&self)
+S AgentGroupRuntime{launcher:Arc<dyn MemberLauncher>,shared:Arc<GroupShared>,spawn_lock:Arc<Mutex<()>>}
+I AgentGroupRuntime
+  .new(launcher:Arc<dyn MemberLauncher>,policy:AgentGroupPolicy)->Self
+  .set_change_listener(&self,listener:ChangeListener)
+  .set_policy(&self,policy:AgentGroupPolicy)
+  .group_guidance(&self)->Option<String>
+  .restore_checkpoint(&self,mut checkpoint:AgentGroupCheckpoint)->Result<()>
+  .resume_context(&self)->String
+  .has_active_tasks(&self)->bool
+  .bind_primary_agent(&self,id:AgentId)
+  .create_group(&self,objective:String)->Result<String>
+  .begin_group(&self,group_id:&str)->Result<()>
+  .record_coordinator_event(&self,kind:&str,detail:&str)
+  .record_coordinator_usage(&self,event_key:&str,usage:&Usage)
+  .begin_synthesis(&self)
+  .coordinator_cancel(&self)->Arc<AtomicBool>
+  .complete_group(&self,result:String)
+  .fail_group(&self,error:&str)
+  .pause_group(&self,checkpoint:&str)
+  .cancel_group(&self)
+  .stop_group(&self)
+  .spawn(&self,request:SpawnRequest,model:&str,active_session_id:Option<String>,)->Result<(AgentId,AgentTaskId)>
+  .launch(&self,request:SpawnRequest,model:&str,active_session_id:Option<String>,kind:AgentActivityKind,)->Result<(AgentId,AgentTaskId)>
+  .steer(&self,to:AgentId,message:String)->Result<AgentTaskId>
+  .queue_message(&self,to:AgentId,message:String,kind:AgentActivityKind,)->Result<AgentTaskId>
+  .wait(&self,task_id:AgentTaskId,cancel:&AtomicBool)->Result<AgentTask>
+  .stop(&self,id:AgentId)->Result<()>
+  .remove(&self,id:AgentId)->Result<()>
+  .remove_stopped(&self)
+  .stop_all(&self)
+  .replace_group(&self)
+  .task_items(&self)->Vec<AgentTaskItem>
+  .group_item(&self)->AgentGroupItem
+  .cancel_task(&self,task_id:AgentTaskId)
+  .retire(&self,id:AgentId,reason:&str)
+F settle_cancelled(state:&mut GroupRuntimeState,task_id:AgentTaskId,reason:&str)
+@Harness/agents/group/scheduler.rs
+F check_spawn(policy:&AgentGroupPolicy,group:&AgentGroupState,role:AgentRole,)->Result<()>
+F check_message(policy:&AgentGroupPolicy,group:&AgentGroupState,member:&AgentMember,)->Result<()>
+@Harness/agents/group/snapshot.rs
+I AgentGroupState
+  .task_items(&self)->Vec<AgentTaskItem>
+  .group_item(&self)->AgentGroupItem
+  .member_item(&self,member:&AgentMember)->AgentMemberItem
+F task_item(task:&AgentTask)->AgentTaskItem
+F task_result(task:&AgentTask)->Value
+@Harness/agents/group/state.rs
+A AgentGroupId=Uuid
+C ACTIVITY_LIMIT:usize
+C SHARED_FINDING_LIMIT:usize
+S AgentGroupState{id:AgentGroupId,generation:u64,primary_agent:Option<AgentId>,objective:Option<String>,status:String,final_result:Option<String>,checkpoint_summary:Option<String>,synthesis_started:bool,members:Vec<AgentMember>,tasks:Vec<AgentTask>,usage:Usage,usage_events:HashSet<String>,activity:VecDeque<AgentActivityItem>,event_sequence:u64,events:VecDeque<AgentGroupEventItem>,shared_findings:VecDeque<AgentGroupFindingItem>}
+I AgentGroupState
+  .new(generation:u64,primary_agent:Option<AgentId>)->Self
+  .set_objective(&mut self,objective:String)
+  .record_event(&mut self,member_id:Option<AgentId>,task_id:Option<AgentTaskId>,kind:&str,detail:&str,)
+  .promote_finding(&mut self,member_id:AgentId,task_id:AgentTaskId,summary:&str,)
+  .task_context(&self,task:&str)->String
+  .record(&mut self,from:Option<AgentId>,to:Option<AgentId>,kind:AgentActivityKind,tool:Option<String>,text:&str,)
+  .member(&self,id:AgentId)->Option<&AgentMember>
+  .member_mut(&mut self,id:AgentId)->Option<&mut AgentMember>
+  .task(&self,id:AgentTaskId)->Option<&AgentTask>
+  .task_mut(&mut self,id:AgentTaskId)->Option<&mut AgentTask>
+  .record_usage_once(&mut self,event_key:String)->bool
+  .has_busy_writer(&self)->bool
+S MemberSlot{inbox:VecDeque<(AgentTaskId,String)>,running:Option<(AgentTaskId,Arc<AtomicBool>)>,stop:bool}
+S GroupRuntimeState{group:AgentGroupState,checkpoint_revision:u64,slots:HashMap<AgentId,MemberSlot>}
+S AgentGroupCheckpoint{schema_version:u32,revision:u64,group:AgentGroupState}
+I GroupRuntimeState
+  .new(generation:u64,primary_agent:Option<AgentId>)->Self
+  .checkpoint(&self)->AgentGroupCheckpoint
+F first_line(text:&str)->String
+F truncate_chars(text:&str,max:usize)->String
+F keywords(text:&str)->std::collections::HashSet<String>
+@Harness/agents/group/worker.rs
+C IDLE_RECHECK:Duration
+S MemberThread{shared:Arc<GroupShared>,generation:u64,member:AgentId,runner:Box<dyn MemberRunner>}
+I MemberThread
+  .run(mut self)
+  .next_message(&self)->Option<(AgentTaskId,String,Arc<AtomicBool>)>
+  .finish(&self,task_id:AgentTaskId,cancel:&AtomicBool,result:anyhow::Result<RunReport>,panicked:bool,)->bool
+  .owns(&self,state:&GroupRuntimeState)->bool
+F completed_status(role:AgentRole,outcome:RunOutcome)->AgentTaskStatus
+F record_tool(shared:&GroupShared,generation:u64,member:AgentId,name:&str,detail:&str)
+F record_usage(shared:&GroupShared,generation:u64,member:AgentId,task_id:AgentTaskId,event_key:&str,usage:&Usage,)
+F record_member_event(shared:&GroupShared,generation:u64,member:AgentId,task_id:AgentTaskId,kind:&str,detail:&str,)
+@Harness/agents/group/workspace.rs
+E WritePolicy{PrimaryOnly,SingleWriter,IsolatedWorktree}
+@Harness/agents/handle.rs
+A Launch=std::result::Result<(AgentId,AgentTaskId),String>
+S GroupCoordinatorSlot{group_id:Option<String>,coordinator:Option<AgentCoordinator>,run_sequence:u64}
+E Surface{Main{factory:AgentRuntimeFactory,coordinator:Arc<Mutex<GroupCoordinatorSlot>>,},Members}
+S AgentGroupHandle{runtime:AgentGroupRuntime,surface:Surface,prestarted:Arc<Mutex<HashMap<String,Launch>>>}
+I AgentGroupHandle
+  .new(runtime:AgentGroupRuntime,factory:AgentRuntimeFactory)->Self
+  .members(runtime:AgentGroupRuntime)->Self
+  .tool_definitions(&self)->Vec<ToolDefinition>
+  .tool_names(&self)->&'static[&'static str]
+  .group_guidance(&self)->Option<String>
+  .bind_primary_agent(&self,id:AgentId)
+  .reset_group_context(&self)
+  .create_group(&self,objective:String,session:Option<String>,)->Result<String>
+  .run_group_lifecycle(&self,group_id:&str,model:&str,session:Option<String>,cancel:&AtomicBool,resume:bool,)->Result<String>
+  .cancel_group(&self,group_id:&str)->Result<()>
+  .stop_group(&self,group_id:&str)->Result<()>
+  .prestart(&self,calls:&[ToolCall],model:&str,session:Option<String>)
+  .execute(&self,call:&ToolCall,arguments:&Map<String,Value>,model:&str,session:Option<String>,cancel:&AtomicBool,)->Result<String>
+  .execute_group_control(&self,factory:&AgentRuntimeFactory,slot:&Arc<Mutex<GroupCoordinatorSlot>>,call:&ToolCall,arguments:&Map<String,Value>,model:&str,session:Option<String>,cancel:&AtomicBool,)->Result<Value>
+  .run_group(&self,factory:&AgentRuntimeFactory,slot:&Arc<Mutex<GroupCoordinatorSlot>>,group_id:&str,model:&str,session:Option<String>,continuation:bool,primary_cancel:&AtomicBool,)->Result<Value>
+  .create_group_with(&self,factory:&AgentRuntimeFactory,slot:&Arc<Mutex<GroupCoordinatorSlot>>,objective:String,session:Option<String>,)->Result<String>
+  .validate_runtime_group_id(&self,requested:&str)->Result<()>
+  .execute_member_delegation(&self,call:&ToolCall,arguments:&Map<String,Value>,model:&str,session:Option<String>,cancel:&AtomicBool,)->Result<Value>
+  .delegate(&self,call:&ToolCall,arguments:&Map<String,Value>,model:&str,session:Option<String>,cancel:&AtomicBool,)->Result<Value>
+  .legacy_propose(&self,arguments:&Map<String,Value>,model:&str,session:Option<String>,cancel:&AtomicBool,)->Result<Value>
+  .lock_prestarted(&self)->std::sync::MutexGuard<'_,HashMap<String,Launch>>
+F lock_slot(slot:&Mutex<GroupCoordinatorSlot>,)->std::sync::MutexGuard<'_,GroupCoordinatorSlot>
+F required_str<'a>(arguments:&'a Map<String,Value>,key:&str)->Result<&'a str>
+@Harness/agents/member/mod.rs
+M model
+M prompt
+M runtime
+@Harness/agents/member/model.rs
+E MemberStatus{Running,Idle,Stopped}
+I MemberStatus
+  .as_str(self)->&'static str
+S AgentMember{id:AgentId,description:String,role:AgentRole,model:String,spawned_by:Option<AgentId>,status:MemberStatus,activity_state:String,current_task:Option<AgentTaskId>,started_at:String}
+E AgentRole{Researcher,Implementer,Verifier}
+I AgentRole
+  .parse(value:&str)->Result<Self>
+  .as_str(self)->&'static str
+  .writes_workspace(self)->bool
+  .disabled_capabilities(self)->Vec<String>
+@Harness/agents/member/prompt.rs
+F worker_prompt(role:AgentRole,objective:&str)->String
+F worker_reasoning_level(model:&str)->&'static str
+@Harness/agents/member/runtime.rs
+S MemberSpec{role:AgentRole,description:String,model:String,spawned_by:Option<AgentId>,active_session_id:Option<String>}
+E RunOutcome{Completed,CompletedUnverified,Paused}
+I RunOutcome
+  .as_str(self)->&'static str
+E MemberProgress<'a>{Usage{usage:&'a Usage,event_key:&'a str,},Event{kind:&'a str,detail:String},Tool{name:&'a str,detail:String}}
+S RunReport{outcome:RunOutcome,summary:String}
+T MemberRunner:Send
+  .run(&mut self,input:&str,cancel:Arc<AtomicBool>,on_progress:&mut dyn FnMut(MemberProgress<'_>),)->Result<RunReport>
+T MemberLauncher:Send + Sync
+  .launch(&self,spec:&MemberSpec)->Result<(AgentId,Box<dyn MemberRunner>)>
+S CoordinatorLauncher{factory:AgentRuntimeFactory}
+I CoordinatorLauncher
+  .new(factory:AgentRuntimeFactory)->Self
+I CoordinatorLauncher: MemberLauncher
+  .launch(&self,spec:&MemberSpec)->Result<(AgentId,Box<dyn MemberRunner>)>
+S CoordinatorRunner{coordinator:AgentCoordinator,role:AgentRole,model:String,started:bool,usage_sequence:u64}
+I CoordinatorRunner: MemberRunner
+  .run(&mut self,input:&str,cancel:Arc<AtomicBool>,on_progress:&mut dyn FnMut(MemberProgress<'_>),)->Result<RunReport>
+F last_assistant_text(coordinator:&AgentCoordinator)->String
+@Harness/agents/mod.rs
+M actions
+M group
+M handle
+M member
+M registry
+M runtime
+M state
+M supervisor
+M task
+@Harness/agents/registry.rs
+S AgentRegistry{states:Arc<RwLock<HashMap<AgentId,AgentState>>>}
+F global()->&'static AgentRegistry
+I AgentRegistry
+  .register(&self,name:impl Into<String>,model:impl Into<String>,workspace:impl Into<PathBuf>,spawned_by:Option<AgentId>,)->Result<AgentId>
+  .get(&self,id:AgentId)->Result<AgentState>
+  .snapshots(&self)->Result<Vec<AgentState>>
+  .record_decision(&self,id:AgentId,decision:AgentDecision)->Result<()>
+  .connect(&self,first:AgentId,second:AgentId)->Result<()>
+  .begin_run(&self,id:AgentId,model:impl Into<String>,workspace:impl Into<PathBuf>,)->Result<RunGuard>
+  .unregister(&self,id:AgentId)->Result<()>
+S RunGuard{registry:AgentRegistry,id:AgentId}
+I RunGuard: Drop
+  .drop(&mut self)
+@Harness/agents/runtime/factory.rs
+S AgentRuntimeFactory{bridge:BridgeHandle,workspace_root:PathBuf,workers:WorkerRegistry,permission:PermissionBroker,project_settings:ProjectSettingsStore,store:SessionStore}
+I AgentRuntimeFactory
+  .new(bridge:BridgeHandle,workspace_root:PathBuf,workers:WorkerRegistry,permission:PermissionBroker,project_settings:ProjectSettingsStore,store:SessionStore,)->Self
+  .build(&self,active_session_id:Option<String>)->Result<AgentCoordinator>
+  .build_group_scoped(&self,active_session_id:Option<String>,)->Result<AgentCoordinator>
+  .build_with_session(&self,active_session_id:Option<String>,volatile_group_context:bool,)->Result<AgentCoordinator>
+@Harness/agents/runtime/mod.rs
+M factory
+M run_manager
+@Harness/agents/runtime/run_manager.rs
+S RunManager{inner:Arc<Mutex<RunManagerState>>}
+S RunManagerState{active:HashMap<String,Arc<AtomicBool>>}
+I RunManager
+  .has_pending_workers(&self)->bool
+  .register(&self,run_id:impl Into<String>,cancel:Arc<AtomicBool>)
+  .remove_matching(&self,run_id:&str,completed:&Arc<AtomicBool>)
+  .cancel_all(&self)->usize
+  .detach_all(&self)
+  .lock(&self)->MutexGuard<'_,RunManagerState>
+@Harness/agents/state.rs
+A AgentId=uuid::Uuid
+E AgentStatus{Idle,Running}
+S AgentDecision{summary:String}
+S AgentState{id:AgentId,name:String,model:String,workspace:PathBuf,decisions:Vec<AgentDecision>,coworkers:Vec<AgentId>,spawned_by:Option<AgentId>,status:AgentStatus}
+@Harness/agents/supervisor.rs
+S AgentGroupSupervisor{active:AgentGroupRuntime,handle:AgentGroupHandle}
+I AgentGroupSupervisor
+  .new(factory:AgentRuntimeFactory,policy:AgentGroupPolicy)->Self
+  .set_change_listener(&self,listener:ChangeListener)
+  .set_policy(&self,policy:AgentGroupPolicy)
+  .replace_active_group(&self)
+  .restore_checkpoint(&self,checkpoint:AgentGroupCheckpoint)->Result<()>
+  .cancel_group(&self)
+  .handle(&self)->AgentGroupHandle
+  .task_items(&self)->Vec<AgentTaskItem>
+  .group_item(&self)->AgentGroupItem
+  .message(&self,agent_id:&str,message:String)->Result<()>
+  .remove(&self,agent_id:Option<&str>)->Result<()>
+  .stop(&self,agent_id:Option<&str>)->Result<()>
+F parse_id(value:&str)->Result<super::AgentId>
+@Harness/agents/task/mod.rs
+M model
+@Harness/agents/task/model.rs
+A AgentTaskId=Uuid
+E AgentTaskStatus{Pending,Running,Reported,NeedsVerification,Verified,Done,Failed,Cancelled}
+I AgentTaskStatus
+  .as_str(self)->&'static str
+  .is_active(self)->bool
+S SpawnRequest{role:AgentRole,description:String,prompt:String,background:bool}
+S AgentTask{id:AgentTaskId,assignee:AgentId,role:AgentRole,description:String,status:AgentTaskStatus,background:bool,outcome:Option<String>,summary:Option<String>,usage:Usage}
+I AgentTask
+  .queued(assignee:AgentId,role:AgentRole,description:impl Into<String>,background:bool,)->Self
+@Harness/core.rs
+M detached_requests
+M mcp_runtime
+M provider_bridge
+M runtime
+C BRIDGE_PROTOCOL_VERSION:u64
+C BRIDGE_SHUTDOWN_GRACE:Duration
+C BRIDGE_SHUTDOWN_POLL:Duration
+C BRIDGE_STARTUP_PING_TIMEOUT:Duration
+C BRIDGE_STDERR_TAIL_BYTES:usize
+S Usage{input_tokens:Option<u64>,output_tokens:Option<u64>,total_tokens:Option<u64>,cached_input_tokens:Option<u64>,cache_measured_input_tokens:Option<u64>,cache_unreported_input_tokens:Option<u64>,cache_write_input_tokens:Option<u64>,cost_equivalent_input_tokens:Option<u64>,reasoning_tokens:Option<u64>,model_calls:Option<u64>,transport_attempts:Option<u64>,estimated_cost_usd:Option<f64>,provider_cache_diagnostic_type:Option<String>,provider_cache_miss_reason:Option<String>,provider_cache_missed_tokens:Option<u64>,provider_comparison_reusable_tokens:Option<u64>}
+I Usage
+  .accumulate(&mut self,other:&Usage)
+  .cache_measurement(&self)->CacheUsageMeasurement
+S CacheUsageMeasurement{input_tokens:u64,cached_input_tokens:u64,cache_write_input_tokens:u64,measured_input_tokens:u64,unreported_input_tokens:u64,unclassified_input_tokens:u64,hit_rate:Option<f64>,measurement_coverage_rate:Option<f64>}
+E MessageRole{System,User,Assistant,Tool}
+S ImageAttachment{media_type:String,data:String,name:Option<String>}
+I ImageAttachment
+  C MAX_IMAGE_BYTES:usize
+  .from_bytes(media_type:impl Into<String>,bytes:&[u8],name:Option<String>,)->Result<Self>
+  .from_file(path:&std::path::Path)->Result<Self>
+S ToolCall{id:String,name:String,arguments:Value}
+S ProviderState{provider:String,protocol:String,model:Option<String>,data:Value}
+S Message{role:MessageRole,content:Option<String>,images:Option<Vec<ImageAttachment>>,tool_calls:Option<Vec<ToolCall>>,tool_call_id:Option<String>,name:Option<String>,provider_state:Option<ProviderState>,request_only:Option<bool>,cache_breakpoint:Option<bool>}
+I Message
+  .system(content:impl Into<String>)->Self
+  .user(content:impl Into<String>)->Self
+  .user_with_images(content:impl Into<String>,images:Vec<ImageAttachment>)->Self
+  .assistant(content:impl Into<String>,tool_calls:Option<Vec<ToolCall>>)->Self
+  .with_provider_state(mut self,provider_state:Option<ProviderState>)->Self
+  .tool(content:impl Into<String>,tool_call_id:impl Into<String>,name:Option<String>,)->Self
+  .request_only(mut self)->Self
+  .cache_breakpoint(mut self)->Self
+  .new(role:MessageRole,content:Option<String>)->Self
+S ToolDefinition{name:String,description:Option<String>,input_schema:Map<String,Value>}
+I ToolDefinition
+  .new(name:impl Into<String>,description:impl Into<String>,schema:Value)->Self
+S CallRequest{model:String,messages:Vec<Message>,context_key:Option<String>,system:Option<String>,tools:Option<Vec<ToolDefinition>>,deferred_tools:Option<Vec<ToolDefinition>>,tool_choice:Option<Value>,temperature:Option<f64>,max_tokens:Option<u64>,metadata:Option<HashMap<String,String>>,provider_metadata:Option<HashMap<String,String>>,timeout_ms:Option<u64>,retry:Option<Value>,provider_options:Option<Map<String,Value>>,attached_capabilities:Option<Vec<String>>,prompt_cache:Option<bool>}
+I CallRequest
+  .simple(model:impl Into<String>,messages:Vec<Message>)->Self
+F apply_openai_flex(request:&CallRequest,enabled:bool)->CallRequest
+S CallResult{provider:String,model:String,id:Option<String>,text:String,reasoning:Option<String>,reasoning_summary:Option<String>,tool_calls:Vec<ToolCall>,provider_state:Option<ProviderState>,finish_reason:String,usage:Option<Usage>,raw:Option<Value>}
+E StreamEvent{Start,ReasoningStart,Activity{title:String,detail:Option<String>,},ReasoningDelta(String),ReasoningSummaryDelta(String),TextDelta(String),ToolCallDelta{index:usize,id:Option<String>,name:Option<String>,arguments_delta:Option<String>,},ToolCall{index:usize,tool_call:ToolCall,},Finish{finish_reason:String,usage:Option<Usage>,provider_state:Option<ProviderState>,}}
+I StreamEvent
+  .from_value(value:Value)->Result<Self>
+S ModelInfo{id:String,context_length:Option<u64>,pricing:Option<Value>}
+S HarnessCapabilityDescriptor{id:String,name:String,description:String,default_attached:bool}
+S AuthStatus{provider:String,authenticated:bool,method:String,expires_at:Option<String>,config_dir:String}
+S ProviderUsageWindow{id:String,label:String,used_percent:u8,remaining_percent:u8,resets_at:Option<String>}
+S ProviderUsageStatus{provider:String,available:bool,source:String,fetched_at:String,plan:Option<String>,windows:Vec<ProviderUsageWindow>,message:Option<String>}
+S OpenAiCompatibleProvider{kind:String,id:String,base_url:String,api_key:Option<String>,headers:Option<HashMap<String,String>>,require_api_key:Option<bool>}
+F openai_compatible_kind()->String
+S SkillSummary{name:String,description:String,root:String,entrypoint:String,short_description:Option<String>,allow_implicit_invocation:Option<bool>,source:Option<String>}
+S Skill{name:String,description:String,root:String,entrypoint:String,instructions:String,files:Vec<String>,short_description:Option<String>,allow_implicit_invocation:Option<bool>,source:Option<String>}
+S McpServerStatus{name:String,transport:String,command:Option<String>,args:Option<Vec<String>>,env:Option<HashMap<String,String>>,cwd:Option<String>,url:Option<String>,headers:Option<HashMap<String,String>>,connected:bool,protocol_version:Option<String>,era:Option<String>}
+S McpTool{server:String,name:String,qualified_name:String,title:Option<String>,description:Option<String>,input_schema:Map<String,Value>,output_schema:Option<Map<String,Value>>,annotations:Option<Map<String,Value>>}
+S McpResource{server:String,uri:String,name:String,title:Option<String>,description:Option<String>,mime_type:Option<String>}
+S McpPrompt{server:String,name:String,qualified_name:String,title:Option<String>,description:Option<String>,arguments:Option<Vec<Value>>}
+S McpServerConfiguration{name:String,transport:String,command:Option<String>,args:Option<Vec<String>>,env:Option<HashMap<String,String>>,cwd:Option<String>,url:Option<String>,headers:Option<HashMap<String,String>>}
+F string_field(value:&Value,key:&str)->Result<String>
+@Harness/core/detached_requests.rs
+C DETACHED:Cell<bool>
+F ids()->&'static Mutex<HashSet<String>>
+F run_detached<T>(body:impl FnOnce()->T)->T
+F note_request(id:&str)
+F forget(id:&str)
+F retain_live(live:&[String])->HashSet<String>
+@Harness/core/mcp_runtime.rs
+I BridgeClient
+  .remove_runtime_mcp_server(&self,server:&str)->Result<bool>
+  .set_external_mcp_server(&self,server:&McpServerConfiguration,)->Result<McpServerConfiguration>
+  .remove_external_mcp_server(&self,server:&str)->Result<bool>
+  .list_external_mcp_tools(&self,server:&str)->Result<Vec<McpTool>>
+  .call_external_mcp_tool(&self,server:&str,tool:&str,arguments:&Map<String,Value>,)->Result<Value>
+@Harness/core/provider_bridge.rs
+S BridgeInner{child:Mutex<TrackedChild>,stdin:Mutex<BufWriter<ChildStdin>>,pending:Mutex<HashMap<String,mpsc::Sender<Value>>>,stderr_tail:Arc<Mutex<String>>,events:Mutex<mpsc::Receiver<Value>>,event_tx:mpsc::Sender<Value>,openai_flex:AtomicBool,shutting_down:AtomicBool,generation:AtomicU64}
+S BridgeClient{inner:Arc<BridgeInner>,workspace:Option<PathBuf>}
+I BridgeClient
+  .start()->Result<Self>
+  .start_for_workspace(workspace:&Path)->Result<Self>
+  .start_with_workspace(workspace:Option<&Path>)->Result<Self>
+  .spawn(mut command:Command,workspace:Option<PathBuf>)->Result<Self>
+  .restart(&self)->Result<()>
+  .request(&self,op:&str,mut fields:Map<String,Value>)->Result<Value>
+  .request_with_timeout(&self,op:&str,mut fields:Map<String,Value>,timeout:Duration,)->Result<Value>
+  .request_cancellable(&self,op:&str,mut fields:Map<String,Value>,cancel:&AtomicBool,)->Result<Value>
+  .request_typed<T:DeserializeOwned>(&self,op:&str,fields:Map<String,Value>,key:&str,)->Result<T>
+  .stream(&self,request:&CallRequest)->Result<BridgeStream>
+  .complete(&self,request:&CallRequest)->Result<CallResult>
+  .complete_cancellable(&self,request:&CallRequest,cancel:&AtomicBool,)->Result<CallResult>
+  .set_openai_flex(&self,enabled:bool)
+  .list_providers(&self)->Result<Vec<String>>
+  .list_model_info(&self,provider:&str)->Result<Vec<ModelInfo>>
+  .context_length(&self,model:&str)->Result<Option<u64>>
+  .list_harness_capabilities(&self)->Result<Vec<HarnessCapabilityDescriptor>>
+  .auth_status(&self,provider:&str)->Result<AuthStatus>
+  .provider_usage(&self,provider:&str)->Result<ProviderUsageStatus>
+  .set_api_key(&self,provider:&str,key:&str)->Result<AuthStatus>
+  .login_browser(&self,provider:&str,options:Option<Value>)->Result<AuthStatus>
+  .login_browser_with_url(&self,provider:&str,options:Value,mut on_url:impl FnMut(&str),)->Result<AuthStatus>
+  .logout(&self,provider:&str)->Result<AuthStatus>
+  .list_provider_configurations(&self)->Result<Vec<OpenAiCompatibleProvider>>
+  .save_provider_configuration(&self,provider:&OpenAiCompatibleProvider,)->Result<OpenAiCompatibleProvider>
+  .remove_provider_configuration(&self,provider:&str)->Result<bool>
+  .list_skills(&self)->Result<Vec<SkillSummary>>
+  .load_skill(&self,skill:&str)->Result<Skill>
+  .read_skill_file(&self,skill:&str,path:&str)->Result<String>
+  .validate_skills(&self,source:&str)->Result<Vec<SkillSummary>>
+  .install_skills(&self,source:&str)->Result<Vec<String>>
+  .remove_skill(&self,skill:&str)->Result<bool>
+  .login_mcp(&self,server:&str,options:Value)->Result<String>
+  .list_mcp_servers(&self)->Result<Vec<McpServerStatus>>
+  .set_mcp_server(&self,server:&McpServerConfiguration,)->Result<McpServerConfiguration>
+  .set_runtime_mcp_server(&self,server:&McpServerConfiguration,)->Result<McpServerConfiguration>
+  .remove_mcp_server(&self,server:&str)->Result<bool>
+  .list_mcp_tools(&self,server:Option<&str>)->Result<Vec<McpTool>>
+  .call_mcp_tool(&self,server:&str,tool:&str,arguments:&Map<String,Value>,)->Result<Value>
+  .call_mcp_tool_cancellable(&self,server:&str,tool:&str,arguments:&Map<String,Value>,cancel:&AtomicBool,)->Result<Value>
+  .call_computer_use_cancellable(&self,tool:&str,arguments:&Map<String,Value>,cancel:&AtomicBool,)->Result<Value>
+  .list_mcp_resources(&self,server:Option<&str>)->Result<Vec<McpResource>>
+  .read_mcp_resource(&self,server:&str,uri:&str)->Result<Value>
+  .list_mcp_prompts(&self,server:Option<&str>)->Result<Vec<McpPrompt>>
+  .get_mcp_prompt(&self,server:&str,prompt:&str,arguments:&Map<String,Value>,)->Result<Value>
+  .shutdown(&self)
+  .stderr_tail(&self)->String
+  .try_recv_event(&self)->Option<BridgeEvent>
+  .interrupt_active_requests(&self)
+  .send_native_app_approval_decision(&self,request_id:&str,approved:bool,)->Result<()>
+  .cancel(&self,target:&str)
+  .remove_pending(&self,id:&str)
+  .write_value(&self,value:&Value)->Result<()>
+F apply_workspace_env(command:&mut Command,workspace:&Path)->Result<()>
+F kill_bridge_process_group(child:&mut Child)
+F trim_bridge_stderr_tail(tail:&mut String)
+E BridgeEvent{NativeAppApprovalRequest(NativeAppApprovalRequest),Closed}
+S NativeAppApprovalRequest{request_id:String,server:String,tool:String,bundle_id:Option<String>,app_name:Option<String>,operation:String,message:String}
+I BridgeEvent
+  .from_value(value:Value)->Result<Self>
+S BridgeStream{client:BridgeClient,id:String,rx:mpsc::Receiver<Value>,finished:bool}
+E StreamPoll{Event(StreamEvent),Timeout,Done}
+I BridgeStream
+  .recv(&mut self)->Result<Option<StreamEvent>>
+  .poll(&mut self,timeout:Duration)->Result<StreamPoll>
+  .decode_frame(&mut self,frame:Value)->Result<Option<Option<StreamEvent>>>
+  .cancel(&mut self)
+I BridgeStream: Drop
+  .drop(&mut self)
+F field(name:&str,value:impl Serialize)->Map<String,Value>
+F ensure_success(frame:Value)->Result<Value>
+S RemoteBridgeError{message:String,retryable:Option<bool>}
+I RemoteBridgeError: std::fmt::Display
+  .fmt(&self,formatter:&mut std::fmt::Formatter<'_>)->std::fmt::Result
+I RemoteBridgeError: std::error::Error
+F remote_error_retryable(error:&anyhow::Error)->Option<bool>
+F remote_error(frame:&Value)->anyhow::Error
+@Harness/core/runtime.rs
+F runtime_directory()->Result<PathBuf>
+F node_executable()->Result<PathBuf>
+F bundled_skills_dir()->Result<PathBuf>
+E RuntimeEntry{Bridge,EditDaemon}
+F runtime_command(entry:RuntimeEntry)->Result<Command>
+@Harness/event_queue.rs
+S Pending{events:VecDeque<HarnessEvent>,coalesced:u64}
+S EventTx{pending:Arc<Mutex<Pending>>,signal:mpsc::SyncSender<()>}
+S EventRx{pending:Arc<Mutex<Pending>>,signal:mpsc::Receiver<()>}
+F event_channel()->(EventTx,EventRx)
+I EventTx
+  .send(&self,mut event:HarnessEvent,)->Result<(),mpsc::SendError<HarnessEvent>>
+I EventRx
+  .try_recv(&self)->Result<HarnessEvent,mpsc::TryRecvError>
+@Harness/memory/capture.rs
+I MemoryStore
+  .reconcile_workspace(&mut self,sessions:&crate::session_store::SessionStore,workspace:&std::path::Path,cancel:&std::sync::atomic::AtomicBool,)->Result<usize>
+  .capture_session(&mut self,session:&StoredSession)->Result<usize>
+@Harness/memory/chunking.rs
+S Chunk{start:usize,end:usize,text:String}
+F chunk_text(text:&str,max_chars:usize,overlap_chars:usize)->Result<Vec<Chunk>>
+@Harness/memory/cloud.rs
+F probe_cloud_profile(bridge:&BridgeClient,id:String,model:String,cancel:&AtomicBool,)->Result<EmbeddingProfile>
+@Harness/memory/embedding.rs
+E EmbeddingExecution{Cloud,ManagedLocal}
+S EmbeddingProfile{id:String,execution:EmbeddingExecution,model:String,source:String,resolved_model:String,dimensions:usize,preprocessing_revision:String}
+I EmbeddingProfile
+  .fingerprint(&self)->Result<String>
+S EmbeddingBatch{model:String,resolved_model:String,source:String,vectors:Vec<Vec<f32>>}
+F validate_vectors(vectors:&[Vec<f32>],count:usize,dimensions:usize)->Result<()>
+@Harness/memory/local.rs
+S LocalEmbedder{model:BertModel,tokenizer:Tokenizer,profile:EmbeddingProfile,max_tokens:usize,_lease:File}
+I LocalEmbedder
+  .load(models:&ManagedModels,model_id:&str,profile_id:String)->Result<Self>
+  .profile(&self)->&EmbeddingProfile
+  .embed(&self,input:&[String],cancel:&AtomicBool)->Result<Vec<Vec<f32>>>
+  .chunks(&self,text:&str)->Result<Vec<Chunk>>
+F prepare_tokenizer(mut tokenizer:Tokenizer)->Result<Tokenizer>
+@Harness/memory/management.rs
+E MemoryTask{PrepareLocal{model:String,profile:String},ProbeCloud{model:String,profile:String},IndexLocal{profile:String},RemoveLocal{model:String},Reconcile}
+S LocalMemoryManager{directory:PathBuf,workspace:PathBuf,access:MemoryAccess,settings:MemorySettings,profiles:Vec<EmbeddingProfile>,page:MemoryPage,filter:MemoryFilter,status:String,busy:bool,cancel:Arc<AtomicBool>,updates:Option<mpsc::Receiver<Result<String,String>>>}
+I LocalMemoryManager
+  .open(directory:PathBuf,workspace:PathBuf)->Result<Self>
+  .store(&self)->Result<MemoryStore>
+  .refresh(&mut self)->Result<()>
+  .toggle_enabled(&mut self,kind:MemoryKind)->Result<()>
+  .cycle_shared_profile(&mut self,kind:MemoryKind)->Result<()>
+  .save(&mut self,existing:Option<&MemoryRecord>,text:String)->Result<()>
+  .delete(&mut self,targets:&[(String,u64)])->Result<()>
+  .privacy(&mut self,record:&MemoryRecord,privacy:Privacy,confirmed:bool,)->Result<()>
+  .cancel_task(&self)
+  .poll(&mut self)
+  .start_task(&mut self,task:MemoryTask)->Result<()>
+I LocalMemoryManager: Drop
+  .drop(&mut self)
+F run_task(task:MemoryTask,directory:&std::path::Path,workspace:&std::path::Path,access:&MemoryAccess,cancel:&AtomicBool,)->Result<String>
+@Harness/memory/mod.rs
+M capture
+M chunking
+M cloud
+M embedding
+M local
+M management
+M model_install
+M retrieval
+M store
+M types
+@Harness/memory/model_install.rs
+S ModelArtifact{name:&'static str,size:u64,sha256:&'static str}
+S LocalModelManifest{id:&'static str,repository:&'static str,revision:&'static str,license:&'static str,dimensions:usize,max_tokens:usize,runtime:&'static str,pooling:&'static str,artifacts:&'static[ModelArtifact]}
+C MINILM:LocalModelManifest
+F local_model_catalog()->&'static[LocalModelManifest]
+S ModelInstallStatus{model_id:String,state:String,verified_bytes:u64,total_bytes:u64}
+S ManagedModels{root:PathBuf}
+I ManagedModels
+  .new(root:PathBuf)->Self
+  .manifest(&self,id:&str)->Result<&'static LocalModelManifest>
+  .directory(&self,id:&str)->Result<PathBuf>
+  .status(&self,id:&str)->Result<ModelInstallStatus>
+  .install(&self,id:&str,cancel:&AtomicBool,progress:&mut dyn FnMut(&str,u64,u64),)->Result<ModelInstallStatus>
+  .remove(&self,id:&str)->Result<()>
+  .read_lease(&self,id:&str)->Result<File>
+F lock(directory:&Path)->Result<File>
+F verify(path:&Path,artifact:&ModelArtifact)->Result<bool>
+@Harness/memory/retrieval.rs
+S MemoryHit{record:MemoryRecord,rank_score:f64}
+I MemoryStore
+  .register_profile(&mut self,access:&MemoryAccess,profile:&EmbeddingProfile,)->Result<()>
+  .profiles(&self)->Result<Vec<EmbeddingProfile>>
+  .put_vector(&mut self,access:&MemoryAccess,id:&str,revision:u64,profile:&EmbeddingProfile,vector:Vec<f32>,)->Result<()>
+  .put_vectors(&mut self,access:&MemoryAccess,id:&str,revision:u64,profile:&EmbeddingProfile,chunks:Vec<(Chunk,Vec<f32>)>,)->Result<()>
+  .recall(&self,access:&MemoryAccess,query:&str,semantic:Option<(&EmbeddingProfile,&[f32])>,limit:usize,)->Result<Vec<MemoryHit>>
+F cosine(a:&[f32],b:&[f32])->f64
+@Harness/memory/store.rs
+S MemoryStore{connection:Connection}
+I MemoryStore
+  .open(directory:&Path)->Result<Self>
+  .settings(&self,workspace_id:&str)->Result<MemorySettings>
+  .update_settings(&mut self,access:&MemoryAccess,mut next:MemorySettings,)->Result<MemorySettings>
+  .save(&mut self,access:&MemoryAccess,input:SaveMemory)->Result<MemoryRecord>
+  .get(&self,access:&MemoryAccess,id:&str)->Result<MemoryRecord>
+  .list(&self,access:&MemoryAccess,filter:&MemoryFilter)->Result<MemoryPage>
+  .edit(&mut self,access:&MemoryAccess,id:&str,revision:u64,text:String,tags:Vec<String>,)->Result<MemoryRecord>
+  .delete(&mut self,access:&MemoryAccess,id:&str,revision:u64)->Result<()>
+  .delete_many(&mut self,access:&MemoryAccess,targets:&[(String,u64)])->Result<()>
+  .forget_explicit(&mut self,access:&MemoryAccess,id:&str,revision:u64,)->Result<()>
+  .set_privacy(&mut self,access:&MemoryAccess,id:&str,revision:u64,privacy:Privacy,confirm_declassification:bool,)->Result<MemoryRecord>
+F read_settings(connection:&Connection,workspace:&str)->Result<MemorySettings>
+F authorize_kind(connection:&Connection,access:&MemoryAccess,kind:MemoryKind,)->Result<()>
+F find_record(connection:&Connection,id:&str)->Result<Option<MemoryRecord>>
+F managed_record(connection:&Connection,access:&MemoryAccess,id:&str,revision:u64,)->Result<MemoryRecord>
+F suppress_source(tx:&Transaction<'_>,record:&MemoryRecord,keep_id:Option<&str>,)->Result<()>
+F suppressed(connection:&Connection,scope:&MemoryScope,source:&MemorySource,)->Result<bool>
+F insert_record(tx:&Transaction<'_>,record:&MemoryRecord,source_key:Option<&str>,)->Result<()>
+F replace_record(tx:&Transaction<'_>,record:&MemoryRecord)->Result<()>
+F insert_derived(tx:&Transaction<'_>,record:&MemoryRecord)->Result<()>
+F clear_derived(tx:&Transaction<'_>,privacy:Privacy,id:&str)->Result<()>
+F fts_query(query:&str)->Result<String>
+@Harness/memory/types.rs
+E MemoryKind{Explicit,WholeSession}
+I MemoryKind
+  .key(self)->&'static str
+E Privacy{Shared,LocalOnly}
+I Privacy
+  .schema(self)->&'static str
+E MemoryScope{Workspace(String),UserGlobal}
+I MemoryScope
+  .key(&self)->&str
+S MemoryAccess{workspace_id:String,management:bool}
+I MemoryAccess
+  .local_management(workspace_id:String)->Result<Self>
+  .shared_consumer(workspace_id:String)->Result<Self>
+  .allows(&self,scope:&MemoryScope,privacy:Privacy)->bool
+S KindSettings{enabled:bool,local_only:bool,shared_profile_id:Option<String>,local_profile_id:Option<String>}
+S MemorySettings{revision:u64,explicit:KindSettings,whole_session:KindSettings}
+I MemorySettings
+  .kind(&self,kind:MemoryKind)->&KindSettings
+S MemorySource{session_id:String,window_id:String,source_revision:String,start:u64,end:u64}
+S MemoryRecord{id:String,revision:u64,kind:MemoryKind,scope:MemoryScope,privacy:Privacy,text:String,tags:Vec<String>,source:Option<MemorySource>,edited:bool,created_at:String,updated_at:String,indexing_status:String}
+S SaveMemory{kind:MemoryKind,scope:MemoryScope,privacy:Privacy,text:String,tags:Vec<String>,source:Option<MemorySource>}
+I SaveMemory
+  .validate(&self)->Result<()>
+S MemoryFilter{kind:Option<MemoryKind>,privacy:Option<Privacy>,query:Option<String>,after:Option<String>,limit:usize}
+S MemoryPage{records:Vec<MemoryRecord>,next_cursor:Option<String>}
+@Harness/mod.rs
+M agent
+M agents
+M core
+M event_queue
+M memory
+M model
+M permission
+M resources
+M sandbox
+M service
+M session_store
+M tasks
+M theme_resources
+M tools
+M workers
+E HarnessMode{Shared,Embedded}
+S HarnessOptions{mode:HarnessMode,scope:Option<String>}
+I HarnessOptions: Default
+  .default()->Self
+E HarnessTransport{Shared(BackgroundConnection),Embedded(HarnessService)}
+S Harness{workspace:PathBuf,mode:HarnessMode,transport:HarnessTransport,latest_state:Option<HarnessState>}
+I Harness
+  .attach(workspace:impl AsRef<Path>)->Result<Self>
+  .attach_current()->Result<Self>
+  .embedded(workspace:impl AsRef<Path>)->Result<Self>
+  .embedded_for_task(workspace:&Path,model:&str,session_id:&str,)->Result<Self>
+  .with_options(workspace:impl AsRef<Path>,options:HarnessOptions)->Result<Self>
+  .workspace(&self)->&Path
+  .mode(&self)->HarnessMode
+  .latest_state(&self)->Option<&HarnessState>
+  .send(&mut self,command:HarnessCommand)->Result<()>
+  .try_recv(&mut self)->Option<HarnessEvent>
+F resolve_workspace(workspace:&Path)->Result<PathBuf>
+@Harness/model.rs
+C REASONING_LEVELS:&[&str]
+F reasoning_levels_for_model(model:&str)->&'static[&'static str]
+F normalize_reasoning_level(value:&str)->Option<&'static str>
+S ExtensionCommandItem{extension_id:String,command:String,description:String}
+E AgentMode{Single,Adaptive}
+S AgentTaskItem{id:String,role:String,objective:String,status:String,summary:Option<String>}
+S AgentGroupItem{group_id:String,objective:Option<String>,status:String,final_result:Option<String>,checkpoint_summary:Option<String>,members:Vec<AgentMemberItem>,activity:Vec<AgentActivityItem>,started_at:Option<String>,events:Vec<AgentGroupEventItem>,shared_findings:Vec<AgentGroupFindingItem>}
+S AgentGroupEventItem{group_id:String,sequence:u64,member_id:Option<String>,task_id:Option<String>,at:String,kind:String,detail:String}
+S AgentGroupFindingItem{member_id:String,task_id:String,at:String,summary:String}
+S AgentMemberItem{id:String,description:String,role:String,model:String,status:String,activity_state:String,task_status:String,summary:Option<String>,started_at:String}
+S AgentActivityItem{at:String,from:Option<String>,to:Option<String>,kind:AgentActivityKind,tool:Option<String>,text:String}
+E AgentActivityKind{Message,Steer,Tool,Finished,Failed,Stopped}
+E AutonomyMode{Manual,Goal,Infinite,Autonomous}
+E SessionActivity{Running,WaitingForPermission}
+I SessionActivity
+  .label(self)->&'static str
+S BridgeState{debate:Option<crate::debate::DebateState>,conversation_revision:u64,conversation:Option<Vec<ConversationEntry>>,active_assistant_entry_id:Option<String>,active_assistant_text:String,active_activity_entry_id:Option<String>,active_reasoning_entry_id:Option<String>,active_reasoning_text:String,active_reasoning_summary:String,is_streaming:bool,goal_mode:bool,agent_mode:AgentMode,agent_tasks:Vec<AgentTaskItem>,agent_group:AgentGroupItem,autonomy_mode:AutonomyMode,error_message:Option<String>,active_model:String,active_reasoning_level:String,active_model_context_length:Option<u64>,current_context_tokens:Option<u64>,token_usage:Usage,credit_usage:u64,pending_shell_permission:Option<ShellPermission>,pending_native_app_permission:Option<NativeAppPermission>,pending_user_question:Option<UserQuestion>,extension_commands:Vec<ExtensionCommandItem>,available_models:Vec<String>,model_catalog:Vec<ModelCatalogItem>,is_loading_models:bool,saved_sessions:Vec<SessionSummary>,scheduled_tasks:Vec<super::tasks::Task>,tasks_notice:Option<String>,tasks_response_id:Option<String>,tasks_scheduler_running:bool,session_activity:std::collections::BTreeMap<String,SessionActivity>,known_workspaces:Vec<WorkspaceSummary>,workspace_session_groups:Vec<WorkspaceSessionGroup>,current_session_id:Option<String>,active_run_id:Option<String>,available_capabilities:Vec<CapabilityToggleItem>,is_loading_capabilities:bool,auth_providers:Vec<AuthProviderItem>,auth_notice:Option<String>,auth_working:bool,provider_configurations:Vec<ProviderConfigurationItem>,providers_notice:Option<String>,providers_working:bool,openai_flex:bool,web_backend:String,web_server:String,web_searxng_url:Option<String>,web_status:Option<crate::web_search::WebSearchStatus>,web_search_working:bool,web_test_result:Option<crate::web_search::SearchTestResult>,web_setup_plan:Option<crate::web_search::SetupPlan>,web_mcp_servers:Vec<String>,web_mcp_error:Option<String>,settings_notice:Option<String>,settings_working:bool,runtime_settings:RuntimeSettingsState,sandbox_settings:Option<SandboxSettingsState>,sandbox_notice:Option<String>,sandbox_working:bool}
+I BridgeState
+  .without_conversation(&self)->Self
+S AuthProviderItem{provider:String,authenticated:bool,method:String,expires_at:Option<String>,usage:Option<ProviderUsageStatus>,error:Option<String>}
+S ProviderConfigurationItem{id:String,base_url:String,require_api_key:bool,header_count:usize}
+S ModelCatalogItem{id:String,provider:String,model:String,context_length:Option<u64>}
+S RuntimeSettingsState{appearance:String,theme_dark:String,theme_light:String,theme_dark_resolved:String,theme_light_resolved:String,theme_dark_palette:super::theme_resources::PaletteState,theme_light_palette:super::theme_resources::PaletteState,theme_catalog:Vec<super::theme_resources::ThemeCatalogItem>,theme_dark_warning:Option<String>,theme_light_warning:Option<String>,context_length_override:Option<u64>,agent_group:AgentGroupSettings}
+I RuntimeSettingsState: Default
+  .default()->Self
+S AgentGroupSettings{auto_deploy:bool,write_policy:String}
+I AgentGroupSettings
+  .normalized(self)->Self
+I AgentGroupSettings: Default
+  .default()->Self
+S SandboxSettingsState{preset:String,execution_mode:String,auto_approve:bool,workspace_mode:String,workspace_paths:Vec<String>,scratch_writable:bool,network_allow:Vec<SandboxNetworkItem>,environment:Vec<SandboxEnvironmentItem>,secret_ids:Vec<String>,limits:SandboxLimitsState}
+I SandboxSettingsState
+  .permission_mode(&self)->&'static str
+S SandboxNetworkItem{host:String,port:Option<u16>}
+S SandboxEnvironmentItem{key:String,value:String}
+S SandboxLimitsState{wall_time_seconds:u64,max_stdout_bytes:usize,max_stderr_bytes:usize,max_memory_bytes:u64,max_processes:usize}
+S CapabilityToggleItem{id:String,kind:String,name:String,description:String,enabled:bool,source:Option<String>}
+S ShellPermission{id:String,kind:String,command:String,operation:String,reason:String}
+S UserQuestion{id:String,question:String,options:Vec<String>,allow_custom:bool}
+F default_true()->bool
+S NativeAppPermission{id:String,server:String,tool:String,bundle_id:Option<String>,app_name:Option<String>,operation:String,reason:String}
+S SessionSummary{id:String,title:String,updated_at:String,model:String,message_count:usize}
+I SessionSummary
+  .display_title(&self)->String
+  .updated_label(&self)->String
+  .updated_label_at(&self,now:chrono::DateTime<chrono::Utc>)->String
+S WorkspaceSummary{id:String,path:String,display_name:String,updated_at:Option<String>,session_count:usize,is_current:bool}
+S WorkspaceSessionGroup{workspace_id:String,sessions:Vec<SessionSummary>}
+S ConversationEntry{id:String,kind:ConversationKind}
+E ConversationKind{User{content:String},Assistant{content:String,tool_calls:Vec<ConversationToolCall>,},Reasoning{content:String,summary:Option<String>,},Activity{activity:ModelActivity},ToolCall{tool_call:ConversationToolCall,},Skill{name:String,content:String,status:Option<String>,},Mcp{server:String,name:String,content:String,is_error:bool,},System{content:String}}
+S ConversationToolCall{id:String,index:Option<i64>,call_id:Option<String>,name:String,arguments:String,status:ToolCallStatus,label:Option<String>,detail:Option<String>,started_at:Option<String>,ended_at:Option<String>,duration_ms:Option<u64>,attempt:Option<u32>,parent_call_id:Option<String>,parallel_group_id:Option<String>,job_id:Option<String>,result:Option<String>,raw_result:Option<String>,error:Option<String>}
+E ToolCallStatus{Preparing,AwaitingPermission,Running,Completed,Failed,Cancelled,Interrupted,TimedOut,Suppressed}
+S ModelActivity{phase:Value,title:String,detail:Option<String>,run_id:Option<String>}
+A HarnessState=BridgeState
+A HarnessEvent=BridgeEnvelope
+S BridgeEnvelope{kind:String,state:Option<BridgeState>,message:Option<String>}
+E SandboxAction{ApplyPreset{preset:String},SetExecutionMode{mode:String},SetAutoApprove{enabled:bool},SetWorkspaceMode{mode:String},AddWorkspacePath{path:String},RemoveWorkspacePath{path:String},SetScratchWritable{enabled:bool},AddNetwork{host:String,port:Option<u16>},RemoveNetwork{host:String,port:Option<u16>},SetEnvironment{key:String,value:String},RemoveEnvironment{key:String},AddSecret{id:String},RemoveSecret{id:String},SetLimit{name:String,value:u64},Reset}
+@Harness/permission.rs
+A PermissionNotifier=Arc<dyn Fn()+ Send + Sync>
+A NotifierSlot=Arc<Mutex<Option<PermissionNotifier>>>
+S PermissionBroker{inner:Arc<(Mutex<PermissionState>,Condvar)>,notifier:NotifierSlot,session_grants:Arc<Mutex<HashSet<String>>>}
+E PermissionDecision{Deny,Once,Session}
+I PermissionDecision
+  .allowed(self)->bool
+S PermissionState{pending:Option<PermissionRequest>,decision:Option<PermissionDecision>,closed:bool,question:Option<UserQuestion>,answer:Option<Option<String>>}
+E PermissionRequest{Shell(ShellPermission),NativeApp(NativeAppPermission)}
+I PermissionRequest
+  .grant_key(&self)->String
+I PermissionBroker
+  .set_notifier(&self,notifier:PermissionNotifier)
+  .request(&self,kind:String,command:String,operation:String,reason:String,)->bool
+  .request_native(&self,request:NativeAppPermission)->bool
+  .ask_user(&self,request:PermissionRequest)->bool
+  .session_grants(&self)->Vec<String>
+  .restore_session_grants(&self,grants:Vec<String>)
+  .has_session_grant(&self,key:&str)->bool
+  .clear_session_grants(&self)
+  .pending_shell(&self)->Option<ShellPermission>
+  .pending_native_app(&self)->Option<NativeAppPermission>
+  .resolve(&self,granted:bool)->bool
+  .decision_for(granted:bool)->PermissionDecision
+  .resolve_request_scoped(&self,request_id:&str,decision:PermissionDecision)->bool
+  .resolve_request(&self,request_id:&str,granted:bool)->bool
+  .resolve_shell(&self,granted:bool)->bool
+  .resolve_native_app(&self,granted:bool)->bool
+  .resolve_matching(&self,decision:PermissionDecision,accepts:impl FnOnce(&PermissionRequest)->bool,)->bool
+  .ask(&self,question:UserQuestion,cancel:&AtomicBool)->Option<String>
+  .pending_question(&self)->Option<UserQuestion>
+  .answer_question(&self,request_id:&str,answer:Option<String>)->bool
+  .dismiss_question(&self)
+  .close(&self)
+  .notify(&self)
+  .wait_for(&self,request:PermissionRequest)->PermissionDecision
+@Harness/resources/files.rs
+S FileEntry{name:String,is_dir:bool,size:u64,modified:Option<SystemTime>}
+S FileMetadata{created:Option<SystemTime>,accessed:Option<SystemTime>,permissions:Option<u32>}
+S FilePreview{lines:Vec<String>,truncated:bool,message:Option<String>}
+F file_preview(path:&Path)->FilePreview
+F directory_entries(dir:&Path)->Vec<FileEntry>
+F directory_entry_count(dir:&Path)->usize
+F file_metadata(path:&Path)->Option<FileMetadata>
+F path_is_file(path:&Path)->bool
+F path_is_dir(path:&Path)->bool
+F canonical_resource_path(path:&Path)->std::path::PathBuf
+F git_identity(dir:&Path)->(String,String)
+F git(dir:&Path,args:&[&str])->Option<String>
+F git_changes(dir:&Path)->HashMap<String,String>
+F git_diff(dir:&Path,name:&str)->Vec<String>
+F git_numstat(dir:&Path,name:&str)->Option<(usize,usize)>
+F count_text_lines(path:&Path)->Option<usize>
+@Harness/resources/git.rs
+S ChangeStats{added:usize,removed:usize}
+S GitChange{path:PathBuf,previous_path:Option<PathBuf>,status:String,stats:Option<ChangeStats>}
+S GitSnapshot{workspace:PathBuf,root:PathBuf,branch:String,changes:Vec<GitChange>,message:Option<String>}
+I GitSnapshot
+  .load(workspace:&Path)->Self
+  .patch(path:&Path)->Result<Vec<String>,String>
+F command(dir:&Path)->Command
+F git(dir:&Path,args:&[&str])->Result<Vec<u8>,String>
+F parse_numstat(bytes:&[u8])->HashMap<PathBuf,Option<ChangeStats>>
+F count_untracked(path:&Path)->Option<ChangeStats>
+F trim_newline(bytes:&[u8])->&[u8]
+F path_from_bytes(bytes:&[u8])->PathBuf
+F path_from_bytes(bytes:&[u8])->PathBuf
+@Harness/resources/mod.rs
+M files
+M git
+M refresh
+M review
+@Harness/resources/refresh.rs
+S GitRefresh{snapshot:GitSnapshot,refreshed_at:Option<Instant>,pending:Option<Receiver<GitSnapshot>>}
+I GitRefresh
+  .set_snapshot(&mut self,snapshot:GitSnapshot)
+  .refresh_git(&mut self,workspace:&Path,force:bool)
+@Harness/resources/review.rs
+F git(dir:&Path,args:&[&str])->Result<Vec<u8>,String>
+F repository_root(dir:&Path)->Result<PathBuf,String>
+F review_patch(root:&Path,p:&Path,previous_path:Option<&Path>,untracked:bool,has_base:bool,full:bool,)->Result<Vec<String>,String>
+@Harness/sandbox.rs
+E SandboxMode{Sandboxed,Unlimited}
+E WorkspaceRead{None,All,Paths(BTreeSet<String>)}
+I WorkspaceRead
+  .allows(&self,path:&str)->bool
+  .restricted_to(&self,other:&Self)->Self
+S NetworkEndpoint{host:String,port:Option<u16>}
+I NetworkEndpoint
+  .new(host:&str,port:Option<u16>)->Result<Self>
+S SandboxLimits{wall_time_seconds:u64,max_stdout_bytes:usize,max_stderr_bytes:usize,max_memory_bytes:u64,max_processes:usize}
+I SandboxLimits: Default
+  .default()->Self
+I SandboxLimits
+  .legacy_default()->Self
+  .validate(&self)->Result<()>
+  .restricted_to(&self,other:&Self)->Self
+S SandboxPolicy{mode:SandboxMode,auto_approve:bool,workspace_read:WorkspaceRead,workspace_writable:bool,scratch_writable:bool,network_allow:BTreeSet<NetworkEndpoint>,environment:BTreeMap<String,String>,secret_ids:BTreeSet<String>,limits:SandboxLimits,allowed_commands:BTreeSet<Vec<String>>}
+I SandboxPolicy: Default
+  .default()->Self
+I SandboxPolicy
+  .unlimited()->Self
+  .restricted_to(&self,other:&Self)->Self
+  .normalize_network(&mut self)
+S PolicyDocument{version:u64,mode:SandboxMode,auto_approve:bool,workspace_read:WorkspaceReadDocument,scratch_writable:bool,network_allow:Vec<NetworkEndpointDocument>,environment:BTreeMap<String,String>,secret_ids:Vec<String>,limits:SandboxLimits,allowed_commands:Vec<Vec<String>>}
+S WorkspaceReadDocument{mode:String,paths:Option<Vec<String>>}
+S NetworkEndpointDocument{host:String,port:Option<u16>}
+I TryFrom<PolicyDocument>for SandboxPolicy
+  A Error=anyhow::Error
+  .try_from(document:PolicyDocument)->Result<Self>
+I From<&SandboxPolicy>for PolicyDocument
+  .from(policy:&SandboxPolicy)->Self
+S SandboxStore{workspace_root:PathBuf}
+I SandboxStore
+  .new(workspace_root:impl Into<PathBuf>)->Result<Self>
+  .directory(&self)->PathBuf
+  .path(&self)->PathBuf
+  .load(&self)->Result<SandboxPolicy>
+  .save(&self,policy:&SandboxPolicy)->Result<()>
+  .reset(&self)->Result<()>
+  .render(&self,policy:&SandboxPolicy)->Result<String>
+F validate_relative_path(value:&str)->Result<String>
+F validate_command_rule(rule:&[String])->Result<()>
+F validate_environment(values:&BTreeMap<String,String>)->Result<()>
+F validate_secret_id(value:&str)->Result<()>
+F validate_host(host:&str)->Result<()>
+F relative_contains(root:&str,path:&str)->bool
+F reject_symlink(path:&Path)->Result<()>
+@Harness/service.rs
+M autonomy
+M bootstrap
+M capabilities
+M commands
+M debate_context
+M debate_runtime
+M events
+M group_events
+M input_context
+M lifecycle
+M persistence
+M replay
+M run
+M service_methods
+M settings
+M settings_support
+M state
+M sync
+M tasks
+M titles
+M transport
+C CAPABILITY_STREAMING_LOCK_ERROR:&str
+C SESSION_ENVIRONMENT_STREAMING_LOCK_ERROR:&str
+F session_only_capability(id:&str)->bool
+F default_attached_harness(capabilities:&[HarnessCapabilityDescriptor])->Vec<String>
+F model_selection_changes(current:&str,next:&str)->bool
+F session_environment_mutation_allowed(is_streaming:bool)->bool
+F clear_resolved_streaming_lock_error(error_message:&mut Option<String>)
+F native_app_approval_is_automatic(policy:&SandboxPolicy)->bool
+E ServiceEvent{Envelope(HarnessEvent)}
+S HarnessService{shared:Arc<Mutex<SharedSession>>,coordinator:Arc<Mutex<AgentCoordinator>>,shell_jobs:crate::tools::ShellJobAccess,shell_readers:Arc<std::sync::atomic::AtomicUsize>,bridge:BridgeHandle,config:ConfigStore,project_settings:ProjectSettingsStore,store:SessionStore,workspace_root:PathBuf,permission:PermissionBroker,run_manager:RunManager,agent_groups:AgentGroupSupervisor,goal_mode:Arc<AtomicBool>,infinite_goal:Arc<AtomicBool>,events:crate::harness::event_queue::EventRx,tx:EventSender,closed:bool}
+E DebateTerminalOutcome{Completed,JuryUnavailable(String)}
+I HarnessService
+  .spawn(workspace_root:PathBuf,wake:Option<Wake>)->Result<Self>
+  .send(&mut self,command:FrontendCommand)->Result<()>
+  .try_recv(&mut self)->Option<ServiceEvent>
+  .handle_bridge_event(&self,event:BridgeEvent)
+  .set_agent_mode(&mut self,mode:AgentMode)->Result<()>
+  .persist_permission_grants(&self)->Result<()>
+  .submit(&mut self,text:String,images:Vec<ImageAttachment>)->Result<()>
+  .submit_agent(&mut self,text:String,visible_user:bool,run_kind:&str,continuation:bool,)->Result<()>
+I HarnessService: Drop
+  .drop(&mut self)
+F forward_cli(arguments:&[String])->Result<i32>
+@Harness/service/autonomy.rs
+C GOAL_RESUME_PROMPT:&str
+C AUTONOMOUS_NEXT_OBJECTIVE_PROMPT:&str
+C AUTONOMOUS_IDLE_MARKER:&str
+S ResumeRun{prompt:&'static str,run_kind:&'static str,continuation:bool}
+I ResumeRun
+  .for_mode(mode:AutonomyMode)->Option<Self>
+E CycleDecision{Finish,Idle,Continue}
+F next_cycle(mode:AutonomyMode,outcome:&AgentRunOutcome,cancelled:bool,self_directed_cycle:bool,assistant_text:&str,)->CycleDecision
+I HarnessService
+  .set_goal_enabled(&mut self,enabled:bool)->Result<()>
+  .set_autonomy_mode(&mut self,mode:AutonomyMode)->Result<()>
+@Harness/service/bootstrap.rs
+F initial_session(model:String,reasoning_level:String,workspace_root:&Path,config:&ConfigStore,store:&SessionStore,project:ProjectSettings,)->SharedSession
+@Harness/service/capabilities.rs
+I HarnessService
+  .request_capabilities(&self)
+  .toggle_capability(&self,id:&str)->Result<bool>
+  .save_project_capabilities(&self)->Result<()>
+  .reload_project_capabilities(&self)->Result<()>
+@Harness/service/commands.rs
+I HarnessService
+  .start_group_background(&mut self,group_id:String,resume:bool)->Result<()>
+  .run_command(&mut self,input:&str)->Result<()>
+  .guard_session_environment_mutation(&self)->bool
+  .session_environment_report(&self)->Result<String>
+  .sync_session_environment(&self)->Result<()>
+  .status_report(&self)->String
+  .request_models(&self)
+@Harness/service/debate_context.rs
+C DEBATE_PROJECT_BRIEF_CHARS:usize
+C DEBATE_README_BRIEF_CHARS:usize
+F debate_project_brief(workspace:&std::path::Path)->String
+F cargo_project_metadata(path:&std::path::Path)->Option<String>
+F package_json_project_metadata(path:&std::path::Path)->Option<String>
+F read_text_prefix(path:&std::path::Path,max_bytes:usize)->Option<String>
+F quoted_assignment(line:&str,key:&str)->Option<String>
+F readme_brief(readme:&str)->String
+F truncate_chars(value:&str,maximum:usize)->String
+F discover_debate_subject(topic:&str,workspace:&std::path::Path,)->crate::debate::DebateSubject
+F topic_mentions_identifier(topic_lower:&str,identifier_lower:&str)->bool
+@Harness/service/debate_runtime.rs
+S DebateRun{turn:String,cancel:Arc<AtomicBool>,shared:Arc<Mutex<SharedSession>>,bridge:BridgeHandle,store:SessionStore,workspace:PathBuf,tx:EventSender,history:Vec<crate::core::Message>}
+I DebateRun
+  .interrupted(&self)->bool
+  .live(&self)->Result<MutexGuard<'_,SharedSession>>
+  .commit(&self,s:&mut SharedSession)->Result<()>
+  .publish_activity(&self,s:&SharedSession)
+  .begin(&self,status:&str,kind:&str,activity:&str)->Result<()>
+  .append(&self,s:&mut SharedSession,kind:ConversationKind)->Result<()>
+  .heading(&self,s:&mut SharedSession,title:&str,body:&str)->Result<()>
+  .log_event(&self,s:&mut SharedSession,event:Value)
+  .call(&self,phase:&str,request:&CallRequest)->Result<Result<crate::core::CallResult>>
+  .framing(&self)->Result<()>
+  .research_stage(&self,stage:usize)->Result<()>
+  .research_side(&self,snapshot:&crate::debate::DebateState,stage:usize,pro:bool,label:&str,)->Result<crate::debate::ResearchRecord>
+  .research_event(&self,stage:usize,pro:bool,label:&str,kind:&str,detail:&Value,)->Result<()>
+  .speech_or_ballot(&self,step:usize,judging:bool)->Result<()>
+  .checkpoint(&self,stage:usize)->Result<()>
+  .run_stages(&self)->Result<()>
+  .knowledge_summary(&self)->Result<crate::debate::DebateKnowledgeSummary>
+I HarnessService
+  .start_debate(&mut self,topic:String,models:Option<crate::debate::DebateModels>,)->Result<()>
+I DebateRun
+  .finish(&self,outcome:Result<DebateTerminalOutcome>,knowledge:Option<Result<crate::debate::DebateKnowledgeSummary>>,knowledge_allowed:bool,coordinator:&Arc<Mutex<AgentCoordinator>>,)
+@Harness/service/events.rs
+F bounded_event_result(result:&str)->Value
+F agent_event_log_value(event:&AgentEvent)->Option<Value>
+F apply_agent_event(state:&mut SharedSession,event:AgentEvent)
+F record_usage(state:&mut HarnessState,usage:&Usage,already_counted_calls:u64)
+@Harness/service/group_events.rs
+I HarnessService
+  .install_agent_group_listener(&self)
+@Harness/service/input_context.rs
+C REMOTE_FILE_CONTEXT_OPEN:&str
+C REMOTE_FILE_CONTEXT_CLOSE:&str
+F split_remote_file_context(input:&str)->(&str,Option<&str>)
+F remote_file_annotation(payload:&str)->Option<String>
+F visible_user_content(input:&str,images:&[ImageAttachment])->String
+@Harness/service/lifecycle.rs
+I HarnessService
+  .ensure_session_management_idle(&self)->Result<()>
+  .ensure_session_not_loaded(&self,id:&str)->Result<()>
+  .load_session(&mut self,id:&str)->Result<()>
+  .ensure_replaceable(&self)->Result<()>
+  .new_session(&mut self)
+  .compact_context(&self)->Result<()>
+  .invalidate_active_turn_for_replacement(&self)->Result<()>
+  .interrupt(&self)
+  .abandon_stuck_run(&self,reason:&str)->Result<()>
+  .append_system(&self,text:&str)
+  .append_error(&self,text:String)
+  .publish_state(&self)
+  .shutdown(&mut self)
+@Harness/service/persistence.rs
+S PreparedSessionWrite{session:StoredSession,goal_mode:bool}
+F prepare_session_write_locked(state:&mut SharedSession,workspace:&Path,workspace_id:String,history:Vec<Message>,)->Option<PreparedSessionWrite>
+F commit_session_write(store:&SessionStore,prepared:PreparedSessionWrite,)->Result<()>
+F persist_locked(state:&mut SharedSession,store:&SessionStore,workspace:&Path,history:Vec<Message>,)->Result<()>
+F storage_model_history(mut history:Vec<Message>)->Vec<Message>
+S SessionWriter{store:SessionStore,workspace:PathBuf,shared:Arc<Mutex<SharedSession>>,tx:EventSender}
+I SessionWriter
+  .commit_or_report(&self,prepared:PreparedSessionWrite)
+  .refresh_catalog(&self)
+  .publish_compact(&self,state:&SharedSession)
+@Harness/service/replay.rs
+S ReplayCheckpoint{history_start:usize,conversation_start:usize,run_index:usize,visible_content:String}
+F latest_replay_checkpoint(session:&SharedSession)->Result<ReplayCheckpoint>
+F checkpoint_request(checkpoint:&ReplayCheckpoint,history:&[Message],)->Result<Message>
+F replay_input(original:Message,replacement_text:Option<String>,)->Result<(String,Vec<ImageAttachment>)>
+I HarnessService
+  .regenerate_last(&mut self)->Result<()>
+  .edit_last(&mut self,text:String)->Result<()>
+  .replay_last_visible_turn(&mut self,replacement_text:Option<String>)->Result<()>
+@Harness/service/run.rs
+S TopLevelRun{id:String,cancel:Arc<AtomicBool>,input:String,images:Vec<ImageAttachment>,continuation:bool,model:String,reasoning_level:String}
+F settle_run_state(state:&mut SharedSession,result:Result<AgentRunOutcome>,cancelled:bool,goal_mode:bool,)->RunStatus
+S RunWorker{last_tool_snapshot:Mutex<Option<Instant>>,project_settings:ProjectSettingsStore,shared:Arc<Mutex<SharedSession>>,coordinator:Arc<Mutex<AgentCoordinator>>,tx:EventSender,writer:SessionWriter,run_manager:RunManager,goal_mode:Arc<AtomicBool>,infinite_goal:Arc<AtomicBool>,permission:PermissionBroker,bridge:BridgeHandle,agent_groups:AgentGroupSupervisor}
+I HarnessService
+  .session_writer(&self)->SessionWriter
+  .submit_agent_with_images(&mut self,text:String,mut images:Vec<ImageAttachment>,visible_user:bool,run_kind:&str,continuation:bool,)->Result<()>
+  .persist_run_start(&self)->Result<()>
+I RunWorker
+  .execute(self,mut run:TopLevelRun)
+  .drive(&self,run:&mut TopLevelRun)->Result<AgentRunOutcome>
+  .project_event(&self,run_id:&str,event:AgentEvent)
+  .settle(&self,run:&TopLevelRun,result:Result<AgentRunOutcome>,workspace_id:Option<String>,)->(Option<PreparedSessionWrite>,Option<titles::TitleRequest>)
+  .apply_generated_title(&self,request:titles::TitleRequest,workspace_id:Option<String>)
+@Harness/service/service_methods.rs
+I HarnessService
+  .select_model(&self,model:String)->Result<()>
+  .select_reasoning(&self,level:String)->Result<()>
+  .refresh_context_length(&self)
+  .request_sessions(&self)
+@Harness/service/settings.rs
+I HarnessService
+  .request_auth(&self)
+  .auth_login(&self,provider:String)
+  .auth_logout(&self,provider:String)
+  .auth_set_api_key(&self,provider:String,key:String)
+  .start_auth_action(&self,message:String)
+  .request_providers(&self)
+  .save_provider(&self,id:String,base_url:String,require_api_key:bool)
+  .remove_provider(&self,id:String)
+  .request_sandbox(&self)
+  .request_settings(&self)
+  .set_appearance(&self,appearance:String)
+  .set_theme(&self,mode:String,value:String)
+  .set_context_length(&self,length:Option<u64>)
+  .set_agent_group_settings(&self,settings:crate::model::AgentGroupSettings)
+  .finish_runtime_setting(&self,result:Result<()>,active_model:&str,success:&str)
+  .set_service_backend(&self,service:String,backend:String,server:Option<String>,)
+  .set_web_search_endpoint(&self,url:Option<String>)
+  .web_search_action(&self,action:&'static str,target:Option<String>)
+  .set_openai_flex(&self,enabled:bool)
+  .update_sandbox(&self,action:SandboxAction)
+@Harness/service/settings_support.rs
+F load_auth_providers(bridge:&BridgeHandle)->Result<Vec<AuthProviderItem>>
+F auth_login_options(provider:&str)->Option<Value>
+F finish_auth_action(bridge:&BridgeHandle,shared:&Arc<Mutex<SharedSession>>,tx:&EventSender,action_result:Result<String>,)
+F load_provider_configurations(bridge:&BridgeHandle,)->Result<Vec<ProviderConfigurationItem>>
+F finish_provider_action(bridge:&BridgeHandle,shared:&Arc<Mutex<SharedSession>>,tx:&EventSender,action_result:Result<String>,)
+F runtime_settings_state(config:&ConfigStore,active_model:&str,)->Result<RuntimeSettingsState>
+F sandbox_settings_state(policy:&SandboxPolicy)->SandboxSettingsState
+F sandbox_policy_for_preset(preset:&str)->Result<SandboxPolicy>
+F detect_sandbox_preset(policy:&SandboxPolicy)->&'static str
+F apply_sandbox_action(workspace:&PathBuf,action:SandboxAction,)->Result<SandboxPolicy>
+@Harness/service/state.rs
+S SessionMeta{created_at:Option<DateTime<Utc>>,title:Option<String>,title_generation_attempted:bool,attached_capabilities:Option<Vec<String>>,disabled_capabilities:Vec<String>,permission_grants:Vec<String>,working_directory:Option<String>,context_roots:Vec<String>,pending_tool_calls:HashMap<usize,ConversationToolCall>,tool_execution_started_at:HashMap<String,Instant>,current_turn:Option<String>,pending_compaction:bool,pending_images:Vec<ImageAttachment>,runs:Vec<StoredRun>,retained_debate_knowledge:Vec<crate::debate::RetainedDebateKnowledge>}
+S SharedSession{state:HarnessState,meta:SessionMeta}
+I SharedSession
+  .new(model:String,reasoning_level:String)->Self
+  .conversation_mut(&mut self)->&mut Vec<ConversationEntry>
+  .append(&mut self,kind:ConversationKind)->String
+  .seal_assistant(&mut self)
+  .seal_assistant_segment(&mut self)
+  .seal_reasoning_segment(&mut self)
+  .set_activity(&mut self,phase:&str,title:&str,detail:Option<String>)
+  .reconcile_orphaned_runs(&mut self,reason:&str)->bool
+  .start_run(&mut self,id:String,kind:&str,model:String,history_start:usize,conversation_start:usize,)
+  .bind_run_user_entry(&mut self,run_id:&str,entry_id:String)
+  .finish_run(&mut self,status:RunStatus,error:Option<String>)
+  .append_assistant_text(&mut self,delta:&str)
+  .append_reasoning(&mut self,delta:&str,summary:bool)
+  .promote_assistant_text(&mut self,text:&str)
+  .discard_assistant_text(&mut self,text:&str)
+  .sync_tool_call(&mut self,call:ConversationToolCall)
+  .set_tool_call_execution_status(&mut self,call:&crate::core::ToolCall,status:ToolCallStatus,result:Option<String>,raw_result:Option<String>,error:Option<String>,)
+  .settle_pending_tool_calls(&mut self,status:ToolCallStatus)
+F reasoning_status(text:&str)->Option<String>
+F reasoning_titles_only(text:&str)->bool
+@Harness/service/sync.rs
+T LockExt<T>
+  .lock_or_recover(&self)->MutexGuard<'_,T>
+I LockExt<T>for Mutex<T>
+  .lock_or_recover(&self)->MutexGuard<'_,T>
+S SessionCatalog{sessions:Vec<SessionSummary>,workspaces:Vec<WorkspaceSummary>,groups:Vec<WorkspaceSessionGroup>}
+I SessionCatalog
+  .of(state:&HarnessState)->Self
+  .matches(&self,state:&HarnessState)->bool
+  .read_from_store(store:&SessionStore,workspace:&Path)->Result<Self>
+F apply_session_catalog_locked(state:&mut SharedSession,catalog:&SessionCatalog)
+S EventSender{tx:crate::harness::event_queue::EventTx,wake:Option<Wake>}
+I EventSender
+  .new(tx:crate::harness::event_queue::EventTx,wake:Option<Wake>)->Self
+  .send(&self,event:ServiceEvent)->Result<(),mpsc::SendError<ServiceEvent>>
+I HarnessService
+  .state_snapshot(&self)->HarnessState
+  .is_closed(&self)->bool
+  .adopt_session_catalog(&self,catalog:&SessionCatalog)
+@Harness/service/tasks.rs
+I HarnessService
+  .configure_scheduled_run(&mut self,model:&str,session_id:&str)->Result<()>
+  .manage_tasks(&self,action:Option<TaskAction>,request_id:Option<String>)
+@Harness/service/titles.rs
+C TITLE_MAX_WORDS:usize
+C TITLE_MAX_CHARS:usize
+C TITLE_INPUT_HEAD_CHARS:usize
+C TITLE_INPUT_TAIL_CHARS:usize
+S TitleRequest{session_id:String,original_title:Option<String>,model:String,user_text:String}
+F fallback_title(conversation:&[ConversationEntry])->String
+F prepare_title_request(state:&mut SharedSession)->Option<TitleRequest>
+F generate_session_title(bridge:&BridgeHandle,title:&TitleRequest,)->Result<String>
+F title_prompt_excerpt(value:&str)->String
+F normalize_generated_title(value:&str)->Option<String>
+F compact_title(value:&str)->String
+@Harness/service/transport.rs
+S HarnessClient{harness:Harness}
+I HarnessClient
+  .spawn()->anyhow::Result<Self>
+  .spawn_remote()->anyhow::Result<Self>
+  .send(&mut self,command:FrontendCommand)->anyhow::Result<()>
+  .try_recv(&mut self)->Option<ServiceEvent>
+F state_envelope(state:&HarnessState)->HarnessEvent
+F state_envelope_without_conversation(state:&HarnessState)->HarnessEvent
+F pretty_json(value:&Value)->String
+F cache_status_line(usage:&Usage)->String
+F tool_activity_title(name:&str)->String
+F tool_detail(call:&ToolCall)->Option<String>
+@Harness/session_store.rs
+C SESSION_LAYOUT_VERSION:u64
+C TASKS_DIR:&str
+C DEBATES_DIR:&str
+C RUNS_DIR:&str
+C EVENT_SEQUENCE_FILE:&str
+C OBJECTS_DIR:&str
+C MANIFEST_FILE:&str
+C GOAL_STATE_FILE:&str
+C LEGACY_GOAL_STATE_FILE:&str
+C WORKSPACE_REGISTRY_FILE:&str
+C WORKSPACE_MARKER_DIR:&str
+C WORKSPACE_MARKER_FILE:&str
+M events
+M export
+M locking
+M migration
+M objects
+M workspace
+S StoredSession{debate:Option<crate::debate::DebateState>,version:u64,id:String,title:String,created_at:DateTime<Utc>,updated_at:DateTime<Utc>,workspace_root:String,workspace_id:Option<String>,working_directory:Option<String>,context_roots:Vec<String>,model:String,agent_mode:AgentMode,autonomy_mode:AutonomyMode,token_usage:Usage,credit_usage:u64,conversation:Vec<ConversationEntry>,model_history:Vec<Message>,runs:Vec<StoredRun>,retained_debate_knowledge:Vec<crate::debate::RetainedDebateKnowledge>,attached_harness_capabilities:Option<Vec<String>>,disabled_capabilities:Vec<String>,permission_grants:Vec<String>}
+S StoredRun{id:String,kind:String,status:RunStatus,started_at:DateTime<Utc>,finished_at:Option<DateTime<Utc>>,model:String,history_start:Option<usize>,conversation_start:Option<usize>,user_entry_id:Option<String>,error:Option<String>}
+E RunStatus{Running,Completed,CompletedUnverified,Paused,Failed,Interrupted}
+S SessionExportResult{session_id:String,path:String,sha256:String,bytes:u64,source_deleted:bool}
+S SessionListMetadata{id:String,title:String,updated_at:DateTime<Utc>,workspace_root:String,workspace_id:Option<String>,model:String,message_count:Option<usize>}
+S SessionListRecord{id:String,title:String,updated_at:DateTime<Utc>,workspace_root:String,workspace_id:Option<String>,model:String,message_count:usize}
+S SemanticManifest{version:u64,components:BTreeMap<String,Option<String>>}
+S SessionStore{directory:PathBuf,io_lock:Arc<Mutex<()>>}
+I SessionStore
+  .new(config_directory:&Path)->Self
+  .serialized<T>(&self,exclusive:bool,operation:impl FnOnce()->Result<T>)->Result<T>
+  .serialized_session<T>(&self,id:&str,exclusive:bool,operation:impl FnOnce()->Result<T>,)->Result<T>
+  .prepare(&self)->Result<()>
+  .save(&self,session:&StoredSession)->Result<()>
+  .save_unlocked(&self,session:&StoredSession)->Result<()>
+  .load(&self,id:&str)->Result<StoredSession>
+  .rename(&self,id:&str,title:&str)->Result<()>
+  .move_to_workspace(&self,id:&str,destination:&Path)->Result<()>
+  .load_unlocked(&self,id:&str)->Result<StoredSession>
+  .list(&self,workspace_root:&Path)->Result<Vec<SessionSummary>>
+  .list_workspaces(&self,current_workspace:&Path)->Result<Vec<WorkspaceSummary>>
+  .list_workspace_catalog(&self,current_workspace:&Path,)->Result<(Vec<WorkspaceSummary>,Vec<WorkspaceSessionGroup>)>
+  .scan_records(&self)->Result<Vec<SessionListRecord>>
+  .registry_path(&self)->PathBuf
+  .is_debate_session(&self,id:&str)->bool
+  .is_debate_session_unlocked(&self,id:&str)->bool
+  .set_goal_mode(&self,id:&str,enabled:bool)->Result<()>
+  .goal_mode(&self,id:&str)->Result<bool>
+  .new_id()->String
+  .file_path(&self,id:&str)->PathBuf
+  .load_semantic_layout(&self,root:&Path)->Result<StoredSession>
+  .ensure(&self)->Result<()>
+F create_private_dir(path:&Path)->Result<()>
+F remove_file_if_exists(path:&Path)->Result<()>
+F validate_id(id:&str)->Result<()>
+F session_summaries(records:&[SessionListRecord],resolver:&mut WorkspaceResolver,workspace_id:&str,)->Vec<SessionSummary>
+@Harness/session_store/events.rs
+C GROUP_CHECKPOINT_FILE:&str
+C GROUP_CHECKPOINT_SCHEMA_VERSION:u64
+S GroupCheckpointEnvelope<T>{schema_version:u64,checkpoint:T}
+F event_is_debate(event:&serde_json::Value)->bool
+I SessionStore
+  .save_group_checkpoint<T:Serialize>(&self,id:&str,checkpoint:&T)->Result<()>
+  .load_group_checkpoint<T:serde::de::DeserializeOwned>(&self,id:&str,)->Result<Option<T>>
+  .read_events(&self,id:&str)->Result<Vec<serde_json::Value>>
+  .read_events_unlocked(&self,id:&str)->Result<Vec<serde_json::Value>>
+  .append_event(&self,id:&str,run_id:Option<&str>,event:&serde_json::Value,)->Result<()>
+  .append_event_unlocked(&self,id:&str,run_id:Option<&str>,event:&serde_json::Value,)->Result<()>
+  .next_event_sequence(&self,root:&Path)->Result<u64>
+F ends_with_partial_line(path:&Path)->Result<bool>
+@Harness/session_store/export.rs
+F create_session_archive(source:&Path,id:&str,destination:&Path)->Result<()>
+F append_session_archive_tree(builder:&mut tar::Builder<fs::File>,source:&Path,archive_root:&Path,)->Result<()>
+F ignored_archive_name(name:&str)->bool
+F session_archive_listing(path:&Path)->Result<Vec<String>>
+I SessionStore
+  .export_session(&self,id:&str,destination:Option<&Path>,delete_source:bool,active_session_id:Option<&str>,)->Result<SessionExportResult>
+  .export_session_unlocked(&self,id:&str,destination:Option<&Path>,delete_source:bool,active_session_id:Option<&str>,)->Result<SessionExportResult>
+@Harness/session_store/locking.rs
+F lock_is_contended(error:&std::io::Error)->bool
+S StoreFileLock{file:fs::File}
+I StoreFileLock
+  .acquire(path:&Path,exclusive:bool)->Result<Self>
+  .try_acquire_exclusive(path:&Path)->Result<Option<Self>>
+I StoreFileLock: Drop
+  .drop(&mut self)
+@Harness/session_store/migration.rs
+F cleanup_legacy_layout(root:&Path)->Result<()>
+I SessionStore
+  .load_semantic_layout_legacy(&self,root:&Path)->Result<StoredSession>
+  .load_revision_layout(&self,root:&Path)->Result<StoredSession>
+  .migrate_legacy_layouts(&self)
+  .backfill_workspace_ids(&self)
+  .migrate_legacy_runtime_log(&self,root:&Path)->Result<()>
+@Harness/session_store/objects.rs
+F cleanup_stale_materialization_links_in_store(directory:&Path)->Result<()>
+F cleanup_stale_materialization_links(root:&Path)->Result<()>
+F is_stale_materialization_link(name:&str)->bool
+F sha256_bytes(data:&[u8])->String
+F read_manifest_component(root:&Path,manifest:&SemanticManifest,component:&str,)->Result<Option<Vec<u8>>>
+F materialize_component(object:&Path,target:&Path)->Result<()>
+F gc_semantic_objects(root:&Path,manifest:&SemanticManifest)->Result<()>
+F materialize_manifest(root:&Path,manifest:&SemanticManifest)->Result<()>
+F write_private_replace(path:&Path,data:&[u8])->Result<()>
+@Harness/session_store/workspace.rs
+F normalize_lexical(path:&Path)->PathBuf
+F workspace_display_name(path:&Path)->String
+S WorkspaceRegistry{workspaces:BTreeMap<String,RegisteredWorkspace>}
+S RegisteredWorkspace{path:String,last_seen:DateTime<Utc>}
+S WorkspaceResolver{registry_path:PathBuf,registry:WorkspaceRegistry,dirty:bool,current_id:String,current_path:PathBuf,located:BTreeMap<String,Option<PathBuf>>,legacy:BTreeMap<PathBuf,Option<String>>}
+I WorkspaceResolver
+  .new(store:&SessionStore,current:&Path)->Result<Self>
+  .resolve(&mut self,record:&SessionListRecord)->Option<(String,PathBuf)>
+  .legacy_id(&mut self,root:&Path)->Option<String>
+  .locate(&mut self,id:&str,hint:&Path)->Option<PathBuf>
+  .finish(self)->Result<()>
+F workspace_marker_path(root:&Path)->PathBuf
+F read_workspace_id(root:&Path)->Option<String>
+F ensure_workspace_id(root:&Path)->Result<String>
+F workspace_relative_path(root:&Path,path:&str)->String
+F resolve_workspace_path(root:&Path,stored_root:&str,path:&str)->String
+@Harness/tasks.rs
+E Schedule{At{at:DateTime<Utc>,},Interval{seconds:u64,},QuotaReset}
+S TaskDraft{name:String,prompt:String,folder:PathBuf,model:String,schedule:Schedule}
+S Task{id:String,draft:TaskDraft,enabled:bool,next_run:Option<DateTime<Utc>>,running:bool,last_run:Option<DateTime<Utc>>,last_result:Option<String>,session_id:Option<String>}
+E TaskAction{Save{id:Option<String>,draft:TaskDraft,},SetEnabled{id:String,enabled:bool,},Delete{id:String,}}
+S TaskStore{db:Connection}
+I TaskStore
+  .open()->Result<Self>
+  .in_directory(directory:&Path)->Result<Self>
+  .list(&self)->Result<Vec<Task>>
+  .ensure_session_available(&self,session_id:&str)->Result<()>
+  .write(db:&Connection,task:&Task)->Result<()>
+  .apply(&mut self,action:TaskAction,quota_reset:Option<DateTime<Utc>>,now:DateTime<Utc>,)->Result<()>
+  .claim(&mut self,now:DateTime<Utc>)->Result<Option<Task>>
+  .finish(&mut self,id:&str,result:&str,session_id:Option<String>)->Result<()>
+F five_hour_reset(usage:&crate::core::ProviderUsageStatus,now:DateTime<Utc>,)->Option<DateTime<Utc>>
+F ensure_task_session_available(session_id:&str)->Result<()>
+F lock_contended(error:&std::io::Error)->bool
+F scheduler_running()->bool
+S Scheduler{busy:Arc<AtomicBool>}
+I Scheduler
+  .start()->Result<Self>
+  .has_work(&self)->bool
+F execute(task:&Task)->(String,Option<String>)
+@Harness/theme_resources.rs
+S ResourceColor{red:u8,green:u8,blue:u8}
+I ResourceColor
+  .const fn new(red:u8,green:u8,blue:u8)->Self
+S ThemePreferences{appearance:Option<String>,dark:Option<String>,light:Option<String>}
+S PaletteState{background:String,surface:String,surface_raised:String,code_background:String,selected:String,muted:String,border:String,border_dim:String,accent:String,accent_hot:String,accent_warm:String,warning:String,success:String,text:String,text_dim:String,user:String,user_surface:String,error:String}
+S ThemeCatalogItem{id:String,label:String,appearance:String,background:String,surface:String,accent:String,text:String}
+F builtin_id(value:&str)->Option<&'static str>
+S ThemeFile{colors:Vec<(String,ResourceColor)>}
+I ThemeFile
+  .load(path:&Path)->Result<Self,String>
+  .load_directory(path:&Path)->Result<Self,String>
+  .parse(source:&str)->Result<Self,String>
+  .from_json(value:&Value)->Self
+  .from_lua(source:&str)->Self
+F expand_home(path:&Path)->PathBuf
+F collect_theme_files(path:&Path,files:&mut Vec<PathBuf>)->std::io::Result<()>
+F lua_color_key(line:&str,color_index:usize)->String
+F trailing_identifier(source:&str)->String
+F add_neovim_palette_aliases(colors:&mut Vec<(String,ResourceColor)>)
+F collect_json_colors(value:&Value,prefix:String,colors:&mut Vec<(String,ResourceColor)>)
+F parse_color(value:&str)->Option<ResourceColor>
+F validate_reference(value:&str)->Result<(),String>
+@Harness/tools.rs
+M artifact_output
+M artifact_stream
+M auto_check
+M bridge_handle
+M capability_runtime
+M catalog
+M computer_use
+M context
+M definitions
+M edit_lock
+M editing
+M environment
+M evidence
+M external
+M io
+M memory
+M paths
+M repo_map
+M service_backends
+M session_capabilities
+M session_tools
+M shell_jobs
+M shell_runtime
+M spec
+M support
+M symbol_tools
+M symbols
+M syntax_edit
+M text_edit
+M token_efficiency
+C DEFAULT_READ_LINES:usize
+C EXPLICIT_READ_LINES:usize
+C DEFAULT_INLINE_BYTES:usize
+C EXPLICIT_INLINE_BYTES:usize
+C MAX_CAPABILITY_SEARCH_RESULTS:usize
+C MAX_PARALLEL_MCP_CALLS:usize
+S CapabilityDescriptor{id:String,kind:String,description:String}
+S BuiltinCapabilityDescriptor{id:&'static str,name:&'static str,description:&'static str}
+F file_edit_changes(arguments:&Value)->Vec<Value>
+F builtin_capabilities()->&'static[BuiltinCapabilityDescriptor]
+F capability_search_values(descriptors:&[CapabilityDescriptor],query:&str)->Vec<Value>
+S ToolRegistry{bridge:BridgeHandle,context:ToolExecutionContext,edit:Option<EditClient>,edit_generation:u64,workers:WorkerRegistry,artifacts:ArtifactStore,artifacts_enabled:bool,catalog:ToolCatalog,services:ToolServiceConfiguration,agent_group:Option<AgentGroupHandle>,evidence:ToolEvidence,shell_jobs:shell_jobs::ShellJobs,shell_cwd:Option<PathBuf>,permitted_shell_commands:HashSet<String>,web_search:WebSearchClient,user_questions_enabled:bool}
+I ToolRegistry
+  .new(bridge:BridgeClient,workspace_root:PathBuf,workers:WorkerRegistry,permission:PermissionBroker,)->Result<Self>
+  .new_with_bridge_handle(bridge:BridgeHandle,workspace_root:PathBuf,workers:WorkerRegistry,permission:PermissionBroker,)->Result<Self>
+  .edit_mut(&mut self)->Result<&mut EditClient>
+  .bridge_client(&self)->Result<BridgeClient>
+  .set_session_runtime(&mut self,store:SessionStore,active_session_id:Option<String>)
+  .set_artifacts_enabled(&mut self,enabled:bool)
+  .bind_runtime_agent(&self,id:crate::agents::AgentId)
+  .set_agent_group(&mut self,group:Option<AgentGroupHandle>)
+  .agent_group_tool_names(&self)->&'static[&'static str]
+  .prepare_tool_batch(&self,calls:&[ToolCall],model:&str)
+  .enable_user_questions(&mut self)
+  .set_permission_label(&mut self,label:String)
+  .agent_group_guidance(&self)->Option<String>
+  .agent_orchestration_enabled(&self)->bool
+  .runtime_capability_snapshot(&self,visible_tools:&[ToolDefinition])->Value
+  .workspace_root(&self)->&Path
+  .workspace_identity(&self)->(String,Option<String>)
+  .tools(&self,web_search_enabled:bool)->Vec<ToolDefinition>
+  .set_disabled_capabilities(&mut self,disabled:impl IntoIterator<Item=String>)
+  .restrict_execution(&mut self,deny_writes:bool,deny_shell:bool)
+  .research_tools(&self)->Vec<ToolDefinition>
+  .can_parallel_read_only_mcp_batch(&self,calls:&[ToolCall])->bool
+  .execute_parallel_read_only_mcp_batch(&self,calls:&[ToolCall],cancel:&AtomicBool,)->Option<Vec<std::result::Result<String,String>>>
+  .run_mcp_wave(&self,bridge:&BridgeClient,wave:&[(String,String,Map<String,Value>)],cancel:&AtomicBool,)->Vec<std::result::Result<String,String>>
+  .execute_research(&mut self,call:&ToolCall,model:&str,cancel:&AtomicBool,)->Result<String>
+  .attach_enabled_mcp_servers(&mut self)->Result<()>
+  .refresh_capabilities(&mut self)
+  .execute(&mut self,call:&ToolCall,model:&str,cancel:&AtomicBool)->Result<String>
+  .execute_live(&mut self,call:&ToolCall,model:&str,cancel:&AtomicBool,progress:&mut dyn FnMut(String),)->Result<String>
+  .execute_gated(&mut self,call:&ToolCall,model:&str,cancel:&AtomicBool,progress:&mut dyn FnMut(String),)->Result<String>
+  .activate_capability(&mut self,id:&str)->Result<String>
+  .begin_task(&mut self,task_id:&str)
+  .finish_task(&mut self,task_id:&str)
+  .reset_model_evidence_window(&mut self)
+  .reset_direct_mcp_visibility(&mut self)
+  .consume_auxiliary_usage(&mut self)->Option<Usage>
+  .latest_write_validation_passed(&self)->Option<bool>
+  .workspace_generation(&self)->u64
+  .workspace_write_generation(&self)->u64
+  .has_shell_jobs(&self)->bool
+  .has_running_shell_jobs(&self)->bool
+  .shell_job_access(&self)->ShellJobAccess
+  .working_state_summary(&self)->Option<String>
+  .shutdown(&self)
+  .tool_enabled(&self,tool_name:&str)->bool
+@Harness/tools/artifact_output.rs
+C MAX_MODEL_VISIBLE_TOOL_OUTPUT_BYTES:usize
+C MODEL_VISIBLE_TOOL_OUTPUT_PREVIEW_BYTES:usize
+F bounded_utf8_bytes(value:&str,max_bytes:usize)->String
+F externalize_model_visible_tool_output(artifacts:&ArtifactStore,tool_name:&str,content:String,)->Result<(String,bool)>
+F externalize_model_visible_tool_output_with_limit(artifacts:&ArtifactStore,tool_name:&str,content:String,max_visible_bytes:usize,)->Result<(String,bool)>
+F render_externalized_tool_output(tool_name:&str,artifact_id:&str,content:&str,max_visible_bytes:usize,artifact_lines:usize,)->String
+F bounded_preview(content:&str,max_bytes:usize)->&str
+F logical_source_lines(tool_name:&str,content:&str)->Option<String>
+F collect_logical_source_lines(value:&Value,chunks:&mut Vec<String>)
+@Harness/tools/artifact_stream.rs
+F visit_chars(path:&Path,mut visit:impl FnMut(char)->bool)->Result<()>
+F page(path:&Path,start:Option<usize>,end:Option<usize>,offset:usize,limit:usize,)->Result<String>
+F search(path:&Path,id:&str,query:&str,max_results:usize)->Result<Value>
+@Harness/tools/auto_check.rs
+C AUTO_CHECK_TIMEOUT_SECONDS:u64
+C AUTO_CHECK_CAPTURE_BYTES:usize
+I ToolRegistry
+  .can_auto_check(&self,command:&str)->bool
+  .run_auto_check(&mut self,command:&str,cancel:&AtomicBool,)->Result<Option<crate::shell::ShellResult>>
+@Harness/tools/bridge_handle.rs
+S BridgeHandle{inner:Arc<Mutex<BridgeHandleState>>}
+S BridgeHandleState{client:Option<BridgeClient>,workspace_root:Option<PathBuf>,openai_flex:bool}
+I BridgeHandle
+  .eager(bridge:BridgeClient)->Self
+  .lazy()->Self
+  .lazy_for_workspace(workspace_root:PathBuf)->Self
+  .client(&self)->Result<BridgeClient>
+  .existing_client(&self)->Option<BridgeClient>
+  .set_openai_flex(&self,enabled:bool)
+  .interrupt_active_requests(&self)
+  .context_length(&self,model:&str)->Result<Option<u64>>
+  .auth_status(&self,provider:&str)->Result<AuthStatus>
+  .complete_cancellable(&self,request:&CallRequest,cancel:&AtomicBool,)->Result<CallResult>
+  .restart(&self)->Result<()>
+  .list_harness_capabilities(&self)->Result<Vec<HarnessCapabilityDescriptor>>
+  .list_skills(&self)->Result<Vec<SkillSummary>>
+  .list_mcp_servers(&self)->Result<Vec<McpServerStatus>>
+  .provider_usage(&self,provider:&str)->Result<ProviderUsageStatus>
+  .list_providers(&self)->Result<Vec<String>>
+  .list_model_info(&self,provider:&str)->Result<Vec<ModelInfo>>
+  .login_browser(&self,provider:&str,options:Option<Value>,)->Result<AuthStatus>
+  .logout(&self,provider:&str)->Result<AuthStatus>
+  .set_api_key(&self,provider:&str,key:&str)->Result<AuthStatus>
+  .list_provider_configurations(&self)->Result<Vec<OpenAiCompatibleProvider>>
+  .save_provider_configuration(&self,provider:&OpenAiCompatibleProvider,)->Result<OpenAiCompatibleProvider>
+  .remove_provider_configuration(&self,provider:&str)->Result<bool>
+  .try_recv_event(&self)->Option<BridgeEvent>
+  .send_native_app_approval_decision(&self,request_id:&str,approved:bool,)->Result<()>
+  .shutdown(&self)
+@Harness/tools/capability_runtime.rs
+I ToolRegistry
+  .ensure_capability_allowed(&self,kind:&str,name:&str)->Result<()>
+  .activate(&mut self,id:&str)->Result<String>
+  .activate_skill(&mut self,name:&str,explicit:bool)->Result<String>
+  .deactivate_mcp(&mut self,server:&str)
+@Harness/tools/catalog.rs
+S ToolCatalog{active_tools:BTreeMap<String,ToolDefinition>,descriptors:Vec<CapabilityDescriptor>,skill_tool_map:HashMap<String,String>,skill_script_tool_map:HashMap<String,String>,mcp_tool_map:HashMap<String,(String,String)>,worker_tool_map:HashMap<String,(String,String)>,active_skills:HashSet<String>,active_mcp:HashSet<String>,active_mcp_identity:HashMap<String,McpServerIdentity>,active_workers:HashSet<String>,read_only_mcp_tools:HashSet<String>,disabled_capabilities:HashSet<String>,deny_writes:bool,deny_shell:bool,override_disabled:bool}
+E ExternalRoute{SkillScript(String),SkillFile(String),Mcp{server:String,tool:String,read_only:bool,},Worker{worker:String,tool:String,}}
+I ToolCatalog
+  .execution_prohibited(&self,name:&str)->bool
+  .with_builtin_tools()->Self
+  .capability_disabled(&self,kind:&str,name:&str)->bool
+  .tool_enabled(&self,tool_name:&str)->bool
+  .disabled_tool_owner(&self,tool_name:&str)->(&'static str,String)
+  .enabled_definitions(&self)->Vec<ToolDefinition>
+  .research_tool_allowed(&self,name:&str)->bool
+  .read_only_mcp_target(&self,call:&ToolCall)->Option<(String,String)>
+  .external_route(&self,name:&str)->Option<ExternalRoute>
+@Harness/tools/computer_use.rs
+I ToolRegistry
+  .computer_use_tool(&mut self,object:&Map<String,Value>,cancel:&AtomicBool,)->Result<String>
+  .computer_use_reset_tool(&self,object:&Map<String,Value>,cancel:&AtomicBool,)->Result<String>
+@Harness/tools/context.rs
+S ToolExecutionContext{workspace_root:PathBuf,working_directory:PathBuf,context_roots:Vec<PathBuf>,hard_access_root:Option<PathBuf>,protected_write_paths:Vec<PathBuf>,session_store:Option<SessionStore>,active_session_id:Option<String>,active_task_id:Option<String>,permission:PermissionBroker,permission_label:Option<String>}
+I ToolExecutionContext
+  .new(workspace_root:PathBuf,permission:PermissionBroker)->Self
+  .resolve_session_path(&self,path:&str)->Result<PathBuf>
+  .path_in_context_roots(&self,path:&Path)->bool
+  .context_root_for_path(&self,path:&Path)->Option<&PathBuf>
+  .path_outside_hard_access_root(&self,path:&str)->Result<bool>
+  .request_approval(&self,kind:&str,target:&str,operation:&str,reason:&str,)->Result<bool>
+  .ensure_file_scope(&self,path:&str,write:bool)->Result<()>
+  .ensure_not_protected_write_path(&self,path:&str)->Result<()>
+@Harness/tools/definitions.rs
+C BUILTIN_CAPABILITIES:&[BuiltinCapabilityDescriptor]
+F base_tool_definitions()->Vec<ToolDefinition>
+F read_file_range_schema()->serde_json::Value
+F native_read_file_schema()->serde_json::Value
+F shell_execution_schema()->serde_json::Value
+F shell_job_schema()->serde_json::Value
+F line_anchor_schema()->serde_json::Value
+F file_edit_variants()->serde_json::Value
+F replace_text_edit_schema()->serde_json::Value
+F ask_user_tool_definition()->ToolDefinition
+F web_search_tool_definition()->ToolDefinition
+F web_read_tool_definition()->ToolDefinition
+F mcp_read_file_tool_definition()->ToolDefinition
+F mcp_run_shell_tool_definition()->ToolDefinition
+F mcp_web_tool_definition()->ToolDefinition
+F direct_mcp_tool_definitions()->Vec<ToolDefinition>
+@Harness/tools/edit_lock.rs
+S WorkspaceEditLock{file:File}
+I WorkspaceEditLock
+  .acquire(config_directory:&Path,workspace:&Path,cancel:&AtomicBool,)->Result<Self>
+I WorkspaceEditLock: Drop
+  .drop(&mut self)
+F lock_path(directory:&Path,workspace:&Path)->PathBuf
+@Harness/tools/editing.rs
+I ToolRegistry
+  .sync_edit_state(&mut self)
+  .apply_file_edits(&mut self,arguments:&Value,cancel:&AtomicBool,)->Result<String>
+  .read_range_edit_targets(&mut self,arguments:&Value)->String
+  .apply_file_edits_inner(&mut self,arguments:&Value,cancel:&AtomicBool)->Result<String>
+  .read_payload(&self,entry:&ReadCacheEntry,replay:bool)->Result<Value>
+  .externalize_if_large(&mut self,value:Value,threshold:usize,read:Option<&ReadResult>,)->Result<String>
+  .record_edit_read_coverage(&mut self,path:&str,snapshot:&str)
+  .rehydrate_local_snapshot(&mut self,cache_path:&str,path:&str,snapshot:&str,unsafe_access:bool,)->Result<String>
+  .bind_anchor_snapshot(&mut self,cache_path:&str,path:&str,unsafe_access:bool,)->Result<AnchorBinding>
+  .record_post_edit_snapshots(&mut self,result:&ApplyResult)
+  .cached_snapshot(&self,path:&str)->Option<String>
+  .invalidate_workspace_cache_for_paths(&mut self,changed_paths:&HashSet<String>)
+  .invalidate_workspace_cache(&mut self)
+F is_read_evidence_rejection(message:&str)->bool
+S AnchorBinding{daemon_snapshot:String,revision:String,prior_ranges:Vec<(usize,usize)>}
+C SELF_ANCHORED_EDITS:[&str;7]
+F change_is_self_anchored(change:&Map<String,Value>)->bool
+F edit_is_self_anchored(edit:&Value)->bool
+F resolve_line_anchors(path:&str,change:&mut Map<String,Value>)->Result<()>
+F is_line_mark(text:&str)->bool
+F resolve_line_anchor(path:&str,anchor:&str,lines:&[&str])->Result<(usize,bool)>
+F concrete_edit_range(edit:&Value)->Option<(usize,usize)>
+F normalize_request_shape(request:&mut Value)
+F normalize_legacy_edit_shapes(request:&mut Value)
+F merge_same_path_edits(changes:&mut Vec<Value>)
+@Harness/tools/environment.rs
+I ToolRegistry
+  .shell_working_directory(&self,requested:Option<&str>)->Result<PathBuf>
+  .session_environment(&self)->(String,Vec<String>)
+  .set_working_directory(&mut self,path:impl AsRef<Path>)->Result<PathBuf>
+  .add_context_root(&mut self,path:impl AsRef<Path>)->Result<PathBuf>
+  .remove_context_root(&mut self,path:impl AsRef<Path>)->Result<bool>
+  .restore_session_environment(&mut self,working_directory:Option<&str>,context_roots:&[String],)->Result<()>
+  .set_hard_access_root(&mut self,root:Option<PathBuf>)->Result<()>
+  .set_protected_write_paths(&mut self,paths:impl IntoIterator<Item=PathBuf>)
+@Harness/tools/evidence.rs
+S MutationValidation{error_count:usize,changed_paths:Vec<String>}
+I MutationValidation
+  .write_validation_passed(&self)->bool
+S EditReadCoverage{snapshot:String,ranges:Vec<(usize,usize)>}
+S ToolEvidence{read_cache:HashMap<String,Vec<ReadCacheEntry>>,edit_snapshots:HashMap<String,String>,edit_read_coverage:HashMap<String,EditReadCoverage>,searches:HashSet<String>,listings:HashSet<String>,shell_inspections:HashSet<String>,auxiliary_usage:Option<Usage>,latest_mutation:Option<MutationValidation>,web_searches:HashSet<String>,web_sources:HashSet<String>,web_reads:HashSet<String>,workspace_generation:u64,workspace_write_generation:u64}
+I ToolEvidence
+  .reset_model_visible_window(&mut self)
+  .finish_task(&mut self)
+  .invalidate_paths(&mut self,changed_paths:&HashSet<String>)
+  .invalidate_workspace(&mut self)
+@Harness/tools/external.rs
+I ToolRegistry
+  .execute_external(&mut self,route:ExternalRoute,object:&Map<String,Value>,model:&str,cancel:&AtomicBool,)->Result<String>
+  .note_external_workspace_write(&mut self)
+@Harness/tools/io.rs
+C WORKSPACE_IGNORED_DIRECTORIES:&[&str]
+C WORKSPACE_SOURCE_DIRECTORIES:&[&str]
+C WORKSPACE_SEARCH_MAX_FILE_BYTES:u64
+C WORKSPACE_SEARCH_MAX_FILES:usize
+F normalize_edit_text(bytes:&[u8])->String
+F addressable_lines(text:&str)->Vec<&str>
+F local_snapshot_handle(text:&str)->String
+F is_local_snapshot(snapshot:&str)->bool
+F local_snapshot_for_path(path:&Path)->Result<(String,usize)>
+F local_snapshot_handle_for_path(path:&Path)->Result<String>
+C LINE_MARK_LETTERS:&[u8;24]
+F line_digest(line:&str)->[u8;32]
+F line_mark(line:&str)->String
+F daemon_line_hash(line:&str)->String
+F anchored_line(line_number:usize,line:&str)->String
+F read_file_in_process(path:&Path,start_line:Option<usize>,end_line:Option<usize>,)->Result<ReadResult>
+F ignored_workspace_directory(name:&str)->bool
+F requested_path_hits_ignored_directory(path:&str)->bool
+F workspace_entry_priority(name:&str)->u8
+F sorted_directory_entries(path:&Path)->Result<Vec<fs::DirEntry>>
+F stable_display_path(root:&Path,path:&Path)->Result<String>
+F list_files_in_process(root:&Path,start:&Path,max_results:usize,max_depth:usize,)->Result<ListFilesResult>
+F search_workspace_in_process(root:&Path,start:&Path,query:&str,max_results:usize,case_sensitive:bool,regex:bool,)->Result<SearchResult>
+I ToolRegistry
+  .read_file(&mut self,object:&Map<String,Value>)->Result<String>
+  .read_file_batch(&mut self,object:&Map<String,Value>)->Result<String>
+  .read_files(&mut self,object:&Map<String,Value>)->Result<String>
+  .list_files(&mut self,object:&Map<String,Value>)->Result<String>
+  .search_workspace(&mut self,object:&Map<String,Value>)->Result<String>
+  .web_search(&mut self,object:&Map<String,Value>,cancel:&AtomicBool,)->Result<String>
+  .web_search_mcp(&mut self,object:&Map<String,Value>,cancel:&AtomicBool,)->Result<String>
+  .web_read(&mut self,object:&Map<String,Value>,cancel:&AtomicBool,)->Result<String>
+  .web_read_mcp(&mut self,object:&Map<String,Value>,cancel:&AtomicBool)->Result<String>
+  .bound_web_read_evidence(&mut self,url:&str,mut result:Value,max_chars:usize,)->Result<String>
+  .read_document_tool(&mut self,object:&Map<String,Value>)->Result<String>
+  .analyze_data_tool(&mut self,object:&Map<String,Value>)->Result<String>
+  .resolve_local_path(&self,path:&str)->Result<PathBuf>
+  .run_skill_script(&mut self,skill_name:&str,object:&Map<String,Value>,model:&str,cancel:&AtomicBool,)->Result<String>
+F root_capable_workspace_path(path:Option<&str>)->&str
+F skill_python_interpreter()->Result<String>
+F workspace_search_cache_key(cache_path:&str,max_results:usize,case_sensitive:bool,regex:bool,query:&str,)->String
+F effective_web_search_max_results(requested:usize,query_count:usize)->usize
+@Harness/tools/memory.rs
+I ToolRegistry
+  .automatic_memory_recall(&self,query:&str,history:&[crate::core::Message],)->Result<Option<String>>
+  .shared_memory_store(&self)->Result<(MemoryStore,MemoryAccess)>
+  .execute_memory_tool(&self,name:&str,object:&Map<String,Value>,)->Result<String>
+F search_shared_memories(store:&MemoryStore,access:&MemoryAccess,settings:&MemorySettings,query:&str,limit:usize,directory:&std::path::Path,)->Result<(Vec<MemoryHit>,&'static str)>
+F excerpt(record:MemoryRecord,offset:usize,budget:usize)->Value
+@Harness/tools/paths.rs
+F stable_workspace_path_key(root:&Path,input:&str)->Result<String>
+F workspace_revision_for_path(root:&Path)->Option<String>
+F canonicalize_existing_ancestor(path:&Path)->Result<PathBuf>
+F normalize_absolute_path(path:&Path)->Result<PathBuf>
+@Harness/tools/repo_map.rs
+C DEFAULT_TOKEN_BUDGET:usize
+C MAX_FILES_SCANNED:usize
+C MAX_FILE_BYTES:u64
+C MAX_LINES_PER_FILE:usize
+C COMPACT_NAMES:usize
+C HEADER_RESERVE_BYTES:usize
+S RepoMap{text:String,digest:String,source_files:usize,shown_files:usize}
+A FileSurface=(Arc<Vec<Symbol>>,Arc<HashSet<String>>)
+S ParsedFile{stamp:(u64,Option<SystemTime>),symbols:Arc<Vec<Symbol>>,identifiers:Arc<HashSet<String>>}
+F parse_cache()->&'static Mutex<HashMap<PathBuf,ParsedFile>>
+F build(root:&Path,token_budget:usize)->Option<RepoMap>
+F public_surface(symbols:&[Symbol])->Vec<&Symbol>
+F select_lines(path:&str,surface:&[&Symbol],weight:&impl Fn(&Symbol)->u32,)->Option<(u32,String,String)>
+F is_test_path(path:&str)->bool
+F cached_surface(path:&Path)->Option<FileSurface>
+F source_files(root:&Path)->Vec<String>
+F git_files(root:&Path)->Option<Vec<String>>
+F walk_files(root:&Path)->Vec<String>
+@Harness/tools/service_backends.rs
+S ToolServiceConfiguration{web_backend:ServiceBackend,web_server:Option<String>}
+I ToolServiceConfiguration: Default
+  .default()->Self
+I ToolRegistry
+  .configure_web_backend(&mut self,backend:ServiceBackend,server:impl Into<String>)
+  .configure_searxng_url(&self,url:Option<String>)
+  .configured_web_tool_definitions(&self)->Vec<ToolDefinition>
+@Harness/tools/session_capabilities.rs
+I ToolRegistry
+  .activate_explicit_skill(&mut self,name:&str)->Result<String>
+  .enable_skill_attachment(&mut self,name:&str)
+  .deactivate_skill(&mut self,name:&str)
+  .skill_tools_for(&self,skills:&HashSet<String>)->Vec<String>
+@Harness/tools/session_tools.rs
+I ToolRegistry
+  .execute_artifact_tool(&self,name:&str,object:&Map<String,Value>,)->Result<String>
+@Harness/tools/shell_jobs.rs
+C MAX_SHELL_JOBS:usize
+C MAX_COMPLETED_SHELL_JOBS:usize
+C COMPLETED_SHELL_JOB_RETENTION:Duration
+C WAIT_CANCEL_CHECK_INTERVAL:Duration
+C SHELL_JOB_PROGRESS_TAIL_BYTES:usize
+S ShellJobs{jobs:BTreeMap<String,ShellJob>,event_budget:Arc<AtomicUsize>,access:ShellJobAccess}
+S ShellJobAccess{jobs:Arc<Mutex<BTreeMap<String,ShellJobHandle>>>}
+S ShellJobHandle{progress:ShellProgress,log:crate::shell::log::ShellOutputLog,cancel:Arc<AtomicBool>,state:Arc<(Mutex<ShellJobState>,Condvar)>}
+I ShellJobAccess
+  .has_running(&self)->bool
+  .execute(&self,id:&str,action:&str,offset:usize,data:&str,rows:u16,cols:u16,)->Result<Value>
+S ShellJobState{result:Option<Result<crate::shell::ShellResult,String>>,finished_at:Option<Instant>,monitor:Option<MonitorClock>}
+S MonitorClock{interval:Duration,next_deadline:Instant}
+S ShellJob{command:String,cancel:Arc<AtomicBool>,state:Arc<(Mutex<ShellJobState>,Condvar)>,progress:ShellProgress,transcript:Option<(String,crate::shell::log::ShellOutputLog)>,event_log:crate::shell::log::ShellOutputLog,cwd_start:PathBuf,cwd_applied:bool,started_at:Instant,settled:bool}
+S ShellJobOptions{command:String,direct:Option<crate::shell::selection::LaunchSpec>,shell:Option<String>,load_config:bool,login:bool,pty:bool,root:PathBuf,directory:PathBuf,timeout_seconds:u64,capture_bytes:usize,track_cwd:bool,allow_write:bool,unrestricted:bool,force_sandboxed:bool,artifacts:Option<ArtifactStore>}
+E ShellJobWait{Finished,TimedOut,Cancelled}
+S FinishedShellJob{result:Result<crate::shell::ShellResult,String>,transcript:Option<(String,crate::shell::log::ShellOutputLog)>,event_log:crate::shell::log::ShellOutputLog}
+I ShellJobs: Drop
+  .drop(&mut self)
+I ShellJobs
+  .prune_completed(&mut self)
+  .forget(&mut self,id:&str)
+  .reset(&mut self)
+  .access(&self)->ShellJobAccess
+  .has_jobs(&self)->bool
+  .has_running_jobs(&self)->bool
+  .take_workspace_refresh(&mut self)->bool
+  .start(&mut self,options:ShellJobOptions)->Result<String>
+  .elapsed(&self,id:&str)->Option<u128>
+  .wait_finished(&self,id:&str,timeout:Duration,cancel:&AtomicBool,)->Result<ShellJobWait>
+  .take_finished(&mut self,id:&str)->Result<FinishedShellJob>
+  .take_cwd(&mut self,id:&str)->Option<(PathBuf,PathBuf)>
+  .transcript_id(&self,id:&str)->Option<String>
+  .progress(&self,id:&str)->Option<crate::shell::ShellProgressSnapshot>
+  .snapshot(&self,id:&str)->Result<Value>
+  .snapshot_from_state(id:&str,job:&ShellJob,state:&ShellJobState)->Result<Value>
+  .wait(&self,id:&str,report_every:Option<Duration>,wait_cancel:&AtomicBool,)->Result<(Value,&'static str,u128)>
+I ToolRegistry
+  .shell_job_tool(&mut self,object:&Map<String,Value>,cancel:&AtomicBool,)->Result<String>
+@Harness/tools/shell_runtime.rs
+I ToolRegistry
+  .run_shell_tool(&mut self,object:&Map<String,Value>,model:&str,cancel:&AtomicBool,)->Result<String>
+  .wait_with_progress(&self,job_id:&str,command:&str,working_directory:&str,limit:Duration,cancel:&AtomicBool,progress:&mut dyn FnMut(String),)->Result<ShellJobWait>
+  .run_shell_tool_live(&mut self,object:&Map<String,Value>,_model:&str,cancel:&AtomicBool,progress:&mut dyn FnMut(String),)->Result<String>
+  .track_shell_cwd(&mut self,output:&mut crate::shell::ShellResult,started_in:&Path,)->Option<String>
+  .apply_shell_cwd(&mut self,ended_in:PathBuf,started_in:&Path,)->Option<String>
+  .shell_may_start_in(&self,directory:&Path)->bool
+  .shell_result(&mut self,command:&str,output:crate::shell::ShellResult,allow_write:bool,restricted:bool,may_write:bool,cache_safe_inspection:bool,)->Result<String>
+  .shell_output_result(&mut self,command:&str,output:crate::shell::ShellResult,)->Result<String>
+C SHELL_INLINE_OUTPUT_BYTES:usize
+C SHELL_STDOUT_WINDOW_BYTES:usize
+C SHELL_STDERR_WINDOW_BYTES:usize
+F output_window(text:&str,max_bytes:usize)->String
+F shell_diagnostic_lines(output:&crate::shell::ShellResult,limit:usize)->Vec<String>
+C CWD_REPORT_MARKER:&str
+F split_leading_cd(command:&str)->Option<(&str,&str)>
+F home_relative(target:&str)->Option<((),&str)>
+F leading_cd_target<'a>(command:&'a str,cwd:&Path,home:Option<&Path>,)->Option<(PathBuf,&'a str)>
+F take_cwd_report(stdout:&mut String)->Option<String>
+F is_search_command(command:&str)->bool
+F sandbox_denial_note(result:&Value,root:&Path,workspace_writable:bool)->Option<String>
+I ToolRegistry
+  .ask_user_tool(&mut self,object:&Map<String,Value>,cancel:&AtomicBool,)->Result<String>
+  .allowed_command_rules(&self)->Result<std::collections::BTreeSet<Vec<String>>>
+  .request_shell_permission_tool(&mut self,object:&Map<String,Value>,)->Result<String>
+M process_execution_tests
+M sandbox_write_tests
+M redundant_cd_tests
+  F strip_redundant_cd<'a>(command:&'a str,cwd:&Path)->Option<&'a str>
+@Harness/tools/spec.rs
+E ToolKind{Shell,Edit,Read,Search,Listing,Web,Data,Screen,Capability,Memory,Question,Context,Mcp,Skill,Worker,Other}
+E ToolAccess{Read,Write,Shell,Runtime}
+S ToolLabels{title:&'static str,active:&'static str,done:&'static str,failed:&'static str}
+S ToolSpec{name:&'static str,kind:ToolKind,access:ToolAccess,basic:bool,research:bool,capability:Option<&'static str>,labels:ToolLabels}
+F const fn labels(title:&'static str,active:&'static str,done:&'static str,failed:&'static str,)->ToolLabels
+F const fn spec(name:&'static str,kind:ToolKind,access:ToolAccess,capability:Option<&'static str>,labels:ToolLabels,)->ToolSpec
+I ToolSpec
+  .const fn basic(mut self)->Self
+  .const fn research(mut self)->Self
+C FILE_READ:Option<&str>
+C SHELL:Option<&str>
+C MEMORY:Option<&str>
+C SYMBOLS:Option<&str>
+C COMPUTER:Option<&str>
+C READ_FILE:ToolLabels
+C SCREEN:ToolLabels
+C TOOL_SPECS:&[ToolSpec]
+C MCP:ToolLabels
+C SKILL:ToolLabels
+C WORKER:ToolLabels
+C OTHER:ToolLabels
+F tool_specs()->&'static[ToolSpec]
+F tool_spec(name:&str)->Option<&'static ToolSpec>
+F basic_tool_names()->impl Iterator<Item=&'static str>
+F tool_presentation(name:&str)->(ToolKind,&'static ToolLabels)
+@Harness/tools/support.rs
+S McpServerIdentity{transport:String,command:Option<String>,args:Option<Vec<String>>,env:BTreeMap<String,String>,cwd:Option<String>,url:Option<String>,headers:BTreeMap<String,String>}
+I From<&McpServerStatus>for McpServerIdentity
+  .from(server:&McpServerStatus)->Self
+S ReadCacheEntry{path:String,snapshot:String,start:usize,end:usize,total:usize,anchored:String}
+S ArtifactStore{_directory:Arc<TempDir>,root:PathBuf,shell_log_budget:Arc<AtomicUsize>}
+I ArtifactStore
+  .new()->Result<Self>
+  .shell_log(&self,command:&str,)->Result<(String,crate::shell::log::ShellOutputLog)>
+  .store(&self,content:&str)->Result<String>
+  .store_typed(&self,content:&str,kind:&str,media_type:&str,source:Option<&str>,metadata:Value,)->Result<String>
+  .info(&self,id:&str)->Result<Value>
+  .read_page(&self,id:&str,start:Option<usize>,end:Option<usize>,offset:usize,limit:usize,)->Result<String>
+  .search(&self,id:&str,query:&str,max_results:usize)->Result<Value>
+  .path(&self,id:&str)->PathBuf
+F collect_web_source_urls(value:&Value,output:&mut HashSet<String>)
+F canonical_web_source_key(value:&str)->String
+F web_search_queries(object:&Map<String,Value>)->Result<Vec<String>>
+F builtin_capability_for_tool(tool_name:&str,)->Option<&'static BuiltinCapabilityDescriptor>
+F string_arg<'a>(object:&'a Map<String,Value>,key:&str)->Result<&'a str>
+F mcp_result_text(value:&Value)->String
+F shell_quote(value:&str)->String
+F usize_arg(object:&Map<String,Value>,key:&str)->Option<usize>
+F append_bounded_state_set(lines:&mut Vec<String>,label:&str,values:&HashSet<String>,limit:usize,)
+F truncate_state_value(value:&str,limit:usize)->String
+F merged_ranges(mut ranges:Vec<(usize,usize)>)->Vec<(usize,usize)>
+F cache_read_result(cache:&mut HashMap<String,Vec<ReadCacheEntry>>,read:ReadResult,)->ReadCacheEntry
+F trim_cache_to_preview(cache:&mut HashMap<String,Vec<ReadCacheEntry>>,path:&str,externalized_result:&str,)
+F coverage_complete(total:usize,entries:&[ReadCacheEntry])->bool
+F next_uncovered(total:usize,entries:&[ReadCacheEntry])->Option<usize>
+F tool_name_base(prefix:&str,parts:&[&str])->String
+F allocate_stable_tool_name<'a>(prefix:&str,parts:&[&str],stable_identity:&str,occupied:impl Iterator<Item=&'a String>,)->String
+F sanitize_tool_name_part(value:&str)->String
+@Harness/tools/symbol_tools.rs
+C MAX_DEFINITIONS:usize
+C MAX_REFERENCES:usize
+I ToolRegistry
+  .outline_tool(&mut self,object:&Map<String,Value>)->Result<String>
+  .find_symbol_tool(&mut self,object:&Map<String,Value>)->Result<String>
+@Harness/tools/symbols.rs
+C MAX_SIGNATURE_CHARS:usize
+S Symbol{kind:&'static str,name:String,signature:String,line:usize,depth:u8,public:bool}
+S Occurrence{line:usize,column:usize}
+F supported(path:&Path)->bool
+F language_for_path(path:&Path)->Option<Language>
+F parse(path:&Path,source:&str)->Option<tree_sitter::Tree>
+F outline(path:&Path,source:&str)->Vec<Symbol>
+F collect_item(node:Node<'_>,source:&str,depth:u8,exported:bool,out:&mut Vec<Symbol>)
+F declaration_kind(kind:&str)->Option<&'static str>
+F impl_name(node:Node<'_>,source:&str)->Option<String>
+F is_rust_public(node:Node<'_>)->bool
+F is_ts_private(node:Node<'_>,source:&str)->bool
+F field_text(node:Node<'_>,field:&str,source:&str)->Option<String>
+F signature(node:Node<'_>,stop:Option<Node<'_>>,source:&str)->String
+F normalize_ws(value:&str)->String
+F occurrences(path:&Path,source:&str,name:&str)->Vec<Occurrence>
+@Harness/tools/syntax_edit.rs
+S SyntaxTarget{kind:Option<String>,name:String,container:Vec<String>,signature:Option<String>}
+S Candidate<'tree>{node:Node<'tree>,kind:&'static str,name:String,containers:Vec<String>}
+F has_semantic_edits(edits:&[Value])->bool
+F concretize_semantic_edits(path:&Path,snapshot_text:&str,edits:&mut[Value],)->Result<()>
+F parse_target(value:&Value)->Result<SyntaxTarget>
+F language_for_path(path:&Path)->Result<Language>
+F resolve_target<'tree>(tree:&'tree Tree,source:&str,target:&SyntaxTarget,)->Result<Candidate<'tree>>
+F collect_candidates<'tree>(node:Node<'tree>,source:&str,containers:&[String],output:&mut Vec<Candidate<'tree>>,)
+F declaration_kind(node:Node<'_>)->Option<&'static str>
+F is_method_context(mut node:Node<'_>)->bool
+F container_name(node:Node<'_>,source:&str)->Option<String>
+F node_name(node:Node<'_>,source:&str)->Option<String>
+F first_identifier(node:Node<'_>,source:&str)->Option<String>
+F node_text(node:Node<'_>,source:&str)->Option<String>
+F body_node(node:Node<'_>)->Option<Node<'_>>
+F decorated_node(node:Node<'_>)->Node<'_>
+F candidate_signature(node:Node<'_>,source:&str)->String
+F normalize_ws(value:&str)->String
+F display_target(candidate:&Candidate<'_>)->String
+F replacement_for_span(source:&str,node:Node<'_>,replacement:&str)->Value
+F effective_end_line(node:Node<'_>)->usize
+S PreviewSplice{start:usize,end:usize,replacement:Vec<String>}
+F validate_semantic_syntax(parser:&mut Parser,language:&Language,snapshot_text:&str,concrete:&[Value],before_errors:usize,path:&Path,)->Result<()>
+F validate_preview_tree(parser:&mut Parser,language:&Language,after:&str,before_errors:usize,path:&Path,)->Result<()>
+F preview_payload(edit:&Value)->Vec<String>
+F preview_splice(edit:&Value,line_count:usize)->Result<Option<PreviewSplice>>
+F preview_splices_overlap(left:&PreviewSplice,right:&PreviewSplice)->bool
+F apply_concrete_preview(source:&str,edits:&[Value])->Result<String>
+F usize_field(object:&Map<String,Value>,name:&str)->Result<usize>
+F syntax_error_count(tree:&Tree)->usize
+@Harness/tools/text_edit.rs
+F has_text_edits(edits:&[Value])->bool
+S Span{start:usize,end:usize,text:String,drops_lines:bool}
+F concretize_text_edits(path:&str,source:&str,edits:&mut Vec<Value>,)->Result<Vec<Value>>
+F replace_text_spans(path:&str,source:&str,edit:&Value)->Result<(Vec<Span>,&'static str)>
+F replace_text_fallback(path:&str,source:&str,old:&str,new:&str)->Result<(Span,Tier)>
+E Tier{Exact,TrailingWhitespace,Indentation}
+C LOOSE_TIERS:[Tier;2]
+F lines_equal(tier:Tier,file:&str,wanted:&str)->bool
+F block_matches(file_lines:&[&str],wanted:&[impl AsRef<str>],index:usize,tier:Tier,)->bool
+F indent_of(line:&str)->&str
+F reindent(tier:Tier,old:&[impl AsRef<str>],matched:&[&str],new:Vec<String>)->String
+F nearest_hint(file_lines:&[&str],wanted:&[impl AsRef<str>])->String
+F similarity(a:&str,b:&str)->f64
+E HunkTarget{Span(Span),Append(String)}
+F hunk_span(path:&str,source:&str,starts:&[usize],edit:&Value,cursor:&mut usize,)->Result<HunkTarget>
+F sequential_replacements(path:&str,source:&str,original:&[Value],edits:&mut Vec<Value>,)->Result<Vec<Value>>
+F addressable(text:&str)->Vec<&str>
+F line_edits(source:&str,spans:&[Span])->Vec<Value>
+F line_of(source:&str,at:usize)->usize
+F line_starts(source:&str)->Vec<usize>
+F parse_patch(patch:&str)->Result<Vec<Value>>
+@Harness/tools/token_efficiency.rs
+C MULTI_CALL_ROUND_MODEL_VISIBLE_TOOL_OUTPUT_BYTES:usize
+S ModelVisibleToolOutputRoundBudget{remaining_bytes:usize,remaining_calls:usize}
+I ModelVisibleToolOutputRoundBudget
+  .new(call_count:usize)->Self
+  .next_limit(&self)->usize
+  .observe(&mut self,rendered_bytes:usize)
+I ToolRegistry
+  .round_output_budget(call_count:usize)->ModelVisibleToolOutputRoundBudget
+  .bound_model_visible_tool_output(&mut self,tool_name:&str,content:String,)->Result<(String,bool)>
+  .bound_round_output(&mut self,call:&ToolCall,content:String,budget:&mut ModelVisibleToolOutputRoundBudget,)->Result<(String,bool)>
+  .revoke_shortened_read_evidence(&mut self,arguments:&Value)
+  .is_read_only_extension_tool(&self,name:&str)->bool
+  .is_provider_defer_candidate(&self,name:&str)->bool
+@Harness/workers.rs
+S WorkerDescriptor{id:String,name:String,version:String,description:String}
+T HarnessWorker:Send + Sync
+  .descriptor(&self)->WorkerDescriptor
+  .tools(&self)->Vec<ToolDefinition>
+  .execute(&self,tool_name:&str,arguments:&Map<String,Value>,workspace_root:&Path,)->Result<String>
+  .cancel_task(&self,_task_id:&str)
+  .shutdown(&self)
+S WorkerRegistry{workers:Arc<HashMap<String,Arc<dyn HarnessWorker>>>}
+I WorkerRegistry
+  .new(workers:Vec<Arc<dyn HarnessWorker>>)->Result<Self>
+  .descriptors(&self)->Vec<WorkerDescriptor>
+  .activate(&self,id:&str)->Result<Vec<ToolDefinition>>
+  .execute(&self,id:&str,tool_name:&str,args:&Map<String,Value>,root:&Path,)->Result<String>
+  .finish_task(&self,task_id:&str)
+  .shutdown(&self)
+@src/edit.rs
+S ReadResult{path:String,snapshot:String,start_line:usize,end_line:usize,total_lines:usize,content:String,numbered:String,anchored:String}
+S SearchMatch{path:String,line:usize,text:String}
+S SearchResult{matches:Vec<SearchMatch>,files_scanned:usize,truncated:bool}
+S WorkspaceEntry{path:String,kind:String}
+S ListFilesResult{entries:Vec<WorkspaceEntry>,truncated:bool,result_limit_reached:bool,depth_limited:bool}
+S Diagnostic{path:String,severity:String,message:String,line:Option<usize>,column:Option<usize>,source:Option<String>}
+S FileApplyResult{path:String,destination:Option<String>,operation:String,snapshot:Option<String>,revision:Option<String>,seen_ranges:Vec<SeenRange>,match_modes:Vec<Value>,anchors:Option<String>,diff:Option<Value>,warnings:Vec<String>}
+S SeenRange{start:usize,end:usize}
+S ApplyResult{files:Vec<FileApplyResult>,diagnostics:Vec<Diagnostic>,mutation_outcome:String,diagnostics_status:String,diagnostics_error:Option<String>}
+S EditFailure{code:String,mutation_outcome:String,message:String}
+I EditFailure
+  .new(code:&str,mutation_outcome:&str,message:impl Into<String>)->Self
+I EditFailure: std::fmt::Display
+  .fmt(&self,formatter:&mut std::fmt::Formatter<'_>)->std::fmt::Result
+I EditFailure: std::error::Error
+S EditClient{root:PathBuf,child:TrackedChild,stdin:BufWriter<ChildStdin>,stdout:BufReader<ChildStdout>,broken:bool,generation:u64}
+I EditClient
+  .start(root:&Path)->Result<Self>
+  .restart(&mut self)->Result<()>
+  .ensure_healthy(&mut self)->Result<()>
+  .is_broken(&self)->bool
+  .generation(&self)->u64
+  .read(&mut self,path:&str,start_line:Option<usize>,end_line:Option<usize>,unsafe_access:bool,)->Result<ReadResult>
+  .snapshot_text(&mut self,snapshot:&str)->Result<String>
+  .limit_snapshot_coverage(&mut self,snapshot:&str,revision:&str,ranges:&[(usize,usize)],)->Result<()>
+  .search(&mut self,query:&str,path:Option<&str>,max_results:usize,case_sensitive:bool,regex:bool,)->Result<SearchResult>
+  .list_files(&mut self,path:Option<&str>,max_results:usize,max_depth:usize,)->Result<ListFilesResult>
+  .apply(&mut self,request:&Value,unsafe_access:bool)->Result<ApplyResult>
+  .call<T:DeserializeOwned>(&mut self,method:&str,params:Value)->Result<T>
+  .call_recoverable<T:DeserializeOwned>(&mut self,method:&str,params:Value)->Result<T>
+  .call_once<T:DeserializeOwned>(&mut self,method:&str,params:Value)->Result<T>
+I EditClient: Drop
+  .drop(&mut self)
+@src/harness_ffi.rs
+C LAST_ERROR:RefCell<Option<String>>
+F set_error(error:impl ToString)
+F clear_error()
+F string_to_raw(value:String)->*mut c_char
+F unsafe fn string_from_ptr<'a>(value:*const c_char,name:&str)->Result<&'a str,String>
+F unsafe extern "" fn yeet_harness_create_embedded(workspace:*const c_char)->*mut Harness
+F unsafe extern "" fn yeet_harness_destroy(handle:*mut Harness)
+F unsafe extern "" fn yeet_harness_send_json(handle:*mut Harness,command_json:*const c_char,)->i32
+F unsafe extern "" fn yeet_harness_try_recv_json(handle:*mut Harness,output:*mut *mut c_char,)->i32
+F unsafe extern "" fn yeet_harness_state_json(handle:*mut Harness)->*mut c_char
+F extern "" fn yeet_harness_take_last_error()->*mut c_char
+F unsafe extern "" fn yeet_string_free(value:*mut c_char)
+@src/mcp_server.rs
+M attachments
+M auth
+M daemon
+M http
+M trace
+F run_cli(args:&[String])->Result<String>
+C MODERN_PROTOCOL_VERSION:&str
+C LEGACY_PROTOCOL_VERSIONS:&[&str]
+F protocol_version_supported(version:&str)->bool
+F supported_protocol_versions()->Vec<&'static str>
+C TOOL_LIST_TTL_MS:u64
+C MAX_MCP_JSON_NESTING:usize
+C STDIO_ORPHAN_STARTUP_GRACE:Duration
+F serve_stdio(args:&[String])->Result<()>
+F serve_stdio_guarded(server:&mut McpServer,stdin:std::io::Stdin,stdout:std::io::Stdout,)->Result<()>
+F stdio_parent_is_gone(launch_parent:libc::pid_t,current_parent:libc::pid_t,saw_input:bool,elapsed:Duration,)->bool
+F serve_stdio_guarded(server:&mut McpServer,stdin:std::io::Stdin,stdout:std::io::Stdout,)->Result<()>
+F print_stdio_config(args:&[String])->Result<()>
+F current_workspace()->Result<PathBuf>
+F parse_workspace_options(args:&[String],base:&Path)->Result<(Option<PathBuf>,bool)>
+F resolve_workspace_path(base:&Path,value:&str)->Result<PathBuf>
+F serve_io<R:BufRead,W:Write>(server:&mut McpServer,mut reader:R,mut writer:W,)->Result<()>
+F handle_io_line(server:&mut McpServer,writer:&mut impl Write,line:&str)->Result<()>
+F mcp_json_nesting_within_limit(value:&Value)->bool
+F is_stdio_disconnect(error:&anyhow::Error)->bool
+F write_json(writer:&mut impl Write,value:&Value)->Result<()>
+S WorkspaceRuntime{registry:ToolRegistry,bridge:BridgeHandle,config:ConfigStore,project_settings:ProjectSettingsStore,permission_was_denied:Arc<AtomicBool>}
+I WorkspaceRuntime
+  .new(workspace:PathBuf,bridge:BridgeHandle,hard_access_root:Option<PathBuf>,)->Result<Self>
+  .refresh_project_settings(&mut self)->Result<()>
+  .execute(&mut self,name:&str,arguments:Map<String,Value>)->Result<String>
+S AttachedToolTarget{server:String,tool:String}
+S McpServer{default_workspace:PathBuf,restrict_workspace:bool,bridge:BridgeHandle,workspaces:HashMap<PathBuf,WorkspaceRuntime>,attachments:Arc<attachments::AttachmentRegistry>,attachment_generation:Option<u64>,attached_servers:HashMap<String,McpServerConfiguration>,attached_tools:HashMap<String,AttachedToolTarget>,attached_definitions:Vec<Value>}
+I McpServer
+  .has_running_shell_jobs(&self)->bool
+  .new_with_workspace_restriction(default_workspace:PathBuf,restrict_workspace:bool,)->Self
+  .new_with_attachments(default_workspace:PathBuf,restrict_workspace:bool,attachments:Arc<attachments::AttachmentRegistry>,)->Self
+  .handle_payload(&mut self,request:Value)->Option<Value>
+  .runtime(&mut self,workspace:PathBuf)->Result<&mut WorkspaceRuntime>
+  .handle(&mut self,request:Value)->Option<Value>
+  .call_tool(&mut self,params:Option<&Value>,modern:bool)->Result<Value>
+  .sync_attached_tools(&mut self)->Result<()>
+  .tools_list_result(&mut self,modern:bool)->Result<Value>
+  .workspace_from_arguments(&self,arguments:&mut Map<String,Value>)->Result<PathBuf>
+I McpServer: Drop
+  .drop(&mut self)
+F tool_success(tool_name:&str,output:String,_workspace:&str,modern:bool)->Value
+F tool_error(message:impl Into<String>,_workspace:Option<&str>,modern:bool)->Value
+F execution_tool_error(error:&anyhow::Error,workspace:Option<&str>,modern:bool)->Value
+F compact_mcp_tool_output(tool_name:&str,output:&str)->String
+F compact_mcp_value(tool_name:&str,value:&Value)->Value
+F discover_result()->Value
+F initialize_result(params:Option<&Value>)->Value
+F request_protocol(params:Option<&Value>)->Option<&str>
+F server_meta()->Value
+F modernize_result(result:&mut Value)
+F tool_definitions()->Vec<Value>
+F attached_proxy_tool_name(server:&str,tool:&str)->String
+F export_attached_tool_definition(proxy_name:&str,server:&str,tool:crate::core::McpTool,)->Value
+F workspace_property()->Value
+F export_tool_definition(tool:ToolDefinition)->Value
+F tool_annotations(name:&str)->Value
+F jsonrpc_error(id:Value,code:i64,message:impl Into<String>)->Value
+F unsupported_protocol_error(id:Value,requested:&str)->Value
+@src/mcp_server/attachments.rs
+C EXTERNAL_MCP_FILE_VERSION:u32
+S AttachmentSnapshot{generation:u64,servers:Vec<McpServerConfiguration>}
+S AttachmentUpdate{changed:usize,total:usize}
+S PersistedAttachments{version:u32,servers:BTreeMap<String,McpServerConfiguration>}
+S ImportedMcpConfig{mcp_servers:BTreeMap<String,ImportedMcpServer>}
+S ImportedMcpServer{kind:Option<String>,transport:Option<String>,command:Option<String>,args:Option<Vec<String>>,env:Option<HashMap<String,String>>,cwd:Option<String>,url:Option<String>,headers:Option<HashMap<String,String>>}
+S AttachmentRegistry{servers:RwLock<BTreeMap<String,McpServerConfiguration>>,generation:AtomicU64,persistence_path:Option<PathBuf>}
+I AttachmentRegistry: Default
+  .default()->Self
+C GLOBAL_ATTACHMENTS:OnceLock<Arc<AttachmentRegistry>>
+F initialize(path:PathBuf)->Result<Arc<AttachmentRegistry>>
+F global()->Arc<AttachmentRegistry>
+F import_standard_config(path:&Path)->Result<Vec<McpServerConfiguration>>
+I AttachmentRegistry
+  .open(path:PathBuf)->Result<Self>
+  .attach(&self,server:McpServerConfiguration)->Result<bool>
+  .attach_many<I>(&self,incoming:I)->Result<AttachmentUpdate> where I:IntoIterator<Item=McpServerConfiguration>,
+  .detach(&self,name:&str)->Result<bool>
+  .snapshot(&self)->Result<AttachmentSnapshot>
+  .persist(&self,servers:&BTreeMap<String,McpServerConfiguration>)->Result<()>
+F parse_standard_config(bytes:&[u8])->Result<Vec<McpServerConfiguration>>
+F validate_configuration(server:&McpServerConfiguration)->Result<()>
+F valid_server_name(name:&str)->bool
+@src/mcp_server/auth.rs
+C AUTH_CODE_TTL:Duration
+C ACCESS_TOKEN_TTL:Duration
+C REFRESH_TOKEN_TTL:Duration
+C OFFLINE_ACCESS_SCOPE:&str
+C MCP_SCOPE:&str
+C GEMINI_SPARK_COMPAT_SCOPES:&[&str]
+C MAX_REGISTERED_CLIENTS:usize
+C MAX_AUTHORIZE_FAILURES:usize
+C AUTHORIZE_FAILURE_WINDOW_SECONDS:u64
+F oauth_scope_supported(scope:&str)->bool
+F oauth_scope_allows_mcp(scope_set:&str)->bool
+E AuthMode{None,Key,Oauth}
+I AuthMode
+  .parse(value:&str)->Result<Self>
+  .as_str(self)->&'static str
+S AuthDocument{version:u32,mode:AuthMode,key_hash:Option<String>}
+I AuthDocument: Default
+  .default()->Self
+S AuthStatus{mode:AuthMode,key_enabled:bool,oauth_enabled:bool}
+S AuthStore{path:PathBuf,oauth_path:PathBuf}
+I AuthStore
+  .new(port:u16)->Result<Self>
+  .load(&self)->Result<AuthDocument>
+  .save(&self,document:&AuthDocument)->Result<()>
+  .status(&self)->Result<AuthStatus>
+  .set_mode(&self,mode:AuthMode)->Result<()>
+  .set_oauth_enabled(&self,enabled:bool)->Result<()>
+  .oauth_marker_enabled(&self)->Result<bool>
+  .write_oauth_marker(&self)->Result<()>
+  .clear_oauth_marker(&self)->Result<()>
+  .generate_key(&self)->Result<String>
+  .set_key(&self,key:&str)->Result<()>
+  .clear_key(&self)->Result<()>
+  .verify_key(&self,key:&str)->Result<bool>
+S AuthorizationRequest{client_id:String,redirect_uri:String,state:Option<String>,code_challenge:String,resource:String,scope:String}
+S AuthorizationCode{request:AuthorizationRequest,expires_at:u64}
+S AccessToken{expires_at:u64,resource:String,scope:String}
+S RefreshToken{expires_at:u64,client_id:String,resource:String,scope:String}
+S RegisteredClient{redirect_uris:Vec<String>}
+S OAuthRuntime{store:AuthStore,issuer:Url,resource:Url,authorization_codes:Arc<Mutex<HashMap<String,AuthorizationCode>>>,access_tokens:Arc<Mutex<HashMap<String,AccessToken>>>,refresh_tokens:Arc<Mutex<HashMap<String,RefreshToken>>>,registered_clients:Arc<Mutex<HashMap<String,RegisteredClient>>>,failed_authorizations:Arc<Mutex<Vec<u64>>>}
+I OAuthRuntime
+  .new(store:AuthStore,issuer:Url,resource:Url)->Result<Self>
+  .auth_store(&self)->&AuthStore
+  .protected_resource_metadata(&self)->Value
+  .authorization_server_metadata(&self)->Value
+  .parse_authorization_request(&self,params:&HashMap<String,String>,)->Result<AuthorizationRequest>
+  .authorize_with_key(&self,request:AuthorizationRequest,key:&str,)->Result<Url>
+  .exchange_token(&self,params:&HashMap<String,String>)->Result<Value>
+  .exchange_authorization_code(&self,params:&HashMap<String,String>)->Result<Value>
+  .exchange_refresh_token(&self,params:&HashMap<String,String>)->Result<Value>
+  .issue_token_pair(&self,client_id:String,resource:String,scope:String)->Value
+  .verify_oauth_token(&self,token:&str)->Result<bool>
+  .register_client(&self,body:&Value)->Result<Value>
+  .validate_client(&self,client_id:&str,redirect_uri:&str)->Result<()>
+F bearer_token(header:Option<&str>)->Option<&str>
+F required_param<'a>(params:&'a HashMap<String,String>,key:&str)->Result<&'a str>
+F string_array(object:&Map<String,Value>,key:&str)->Result<Vec<String>>
+F validate_redirect_uri(value:&str)->Result<()>
+F unix_time()->u64
+F random_token(prefix:&str)->String
+@src/mcp_server/daemon.rs
+C DEFAULT_PORT:u16
+C DEFAULT_BIND:&str
+C CONTROL_TIMEOUT:Duration
+C START_RETRIES:usize
+C START_DELAY:Duration
+C HELP:&str
+S DaemonConfig{version:u32,bind_host:String,port:u16,default_workspace:PathBuf,restrict_workspace:bool,public_url:Option<String>}
+I DaemonConfig
+  .default_for(port:u16)->Result<Self>
+  .public_url(&self)->Result<Option<Url>>
+S ServerOverrides{port:Option<u16>,bind_host:Option<String>,workspace:Option<String>,restrict_workspace:Option<bool>,public_url:Option<String>,auth_mode:Option<AuthMode>}
+S DaemonStatus{address:String,port:u16,public_url:String,default_workspace:String,restrict_workspace:bool,auth_mode:String,key_enabled:bool,oauth_enabled:bool,log:String,pid:Option<u32>,binary_sha256:Option<String>,owned_children:Vec<String>}
+S DaemonPaths{control:PathBuf,supervisor_lock:PathBuf,log:PathBuf,config:PathBuf,external:PathBuf}
+I DaemonPaths
+  .new(port:u16)->Result<Self>
+F run_cli(args:&[String])->Result<String>
+F start_command(args:&[String])->Result<String>
+F run_command(args:&[String])->Result<String>
+F restart_command(args:&[String])->Result<String>
+F status_command(args:&[String])->Result<String>
+F stop_command(args:&[String])->Result<String>
+F attach_command(args:&[String])->Result<String>
+F detach_command(args:&[String])->Result<String>
+F attachments_command(args:&[String])->Result<String>
+F import_command(args:&[String])->Result<String>
+F format_external_snapshot(port:u16,snapshot:attachments::AttachmentSnapshot,)->Result<String>
+F split_leading_port(args:&[String])->Result<(u16,&[String])>
+F control_response(port:u16,command:&str)->Result<String>
+F list_command(args:&[String])->Result<String>
+F config_command(args:&[String])->Result<String>
+F auth_command(args:&[String])->Result<String>
+F daemon_child_command(args:&[String])->Result<String>
+S DaemonOwnerLock{file:fs::File}
+I DaemonOwnerLock
+  .acquire(path:&Path,port:u16)->Result<Self>
+I DaemonOwnerLock: Drop
+  .drop(&mut self)
+F daemon_owner_is_running(paths:&DaemonPaths)->Result<bool>
+F run_daemon(port:u16)->Result<()>
+F prepare_auth(config:&DaemonConfig,requested:Option<AuthMode>)->Result<Option<String>>
+F validate_security(config:&DaemonConfig)->Result<()>
+F validate_oauth_transport(config:&DaemonConfig)->Result<()>
+F apply_overrides(config:&mut DaemonConfig,overrides:&ServerOverrides)->Result<()>
+F parse_server_overrides(args:&[String])->Result<ServerOverrides>
+F parse_port_only(args:&[String])->Result<u16>
+F parse_port_value(value:Option<&String>)->Result<u16>
+F config_path(port:u16)->Result<PathBuf>
+F load_daemon_config(port:u16)->Result<Option<DaemonConfig>>
+F save_daemon_config(config:&DaemonConfig)->Result<()>
+F daemon_status(port:u16)->Result<Option<DaemonStatus>>
+F daemon_uses_current_binary(status:&DaemonStatus)->Result<bool>
+F current_binary_sha256()->Result<String>
+F binary_sha256(path:&Path)->Result<String>
+F stop_daemon(port:u16)->Result<bool>
+F control_request(port:u16,command:&str)->Result<Option<String>>
+S DaemonControl{stop:Arc<AtomicBool>,shutdown:Arc<AtomicBool>,socket:PathBuf,thread:Option<JoinHandle<()>>}
+I DaemonControl
+  .start(port:u16,status:DaemonStatus,stop:Arc<AtomicBool>)->Result<Self>
+I DaemonControl: Drop
+  .drop(&mut self)
+F format_status(status:&DaemonStatus,already_running:bool)->String
+F format_launch(status:&DaemonStatus,generated_key:Option<&str>,already_running:bool,)->String
+F read_access_key()->Result<String>
+F is_loopback_host(host:&str)->bool
+@src/mcp_server/http.rs
+M auth_support
+M runtime_support
+M wire
+C MAX_HEADER_BYTES:usize
+C MAX_BODY_BYTES:usize
+C CONNECTION_TIMEOUT:Duration
+C HTTP_WORKER_STACK_BYTES:usize
+C MAX_HTTP_WORKERS:usize
+C ACTIVE_MCP_RUNTIME_THREADS:AtomicUsize
+C MAX_LEGACY_AFFINITY_HANDLES:usize
+C MCP_LEGACY_RUNTIME_IDLE_TTL:Duration
+C MCP_LEGACY_RUNTIME_REAP_INTERVAL:Duration
+C MCP_LEGACY_HANDLE_IDLE_TTL:Duration
+C MCP_LEGACY_STICKY_IDLE_TTL:Duration
+C MCP_SESSION_IDLE_TTL:Duration
+C MCP_RUNTIME_FIXED_LANE_WAIT_TIMEOUT:Duration
+C MCP_RUNTIME_LANE_RETRY_DELAY:Duration
+C MCP_RUNTIME_INITIALIZE_TIMEOUT:Duration
+C MCP_RUNTIME_THREAD_STACK_BYTES:usize
+C MCP_RUNTIME_UNAVAILABLE_ERROR_CODE:i64
+C MCP_SESSION_HEADER:&str
+S RuntimeThreadPermit
+I RuntimeThreadPermit
+  .acquire()->Self
+I RuntimeThreadPermit: Drop
+  .drop(&mut self)
+S HttpOptions{bind_host:String,port:u16,default_workspace:PathBuf,restrict_workspace:bool,public_url:Option<Url>}
+S HttpServer{listener:TcpListener,address:SocketAddr,public_url:Url,issuer:Url,runtimes:Arc<McpRuntimeManager>,oauth:OAuthRuntime}
+I HttpServer
+  .bind(options:HttpOptions,auth_store:AuthStore)->Result<Self>
+  .address(&self)->SocketAddr
+  .public_url(&self)->&Url
+  .serve(self,stop:Arc<std::sync::atomic::AtomicBool>)->Result<()>
+S HttpWorkerSlot(Arc<AtomicUsize>)
+I HttpWorkerSlot: Drop
+  .drop(&mut self)
+S SessionRuntime{runtime:McpRuntime,last_used:Instant}
+I SessionRuntime
+  .new(default_workspace:PathBuf,restrict_workspace:bool)->Result<Self>
+  .handle(&mut self,payload:Value)->Result<Option<Value>>
+S SessionRuntimePool{runtimes:RuntimeLanePool,last_used:Mutex<Instant>}
+I SessionRuntimePool
+  .new(default_workspace:PathBuf,restrict_workspace:bool)->Result<Self>
+  .call(&self,payload:Value)->std::result::Result<Option<Value>,RuntimeCallError>
+  .add_health(&self,health:&mut RuntimeHealth)
+  .is_idle_for(&self,ttl:Duration)->bool
+  .has_running_shell_jobs(&self)->bool
+A RuntimeLane=Arc<Mutex<Option<SessionRuntime>>>
+S RuntimeLanePool{default_workspace:PathBuf,restrict_workspace:bool,lanes:Mutex<Vec<RuntimeLane>>,affinity:Mutex<LegacyAffinityState>}
+S LegacyHandleAffinity{lane:usize,last_used:Instant}
+S LegacyStickyAffinity{lane:usize,last_used:Instant}
+S LegacyAffinityState{handles:HashMap<String,LegacyHandleAffinity>,handle_order:VecDeque<String>,sticky:HashMap<String,LegacyStickyAffinity>,preferred:HashMap<String,usize>,next_lane:usize}
+S LegacyRequestInfo{handles:Vec<String>,sticky_key:Option<String>,preferred_key:Option<String>}
+E LegacyRoute{Fixed(usize),Flexible(usize)}
+I RuntimeLanePool
+  .new(default_workspace:PathBuf,restrict_workspace:bool)->Result<Self>
+  .lanes_snapshot(&self)->std::result::Result<Vec<RuntimeLane>,RuntimeCallError>
+  .append_lane(&self)->std::result::Result<(usize,RuntimeLane),RuntimeCallError>
+  .call(&self,payload:Value)->std::result::Result<Option<Value>,RuntimeCallError>
+  .route(&self,info:&LegacyRequestInfo,lane_start:usize,lane_end:usize,)->std::result::Result<LegacyRoute,RuntimeCallError>
+  .sticky_lanes_in_range(&self,lane_start:usize,lane_end:usize,)->std::result::Result<HashSet<usize>,RuntimeCallError>
+  .record_response_handles(&self,response:&Value,lane:usize)->Result<()>
+  .reap_idle_legacy_runtimes(&self)->usize
+  .add_health(&self,health:&mut RuntimeHealth)
+F call_runtime_lane_bounded(lane:&Arc<Mutex<Option<SessionRuntime>>>,default_workspace:&Path,restrict_workspace:bool,payload:Value,lane_index:usize,)->std::result::Result<Option<Value>,RuntimeCallError>
+F try_flexible_runtime(lanes:&[Arc<Mutex<Option<SessionRuntime>>>],default_workspace:&Path,restrict_workspace:bool,payload:&mut Option<Value>,lane_range:std::ops::Range<usize>,start:usize,protected_lanes:&HashSet<usize>,)->std::result::Result<Option<(usize,Option<Value>)>,RuntimeCallError>
+F runtime_pool_busy_error(lane_index:usize,wait:Duration,request:&str)->RuntimeCallError
+F call_locked_runtime(slot:&mut Option<SessionRuntime>,default_workspace:&Path,restrict_workspace:bool,payload:Value,lane_index:usize,)->std::result::Result<Option<Value>,RuntimeCallError>
+F legacy_request_info(payload:&Value,default_workspace:&Path)->LegacyRequestInfo
+F affinity_key(keys:&[String])->Option<String>
+F collect_legacy_request_info(payload:&Value,default_workspace:&Path,handles:&mut Vec<String>,sticky_keys:&mut Vec<String>,preferred_keys:&mut Vec<String>,)
+F legacy_workspace_key(arguments:&serde_json::Map<String,Value>,default_workspace:&Path,)->String
+F collect_named_handles(value:&Value,handles:&mut Vec<String>)
+F collect_response_handles(value:&Value,handles:&mut Vec<String>)
+S McpRuntimeManager{default_workspace:PathBuf,restrict_workspace:bool,legacy:RuntimeLanePool,sessions:Mutex<HashMap<String,Arc<SessionRuntimePool>>>}
+S RuntimeHealth{total:usize,available:usize,busy:usize,dead:usize}
+I RuntimeHealth
+  .healthy(&self)->bool
+  .ready(&self)->bool
+  .as_json(&self)->Value
+E RuntimeCallError{Unavailable(anyhow::Error)}
+E RuntimeTarget{Session(Arc<SessionRuntimePool>),Legacy}
+I McpRuntimeManager
+  .new(default_workspace:PathBuf,restrict_workspace:bool)->Result<Self>
+  .call_legacy(&self,payload:Value)->std::result::Result<Option<Value>,RuntimeCallError>
+  .reap_idle_legacy_runtimes(&self)
+  .get_session(&self,id:&str)->Result<Option<Arc<SessionRuntimePool>>>
+  .create_session(&self)->Result<(String,Arc<SessionRuntimePool>)>
+  .remove_session(&self,id:&str)->Result<bool>
+  .health(&self)->RuntimeHealth
+F prune_idle_sessions(sessions:&mut HashMap<String,Arc<SessionRuntimePool>>)
+F inspect_runtime_health(runtime:&Arc<SessionRuntimePool>,health:&mut RuntimeHealth)
+F call_session_runtime(runtime:&Arc<SessionRuntimePool>,payload:Value,)->std::result::Result<Option<Value>,RuntimeCallError>
+F bind_reusable(host:&str,port:u16)->Result<TcpListener>
+F ensure_bind_available(host:&str,port:u16)->Result<()>
+F handle_connection(mut stream:TcpStream,runtimes:Arc<McpRuntimeManager>,oauth:OAuthRuntime,public_url:Url,issuer:Url,)
+F is_peer_disconnect(error:&anyhow::Error)->bool
+F request_error_status(error:&anyhow::Error)->u16
+F route_request(request:HttpRequest,runtimes:Arc<McpRuntimeManager>,oauth:OAuthRuntime,public_url:Url,issuer:Url,)->Result<HttpResponse>
+E RuntimeCommand{Call{payload:Value,response:SyncSender<Option<Value>>,},HasRunningShellJobs{response:SyncSender<bool>,}}
+S McpRuntime{default_workspace:PathBuf,restrict_workspace:bool,_thread_permit:RuntimeThreadPermit,requests:SyncSender<RuntimeCommand>,worker:JoinHandle<()>}
+I McpRuntime
+  .new(default_workspace:PathBuf,restrict_workspace:bool)->Result<Self>
+  .spawn_worker(default_workspace:&Path,restrict_workspace:bool,)->Result<(SyncSender<RuntimeCommand>,JoinHandle<()>)>
+  .handle(&mut self,payload:Value)->Result<Option<Value>>
+  .restart(&mut self)->Result<()>
+  .is_alive(&self)->bool
+  .has_running_shell_jobs(&mut self)->bool
+@src/mcp_server/http/auth_support.rs
+F mcp_authorized(headers:&HashMap<String,String>,oauth:&OAuthRuntime,auth_mode:AuthMode,oauth_enabled:bool,)->Result<bool>
+F payload_contains_method(payload:&Value,method:&str)->bool
+F ensure_oauth_mode(oauth:&OAuthRuntime)->Result<()>
+F unauthorized_response(mode:AuthMode,oauth_enabled:bool,issuer:&Url,)->HttpResponse
+F attach_protocol_version(payload:&mut Value,version:&str)
+F authorization_page(request:&AuthorizationRequest)->String
+F html_escape(value:&str)->String
+F browser_origin_allowed(headers:&HashMap<String,String>,public_url:&Url)->bool
+@src/mcp_server/http/runtime_support.rs
+I LegacyAffinityState
+  .prune_expired_handles(&mut self,now:Instant)
+  .prune_expired_sticky(&mut self,now:Instant)
+  .lane_is_pinned(&self,lane:usize)->bool
+  .forget_preferred_lane(&mut self,lane:usize)
+S JsonRpcErrorShape{ids:Vec<Value>,batch:bool}
+I JsonRpcErrorShape
+  .from_payload(payload:&Value)->Self
+  .into_response(self,code:i64,message:String)->HttpResponse
+F mcp_jsonrpc_error_response(payload:&Value,code:i64,message:String,)->HttpResponse
+@src/mcp_server/http/wire.rs
+F inferred_public_url(bind_host:&str,address:SocketAddr)->Result<Url>
+F normalize_public_url(mut url:Url)->Result<Url>
+F issuer_for_resource(resource:&Url)->Result<Url>
+S HttpRequest{method:String,target:String,headers:HashMap<String,String>,body:Vec<u8>}
+F read_request(stream:&mut TcpStream)->Result<HttpRequest>
+F find_bytes(haystack:&[u8],needle:&[u8])->Option<usize>
+F split_target(target:&str)->(&str,&str)
+F parse_form(bytes:&[u8])->HashMap<String,String>
+S HttpResponse{status:u16,content_type:&'static str,headers:Vec<(String,String)>,body:Vec<u8>}
+I HttpResponse
+  .json(status:u16,value:Value)->Self
+  .text(status:u16,value:&str)->Self
+  .html(status:u16,value:String)->Self
+  .redirect(location:&str)->Self
+  .empty(status:u16)->Self
+F write_response(stream:&mut TcpStream,response:HttpResponse)->Result<()>
+@src/mcp_server/trace.rs
+F runtime_request_summary(payload:&Value,default_workspace:&Path)->String
+F trace_json_id(value:&Value)->String
+F trace_list(values:&[String],fallback:&str)->String
+@src/project_settings.rs
+S ProjectCapabilities{attached:Option<Vec<String>>,disabled:Vec<String>}
+E ServiceBackend{Builtin,AgentReach,Searxng,Mcp}
+I ServiceBackend
+  .parse(value:&str)->Result<Self>
+  .as_str(self)->&'static str
+S WebBackendSettings{backend:ServiceBackend,server:String,searxng_url:Option<String>}
+I WebBackendSettings: Default
+  .default()->Self
+S ContextSettings{working_set_tokens:Option<u64>,unknown_model_tokens:u64,warning_percent:u64,rollover_percent:u64,repo_map:bool}
+I ContextSettings: Default
+  .default()->Self
+I ContextSettings
+  .validate(&self)->Result<()>
+S ProjectSettings{version:u64,capabilities:ProjectCapabilities,openai_flex:bool,web:WebBackendSettings,context:ContextSettings,extra:BTreeMap<String,serde_json::Value>}
+I ProjectSettings: Default
+  .default()->Self
+F version_one()->u64
+F default_web_server()->String
+S ProjectSettingsStore{workspace_root:PathBuf}
+I ProjectSettingsStore
+  .new(workspace_root:impl Into<PathBuf>)->Result<Self>
+  .directory(&self)->PathBuf
+  .path(&self)->PathBuf
+  .ensure(&self)->Result<()>
+  .load(&self)->Result<ProjectSettings>
+  .save(&self,settings:&ProjectSettings)->Result<()>
+  .save_capabilities(&self,attached:Option<Vec<String>>,disabled:Vec<String>,)->Result<()>
+  .save_openai_flex(&self,enabled:bool)->Result<()>
+  .save_web_backend(&self,backend:ServiceBackend,server:Option<&str>)->Result<()>
+  .ensure_directory(&self)->Result<()>
+F normalize_capabilities(capabilities:&mut ProjectCapabilities)
+F is_permanent_core_capability(value:&str)->bool
+F retired_capability(value:&str)->bool
+F normalize_web_backend(settings:&mut WebBackendSettings)
+F reject_symlink(path:&Path)->Result<()>
+@src/shell.rs
+M environment
+M log
+M selection
+S ShellResult{command:String,working_directory:String,exit_code:i32,succeeded:bool,duration_milliseconds:u128,stdout_bytes:usize,stderr_bytes:usize,stdout_truncated:bool,stderr_truncated:bool,stdout:Option<String>,stderr:Option<String>,final_working_directory:Option<String>}
+S ShellProgress{inner:Arc<Mutex<ShellProgressState>>,log:Option<ShellOutputLog>,stop_readers:Arc<AtomicBool>,terminal:Arc<Mutex<Option<std::fs::File>>>}
+S ShellProgressState{stdout_bytes:usize,stderr_bytes:usize,stdout_tail:TailBuffer,stderr_tail:TailBuffer}
+S ShellProgressSnapshot{stdout_bytes:usize,stderr_bytes:usize,stdout_tail:Option<String>,stderr_tail:Option<String>}
+E ShellStream{Stdout,Stderr,Pty}
+I ShellProgress
+  .new(tail_bytes:usize)->Self
+  .with_log(mut self,log:ShellOutputLog)->Self
+  .snapshot(&self)->ShellProgressSnapshot
+  .push(&self,stream:ShellStream,bytes:&[u8])
+  .terminal_input(&self,data:&[u8])->Result<()>
+  .terminal_resize(&self,rows:u16,cols:u16)->Result<()>
+  .terminal_close(&self)
+M parse
+M policy
+F run_shell(command:&str,workspace_root:&Path,working_directory:Option<&str>,timeout_seconds:u64,capture_bytes:usize,allow_write:bool,unrestricted:bool,)->Result<ShellResult>
+S ShellExecutionRequest<'a>{command:&'a str,workspace_root:&'a Path,working_directory:Option<&'a str>,timeout_seconds:u64,capture_bytes:usize,allow_write:bool,unrestricted:bool,force_sandboxed:bool,cancel:Option<&'a AtomicBool>}
+F run_shell_cancellable(request:ShellExecutionRequest<'_>)->Result<ShellResult>
+F run_shell_cancellable_with_progress(request:ShellExecutionRequest<'_>,progress:Option<ShellProgress>,)->Result<ShellResult>
+S ShellSessionOptions{progress:Option<ShellProgress>,track_cwd:bool,shell:Option<String>,load_config:bool,login:bool,direct:Option<LaunchSpec>,pty:bool}
+F run_shell_session(request:ShellExecutionRequest<'_>,options:ShellSessionOptions,)->Result<ShellResult>
+F shell_timeout_message(seconds:u64,progress:&ShellProgress)->String
+F execution_spec(command:&str,options:&ShellSessionOptions,cwd_report:Option<&Path>,)->Result<LaunchSpec>
+F sandboxed_shell_command(spec:&LaunchSpec,policy:&SandboxPolicy,root:&Path,cwd:&Path,scratch:&Path,terminal_path:Option<&Path>,protect_metadata:bool,)->Result<Command>
+S LinuxSandboxGrant{path:PathBuf,writable:bool}
+S LinuxSandboxPlan{grants:Vec<LinuxSandboxGrant>,block_network:bool}
+F linux_sandbox_plan(policy:&SandboxPolicy,root:&Path,scratch:&Path,protect_metadata:bool,)->Result<LinuxSandboxPlan>
+F run_linux_sandbox_shell_helper(_plan_path:&Path,_command:&str)->Result<i32>
+F run_linux_sandbox_shell_helper(plan_path:&Path,command:&str)->Result<i32>
+F split_cwd_trailer<'a>(output:&'a str,marker:&str)->(&'a str,Option<String>)
+F run_windows_sandboxed_shell(command:&str,spec:&LaunchSpec,cwd:&Path,policy:&SandboxPolicy,capture_bytes:usize,cancel:Option<&AtomicBool>,cwd_marker:Option<&str>,)->Result<ShellResult>
+F run_windows_sandbox_shell_helper(command:&str,environment_json:&str)->Result<i32>
+F trusted_maximum(requested:&SandboxPolicy,allow_write:bool)->SandboxPolicy
+F safe_environment_key(key:&str)->bool
+F resolve_working_directory(root:&Path,requested:Option<&str>,allow_outside:bool,)->Result<PathBuf>
+F working_directory_allowed(scope:&WorkspaceRead,root:&Path,cwd:&Path)->bool
+F sandbox_profile(policy:&SandboxPolicy,root:&Path,scratch:&Path,terminal_path:Option<&Path>,protect_metadata:bool,)->Result<String>
+F add_workspace_rule(rules:&mut Vec<String>,path:&Path,writable:bool,protect_metadata:bool,)
+F is_protected_metadata(path:&Path)->bool
+F sandbox_environment(policy:&SandboxPolicy,scratch:&Path,cwd:&Path,)->BTreeMap<String,String>
+F trusted_tool_roots()->Vec<PathBuf>
+F escape_path(path:&Path)->String
+S BoundedOutput{head:Vec<u8>,tail:TailBuffer,total_bytes:usize,limit:usize}
+I BoundedOutput
+  .new(limit:usize)->Self
+  .push(&mut self,mut bytes:&[u8])
+  .into_capture(self)->CapturedOutput
+E Utf16Endian{Le,Be}
+F utf16_bom(bytes:&[u8])->Option<Utf16Endian>
+F utf16_decode(bytes:&[u8],endian:Utf16Endian)->String
+S CapturedOutput{total_bytes:usize,truncated:bool,text:String}
+S TailBuffer{bytes:Vec<u8>,capacity:usize,start:usize}
+I TailBuffer
+  .new(capacity:usize)->Self
+  .push(&mut self,mut bytes:&[u8])
+  .ordered(&self)->Vec<u8>
+  .into_ordered(mut self)->Vec<u8>
+F terminal_name(file:&std::fs::File)->Result<PathBuf>
+F open_terminal()->Result<(std::fs::File,std::fs::File)>
+F set_nonblocking(file:&impl std::os::fd::AsRawFd)->std::io::Result<()>
+F read_bounded_with_progress(mut reader:impl Read,limit:usize,progress:Option<ShellProgress>,stream:ShellStream,)->BoundedOutput
+F utf8_prefix_without_partial_suffix(bytes:&[u8])->&[u8]
+F utf8_suffix_without_partial_prefix(bytes:&[u8])->&[u8]
+F status_signal(status:&std::process::ExitStatus)->i32
+F status_signal(_:&std::process::ExitStatus)->i32
+F split_shell_segments(command:&str)->Vec<String>
+F command_words(segment:&str)->Vec<String>
+F is_assignment(word:&str)->bool
+@src/shell/environment.rs
+F non_interactive_environment(pty:bool)->Vec<(&'static str,&'static str)>
+F command_path()->Option<String>
+F merge_paths(login:&str,current:&str)->String
+F login_shell_path()->Option<&'static str>
+F capture_login_path()->Option<String>
+F capture_login_path()->Option<String>
+F user_shell()->Option<String>
+@src/shell/log.rs
+C SHELL_LOG_LIMIT:usize
+C SESSION_SHELL_LOG_LIMIT:usize
+S ShellOutputLog{inner:Arc<Mutex<LogState>>,changed:Arc<Condvar>,budget:Arc<AtomicUsize>}
+S LogState{file:File,bytes:usize,truncated:bool,error:Option<String>,finished:bool,spans:Vec<LogSpan>,release_budget:Option<Arc<AtomicUsize>>}
+I LogState: Drop
+  .drop(&mut self)
+S LogSpan{start:usize,end:usize,stream:&'static str}
+S ShellEventPage{events:Vec<ShellOutputEvent>,next_offset:usize,total_bytes:usize,finished:bool,truncated:bool,has_more:bool,capture_complete:bool,capture_error:Option<String>}
+S ShellTextPage{chunks:Vec<ShellTextChunk>,offset:usize,next_offset:usize,total_bytes:usize,has_more:bool,finished:bool,truncated:bool,capture_complete:bool,capture_error:Option<String>}
+S ShellTextChunk{stream:&'static str,content:String}
+S ShellOutputEvent{offset:usize,next_offset:usize,stream:&'static str,data_base64:String}
+S ShellLogSnapshot{bytes:usize,truncated:bool,complete:bool,error:Option<String>}
+S ShellLogPage{content:String,offset:usize,next_offset:usize,total_bytes:usize,has_more:bool,finished:bool,truncated:bool}
+I ShellOutputLog
+  .new(file:File,budget:Arc<AtomicUsize>)->Self
+  .new_ephemeral(file:File,budget:Arc<AtomicUsize>)->Self
+  .with_lifetime(file:File,budget:Arc<AtomicUsize>,ephemeral:bool)->Self
+  .push(&self,stream:&'static str,bytes:&[u8])
+  .wait_events(&self,offset:usize,max_bytes:usize,wait:Duration,cancel:&AtomicBool,)->Result<ShellEventPage>
+  .wait_text(&self,offset:usize,max_bytes:usize,wait:Duration,cancel:&AtomicBool,)->Result<ShellTextPage>
+  .wait_available(&self,offset:usize,wait:Duration,cancel:&AtomicBool)->Result<()>
+  .events(&self,offset:usize,max_bytes:usize)->Result<ShellEventPage>
+  .text(&self,offset:usize,max_bytes:usize)->Result<ShellTextPage>
+  .finish(&self)
+  .incomplete(&self,error:impl ToString)
+  .snapshot(&self)->ShellLogSnapshot
+  .read(&self,offset:usize,max_bytes:usize)->Result<ShellLogPage>
+F pending_utf8_before(state:&mut LogState,stream:&str,offset:usize)->Result<Vec<u8>>
+F decode_utf8(pending:&mut Vec<u8>,bytes:&[u8],finished:bool)->String
+F append_text_chunk(chunks:&mut Vec<ShellTextChunk>,stream:&'static str,content:String)
+@src/shell/parse.rs
+S Script{commands:Vec<SimpleCommand>,incomplete:bool,writes_files:bool}
+S SimpleCommand{assignments:Vec<String>,words:Vec<Word>,stdin:Option<String>}
+S Word{text:String,literal:bool}
+I SimpleCommand
+  .texts(&self)->Vec<String>
+F parse(source:&str)->Script
+F collect(node:Node,source:&[u8],script:&mut Script)
+F simple_command(node:Node,source:&[u8])->SimpleCommand
+F stdin_text(statement:Node,source:&[u8])->Option<String>
+F herestring(node:Node,source:&[u8])->Option<String>
+F redirect_writes_file(node:Node,source:&[u8])->bool
+F word(node:Node,source:&[u8])->Word
+F text<'a>(node:Node,source:&'a[u8])->&'a str
+F strip_pair<'a>(value:&'a str,open:&str,close:&str)->&'a str
+F unescape(value:&str)->String
+F unescape_double_quoted(value:&str)->String
+@src/shell/policy.rs
+C MAX_NESTED_SHELL_POLICY_DEPTH:usize
+C WRITE_EXECUTABLES:&[&str]
+C GIT_MUTATING:&[&str]
+C DEPENDENCY_TOOLS:&[&str]
+C DEPENDENCY_MUTATING:&[&str]
+F restricted_operation(command:&str)->Option<String>
+F restricted_operation_inner(command:&str,depth:usize)->Option<String>
+F wrapper_value_options(name:&str)->Option<&'static[&'static str]>
+F executable_index(words:&[String])->Option<usize>
+F executable_name(word:&str)->String
+F classify_words(words:&[String],stdin:Option<&str>,depth:usize)->Option<String>
+F is_read_only_inspection(command:&str)->bool
+F is_reader(words:&[String])->bool
+F allowed_by_command_rules(command:&str,rules:&BTreeSet<Vec<String>>)->bool
+C HARMLESS_ASSIGNMENTS:&[&str]
+F is_output_filter(words:&[String])->bool
+F command_rule_problem(rule:&[String])->Option<String>
+F decode_powershell_command(encoded:&str)->Option<String>
+@src/shell/selection.rs
+E ShellKind{Bash,Zsh,Sh,Powershell,Cmd}
+S LaunchSpec{executable:PathBuf,args:Vec<String>,verbatim:bool}
+I LaunchSpec
+  .command(&self)->Command
+  .ensure_command_line_fits(&self,context:&str)->Result<()>
+S SelectedShell{kind:ShellKind,executable:PathBuf}
+F executable(path:&Path)->bool
+F find(name:&str)->Option<PathBuf>
+F is_store_shim_dir(dir:&Path)->bool
+F find_real(name:&str)->Option<PathBuf>
+F find_in(name:&str,accept:impl Fn(&Path)->bool)->Option<PathBuf>
+F is_alias_shim_dir(dir:&Path)->bool
+F git_bash_candidates()->Vec<PathBuf>
+F windows_system(name:&str)->Option<PathBuf>
+F resolve_windows_executable(name:&str)->Result<PathBuf>
+T ExtensionCandidates
+  .with_extension_candidates(&self,exts:&[String])->Vec<PathBuf>
+I Path: ExtensionCandidates
+  .with_extension_candidates(&self,exts:&[String])->Vec<PathBuf>
+F discover(kind:ShellKind)->Option<PathBuf>
+F preferred()->&'static[ShellKind]
+F select(request:&str)->Result<SelectedShell>
+F choose(kinds:&[ShellKind],mut discover:impl FnMut(ShellKind)->Option<PathBuf>,)->Option<SelectedShell>
+F powershell_utf8_script(script:&str)->String
+F encode_powershell_script(script:&str)->String
+I SelectedShell
+  .launch(&self,script:&str,load_config:bool,login:bool)->LaunchSpec
+  .wrap_cwd_trailer(&self,script:&str,marker:&str)->String
+  .wrap_cwd(&self,script:&str,path:&Path)->Option<String>
+M windows_tests
+@src/web_search.rs
+C CAPABILITY_ID:&str
+C DEFAULT_URL:&str
+C STARTUP_TIMEOUT:Duration
+C AGENT_REACH_OPERATION_TIMEOUT:Duration
+C RESTART_BACKOFF:Duration
+C MAX_SEARCH_LOG_BYTES:u64
+C AGENT_REACH_URL:&str
+C EXA_MCP_URL:&str
+E WebSearchBackend{Auto,AgentReach,Searxng}
+S WebSearchRequest<'a>{query:&'a str,max_results:usize,language:Option<&'a str>,category:Option<&'a str>,time_range:Option<&'a str>,safe_search:Option<u64>,page:Option<u64>,backend:WebSearchBackend}
+I WebSearchBackend
+  .parse(value:Option<&str>)->Result<Self>
+S SearchPaths{root:PathBuf,source:PathBuf,venv:PathBuf,settings:PathBuf,log:PathBuf,agent_reach_venv:PathBuf,agent_reach_node:PathBuf,agent_reach_mcporter_config:PathBuf}
+I SearchPaths
+  .discover()->Self
+  .python(&self)->PathBuf
+  .installed(&self)->bool
+  .agent_reach_python(&self)->PathBuf
+  .agent_reach_cli(&self)->PathBuf
+  .managed_mcporter(&self)->PathBuf
+  .agent_reach_installed(&self)->bool
+  .native_installed(&self)->bool
+S ProcessState{child:Option<TrackedChild>,base_url:Option<String>,restart_not_before:Option<Instant>}
+S AgentReachInvocation{mcporter:PathBuf,config:Option<PathBuf>}
+S WebSearchClient{paths:SearchPaths,state:Mutex<ProcessState>,searxng_url:Mutex<Option<String>>,agent_failure:Mutex<Option<(Instant,String)>>,agent:ureq::Agent}
+I WebSearchClient: Default
+  .default()->Self
+I WebSearchClient
+  .set_searxng_url(&self,url:Option<String>)
+  .read_url(&self,url:&str,max_chars:usize,cancel:&AtomicBool)->Result<Value>
+  .read_url_direct(&self,url:&str,max_chars:usize,cancel:&AtomicBool)->Result<Value>
+  .search(&self,request:WebSearchRequest<'_>)->Result<Value>
+  .search_cancellable(&self,request:WebSearchRequest<'_>,cancel:&AtomicBool,)->Result<Value>
+  .search_native_at(&self,endpoint:&str,query:&str,max_results:usize,cancel:&AtomicBool,)->Result<Value>
+  .search_searxng(&self,request:WebSearchRequest<'_>,cancel:&AtomicBool)->Result<Value>
+  .search_agent_reach(&self,query:&str,max_results:usize,cancel:&AtomicBool,)->Result<Value>
+  .read_url_agent_reach(&self,url:&str,max_chars:usize,cancel:&AtomicBool,)->Result<Value>
+  .invoke_agent_reach(&self,tool:&str,arguments:Value,cancel:&AtomicBool,operation:&str,)->Result<String>
+  .agent_reach_invocation(&self)->Option<AgentReachInvocation>
+  .shutdown(&self)
+  .ensure_ready(&self,cancel:&AtomicBool)->Result<String>
+  .probe(&self,base_url:&str)->bool
+F rotate_search_log(path:&Path)->Result<()>
+F validate_public_http_url(url:&str)->Result<()>
+F ensure_public_url(url:&Url)->Result<()>
+F ip_is_non_public(ip:IpAddr)->bool
+F html_to_readable_text(html:&str)->String
+F wait_for_agent_reach_child(child:&mut Child,cancel:&AtomicBool,timeout:Duration,operation:&str,)->Result<std::process::ExitStatus>
+F kill_child_group(child:&mut Child)
+I WebSearchClient: Drop
+  .drop(&mut self)
+F run_cli(args:&[String])->Result<String>
+M setup
+M install
+M normalize
+@src/web_search/install.rs
+F install(target:&str)->Result<String>
+F install_searxng()->Result<String>
+F install_agent_reach()->Result<String>
+F remove(target:&str)->Result<String>
+F ensure_searxng_stopped(client:&WebSearchClient)->Result<()>
+F run(command:&mut Command,purpose:&str)->Result<()>
+F command_available(name:&str)->bool
+@src/web_search/normalize.rs
+F normalize_agent_reach_output(query:&str,output:&str,max_results:usize,)->Result<Value>
+F collect_agent_reach_results(value:&Value,results:&mut Vec<Value>,max_results:usize,)
+F collect_agent_reach_text(value:&Value,text_blocks:&mut Vec<String>)
+F collect_agent_reach_text_results(text:&str,results:&mut Vec<Value>,max_results:usize,)
+F strip_field<'a>(line:&'a str,field:&str)->Option<&'a str>
+F normalize_results(query:&str,value:Value,max_results:usize)->Value
+F sparsify_search_evidence(mut value:Value)->Value
+F truncate_chars(input:&str,limit:usize)->String
+F strip_markup(input:&str)->String
+@src/web_search/setup.rs
+S ProviderHealth{installed:Option<bool>,connectivity:Connectivity,error:Option<String>}
+E Connectivity{Unknown,Connected,Unavailable}
+S WebSearchStatus{backend:ServiceBackend,server:String,selected_provider:Option<String>,fallback_available:Option<bool>,native:Option<ProviderHealth>,agent_reach:ProviderHealth,searxng:ProviderHealth,searxng_url:String,mcp:Option<ProviderHealth>,path:PathBuf}
+F web_search_status(settings:&crate::project_settings::WebBackendSettings,)->WebSearchStatus
+F web_search_status_for_workspace(settings:&crate::project_settings::WebBackendSettings,workspace:Option<&Path>,)->WebSearchStatus
+S SearchTestResult{success:bool,message:String}
+S SetupPlan{install:Option<String>,missing_dependencies:Vec<String>,message:String}
+F setup_plan(settings:&crate::project_settings::WebBackendSettings,workspace:Option<&Path>,)->SetupPlan
+F repair_plan(settings:&crate::project_settings::WebBackendSettings,workspace:Option<&Path>,)->SetupPlan
+F setup_plan_inner(settings:&crate::project_settings::WebBackendSettings,workspace:Option<&Path>,repair:bool,)->SetupPlan
+F missing_web_tools<'a>(names:impl IntoIterator<Item=&'a str>)->Vec<&'static str>
+F start_search_bridge(workspace:Option<&Path>)->Result<BridgeClient>
+F test_web_search(settings:&crate::project_settings::WebBackendSettings,workspace:Option<&Path>,)->Result<String>
+F install_web_search(target:&str)->Result<String>
