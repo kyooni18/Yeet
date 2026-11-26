@@ -1,11 +1,112 @@
 //! Conservative shell command classification for permission checks.
+//!
+//! Commands are read from the bash syntax tree, so ones hidden inside
+//! substitutions, subshells, control flow, heredocs fed to a shell, `eval`,
+//! `xargs` and `find -exec` are classified too. When the parser cannot read
+//! part of a command, the older word splitter also runs over it.
 
-use std::{collections::HashSet, path::Path};
+use std::path::Path;
 
-use super::{command_words, is_assignment, split_shell_segments};
+use super::{command_words, is_assignment, parse, split_shell_segments};
 
 const MAX_NESTED_SHELL_POLICY_DEPTH: usize = 32;
 
+const WRITE_EXECUTABLES: &[&str] = &[
+    "rm",
+    "mv",
+    "cp",
+    "mkdir",
+    "rmdir",
+    "touch",
+    "truncate",
+    "tee",
+    "install",
+    "ln",
+    "chmod",
+    "chown",
+    "chgrp",
+    "chflags",
+    "xattr",
+    "patch",
+    "ed",
+    "ex",
+    "vi",
+    "vim",
+    "nvim",
+    "nano",
+    "emacs",
+    "del",
+    "erase",
+    "copy",
+    "move",
+    "md",
+    "rd",
+    "ren",
+    "rename",
+    "remove-item",
+    "move-item",
+    "copy-item",
+    "new-item",
+    "set-content",
+    "add-content",
+    "clear-content",
+    "rename-item",
+    "set-item",
+    "out-file",
+];
+
+const GIT_MUTATING: &[&str] = &[
+    "add",
+    "am",
+    "apply",
+    "branch",
+    "checkout",
+    "cherry-pick",
+    "clean",
+    "clone",
+    "commit",
+    "config",
+    "fetch",
+    "gc",
+    "init",
+    "merge",
+    "mv",
+    "pull",
+    "push",
+    "rebase",
+    "reset",
+    "restore",
+    "revert",
+    "rm",
+    "stash",
+    "submodule",
+    "switch",
+    "tag",
+    "worktree",
+];
+
+const DEPENDENCY_TOOLS: &[&str] = &[
+    "npm", "pnpm", "yarn", "bun", "cargo", "pip", "pip3", "gem", "brew",
+];
+
+const DEPENDENCY_MUTATING: &[&str] = &[
+    "add",
+    "install",
+    "uninstall",
+    "remove",
+    "rm",
+    "update",
+    "upgrade",
+    "link",
+    "unlink",
+    "publish",
+    "pack",
+    "prune",
+    "dedupe",
+];
+
+/// The first operation in `command` that needs the user's approval before
+/// it runs in the sandbox, such as `rm` or `git commit`.
 pub fn restricted_operation(command: &str) -> Option<String> {
     restricted_operation_inner(command, 0)
 }
@@ -17,147 +118,105 @@ fn restricted_operation_inner(command: &str, depth: usize) -> Option<String> {
         // the MCP stdio process exhausts its main-thread stack.
         return Some("nested shell command".into());
     }
-    let write_executables: HashSet<&str> = [
-        "rm",
-        "mv",
-        "cp",
-        "mkdir",
-        "rmdir",
-        "touch",
-        "truncate",
-        "tee",
-        "install",
-        "ln",
-        "chmod",
-        "chown",
-        "chgrp",
-        "chflags",
-        "xattr",
-        "patch",
-        "ed",
-        "ex",
-        "vi",
-        "vim",
-        "nvim",
-        "nano",
-        "emacs",
-        "del",
-        "erase",
-        "copy",
-        "move",
-        "md",
-        "rd",
-        "ren",
-        "rename",
-        "remove-item",
-        "move-item",
-        "copy-item",
-        "new-item",
-        "set-content",
-        "add-content",
-        "clear-content",
-        "rename-item",
-        "set-item",
-        "out-file",
-    ]
-    .into_iter()
-    .collect();
-    let git_mutating: HashSet<&str> = [
-        "add",
-        "am",
-        "apply",
-        "branch",
-        "checkout",
-        "cherry-pick",
-        "clean",
-        "clone",
-        "commit",
-        "config",
-        "fetch",
-        "gc",
-        "init",
-        "merge",
-        "mv",
-        "pull",
-        "push",
-        "rebase",
-        "reset",
-        "restore",
-        "revert",
-        "rm",
-        "stash",
-        "submodule",
-        "switch",
-        "tag",
-        "worktree",
-    ]
-    .into_iter()
-    .collect();
-    let dependency_tools: HashSet<&str> = [
-        "npm", "pnpm", "yarn", "bun", "cargo", "pip", "pip3", "gem", "brew",
-    ]
-    .into_iter()
-    .collect();
-    let dependency_mutating: HashSet<&str> = [
-        "add",
-        "install",
-        "uninstall",
-        "remove",
-        "rm",
-        "update",
-        "upgrade",
-        "link",
-        "unlink",
-        "publish",
-        "pack",
-        "prune",
-        "dedupe",
-    ]
-    .into_iter()
-    .collect();
+    let script = parse::parse(command);
+    for simple in &script.commands {
+        if let Some(operation) = classify_words(&simple.texts(), simple.stdin.as_deref(), depth) {
+            return Some(operation);
+        }
+    }
+    if script.incomplete {
+        // PowerShell, cmd and unusual syntax may not parse as bash.
+        for segment in split_shell_segments(command) {
+            if let Some(operation) = classify_words(&command_words(&segment), None, depth) {
+                return Some(operation);
+            }
+        }
+    }
+    None
+}
 
-    for segment in split_shell_segments(command) {
-        let words = command_words(&segment);
-        if words.is_empty() {
-            continue;
-        }
-        let mut index = 0;
-        while index < words.len()
-            && (is_assignment(&words[index])
-                || matches!(
-                    words[index].as_str(),
-                    "command" | "exec" | "env" | "nice" | "nohup" | "time" | "sudo"
-                ))
-        {
-            index += 1;
-        }
-        let Some(raw) = words.get(index) else {
-            continue;
+/// Words that run the rest of the command line, and their options that take
+/// a separate value.
+fn wrapper_value_options(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "command" | "exec" | "nohup" | "time" | "builtin" => &[],
+        "env" => &["-u", "-C", "--unset", "--chdir"],
+        "nice" => &["-n"],
+        "sudo" | "doas" => &["-u", "-g", "-C", "-D", "-h", "-p", "-U"],
+        "timeout" => &["-s", "-k", "--signal", "--kill-after"],
+        "xargs" => &["-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"],
+        "stdbuf" => &["-i", "-o", "-e"],
+        _ => return None,
+    })
+}
+
+/// The executable that `words` runs, after leading assignments and wrappers
+/// such as `env`, `sudo`, `timeout 60` or `xargs -n1`.
+fn executable_index(words: &[String]) -> Option<usize> {
+    let mut index = 0;
+    while index < words.len() && is_assignment(&words[index]) {
+        index += 1;
+    }
+    loop {
+        let name = executable_name(words.get(index)?);
+        let Some(value_options) = wrapper_value_options(&name) else {
+            return Some(index);
         };
-        let executable = Path::new(raw)
-            .file_name()
-            .and_then(|v| v.to_str())
-            .unwrap_or(raw)
-            .to_ascii_lowercase();
-        if write_executables.contains(executable.as_str()) {
-            return Some(executable);
+        // `command -v x` and `type x` only look the name up.
+        if name == "command" && words.get(index + 1).is_some_and(|w| w == "-v" || w == "-V") {
+            return None;
         }
-        let rest = &words[index + 1..];
-        if executable == "sed"
-            && rest.iter().any(|word| {
+        index += 1;
+        let mut positional_left = usize::from(name == "timeout");
+        while let Some(word) = words.get(index) {
+            if value_options.contains(&word.as_str()) {
+                index += 2;
+            } else if (word.starts_with('-') && word.len() > 1)
+                || (name == "env" && is_assignment(word))
+            {
+                index += 1;
+            } else if positional_left > 0 {
+                positional_left -= 1;
+                index += 1;
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+fn executable_name(word: &str) -> String {
+    Path::new(word)
+        .file_name()
+        .and_then(|v| v.to_str())
+        .unwrap_or(word)
+        .to_ascii_lowercase()
+}
+
+fn classify_words(words: &[String], stdin: Option<&str>, depth: usize) -> Option<String> {
+    let index = executable_index(words)?;
+    let executable = executable_name(&words[index]);
+    let rest = &words[index + 1..];
+    let nested = |script: &str| restricted_operation_inner(script, depth + 1);
+    if WRITE_EXECUTABLES.contains(&executable.as_str()) {
+        return Some(executable);
+    }
+    match executable.as_str() {
+        "sed"
+            if rest.iter().any(|word| {
                 word == "--in-place"
                     || word.starts_with("--in-place=")
                     || (word.starts_with('-') && !word.starts_with("--") && word[1..].contains('i'))
-            })
+            }) =>
         {
             return Some("sed -i".into());
         }
-        if executable == "git" {
+        "git" => {
             if rest.len() == 2
                 && rest[0].eq_ignore_ascii_case("branch")
                 && rest[1].eq_ignore_ascii_case("--show-current")
             {
-                continue;
+                return None;
             }
             let mut skip_next = false;
             for word in rest {
@@ -167,7 +226,7 @@ fn restricted_operation_inner(command: &str, depth: usize) -> Option<String> {
                 }
                 if matches!(
                     word.as_str(),
-                    "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--exec-path"
+                    "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--exec-path"
                 ) {
                     skip_next = true;
                     continue;
@@ -175,45 +234,60 @@ fn restricted_operation_inner(command: &str, depth: usize) -> Option<String> {
                 if word.starts_with('-') {
                     continue;
                 }
-                if git_mutating.contains(word.to_ascii_lowercase().as_str()) {
+                if GIT_MUTATING.contains(&word.to_ascii_lowercase().as_str()) {
                     return Some(format!("git {word}"));
                 }
                 break;
             }
         }
-        if dependency_tools.contains(executable.as_str())
-            && let Some(subcommand) = rest.iter().find(|word| !word.starts_with('-'))
-            && dependency_mutating.contains(subcommand.to_ascii_lowercase().as_str())
-        {
-            return Some(format!("{executable} {subcommand}"));
-        }
-        if matches!(executable.as_str(), "sh" | "bash" | "zsh") {
-            for pair in rest.windows(2) {
-                if pair[0].starts_with('-')
-                    && pair[0].contains('c')
-                    && let Some(value) = restricted_operation_inner(&pair[1], depth + 1)
-                {
-                    return Some(value);
+        "find" => {
+            if rest.iter().any(|word| word == "-delete") {
+                return Some("find -delete".into());
+            }
+            let mut words = rest.iter();
+            while words.any(|word| matches!(word.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"))
+            {
+                let action: Vec<String> = words
+                    .by_ref()
+                    .take_while(|word| !matches!(word.as_str(), ";" | "+"))
+                    .cloned()
+                    .collect();
+                if let Some(operation) = classify_words(&action, None, depth + 1) {
+                    return Some(operation);
                 }
             }
         }
-        if matches!(executable.as_str(), "cmd" | "cmd.exe") {
+        "eval" => return nested(&rest.join(" ")),
+        "sh" | "bash" | "zsh" | "dash" | "ksh" => {
+            let inline = rest
+                .windows(2)
+                .find(|pair| {
+                    pair[0].starts_with('-') && !pair[0].starts_with("--") && pair[0].contains('c')
+                })
+                .map(|pair| pair[1].as_str());
+            match inline {
+                Some(script) => return nested(script),
+                // A script read from standard input, such as a heredoc.
+                None if rest.iter().all(|word| word.starts_with('-')) => {
+                    return stdin.and_then(nested);
+                }
+                None => {}
+            }
+        }
+        "cmd" | "cmd.exe" => {
             for pair in rest.windows(2) {
                 if matches!(pair[0].to_ascii_lowercase().as_str(), "/c" | "/k")
-                    && let Some(value) = restricted_operation_inner(&pair[1], depth + 1)
+                    && let Some(value) = nested(&pair[1])
                 {
                     return Some(value);
                 }
             }
         }
-        if matches!(
-            executable.as_str(),
-            "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe"
-        ) {
+        "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe" => {
             for pair in rest.windows(2) {
                 let flag = pair[0].to_ascii_lowercase();
                 if matches!(flag.as_str(), "-c" | "-command")
-                    && let Some(value) = restricted_operation_inner(&pair[1], depth + 1)
+                    && let Some(value) = nested(&pair[1])
                 {
                     return Some(value);
                 }
@@ -221,14 +295,69 @@ fn restricted_operation_inner(command: &str, depth: usize) -> Option<String> {
                 // inspection; decode it and classify the payload.
                 if matches!(flag.as_str(), "-e" | "-ec" | "-encodedcommand")
                     && let Some(script) = decode_powershell_command(&pair[1])
-                    && let Some(value) = restricted_operation_inner(&script, depth + 1)
+                    && let Some(value) = nested(&script)
                 {
                     return Some(value);
                 }
             }
         }
+        _ => {}
+    }
+    if DEPENDENCY_TOOLS.contains(&executable.as_str())
+        && let Some(subcommand) = rest.iter().find(|word| !word.starts_with('-'))
+        && DEPENDENCY_MUTATING.contains(&subcommand.to_ascii_lowercase().as_str())
+    {
+        return Some(format!("{executable} {subcommand}"));
     }
     None
+}
+
+/// Whether `command` only reads: every command in it is a known reader and
+/// nothing is redirected into a file. Such commands leave cached workspace
+/// state valid.
+pub fn is_read_only_inspection(command: &str) -> bool {
+    let script = parse::parse(command);
+    !script.incomplete
+        && !script.writes_files
+        && !script.commands.is_empty()
+        && script
+            .commands
+            .iter()
+            .all(|simple| is_reader(&simple.texts()))
+}
+
+fn is_reader(words: &[String]) -> bool {
+    let mut index = 0;
+    while index < words.len() && is_assignment(&words[index]) {
+        index += 1;
+    }
+    let Some(first) = words.get(index) else {
+        return true;
+    };
+    let name = executable_name(first);
+    let rest = &words[index + 1..];
+    let has = |flags: &[&str]| rest.iter().any(|word| flags.contains(&word.as_str()));
+    match name.as_str() {
+        "cat" | "head" | "tail" | "grep" | "rg" | "ls" | "tree" | "pwd" | "stat" | "wc"
+        | "file" | "ps" | "pgrep" | "lsof" | "shasum" | "sha256sum" | "md5" | "which" | "test"
+        | "[" | "uname" | "sw_vers" | "echo" | "printf" | "true" | "type" => true,
+        "sed" => !rest
+            .iter()
+            .any(|word| word.starts_with("--in-place") || word.starts_with("-i")),
+        "awk" => !rest.iter().any(|word| word.contains("system(")),
+        "find" => !has(&[
+            "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf",
+            "-fls",
+        ]),
+        "git" => matches!(
+            rest.first().map(String::as_str),
+            Some(
+                "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "ls-tree" | "grep"
+            )
+        ),
+        "command" => rest.first().is_some_and(|word| word == "-v"),
+        _ => false,
+    }
 }
 
 fn decode_powershell_command(encoded: &str) -> Option<String> {
@@ -267,5 +396,59 @@ mod tests {
             restricted_operation("pwsh -EncodedCommand not-base64!"),
             None
         );
+    }
+
+    #[test]
+    fn finds_operations_a_plain_split_missed() {
+        for (command, operation) in [
+            ("echo $(rm -rf build)", "rm"),
+            ("(cd src && rm x)", "rm"),
+            ("if true; then git commit -m 'a; b'; fi", "git commit"),
+            ("bash <<'EOF'\nrm -rf build\nEOF", "rm"),
+            ("find . -name '*.o' -exec rm {} \\;", "rm"),
+            ("find . -name '*.o' -delete", "find -delete"),
+            ("git ls-files | xargs -n1 rm", "rm"),
+            ("eval 'git push'", "git push"),
+            ("timeout 60 git -C repo push", "git push"),
+            ("FOO=1 env -u BAR npm install", "npm install"),
+        ] {
+            assert_eq!(
+                restricted_operation(command).as_deref(),
+                Some(operation),
+                "{command}"
+            );
+        }
+        for command in [
+            "echo 'rm -rf build; git push'",
+            "command -v rm",
+            "cargo test 2>&1 | tail -20",
+            "git log --oneline -5",
+        ] {
+            assert_eq!(restricted_operation(command), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn only_pure_readers_skip_workspace_cache_invalidation() {
+        for command in [
+            "ls -la",
+            "git status && git diff",
+            "rg foo | head -5",
+            "find . -name '*.rs'",
+            "ls missing 2>/dev/null || echo none",
+        ] {
+            assert!(is_read_only_inspection(command), "{command}");
+        }
+        for command in [
+            "cat a > b",
+            "ls; python3 -c 'open(\"x\",\"w\")'",
+            "find . -name '*.tmp' -delete",
+            "grep x $(touch y)",
+            "sed -i '' s/a/b/ f",
+            "git checkout main",
+            "cargo build",
+        ] {
+            assert!(!is_read_only_inspection(command), "{command}");
+        }
     }
 }

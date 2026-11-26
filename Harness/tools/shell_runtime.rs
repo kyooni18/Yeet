@@ -260,7 +260,8 @@ impl ToolRegistry {
             }
             allow_write = true;
         }
-        let cache_safe_inspection = restricted.is_none() && shell_is_inspection(&command);
+        let cache_safe_inspection =
+            restricted.is_none() && crate::shell::is_read_only_inspection(&command);
         // Sandboxed commands may write inside the project, as builds and
         // generators need to; outside writes and network stay blocked, and the
         // operations classified above still asked first. Read-only agents keep
@@ -847,55 +848,6 @@ fn sandbox_denial_note(result: &Value, root: &Path, workspace_writable: bool) ->
     })
 }
 
-/// Returns whether a command is a cache-safe read-only inspection: every
-/// segment is a known reader, with no redirection or substitution that could
-/// write files or run something else.
-pub(super) fn shell_is_inspection(command: &str) -> bool {
-    if command.contains(['>', '`']) || command.contains("$(") || command.contains("<(") {
-        return false;
-    }
-    let segments = crate::shell::split_shell_segments(command);
-    !segments.is_empty()
-        && segments
-            .iter()
-            .all(|segment| segment_is_inspection(&crate::shell::command_words(segment)))
-}
-
-fn segment_is_inspection(words: &[String]) -> bool {
-    let Some(first) = words.first() else {
-        return true;
-    };
-    let name = Path::new(first)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(first)
-        .to_ascii_lowercase();
-    let rest = &words[1..];
-    let has = |flags: &[&str]| rest.iter().any(|word| flags.contains(&word.as_str()));
-    match name.as_str() {
-        "cat" | "head" | "tail" | "grep" | "rg" | "ls" | "tree" | "pwd" | "stat" | "wc"
-        | "file" | "ps" | "pgrep" | "lsof" | "shasum" | "sha256sum" | "md5" | "which" | "test"
-        | "uname" | "sw_vers" => true,
-        "sed" => !rest
-            .iter()
-            .any(|word| word.starts_with("--in-place") || word.starts_with("-i")),
-        "awk" => !rest.iter().any(|word| word.contains("system(")),
-        "find" => !has(&[
-            "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf",
-            "-fls",
-        ]),
-        "git" => matches!(
-            rest.first().map(String::as_str),
-            Some(
-                "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "ls-tree" | "grep"
-            )
-        ),
-        "command" => rest.first().is_some_and(|word| word == "-v"),
-        "type" => true,
-        _ => false,
-    }
-}
-
 impl ToolRegistry {
     /// Asks the user a question with up to three options and returns the answer.
     pub(super) fn ask_user_tool(
@@ -1140,33 +1092,5 @@ mod redundant_cd_tests {
             None
         );
         assert_eq!(leading_cd_target("cd ~root && ls", &cwd, Some(&cwd)), None);
-    }
-}
-
-#[cfg(test)]
-mod inspection_tests {
-    use super::shell_is_inspection;
-
-    #[test]
-    fn only_pure_readers_skip_workspace_cache_invalidation() {
-        for command in [
-            "ls -la",
-            "git status && git diff",
-            "rg foo | head -5",
-            "find . -name '*.rs'",
-        ] {
-            assert!(shell_is_inspection(command), "{command}");
-        }
-        for command in [
-            "cat a > b",
-            "ls; python3 -c 'open(\"x\",\"w\")'",
-            "find . -name '*.tmp' -delete",
-            "grep x $(touch y)",
-            "sed -i '' s/a/b/ f",
-            "git checkout main",
-            "cargo build",
-        ] {
-            assert!(!shell_is_inspection(command), "{command}");
-        }
     }
 }

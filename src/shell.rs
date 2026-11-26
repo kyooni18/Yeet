@@ -186,8 +186,9 @@ impl ShellProgress {
     }
 }
 
+mod parse;
 mod policy;
-pub use policy::restricted_operation;
+pub use policy::{is_read_only_inspection, restricted_operation};
 
 pub fn run_shell(
     command: &str,

@@ -59,6 +59,7 @@ tree-sitter-c = "0.24.2"
 tree-sitter-cpp = "0.23.4"
 tree-sitter-swift = "0.7.3"
 dark-light = "2"
+tree-sitter-bash = "0.25.1"
 
 # nono's seccomp backend currently supports only these Linux architectures.
 [target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
