@@ -67,7 +67,7 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 | 01-a | Local Antigravity client (`antigravity-local.ts`, `providers/antigravity-local.ts`): only registration conditions read; port may omit (API-key mode only) | 01 §14 |
 | 01-b | `mistral-auth.ts` login flow (gemini-oauth.ts RESOLVED, Ch01 §8.G) | 01 §14 |
 | 01-c | RESOLVED: provider-usage helpers, Ch01 §8.U | 01 §8.U |
-| 01-d | `skills.ts` format/install sources, `open-computer-use.ts` (model-metadata RESOLVED §8.M; mcp-auth RESOLVED §8.O) | 01 §14 |
+| 01-d | RESOLVED: model-metadata §8.M, mcp-auth §8.O, open-computer-use §8.C, skills §8.S | 01 |
 | 01-e | Built-in theme palette values (`src/theme.rs`); where `WorkerRegistry::new` is populated; `Shared` transport (`BackgroundConnection` socket path/framing, `src/background*`) | 01 §14 |
 | 01-f | Permission-command mapping and `DeleteSession` semantics — resolved in Ch04 §3 (see §5 above) | 01/04 |
 | 02-U02..U05 | ToolRegistry behaviours referenced by the loop (specified in Ch03); `AgentCoordinator::sync/flush` and agent `tests.rs` not read; `GoalRetry`/`GoalCheckpoint` → HarnessEvent mapping is in Ch04; `WEB_SEARCH_CAPABILITY_ID` = `web-search` (Ch06) | 02 §16 |
