@@ -823,7 +823,7 @@ One coordinator thread runs the loop synchronously; cancellation is a shared ato
 - Hooks: use `Process` with `/bin/sh -c` (or the Ch06 shell selection), 5 ms poll or `terminationHandler` + timer.
 
 ## 16. UNVERIFIED / deferred items (this chapter)
-- U-01 `SessionExecutionProvenance.pending_*` / `pending_validation_reset`: populated, consumer not located (likely final-answer provenance in Ch04/`service`); grep `pending_exact_mutations` there.
+- U-01 RESOLVED: `SessionExecutionProvenance.pending_exact_mutations/pending_write_actions/pending_validations/pending_validation_reset` are write-only dead state — a grep over `src` and `Harness` finds them only in `Harness/agent/turn_state.rs` (declared, pushed with the same 24-entry cap but no omitted counter, never read). A port may omit them; only `goal_evidence()` output (exactMutations, writeCapableActions, currentGenerationValidations, omitted{…}) is observable.
 - U-02 `ToolRegistry` behaviors used here are specified in Ch03: `round_output_budget`, `bound_round_output`, `workspace_write_generation`, `execute_live`, `can_parallel_read_only_mcp_batch`, `runtime_capability_snapshot`, `automatic_memory_recall`, `agent_group_guidance`, `reset_model_evidence_window`, `consume_auxiliary_usage`, `activate_explicit_skill`, `file_edit_changes`, `basic_tool_names`, `tool_specs`.
 - U-03 `AgentCoordinator::sync/flush` and `tests` under `Harness/agent/*/tests.rs` were not read (tests only).
 - U-04 `GoalRetry`/`GoalCheckpoint`/other AgentEvent → `HarnessEvent` JSON mapping is in Ch04.

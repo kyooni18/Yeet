@@ -57,15 +57,37 @@ Fidelity convention: every chapter has full prose specification (purpose, wire s
 - Ch01's permission command mapping is confirmed in Ch04 §3 (`ResolvePermission`: deny/once/session; Session grants persisted via `persist_permission_grants`).
 - Chapter 03 `is_permanent_core_capability` source: Ch04 §5.
 
-## 6. Cross-chapter UNVERIFIED list (consolidated)
-| Id | Item | Where |
-|---|---|---|
-| Ch01 §14 | Antigravity local, models.dev details, Mistral/Gemini OAuth endpoints, provider-usage helpers, Claude refresh details, theme palette values, `WorkerRegistry` population, session-store location | 01 |
-| U-01..U-05 | agent-loop deferred items | 02 §16 |
-| U-03-01..05 | tree-sitter versions, `src/general.rs`, web-search backend parse, serde `preserve_order`, shell types | 03 §19 |
-| U-04-01..05 | unused `GeneralDebate*` types / ballot builder, model.rs JSON names, ConfigStore layout, `openai_flex` default mismatch | 04 §14 |
-| U-05-01..04 | MiniLM config/tokenizer details, sidecar `embed`, `ensure_workspace_id`, memory TUI | 05 B.13 |
-| U-06-01..04 | see chapter UNVERIFIED section | 06 §12 |
-| U-07-01..03 | GenericAI gaps | 07 UNVERIFIED |
+## 6. Cross-chapter UNVERIFIED list (consolidated, every item)
+Each chapter's own UNVERIFIED section states what was checked. Nothing below was guessed; a port should treat these as the only known holes.
 
-Each chapter's own UNVERIFIED section states what was checked; nothing there was guessed.
+| Id | Item | Chapter |
+|---|---|---|
+| 01-a | Local Antigravity client (`antigravity-local.ts`, `providers/antigravity-local.ts`): only registration conditions read; port may omit (API-key mode only) | 01 §14 |
+| 01-b | `gemini-oauth.ts` (endpoints, scopes, client ids, Code Assist onboarding) and `mistral-auth.ts` login flow | 01 §14 |
+| 01-c | `provider-usage.ts` helpers (`percent`, `usageWindow`, `durationLabel`, `resetIso`, `unavailableUsage`, `refreshClaudeCodeCredential`) | 01 §14 |
+| 01-d | `model-metadata.ts` (models.dev fetch fields/TTL/pricing mapping), `skills.ts` format and install sources, `mcp-auth.ts`, `open-computer-use.ts` | 01 §14 |
+| 01-e | Built-in theme palette values (`src/theme.rs`); where `WorkerRegistry::new` is populated; `Shared` transport (`BackgroundConnection` socket path/framing, `src/background*`) | 01 §14 |
+| 01-f | Permission-command mapping and `DeleteSession` semantics — resolved in Ch04 §3 (see §5 above) | 01/04 |
+| 02-U02..U05 | ToolRegistry behaviours referenced by the loop (specified in Ch03); `AgentCoordinator::sync/flush` and agent `tests.rs` not read; `GoalRetry`/`GoalCheckpoint` → HarnessEvent mapping is in Ch04; `WEB_SEARCH_CAPABILITY_ID` = `web-search` (Ch06) | 02 §16 |
+| 02-U01 | RESOLVED: `pending_*` provenance fields are dead state | 02 §16 |
+| U-03-01 | tree-sitter grammar crate versions | 03 §19 |
+| U-03-02 | `src/general.rs` internals used by `read_document`/`analyze_data` | 03 §19 |
+| U-03-03 | `WebSearchBackend::parse` accepted values (see Ch06 §6) | 03 §19 |
+| U-03-04 | serde_json `preserve_order` feature (Cargo.toml not read) | 03 §19 |
+| U-03-05 | `crate::shell::*` types (ShellResult field set, ShellProgressSnapshot) — specified in Ch06 | 03 §19 |
+| U-04-01 | `GeneralDebateContract/Ballot/Verdict` + `submit_general_debate_ballot` appear unused | 04 §14 |
+| U-04-02 | `HarnessState`/`HarnessEvent` JSON field order and optional omission (Ch01) | 04 §14 |
+| U-04-03 | `PermissionBroker`, `AgentGroupSupervisor`, `RunManager` internals (Ch01/Ch05) | 04 §14 |
+| U-04-04 | `model_call_cache_diagnostics` output shape (Ch02) | 04 §14 |
+| U-04-05 | Debate TUI/remote rendering of `DebateState` | 04 §14 |
+| U-05-01 | MiniLM `config.json`/`tokenizer.json` hyper-parameters (standard all-MiniLM-L6-v2 assumed; artifacts hash-pinned) | 05 B.13 |
+| U-05-02 | Sidecar `embed` request implementation (TS) | 05 B.13 |
+| U-05-03 | `ensure_workspace_id` workspace identity file | 05 B.13 |
+| U-05-04 | Memory TUI rendering / `/memories` flows | 05 B.13 |
+| U-06-01 | Argon2 parameters (`Argon2::default()` of the crate version) | 06 §12 |
+| U-06-02 | Linux Landlock/`nono` and Windows AppContainer profiles (macOS-only port target) | 06 §12 |
+| U-06-03 | Exact CLI help/`settings.yml` template/setup prose of `yeet search`, `yeet mcpserver help` (reproduced in the Ch06 §13 appendix) | 06 §12 |
+| U-06-04 | Behaviour on platforms other than macOS/Linux | 06 §12 |
+| U-07-01 | GenericAI retry/backoff vs Ch01 retry table | 07 |
+| U-07-02 | GenericAI request bodies vs Yeet's adapters (Ch01 §6) | 07 |
+| U-07-03 | GenericAI preservation of Anthropic thinking signatures / Gemini thought signatures | 07 |
