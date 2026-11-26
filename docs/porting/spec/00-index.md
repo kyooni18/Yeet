@@ -91,7 +91,7 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 | U-06-03 | Exact CLI help/`settings.yml` template/setup prose of `yeet search`, `yeet mcpserver help` (reproduced in the Ch06 §13 appendix) | 06 §12 |
 | U-06-04 | Behaviour on platforms other than macOS/Linux | 06 §12 |
 | U-07-01 | RESOLVED: GenericAI retry differs from Ch01 §5.2; wrapper required | 07 §4.1 |
-| U-07-02 | GenericAI request bodies field-by-field vs Ch01 §6 (only headers/merge compared) | 07 §4.4 |
+| U-07-02 | RESOLVED: field-by-field source comparison in Ch07 §4.4 (not executed against live APIs) | 07 §4.4 |
 | U-07-03 | RESOLVED in source: signatures preserved (tests not run) | 07 §4.3 |
 
 ## 7. Verification performed on this spec
