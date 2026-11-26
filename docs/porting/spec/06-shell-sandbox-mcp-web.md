@@ -411,7 +411,7 @@ Branches in order (first match returns):
 | ID | Item | What was checked |
 |---|---|---|
 | U-06-01 | Argon2 parameter defaults of the Rust crate version | Source uses `Argon2::default()`; crate version/params not inspected |
-| U-06-02 | RESOLVED at plan level (§2.10): Linux/Windows backends summarized; `nono`/`io_harness` crate internals not read | `src/shell.rs` read in full |
+| U-06-02 | OUT OF SCOPE for the macOS Swift port (§2.10 is informational): Linux (`nono` Landlock/seccomp) and Windows (`io_harness` AppContainer) backends are summarized from `src/shell.rs` call sites only; crate internals deliberately not specified because the Swift target uses the macOS Seatbelt path specified verbatim in §2 | `src/shell.rs` read in full; nono 0.75 source present in the cargo registry but not needed |
 | U-06-03 | Exact CLI usage/help strings, `settings.yml` template and setup/repair prose texts for `yeet search` and `yeet mcpserver help` | Reproduced in the source appendix (§13) rather than inlined |
 | U-06-04 | Behavior on platforms other than macOS/Linux | Not exercised |
 ## 13. Appendix — reference source (normative, non-test)

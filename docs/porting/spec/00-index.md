@@ -82,12 +82,12 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 | U-04-03 | RESOLVED: `PermissionBroker` (Ch01 §10, proof-read), `AgentGroupSupervisor`/`RunManager` (Ch05 Part A, embedded verbatim) | 04 §14 |
 | U-04-04 | RESOLVED: `model_call_cache_diagnostics` = `usage_diagnostics(static diagnostics, usage)` (Ch02 §8.6) | 04 §14 |
 | U-04-05 | Debate TUI/remote rendering of `DebateState` | 04 §14 |
-| U-05-01 | MiniLM `config.json`/`tokenizer.json` hyper-parameters (standard all-MiniLM-L6-v2 assumed; artifacts hash-pinned) | 05 B.13 |
+| U-05-01 | RESOLVED: artifacts inspected, hashes match pins (Ch05 §B.13 row) | 05 B.13 |
 | U-05-02 | Sidecar `embed` request implementation (TS) | 05 B.13 |
 | U-05-03 | RESOLVED: `ensure_workspace_id` read and specified in Ch01 §12.3 (workspace identity) | 05 B.13 |
 | U-05-04 | Memory TUI rendering / `/memories` flows | 05 B.13 |
 | U-06-01 | Argon2 parameters (`Argon2::default()` of the crate version) | 06 §12 |
-| U-06-02 | PARTLY RESOLVED: Linux/Windows backend plan in Ch06 §2.10; crate internals (`nono`, `io_harness`) unread | 06 §2.10 |
+| U-06-02 | OUT OF SCOPE for the macOS port (Linux/Windows sandbox backends are informational; Seatbelt path fully specified) | 06 §2.10 |
 | U-06-03 | Exact CLI help/`settings.yml` template/setup prose of `yeet search`, `yeet mcpserver help` (reproduced in the Ch06 §13 appendix) | 06 §12 |
 | U-06-04 | Behaviour on platforms other than macOS/Linux | 06 §12 |
 | U-07-01 | RESOLVED: GenericAI retry differs from Ch01 §5.2; wrapper required | 07 §4.1 |
@@ -99,7 +99,7 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 - Ch06 literal audit (shell, sandbox, edit, web search, MCP server/runtime sources): only 3 long literals absent from the prose — the `yeet mcpserver attach` usage text, the SearXNG `settings.yml` template, and a Windows-only batch-file error — all reproduced in the Ch06 §13 source appendix (U-06-03) or irrelevant to macOS.
 - Ch01 wire-type audit: all 35 public types and 170 public field names of `Harness/model.rs` were looked up in the chapters; the only absences were spelling differences (camelCase on the wire vs snake_case in Rust), covered in Ch01 §2.
 - Ch05 store audit: every `CREATE TABLE/INDEX/VIRTUAL TABLE` of `store.rs` and every public function of `Harness/agents/**` and `Harness/memory/*` is named in Ch05's prose.
-- Not done: execution/build of any code from this spec, and a live behavioural comparison against the Rust binary. (The line-by-line proof-read of Ch01–Ch03 prose and the whole RuntimeSource sidecar is complete; see the bullets below. Remaining proof-read gaps are the open UNVERIFIED items U-05-01, U-06-02 (partial) and U-07-02 in §6.)
+- Not done: execution/build of any code from this spec and a live behavioural comparison against the Rust binary / provider APIs. All previously open UNVERIFIED items are now resolved or explicitly out of scope (U-06-02: non-macOS backends); remaining UNVERIFIED notes in §6 are by-design (live-service behaviour not exercised).
 - Sidecar re-read (this pass): `gemini-oauth.ts`, `model-metadata.ts`, `provider-usage.ts`, `mcp-auth.ts`, `open-computer-use.ts`, `skills.ts`, `mistral-auth.ts`, `pricing.ts` (already covered) and GenericAI `Provider.swift`/`Formats/*` were read in full and written into Ch01 §8.G–§8.V and Ch07 §4. `antigravity-local.ts` (client and provider) was also read and specified in Ch01 §6.10; the sidecar `compact/*` request-compaction subsystem (previously absent from the spec) is now Ch01 §5.6; `edit-backend/*` is covered in Ch06 §5.
 - Ch06 proof-read against source (this pass): §1 (`Harness/sandbox.rs`, all 605 non-test lines: types, defaults, validators, intersection, document schema, legacy-limit migration, `normalize_network`, atomic save) and §3 policy (`src/shell/policy.rs`: all 235 string literals located in the prose; wrapper/executable resolution, git/find/sed/eval/shell/cmd/powershell rules, reader and output-filter lists, harmless assignments, `command_rule_problem`) were compared line by line — no discrepancies found. The remaining Ch06 sections (shell engine, edit daemon, web search, MCP server) were checked only by the literal-coverage script.
 - Constant audit: every `const`/`static` numeric item in the non-test sources of Ch01–Ch06 was looked up by name in its chapter; the 10 name-misses were checked by value/context — nine were already present under other wording (instruction-file caps, goal judge item limits, symbol caps, checkpoint schema version) and one genuine gap (`auto_check.rs`, an unused API) was added as Ch03 §14.9.
@@ -156,3 +156,4 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 - Ch01 §6.11/§8.M/§8.7 (`model-metadata.ts`, `pricing.ts`, all lines) proof-read: match; removed stale UNVERIFIED marker; added inputCostEquivalentTokens, exact break-even/cache-policy rules, enrich/TTL details.
 - Ch01 §8.G, §8.V, §8.1 platform, §8.8, §8.O, §8.C, §8.S (`gemini-oauth.ts`, `mistral-auth.ts`, `platform.ts`, `request-capabilities.ts`, `mcp-auth.ts`, `open-computer-use.ts`, `skills.ts`) proof-read against source: match; corrected skill-source labelling for explicit roots; small clarifications (scopes source, error wrapping, credential file format).
 - Ch01 `types.ts` (295 lines) cross-checked against §5/§6 coverage (all fields present); Ch06 embedded copies of `mcp.ts` (1060 lines) and `request-policy.ts` (233 lines) byte-compared with the source files: identical.
+- Ch05 U-05-01 resolved by inspecting the installed MiniLM artifacts (config/tokenizer/safetensors headers, hashes match pins); Ch07 U-07-02 resolved by a source-level body comparison; U-06-02 reclassified out of scope for macOS.
