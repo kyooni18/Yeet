@@ -75,7 +75,7 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 | U-03-01 | tree-sitter grammar crate versions | 03 §19 |
 | U-03-02 | `src/general.rs` internals used by `read_document`/`analyze_data` | 03 §19 |
 | U-03-03 | `WebSearchBackend::parse` accepted values (see Ch06 §6) | 03 §19 |
-| U-03-04 | serde_json `preserve_order` feature (Cargo.toml not read) | 03 §19 |
+| U-03-04 | RESOLVED: `preserve_order` is enabled transitively (tree-sitter 0.27); objects keep insertion order | 03 §19 |
 | U-03-05 | `crate::shell::*` types (ShellResult field set, ShellProgressSnapshot) — specified in Ch06 | 03 §19 |
 | U-04-01 | `GeneralDebateContract/Ballot/Verdict` + `submit_general_debate_ballot` appear unused | 04 §14 |
 | U-04-02 | RESOLVED: `Harness/model.rs` read in full; every `BridgeState`/`HarnessEvent` field is always serialized (JSON key order is irrelevant), omissions are listed per type in Ch01 §2.3–§2.5 | 04 §14 |
@@ -84,7 +84,7 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 | U-04-05 | Debate TUI/remote rendering of `DebateState` | 04 §14 |
 | U-05-01 | MiniLM `config.json`/`tokenizer.json` hyper-parameters (standard all-MiniLM-L6-v2 assumed; artifacts hash-pinned) | 05 B.13 |
 | U-05-02 | Sidecar `embed` request implementation (TS) | 05 B.13 |
-| U-05-03 | `ensure_workspace_id` workspace identity file | 05 B.13 |
+| U-05-03 | RESOLVED: `ensure_workspace_id` read and specified in Ch01 §12.3 (workspace identity) | 05 B.13 |
 | U-05-04 | Memory TUI rendering / `/memories` flows | 05 B.13 |
 | U-06-01 | Argon2 parameters (`Argon2::default()` of the crate version) | 06 §12 |
 | U-06-02 | PARTLY RESOLVED: Linux/Windows backend plan in Ch06 §2.10; crate internals (`nono`, `io_harness`) unread | 06 §2.10 |
@@ -143,3 +143,4 @@ Each chapter's own UNVERIFIED section states what was checked. Nothing below was
 - Ch03 §9, §10, §14.0.5/14.0.5a, §14.8, §14.9 (`capability_runtime.rs`, `session_capabilities.rs`, `service_backends.rs`, `session_tools.rs`, `external.rs`, `environment.rs`, `bridge_handle.rs`, `computer_use.rs`, `auto_check.rs`) proof-read against source: match (two clarifications added). With §§1–14.9 now proof-read, Ch03's only unchecked parts are the verbatim-embedded reference listings (§14.4–14.7, §15), which are exact by construction (verbatim-embedding audit).
 - Ch01 §12.3 submodules (`session_store/{locking,objects,events,workspace,migration,export}.rs`, all 1 118 non-test lines) proof-read against source: layout, locking, hashing, link/GC, event-log, group checkpoint, workspace resolver, export match. Added: JSON key-order/checksum note, full legacy-migration procedure, backfill details, timestamp format, `.event-seq` write ordering, non-UTF-8 log behaviour, always-dirty registry rewrite.
 - Ch01 §12.1 (`src/config.rs`, all non-test lines: ConfigDocument, setters/getters, validators, model-catalog cache) proof-read against source: match; added `ensure()`, parse-failure-resets-file hazard, fsync/key-order details. Ch01 is now proof-read in full except the TS-sidecar-facing wire literals (covered by the literal/wire-type audits).
+- `cargo tree --offline -e features -i serde_json` was run (read-only metadata query, nothing built) to settle U-03-04; it showed `preserve_order` enabled, which corrected a draft claim of sorted keys in Ch01 §12.3.

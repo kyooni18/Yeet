@@ -2596,5 +2596,5 @@ Key-order caveat: serde_json `Map` here is sorted (BTreeMap) unless `preserve_or
 - U-03-01 tree-sitter grammar crate versions (checked: not recorded in this chapter's source set).
 - U-03-02 `src/general.rs` internals used by `read_document`/`analyze_data` beyond what §8.5 states.
 - U-03-03 `WebSearchBackend::parse` accepted values (Ch06 to confirm).
-- U-03-04 serde_json `preserve_order` feature (Cargo.toml not read for this).
+- U-03-04 RESOLVED: `serde_json` has `preserve_order` enabled (transitively via `tree-sitter 0.27`; `cargo tree --offline -e features -i serde_json`), so JSON objects keep insertion order (`Map::remove` = `swap_remove`). Tool JSON key order in this chapter is the insertion order shown; models/consumers do not depend on it.
 - U-03-05 `crate::shell::*` types (ShellResult field set, ShellProgressSnapshot) are specified in Ch06, not here. (§14.0 now covers `run_shell`/`shell_job`/`ask_user`/`request_shell_permission` fully; the `ShellOutputLog` page shape is Ch06 §4.)
