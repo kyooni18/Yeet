@@ -34,6 +34,8 @@ BridgeClient ⇄ Node/TS sidecar `RuntimeSource` (NDJSON; providers, auth, MCP c
 
 Fidelity convention: every chapter has full prose specification (purpose, wire shapes, algorithms, constants, formats, state machines, concurrency, security, porting notes, UNVERIFIED). Ch03 §14–§15, Ch04 §15–§16, Ch05 Part C and Ch06 §13 additionally reproduce verbatim model-visible strings/schemas and the non-test reference source as appendices; where prose and appendix differ, the **appendix is normative**.
 
+Note: Ch01 numbers its sections 1–6, 8–14 (there is no §7; provider adapters are §6.0–§6.9, auth is §8, and 12a/12b precede §12). References elsewhere to "Ch01 §3–§8" mean that range.
+
 ## 3. Glossary
 - **Turn / run**: one user submission through `run_turn` (Ch02 §14); a *run* is the persisted record (Ch04 §6).
 - **Coordinator**: `AgentCoordinator`; **Registry**: `ToolRegistry`; **Sidecar**: Node process in `RuntimeSource`.
