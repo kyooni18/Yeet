@@ -23,6 +23,8 @@ public struct SessionScreen: Equatable, Sendable {
     private static let scrollLines = 3
     /// The transcript's first row: the body's top margin is the row above it.
     private static let transcriptTop = 2
+    /// The first row of a portrait-shaped terminal's transcript, which the Rust view starts four rows below the tab row.
+    private static let portraitTranscriptTop = 5
     /// The rows at the foot that the transcript does not use: a blank row, the model chip, a blank row, the composer's input,
     /// a blank row, and the status row.
     private static let footRows = 6
@@ -118,8 +120,12 @@ public struct SessionScreen: Equatable, Sendable {
         let tabs = WorkbenchChrome.tabs(sessionTitle: tabTitle, diffTitles: diffTitles, active: .session)
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
 
-        let transcriptWidth = max(0, width - 4)
-        let capacity = max(0, height - Self.footRows - Self.transcriptTop)
+        let placement = Self.transcriptLayout(width: width, height: height)
+        let portrait = placement.portrait
+        let top = placement.top
+        let left = placement.left
+        let transcriptWidth = placement.textWidth
+        let capacity = placement.capacity
         let inset = ComposerRow.layout(width: width).textColumn - ComposerRow.marker.count
         // Scrolled back, the transcript gives up its last row to the task row under it, as the Rust view does.
         let scrolled = scrollY != nil && emptyState == nil
@@ -127,24 +133,25 @@ public struct SessionScreen: Equatable, Sendable {
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
         } else {
-            let rows = transcriptRows(width: transcriptWidth).rows
-            view = window(total: rows.count, capacity: capacity)
+            let rows = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth).rows
+            view = window(total: rows.count, capacity: capacity, reservesTaskRow: !portrait)
             for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
-                draw(row, into: &canvas, top: Self.transcriptTop + index, left: 2, width: transcriptWidth)
+                draw(row, into: &canvas, top: top + index, left: left, width: placement.bubbleWidth)
             }
-            drawScrollbar(into: &canvas, column: width - 2, top: Self.transcriptTop, capacity: view.viewport,
+            drawScrollbar(into: &canvas, column: width - 2, top: top, capacity: view.viewport,
                           total: rows.count, position: view.top)
         }
-        if scrolled {
-            Self.drawHistoryRow(into: &canvas, row: Self.transcriptTop + view.viewport + 1, width: width, maxScroll: view.maxTop,
+        // The portrait shape draws no task row unless the turn is streaming, as the Rust view does.
+        if scrolled && !portrait {
+            Self.drawHistoryRow(into: &canvas, row: top + view.viewport + 1, width: width, maxScroll: view.maxTop,
                                 metrics: turnMetrics)
         }
         if !model.isEmpty, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
-            canvas.write("│" + body + "│", row: height - 5, column: inset, maxWidth: max(0, transcriptWidth))
+            canvas.write("│" + body + "│", row: height - 5 - (portrait ? 1 : 0), column: inset, maxWidth: max(0, transcriptWidth))
         }
         if height >= 3 {
-            ComposerRow.drawInput(into: &canvas, row: height - 3, width: width, draft: draft, placeholder: nil)
+            ComposerRow.drawInput(into: &canvas, row: height - 3 - (portrait ? 1 : 0), width: width, draft: draft, placeholder: nil)
         }
         if height >= 1 {
             if scrolled, view.maxTop > view.top {
@@ -154,6 +161,40 @@ public struct SessionScreen: Equatable, Sendable {
             }
         }
         return canvas
+    }
+
+    /// Whether the Rust responsive shape calls this terminal portrait: its corrected aspect (columns to twice the rows, times
+    /// one hundred) is narrow, or a tall-enough terminal is narrow-ish. A tiny or short-wide terminal is not portrait.
+    static func isPortrait(width: Int, height: Int) -> Bool {
+        if width < 34 || height < 9 { return false }
+        if height <= 14 && width >= 58 { return false }
+        let aspect = width * 100 / max(1, height * 2)
+        return aspect <= 95 || (width < 96 && height >= 28 && aspect <= 140) || (width < 72 && height >= 26)
+    }
+
+    /// Where the transcript sits in a terminal of this size. Text wraps at the same width in both shapes. A portrait user
+    /// bubble runs to the right edge two columns further out, and the portrait rail starts one column further left.
+    struct TranscriptLayout {
+        let portrait: Bool
+        let top: Int
+        let left: Int
+        let textWidth: Int
+        let bubbleWidth: Int
+        let capacity: Int
+    }
+
+    static func transcriptLayout(width: Int, height: Int) -> TranscriptLayout {
+        let portrait = isPortrait(width: width, height: height)
+        let top = portrait ? portraitTranscriptTop : transcriptTop
+        // The portrait composer carries one more chrome row above the status row, as the Rust portrait composer does.
+        let foot = footRows + (portrait ? 1 : 0)
+        return TranscriptLayout(
+            portrait: portrait,
+            top: top,
+            left: portrait ? 1 : 2,
+            textWidth: max(0, width - 4),
+            bubbleWidth: portrait ? max(0, width - 2) : max(0, width - 4),
+            capacity: max(0, height - foot - top))
     }
 
     /// The task row under a scrolled transcript: the ready mark, and whether the view is reading history or is at its
@@ -203,7 +244,8 @@ public struct SessionScreen: Equatable, Sendable {
         guard focus == .composer, height >= 3 else { return nil }
         let layout = ComposerRow.layout(width: width)
         let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
-        return Caret(row: height - 3, column: min(layout.textColumn + field.caret, max(0, width - 1)))
+        let row = height - 3 - (Self.isPortrait(width: width, height: height) ? 1 : 0)
+        return Caret(row: row, column: min(layout.textColumn + field.caret, max(0, width - 1)))
     }
 
     /// The session's name on its tab, or "New conversation" for a session without one.
@@ -265,14 +307,15 @@ public struct SessionScreen: Equatable, Sendable {
     /// Up and Down move the selection through the transcript's tool rows, as the Rust view does, and the view moves only when
     /// the selected row is out of view. With no tool rows, they scroll by `scrollLines`.
     private mutating func moveWork(_ direction: Int, width: Int, height: Int) {
-        let transcript = transcriptRows(width: max(0, width - 4))
+        let placement = Self.transcriptLayout(width: width, height: height)
+        let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
         guard !transcript.stops.isEmpty else {
             scroll(by: direction * Self.scrollLines, width: width, height: height)
             return
         }
-        let capacity = max(0, height - Self.footRows - Self.transcriptTop)
+        let capacity = placement.capacity
         let total = transcript.rows.count
-        let view = window(total: total, capacity: capacity)
+        let view = window(total: total, capacity: capacity, reservesTaskRow: !placement.portrait)
         let index: Int
         if let current = selectedWork {
             index = min(max(current + direction, 0), transcript.stops.count - 1)
@@ -283,13 +326,14 @@ public struct SessionScreen: Equatable, Sendable {
         }
         selectedWork = index
         let row = transcript.stops[index].row
-        // The view is scrolled, so its last row is the task row and the viewport is one row shorter.
-        let lastTop = max(0, total - (capacity - 1))
+        // Scrolled back, the view keeps a row for the task row, so its viewport is one row shorter.
+        let reserved = placement.portrait ? 0 : 1
+        let lastTop = max(0, total - (capacity - reserved))
         var newTop = view.top
         if row < view.top {
             newTop = row
         } else if row >= view.top + capacity {
-            newTop = min(row - (capacity - 1), lastTop)
+            newTop = min(row - (capacity - reserved), lastTop)
         }
         scrollY = newTop
     }
@@ -317,17 +361,19 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// The view's window over `total` rows in a `capacity`-row area. Scrolled back, the view keeps a row for the task row and
     /// starts at `scrollY`, clamped to the last full window. Otherwise it shows the newest rows.
-    private func window(total: Int, capacity: Int) -> Window {
+    private func window(total: Int, capacity: Int, reservesTaskRow: Bool = true) -> Window {
         let scrolled = scrollY != nil && emptyState == nil
-        let viewport = scrolled ? max(0, capacity - 1) : capacity
+        let viewport = scrolled && reservesTaskRow ? max(0, capacity - 1) : capacity
         let maxTop = max(0, total - viewport)
         return Window(top: min(scrollY ?? maxTop, maxTop), viewport: viewport, maxTop: maxTop)
     }
 
     /// Moves the view `lines` rows: negative up, positive down. Reaching the newest window returns the view to following it.
     private mutating func scroll(by lines: Int, width: Int, height: Int) {
-        let capacity = max(0, height - Self.footRows - Self.transcriptTop)
-        let view = window(total: transcriptRows(width: max(0, width - 4)).rows.count, capacity: capacity)
+        let placement = Self.transcriptLayout(width: width, height: height)
+        let view = window(
+            total: transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth).rows.count,
+            capacity: placement.capacity, reservesTaskRow: !placement.portrait)
         let next = view.top + lines
         if lines < 0 {
             scrollY = max(0, next)
@@ -365,7 +411,7 @@ public struct SessionScreen: Equatable, Sendable {
     /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries. Consecutive
     /// tool calls stack without one, as the Rust view groups them into one activity block.
     /// The rows, the row each tool entry starts at, and each tool entry's row key, in order.
-    private func transcriptRows(width: Int) -> (rows: [Row], stops: [Stop]) {
+    private func transcriptRows(width: Int, bubbleWidth: Int? = nil) -> (rows: [Row], stops: [Stop]) {
         if let loadError {
             return ([.text("Failed: \(loadError)")], [])
         }
@@ -388,7 +434,7 @@ public struct SessionScreen: Equatable, Sendable {
                 }
                 rows += tool.rows
             } else {
-                rows += Self.entryRows(entry, width: width)
+                rows += Self.entryRows(entry, width: width, bubbleWidth: bubbleWidth ?? width)
             }
         }
         if let streamingText, !streamingText.isEmpty {
@@ -410,10 +456,12 @@ public struct SessionScreen: Equatable, Sendable {
     /// The rows of one entry. A user message is a bubble shrink-wrapped to its longest line, at the right of the transcript.
     /// The assistant's text fills the width. A tool call is a Rust activity row: the tool icon at the transcript's left edge,
     /// its label, and its status after a dot. The other entries keep a leading marker.
-    private static func entryRows(_ entry: TranscriptEntry, width: Int, selected: Bool = false, expanded: Bool = false) -> [Row] {
+    private static func entryRows(
+        _ entry: TranscriptEntry, width: Int, bubbleWidth: Int? = nil, selected: Bool = false, expanded: Bool = false
+    ) -> [Row] {
         switch entry.kind {
         case .user:
-            return bubbleRows(entry.text, width: width)
+            return bubbleRows(entry.text, width: bubbleWidth ?? width)
         case .assistant:
             return ScreenText.wrap(entry.text, width: max(1, width)).map { Row.text($0) }
         case .tool:
