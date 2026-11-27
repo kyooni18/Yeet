@@ -25,10 +25,13 @@ public struct ThemeSettings: Equatable, Sendable {
 /// - A malformed file throws and is left untouched. Rust replaces it with defaults on the next write.
 /// - `agentGroup` and its legacy `swarm` key are kept as opaque JSON. Normalizing them needs `model.rs`.
 /// - Theme writes are not ported. They need `theme_resources` validation.
+/// - Reasoning levels exclude Rust's `auto`, per the user's decision.
+/// - `sandboxShell` is a new key. Absent or `true` keeps the shell sandbox on; `false` is an explicit opt-out.
+///   Rust refuses unsandboxed model shell execution instead (`shell.rs:687`).
 /// - Unix modes are 0700 (directory) and 0600 (files). Windows ACLs are not applied yet.
 public struct ConfigStore: Sendable {
-    /// Accepted reasoning levels (Rust `REASONING_LEVELS`).
-    public static let reasoningLevels = ["auto", "low", "medium", "high", "xhigh", "max"]
+    /// Accepted reasoning levels. Rust's `REASONING_LEVELS` also has `auto`; the Swift port drops it.
+    public static let reasoningLevels = ["low", "medium", "high", "xhigh", "max"]
 
     public let directory: URL
 
@@ -75,7 +78,7 @@ public struct ConfigStore: Sendable {
     @discardableResult
     public func setReasoningLevel(_ level: String) throws -> String {
         guard let normalized = Self.normalizeReasoningLevel(level) else {
-            throw ConfigError("Invalid reasoning level: \(level). Use auto, low, medium, or high.")
+            throw ConfigError("Invalid reasoning level: \(level). Use low, medium, high, xhigh, or max.")
         }
         var document = try read()
         document.version = 1
@@ -103,6 +106,25 @@ public struct ConfigStore: Sendable {
         document.version = 1
         document.appearance = appearance == "auto" ? nil : appearance
         try write(document)
+    }
+
+    /// Whether model shell commands run under the sandbox. Absent means true. `false` is an explicit,
+    /// unsandboxed opt-out. Rust has no such key and refuses unsandboxed model shell execution.
+    public func sandboxShell() throws -> Bool {
+        switch try read().extra["sandboxShell"] {
+        case nil: return true
+        case .bool(let enabled)?: return enabled
+        default: throw ConfigError("config.json field sandboxShell must be true or false")
+        }
+    }
+
+    @discardableResult
+    public func setSandboxShell(_ enabled: Bool) throws -> Bool {
+        var document = try read()
+        document.version = 1
+        document.extra["sandboxShell"] = .bool(enabled)
+        try write(document)
+        return enabled
     }
 
     /// Context length for a model. Zero counts as unset, as in Rust.

@@ -65,7 +65,7 @@ public final class ShellJobs: @unchecked Sendable {
     func start(_ o: StartOptions) throws -> Job {
         guard Platform.hasPOSIXProcesses else { throw Workspace.Denied(description: "Shell jobs are not supported on Windows yet") }
         guard ws.shellRunnable else {
-            throw Workspace.Denied(description: "Shell commands need a sandbox, and none is available on this platform (Seatbelt is macOS-only). Set sandboxShell = false to run unsandboxed; this gives no isolation.")
+            throw Workspace.Denied(description: "Shell commands need a sandbox, and none is available on this platform (Seatbelt is macOS-only). Setting sandboxShell to false in config.json runs unsandboxed; this gives no isolation.")
         }
         prune()
         if lock.withLock({ jobs.values.filter(\.running).count }) >= Self.maxRunning {

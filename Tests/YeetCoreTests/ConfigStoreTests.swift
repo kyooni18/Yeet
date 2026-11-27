@@ -71,4 +71,17 @@ import Testing
         }
         #expect(try Data(contentsOf: store.configURL) == original)
     }
+
+    /// The shell sandbox is on by default, the opt-out persists, and `auto` is no longer a reasoning level.
+    @Test func sandboxToggleAndReasoningLevels() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ConfigStore(directory: directory)
+        #expect(try store.sandboxShell())
+        try store.setSandboxShell(false)
+        #expect(try !store.sandboxShell())
+        #expect(throws: ConfigError.self) {
+            try store.setReasoningLevel("auto")
+        }
+    }
 }
