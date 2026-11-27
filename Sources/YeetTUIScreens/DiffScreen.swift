@@ -151,7 +151,8 @@ public struct DiffScreen: Equatable, Sendable {
 
     // MARK: - State
 
-    private var selectedPath: String? {
+    /// The path of the file the diff shows, or nil when the workspace has no changed files.
+    public var selectedPath: String? {
         paths.indices.contains(selected) ? paths[selected] : nil
     }
 

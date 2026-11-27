@@ -154,6 +154,8 @@ var live: LiveRun?
 /// The diff tabs in the order the tab row shows them, and the one shown in place of Home, when there is one.
 var diffs: [DiffScreen] = []
 var activeDiff: Int?
+/// The session or diff last recorded as visited, so a view is recorded once per visit rather than once per key.
+var observed: RecentView.Target?
 draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff)
 loop: while true {
     var dirty = false
@@ -267,6 +269,22 @@ loop: while true {
                 activeDiff = diffs.count - 1
             }
         }
+    }
+    // The view on screen is recorded in Recent views when it changes, as the Rust workbench does. Home clears it, so
+    // reopening the same diff records a fresh visit.
+    let shown: RecentView.Target? = if let session {
+        .session(session.sessionID)
+    } else if let index = activeDiff, let path = diffs[index].selectedPath {
+        .diff(path)
+    } else {
+        nil
+    }
+    if shown != observed {
+        if let shown {
+            home.visit(shown, at: Date())
+        }
+        observed = shown
+        dirty = true
     }
     if dirty {
         draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff)

@@ -57,8 +57,10 @@ public struct HomeScreen: Equatable, Sendable {
     public private(set) var sessions: [SessionSummary]
     /// Why the sessions could not be listed. The activity list shows this message in place of the sessions.
     public private(set) var loadError: String?
-    /// The index of the highlighted item: a session, then a changed file. Nil when the list is empty.
-    public private(set) var selection: Int?
+    /// The resources the user visited, most recent first. The caller records a visit with `visit`.
+    public private(set) var recentViews: [RecentView] = []
+    /// The highlighted target. Rust keys the highlight by target, so a recent view and its changed file share one.
+    private var selected: RecentView.Target?
     /// The composer has focus at start, as the Rust app starts with its input focused. Esc moves to the rail.
     public private(set) var focus = HomeFocus.composer
     public private(set) var draft = ComposerDraft()
@@ -83,38 +85,82 @@ public struct HomeScreen: Equatable, Sendable {
         self.location = Self.displayPath(workspace.path)
         self.sessions = sessions
         self.loadError = loadError
-        self.selection = sessions.isEmpty && (git?.changes ?? []).isEmpty ? nil : 0
         self.git = git
+        self.selected = targets.first
     }
 
     public var selectedSession: SessionSummary? {
-        guard let selection, sessions.indices.contains(selection) else { return nil }
-        return sessions[selection]
-    }
-
-    /// The highlighted changed file, or nil when the highlight is on a session or on nothing.
-    private var selectedChange: GitSnapshot.Change? {
-        guard let selection, selection >= sessions.count, changes.indices.contains(selection - sessions.count) else {
+        switch selectedItem {
+        case .session(let id)?, .recent(.session(let id))?:
+            return sessions.first { $0.id == id }
+        default:
             return nil
         }
-        return changes[selection - sessions.count]
+    }
+
+    /// The highlighted changed file, or nil when the highlight is on something else.
+    private var selectedChange: GitSnapshot.Change? {
+        guard case .change(let path)? = selectedItem else { return nil }
+        return changes.first { $0.path == path }
+    }
+
+    /// The path of the diff the highlight is on: a changed file, or a recent view of one. Relative to the git root.
+    private var selectedDiffPath: String? {
+        switch selectedItem {
+        case .change(let path)?, .recent(.diff(let path))?:
+            return path
+        default:
+            return nil
+        }
     }
 
     /// One selectable item, by identity, so the highlight can follow it across a refresh.
     private enum Item: Equatable {
         case session(String)
+        case recent(RecentView.Target)
         case change(String)
     }
 
-    /// The selectable items in Rust's order: the sessions, then the changed files. The recent views and agent tasks are not
+    /// The selectable items in Rust's order: the sessions, the recent views, then the changed files. Agent tasks are not
     /// modeled yet, so they add none.
     private var items: [Item] {
-        sessions.map { Item.session($0.id) } + changes.map { Item.change($0.path) }
+        sessions.map { Item.session($0.id) }
+            + visibleRecentViews.map { Item.recent($0.target) }
+            + changes.map { Item.change($0.path) }
     }
 
+    /// The recent views Rust lists. A session view is listed only while the session is still listed.
+    private var visibleRecentViews: [RecentView] {
+        recentViews.filter { view in
+            guard case .session(let id) = view.target else { return true }
+            return sessions.contains { $0.id == id }
+        }
+    }
+
+    /// The item the inspector shows: the first item with the highlighted target, as Rust's content lookup does.
     private var selectedItem: Item? {
-        guard let selection, items.indices.contains(selection) else { return nil }
-        return items[selection]
+        items.first { target(of: $0) == selected }
+    }
+
+    /// The highlight's position in the activity list, at the first item that carries it. Nil when nothing is highlighted.
+    public var selection: Int? {
+        items.firstIndex { target(of: $0) == selected }
+    }
+
+    private func target(of item: Item) -> RecentView.Target {
+        switch item {
+        case .session(let id): .session(id)
+        case .recent(let resource): resource
+        case .change(let path): .diff(path)
+        }
+    }
+
+    /// The selectable targets in order, each once. A recent view and its changed file are one stop, as they are in Rust.
+    private var targets: [RecentView.Target] {
+        items.reduce(into: []) { targets, item in
+            let key = target(of: item)
+            if !targets.contains(key) { targets.append(key) }
+        }
     }
 
     /// The request to open the highlighted session, once. Nil when no request is pending.
@@ -143,7 +189,7 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// Swaps in a fresh git read. The highlight stays on the same file when it is still listed. The draft and focus stay.
     public mutating func replaceGit(_ git: GitSnapshot) {
-        let previous = selectedItem
+        let previous = highlight
         self.git = git
         restoreSelection(previous)
     }
@@ -155,19 +201,35 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// Swaps in a fresh listing. The highlight stays on the same session when it is still listed. The draft and focus stay.
     public mutating func replaceSessions(_ sessions: [SessionSummary]) {
-        let previous = selectedItem
+        let previous = highlight
         self.sessions = sessions
         loadError = nil
         restoreSelection(previous)
     }
 
+    /// Records a visit to `target` at `now`. The target moves to the front of the recent views, and the list keeps the 20 most
+    /// recent. The highlight stays on the same item.
+    public mutating func visit(_ target: RecentView.Target, at now: Date) {
+        let previous = highlight
+        recentViews.removeAll { $0.target == target }
+        recentViews.insert(RecentView(target: target, visitedAt: now), at: 0)
+        recentViews = Array(recentViews.prefix(20))
+        restoreSelection(previous)
+    }
+
     /// Keeps the highlight on `previous` when it is still listed. Otherwise the old position is clamped to the list.
-    private mutating func restoreSelection(_ previous: Item?) {
-        if let previous, let index = items.firstIndex(of: previous) {
-            selection = index
+    private mutating func restoreSelection(_ previous: (target: RecentView.Target?, index: Int?)) {
+        if let kept = previous.target, items.contains(where: { self.target(of: $0) == kept }) {
+            selected = kept
         } else {
-            selection = items.isEmpty ? nil : min(selection ?? 0, items.count - 1)
+            let list = targets
+            selected = list.isEmpty ? nil : list[min(previous.index ?? 0, list.count - 1)]
         }
+    }
+
+    /// The highlight as a target and its position in the target list, to restore once the list has changed.
+    private var highlight: (target: RecentView.Target?, index: Int?) {
+        (selected, selected.flatMap { targets.firstIndex(of: $0) })
     }
 
     /// Reads one key. Returns `true` when the app should quit, which the rail does on `q` or `Q`. In the composer, `q` is text.
@@ -183,8 +245,10 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// Moves the highlight by `delta` rows and stops at the first and the last session.
     public mutating func move(by delta: Int) {
-        guard let selection else { return }
-        select(selection + delta)
+        let list = targets
+        guard !list.isEmpty else { return }
+        let current = selected.flatMap { list.firstIndex(of: $0) } ?? 0
+        select(current + delta)
     }
 
     /// The Home view on a `width` by `height` canvas: the tab row, the activity list and the inspector, the composer on the
@@ -227,12 +291,12 @@ public struct HomeScreen: Equatable, Sendable {
         case .home:
             select(0)
         case .end:
-            select(items.count - 1)
+            select(targets.count - 1)
         case .enter, .right:
             if let session = selectedSession {
                 openRequest = session
-            } else if let change = selectedChange {
-                diffRequest = change.path
+            } else if let path = selectedDiffPath {
+                diffRequest = path
             }
         case .character("q"), .character("Q"):
             return true
@@ -254,8 +318,9 @@ public struct HomeScreen: Equatable, Sendable {
     }
 
     private mutating func select(_ index: Int) {
-        guard !items.isEmpty else { return }
-        selection = min(max(index, 0), items.count - 1)
+        let list = targets
+        guard !list.isEmpty else { return }
+        selected = list[min(max(index, 0), list.count - 1)]
     }
 
     // MARK: - Layout
@@ -264,8 +329,8 @@ public struct HomeScreen: Equatable, Sendable {
     private enum ActivityRow: Equatable {
         case heading(String)
         case message(String)
-        case session(Int)
-        case change(Int)
+        /// The item at this index of `items`: a session, a recent view or a changed file.
+        case item(Int)
         case gap
     }
 
@@ -276,13 +341,19 @@ public struct HomeScreen: Equatable, Sendable {
         } else if sessions.isEmpty {
             rows.append(.message("No saved sessions"))
         } else {
-            rows += sessions.indices.map { ActivityRow.session($0) }
+            rows += sessions.indices.map { ActivityRow.item($0) }
         }
-        rows += [
-            .gap, .heading("Recent views"), .message("No views opened yet"), .gap,
-            .heading("Agent tasks"), .message("No agent tasks"), .gap, .heading("Changed files"),
-        ]
+        let recentStart = sessions.count
+        let recent = visibleRecentViews
+        rows += [.gap, .heading("Recent views")]
+        if recent.isEmpty {
+            rows.append(.message("No views opened yet"))
+        } else {
+            rows += recent.indices.map { ActivityRow.item(recentStart + $0) }
+        }
+        rows += [.gap, .heading("Agent tasks"), .message("No agent tasks"), .gap, .heading("Changed files")]
         // The changed files come last. Git's own message replaces them when the read failed, and an empty tree says so.
+        let changeStart = recentStart + recent.count
         switch git {
         case nil:
             rows.append(.message("Git status unavailable"))
@@ -291,7 +362,7 @@ public struct HomeScreen: Equatable, Sendable {
         case let git? where git.changes.isEmpty:
             rows.append(.message("Working tree clean"))
         case let git?:
-            rows += git.changes.indices.map { ActivityRow.change($0) }
+            rows += git.changes.indices.map { ActivityRow.item(changeStart + $0) }
         }
         return rows
     }
@@ -334,9 +405,8 @@ public struct HomeScreen: Equatable, Sendable {
         let usage = height >= 16 ? 4 : 0
         let capacity = max(0, height - usage - 3)
         let rows = activityRows
-        let selectedRow = selection.flatMap { index in
-            rows.firstIndex(of: index < sessions.count ? .session(index) : .change(index - sessions.count))
-        }
+        let items = self.items
+        let selectedRow = selection.flatMap { rows.firstIndex(of: .item($0)) }
         let offset = selectedRow.map { $0 >= capacity ? $0 - capacity + 1 : 0 } ?? 0
         for (index, row) in rows.dropFirst(offset).prefix(capacity).enumerated() {
             let line = top + 2 + index
@@ -345,10 +415,10 @@ public struct HomeScreen: Equatable, Sendable {
                 put(title, row: line, column: 2, width: inner, into: &canvas, style: .muted)
             case .message(let message):
                 put(message, row: line, column: 2, width: inner, into: &canvas, style: .muted)
-            case .session(let session):
-                drawSessionRow(session, row: line, width: inner, into: &canvas, now: now)
-            case .change(let change):
-                drawChangeRow(change, row: line, width: inner, into: &canvas)
+            case .item(let item):
+                drawItem(
+                    items[item], selected: target(of: items[item]) == selected, row: line, width: inner, into: &canvas,
+                    now: now)
             case .gap:
                 break
             }
@@ -362,10 +432,49 @@ public struct HomeScreen: Equatable, Sendable {
         }
     }
 
+    /// One selectable row of the activity list, by its item.
+    private func drawItem(_ item: Item, selected: Bool, row: Int, width: Int, into canvas: inout ScreenCanvas, now: Date) {
+        switch item {
+        case .session(let id):
+            guard let session = sessions.first(where: { $0.id == id }) else { return }
+            drawSessionRow(session, selected: selected, row: row, width: width, into: &canvas, now: now)
+        case .recent(let target):
+            guard let view = visibleRecentViews.first(where: { $0.target == target }) else { return }
+            drawRecentRow(view, selected: selected, row: row, width: width, into: &canvas, now: now)
+        case .change(let path):
+            guard let change = changes.first(where: { $0.path == path }) else { return }
+            drawChangeRow(change, selected: selected, row: row, width: width, into: &canvas)
+        }
+    }
+
+    /// One recent view: the icon of its kind at column 2, its title at column 5, and the elapsed time of its visit at the right
+    /// edge. The highlight covers the row.
+    private func drawRecentRow(
+        _ view: RecentView, selected: Bool, row: Int, width: Int, into canvas: inout ScreenCanvas, now: Date
+    ) {
+        let style = selected ? ScreenLine.Style.selected : .plain
+        let icon: String
+        let title: String
+        switch view.target {
+        case .session(let id):
+            icon = WorkbenchChrome.sessionIcon
+            title = sessions.first { $0.id == id }?.title ?? ""
+        case .diff(let path):
+            icon = WorkbenchChrome.diffIcon
+            title = path
+        }
+        canvas.fill(row: row, column: 2, width: width, style: style)
+        canvas.write(icon, row: row, column: 2, style: style)
+        let age = view.elapsed(now: now)
+        let ageWidth = min(ScreenText.columns(of: age), width / 2)
+        canvas.write(ScreenText.fit(title, max(0, width - ageWidth - 5)), row: row, column: 5, style: style)
+        canvas.write(ScreenText.fit(age, ageWidth), row: row, column: 2 + width - ageWidth, style: selected ? style : .muted)
+    }
+
     /// One session in the activity list: the title, and the age at the right edge without its " ago". The highlight covers the row.
-    private func drawSessionRow(_ index: Int, row: Int, width: Int, into canvas: inout ScreenCanvas, now: Date) {
-        let session = sessions[index]
-        let selected = index == selection
+    private func drawSessionRow(
+        _ session: SessionSummary, selected: Bool, row: Int, width: Int, into canvas: inout ScreenCanvas, now: Date
+    ) {
         let style = selected ? ScreenLine.Style.selected : .plain
         canvas.fill(row: row, column: 2, width: width, style: style)
         let age = RelativeAge.label(for: session.updatedAt, now: now).replacingOccurrences(of: " ago", with: "")
@@ -380,9 +489,9 @@ public struct HomeScreen: Equatable, Sendable {
     /// One changed file: the diff icon at column 2 and the path at column 5. The right edge shows the added and removed lines,
     /// or the porcelain status when the counts are unavailable, and the path is clipped before it. The Rust Home colors the
     /// counts green and red, which a terminal without color draws plain.
-    private func drawChangeRow(_ index: Int, row: Int, width: Int, into canvas: inout ScreenCanvas) {
-        let change = changes[index]
-        let selected = selection == sessions.count + index
+    private func drawChangeRow(
+        _ change: GitSnapshot.Change, selected: Bool, row: Int, width: Int, into canvas: inout ScreenCanvas
+    ) {
         let style = selected ? ScreenLine.Style.selected : .plain
         canvas.fill(row: row, column: 2, width: width, style: style)
         canvas.write(WorkbenchChrome.diffIcon, row: row, column: 2, style: style)
@@ -404,6 +513,12 @@ public struct HomeScreen: Equatable, Sendable {
             drawDiffInspector(change, into: &canvas, top: top, bottom: bottom, column: column, width: width)
             return
         }
+        if case .recent(let target)? = selectedItem, case .diff(let path) = target,
+           let visit = recentViews.first(where: { $0.target == target }) {
+            drawRecentDiffInspector(
+                path, visit: visit, now: now, into: &canvas, top: top, bottom: bottom, column: column, width: width)
+            return
+        }
         guard let session = selectedSession else {
             let text = [
                 workspaceName, "", "Select a session, recent view, task or changed file.", "", "Esc  Browse Home",
@@ -419,7 +534,11 @@ public struct HomeScreen: Equatable, Sendable {
             canvas.write(line, row: top + 2 + offset, column: column, style: .bold, maxWidth: width)
         }
         let contextRow = top + 2 + titleLines.count
-        canvas.write(RelativeAge.label(for: session.updatedAt, now: now), row: contextRow, column: column, style: .muted, maxWidth: width)
+        var context = RelativeAge.label(for: session.updatedAt, now: now)
+        if case .recent(let target)? = selectedItem, let visit = recentViews.first(where: { $0.target == target }) {
+            context = "visited · \(visit.elapsed(now: now))"
+        }
+        canvas.write(context, row: contextRow, column: column, style: .muted, maxWidth: width)
 
         let detail = [
             "\(session.messageCount) messages",
@@ -434,6 +553,28 @@ public struct HomeScreen: Equatable, Sendable {
         }
         let buttonRow = min(detailRow + detailLines.count + 2, bottom - 3)
         canvas.write("Open session →", row: buttonRow, column: column, maxWidth: width)
+        canvas.write("Esc  Browse   j/k  Select   Enter  Open", row: bottom - 2, column: column, style: .muted, maxWidth: width)
+    }
+
+    /// The inspector of a recent diff: its path, the visit's elapsed time, the absolute path, and the button that opens the diff.
+    private func drawRecentDiffInspector(
+        _ path: String, visit: RecentView, now: Date, into canvas: inout ScreenCanvas, top: Int, bottom: Int, column: Int,
+        width: Int
+    ) {
+        let titleLines = Array(Self.wrapped(path, width: width).prefix(3))
+        for (offset, line) in titleLines.enumerated() {
+            canvas.write(line, row: top + 2 + offset, column: column, style: .bold, maxWidth: width)
+        }
+        let contextRow = top + 2 + titleLines.count
+        canvas.write("visited · \(visit.elapsed(now: now))", row: contextRow, column: column, style: .muted, maxWidth: width)
+
+        let detailLines = Self.wrapped("\(git?.root ?? "")/\(path)", width: width)
+        let detailRow = contextRow + 3
+        for (offset, line) in detailLines.enumerated() {
+            canvas.write(line, row: detailRow + offset, column: column, maxWidth: width)
+        }
+        let buttonRow = min(detailRow + detailLines.count + 2, bottom - 3)
+        canvas.write("Review diff →", row: buttonRow, column: column, maxWidth: width)
         canvas.write("Esc  Browse   j/k  Select   Enter  Open", row: bottom - 2, column: column, style: .muted, maxWidth: width)
     }
 

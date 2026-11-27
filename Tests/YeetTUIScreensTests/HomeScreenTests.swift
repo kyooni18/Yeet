@@ -233,4 +233,30 @@ import Testing
         #expect(screen.takeOpenRequest() == nil)
         #expect(screen.takeDiffRequest() == "Sources/App.swift")
     }
+
+    /// A revisited diff moves to the front of Recent views, one entry per file, and each entry shows the time since its visit.
+    @Test func visitedDiffsAreListedMostRecentFirst() {
+        let git = GitSnapshot(
+            workspace: "/work/demo", root: "/work/demo", branch: "main",
+            changes: [
+                .init(path: "Sources/App.swift", previousPath: nil, status: " M", stats: .init(added: 3, removed: 1)),
+                .init(path: "notes.txt", previousPath: nil, status: " M", stats: .init(added: 3, removed: 1)),
+            ],
+            message: nil)
+        var screen = HomeScreen(workspace: Self.workspace, sessions: [], git: git)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        screen.visit(.diff("Sources/App.swift"), at: start)
+        screen.visit(.diff("notes.txt"), at: start)
+        screen.visit(.diff("Sources/App.swift"), at: start.addingTimeInterval(5))
+        #expect(screen.recentViews.map(\.target) == [.diff("Sources/App.swift"), .diff("notes.txt")])
+
+        let canvas = screen.canvas(width: 100, height: 29, now: start.addingTimeInterval(7))
+        // The activity pane is the first 55 columns. The first row naming each file is its recent entry, ahead of the changes.
+        func activity(_ path: String) -> String? {
+            (0..<29).map { String(canvas.text(row: $0).prefix(55)) }.first { $0.contains(path) }?
+                .trimmingCharacters(in: .whitespaces)
+        }
+        #expect(activity("Sources/App.swift")?.hasSuffix("2s") == true)
+        #expect(activity("notes.txt")?.hasSuffix("7s") == true)
+    }
 }
