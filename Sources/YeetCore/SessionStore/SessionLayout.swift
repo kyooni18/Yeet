@@ -111,7 +111,6 @@ public enum SessionStoreError: Error, Equatable, CustomStringConvertible {
     case symlinkedWorkspace(String)
     case workspaceMarkerUnreadable
     case invalidEventLog(String)
-    case lockingUnavailable
     case activeSessionDeletion(String)
     case exportDestinationExists(String)
     case exportInsideSession
@@ -143,7 +142,6 @@ public enum SessionStoreError: Error, Equatable, CustomStringConvertible {
         case .symlinkedWorkspace(let path): return "Refusing to use symlinked workspace directory \(path)"
         case .workspaceMarkerUnreadable: return "workspace marker is unreadable"
         case .invalidEventLog(let path): return "event log is not valid UTF-8: \(path)"
-        case .lockingUnavailable: return "session store locking is not available on this platform yet"
         case .activeSessionDeletion(let id): return "Refusing to delete the active session \(id)"
         case .exportDestinationExists(let path): return "Export destination already exists: \(path)"
         case .exportInsideSession: return "Session exports must be written outside the source session directory"

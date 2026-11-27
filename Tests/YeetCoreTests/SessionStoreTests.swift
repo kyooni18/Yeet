@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import YeetCore
 
-@Suite(.enabled(if: !Platform.isWindows))
 struct SessionStoreTests {
     @Test func roundTripDetectsTamperedComponent() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -14,7 +13,9 @@ struct SessionStoreTests {
 
         // The view is a hard link to the committed object, so rewriting it changes the bytes the reader verifies.
         let view = store.directory.appendingPathComponent("alpha/conversation.json")
+        #if !os(Windows)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: view.path)
+        #endif
         try Data("[]".utf8).write(to: view)
         await Self.expectStoreError(.objectChecksumMismatch("conversation.json")) {
             _ = try await store.load("alpha")

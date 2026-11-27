@@ -64,7 +64,7 @@ import Testing
     }
 
     /// Goal mode is stored per session and reads back as off until it is turned on.
-    @Test(.enabled(if: !Platform.isWindows)) func goalModeIsStoredPerSession() async throws {
+    @Test func goalModeIsStoredPerSession() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = SessionStore(configDirectory: root)

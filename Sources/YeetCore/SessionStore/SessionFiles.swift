@@ -4,13 +4,15 @@ import Foundation
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #endif
 
 /// Durable file primitives for the session store.
 ///
-/// Committed state is written to a uniquely named sibling, fsynced, and renamed over its target. A crash therefore
-/// leaves the previous file or the new one, never a partial mix. The POSIX primitives are unavailable on Windows,
-/// where the store fails closed when it tries to take its locks.
+/// Committed state is written to a uniquely named sibling, flushed to disk, and renamed over its target. A crash
+/// therefore leaves the previous file or the new one, never a partial mix. POSIX fsyncs the parent directory after the
+/// rename; Windows renames with `MOVEFILE_WRITE_THROUGH`, which returns only once the rename is on disk.
 enum SessionFiles {
     /// Lowercase hex SHA-256 of `data`. It names objects and is the manifest digest of each component.
     static func digest(_ data: Data) -> String {
@@ -26,36 +28,182 @@ enum SessionFiles {
 
     #if os(Windows)
 
+    /// Creates `url` and fails if it already exists. The data is flushed before returning.
     static func writeNew(_ data: Data, to url: URL) throws {
-        throw SessionStoreError.lockingUnavailable
+        let handle = try openHandle(url, access: dword(GENERIC_WRITE), disposition: dword(CREATE_NEW))
+        defer { CloseHandle(handle) }
+        try writeAll(data, to: handle, path: url.path)
+        try flush(handle, path: url.path)
     }
 
+    /// Replaces `target` with `source`. `MOVEFILE_WRITE_THROUGH` returns only once the rename is on disk, which is the
+    /// Windows counterpart of the POSIX directory fsync.
     static func commit(_ source: URL, to target: URL) throws {
-        throw SessionStoreError.lockingUnavailable
+        let moved = source.path.withCString(encodedAs: UTF16.self) { from in
+            target.path.withCString(encodedAs: UTF16.self) { to in
+                MoveFileExW(from, to, dword(MOVEFILE_REPLACE_EXISTING) | dword(MOVEFILE_WRITE_THROUGH))
+            }
+        }
+        guard moved else { throw windowsError(target.path, code: GetLastError()) }
     }
 
+    /// Writes `data` to `target` through a temporary sibling, so readers see either the old file or the new one.
     static func writePrivate(_ data: Data, to target: URL) throws {
-        throw SessionStoreError.lockingUnavailable
+        let temporary = temporaryURL(beside: target, suffix: "tmp")
+        do {
+            try writeNew(data, to: temporary)
+            try commit(temporary, to: target)
+        } catch {
+            _ = try? removeIfExists(temporary)
+            throw error
+        }
     }
 
+    /// Creates `destination` as a hard link to `source`. Returns `false` when `destination` already exists, so the
+    /// caller can read the existing file instead of overwriting it.
     static func linkExclusive(_ source: URL, to destination: URL) throws -> Bool {
-        throw SessionStoreError.lockingUnavailable
+        if createHardLink(existing: source, newName: destination) {
+            return true
+        }
+        let code = GetLastError()
+        if code == dword(ERROR_ALREADY_EXISTS) || code == dword(ERROR_FILE_EXISTS) {
+            return false
+        }
+        throw windowsError(destination.path, code: code)
     }
 
-    static func materialize(_ object: URL, at view: URL) throws {
-        throw SessionStoreError.lockingUnavailable
-    }
-
+    /// Appends `record` to `url`, creating the file if needed. If the file ends without a newline, a newline is written
+    /// first so the new record starts its own line. The append is flushed.
     static func appendRecord(_ record: Data, to url: URL) throws {
-        throw SessionStoreError.lockingUnavailable
+        let handle = try openHandle(
+            url, access: dword(GENERIC_READ) | dword(GENERIC_WRITE), disposition: dword(OPEN_ALWAYS))
+        defer { CloseHandle(handle) }
+        var size = LARGE_INTEGER()
+        guard GetFileSizeEx(handle, &size) else { throw windowsError(url.path, code: GetLastError()) }
+        let end = size.QuadPart
+        var payload = record
+        if end > 0 {
+            try seek(handle, to: end - 1, path: url.path)
+            var last: UInt8 = 0
+            var count: DWORD = 0
+            guard ReadFile(handle, &last, 1, &count, nil), count == 1 else {
+                throw windowsError(url.path, code: GetLastError())
+            }
+            if last != 0x0A {
+                payload = Data([0x0A]) + record
+            }
+        }
+        try seek(handle, to: end, path: url.path)
+        try writeAll(payload, to: handle, path: url.path)
+        try flush(handle, path: url.path)
     }
 
+    /// Makes `view` a hard link to `object`, atomically replacing whatever `view` was before.
+    static func materialize(_ object: URL, at view: URL) throws {
+        let temporary = temporaryURL(beside: view, suffix: "link")
+        guard createHardLink(existing: object, newName: temporary) else {
+            throw windowsError(temporary.path, code: GetLastError())
+        }
+        do {
+            try commit(temporary, to: view)
+        } catch {
+            _ = try? removeIfExists(temporary)
+            throw error
+        }
+    }
+
+    /// Removes `url`. A missing file is not an error.
     static func removeIfExists(_ url: URL) throws {
-        throw SessionStoreError.lockingUnavailable
+        let deleted = url.path.withCString(encodedAs: UTF16.self) { DeleteFileW($0) }
+        guard deleted else {
+            let code = GetLastError()
+            guard code == dword(ERROR_FILE_NOT_FOUND) || code == dword(ERROR_PATH_NOT_FOUND) else {
+                throw windowsError(url.path, code: code)
+            }
+            return
+        }
     }
 
+    /// The real path of `url` with every link resolved. The `\\?\` prefix that Windows adds is removed, so the result is
+    /// an ordinary drive path that `SessionWorkspace.ensureId` and `URL(fileURLWithPath:)` accept.
     static func canonicalPath(_ url: URL) throws -> String {
-        throw SessionStoreError.lockingUnavailable
+        let handle = try openHandle(
+            url, access: 0, disposition: dword(OPEN_EXISTING), attributes: dword(FILE_FLAG_BACKUP_SEMANTICS))
+        defer { CloseHandle(handle) }
+        var buffer = [UInt16](repeating: 0, count: 260)
+        while true {
+            let capacity = DWORD(buffer.count)
+            let length = GetFinalPathNameByHandleW(handle, &buffer, capacity, 0)
+            guard length > 0 else { throw windowsError(url.path, code: GetLastError()) }
+            if Int(length) < buffer.count {
+                return stripVerbatimPrefix(String(decoding: buffer[0..<Int(length)], as: UTF16.self))
+            }
+            buffer = [UInt16](repeating: 0, count: Int(length) + 1)
+        }
+    }
+
+    fileprivate static func openHandle(
+        _ url: URL, access: DWORD, disposition: DWORD, attributes: DWORD = dword(FILE_ATTRIBUTE_NORMAL)
+    ) throws -> UnsafeMutableRawPointer {
+        let sharing = dword(FILE_SHARE_READ) | dword(FILE_SHARE_WRITE) | dword(FILE_SHARE_DELETE)
+        let raw: UnsafeMutableRawPointer? = url.path.withCString(encodedAs: UTF16.self) { path in
+            CreateFileW(path, access, sharing, nil, disposition, attributes, nil)
+        }
+        guard let handle = raw, handle != UnsafeMutableRawPointer(bitPattern: -1) else {
+            throw windowsError(url.path, code: GetLastError())
+        }
+        return handle
+    }
+
+    fileprivate static func windowsError(_ path: String, code: DWORD) -> SessionStoreError {
+        .io(path: path, code: Int32(bitPattern: code))
+    }
+
+    /// Gives `newName` a second name for the file at `existing`. `CreateHardLinkW` takes the new name first.
+    fileprivate static func createHardLink(existing: URL, newName: URL) -> Bool {
+        newName.path.withCString(encodedAs: UTF16.self) { newPath in
+            existing.path.withCString(encodedAs: UTF16.self) { existingPath in
+                CreateHardLinkW(newPath, existingPath, nil)
+            }
+        }
+    }
+
+    fileprivate static func seek(_ handle: UnsafeMutableRawPointer, to offset: Int64, path: String) throws {
+        var distance = LARGE_INTEGER()
+        distance.QuadPart = offset
+        guard SetFilePointerEx(handle, distance, nil, dword(FILE_BEGIN)) else {
+            throw windowsError(path, code: GetLastError())
+        }
+    }
+
+    /// Strips the `\\?\` prefix, or `\\?\UNC\` which becomes `\\`, that `GetFinalPathNameByHandleW` returns.
+    fileprivate static func stripVerbatimPrefix(_ path: String) -> String {
+        if path.hasPrefix(#"\\?\UNC\"#) {
+            return #"\\"# + String(path.dropFirst(8))
+        }
+        if path.hasPrefix(#"\\?\"#) {
+            return String(path.dropFirst(4))
+        }
+        return path
+    }
+
+    private static func writeAll(_ data: Data, to handle: UnsafeMutableRawPointer, path: String) throws {
+        try data.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < buffer.count {
+                let chunk = DWORD(min(buffer.count - offset, Int(DWORD.max)))
+                var written: DWORD = 0
+                guard WriteFile(handle, base + offset, chunk, &written, nil), written > 0 else {
+                    throw windowsError(path, code: GetLastError())
+                }
+                offset += Int(written)
+            }
+        }
+    }
+
+    private static func flush(_ handle: UnsafeMutableRawPointer, path: String) throws {
+        guard FlushFileBuffers(handle) else { throw windowsError(path, code: GetLastError()) }
     }
 
     #else
@@ -179,12 +327,31 @@ enum SessionFiles {
     #endif
 }
 
-/// An advisory `flock` held for the lifetime of this object. Releasing the last reference unlocks and closes the file.
+/// An advisory lock held for the lifetime of this object: `flock` on POSIX, `LockFileEx` on Windows. Releasing the last
+/// reference unlocks and closes the file.
 final class SessionFileLock {
     #if os(Windows)
 
+    private let handle: UnsafeMutableRawPointer
+
+    /// Locks the whole file, the range the Rust store's `fs2` lock takes, so the two implementations exclude each other.
     init(_ url: URL, exclusive: Bool) throws {
-        throw SessionStoreError.lockingUnavailable
+        let handle = try SessionFiles.openHandle(
+            url, access: dword(GENERIC_READ) | dword(GENERIC_WRITE), disposition: dword(OPEN_ALWAYS))
+        var overlapped = OVERLAPPED()
+        let flags = exclusive ? dword(LOCKFILE_EXCLUSIVE_LOCK) : 0
+        guard LockFileEx(handle, flags, 0, DWORD.max, DWORD.max, &overlapped) else {
+            let code = GetLastError()
+            CloseHandle(handle)
+            throw SessionFiles.windowsError(url.path, code: code)
+        }
+        self.handle = handle
+    }
+
+    deinit {
+        var overlapped = OVERLAPPED()
+        _ = UnlockFileEx(handle, 0, DWORD.max, DWORD.max, &overlapped)
+        CloseHandle(handle)
     }
 
     #else
@@ -210,3 +377,12 @@ final class SessionFileLock {
 
     #endif
 }
+
+#if os(Windows)
+
+/// Win32 constants import as `Int32` or `DWORD` depending on the header, so each one is narrowed to `DWORD` the same way.
+fileprivate func dword<T: BinaryInteger>(_ value: T) -> DWORD {
+    DWORD(truncatingIfNeeded: value)
+}
+
+#endif
