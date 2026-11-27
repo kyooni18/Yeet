@@ -46,6 +46,7 @@ public enum WorkbenchChrome {
     /// The tab that shows the body of the screen: Home, or the diff at an index in the list of diff tabs.
     public enum ActiveTab: Equatable, Sendable {
         case home
+        case session
         case diff(Int)
     }
 
@@ -53,7 +54,7 @@ public enum WorkbenchChrome {
     public static func tabs(sessionTitle: String, diffTitles: [String], active: ActiveTab) -> [WorkbenchTab] {
         var tabs = [
             WorkbenchTab(kind: .home, title: "Home", isActive: active == .home),
-            WorkbenchTab(kind: .session, title: sessionTitle, isActive: false),
+            WorkbenchTab(kind: .session, title: sessionTitle, isActive: active == .session),
         ]
         for (index, title) in diffTitles.enumerated() {
             tabs.append(WorkbenchTab(kind: .diff, title: title, isActive: active == .diff(index)))

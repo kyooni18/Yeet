@@ -268,6 +268,47 @@ public struct HomeScreen: Equatable, Sendable {
         return canvas
     }
 
+    /// The session tab with no conversation yet, as the Rust session view shows it: the wordmark and its prompt in the body,
+    /// the composer under them and the status row. The keys and the caret are the Home's.
+    public func welcomeCanvas(width: Int, height: Int, now: Date = Date(), diffTitles: [String] = []) -> ScreenCanvas {
+        var canvas = ScreenCanvas(width: width, height: height)
+        let tabs = WorkbenchChrome.tabs(sessionTitle: sessionTabTitle, diffTitles: diffTitles, active: .session)
+        WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
+        // The body ends one row above the composer's input row, which has one blank row under it, as the Rust session view lays out.
+        drawWelcome(into: &canvas, top: 1, height: max(0, height - 5), width: width)
+        drawComposer(into: &canvas, row: height - 3, width: width, session: true)
+        drawStatus(into: &canvas, row: height - 1, width: width, now: now)
+        return canvas
+    }
+
+    /// Where the terminal caret goes on the welcome canvas: on its input row, when the composer has focus.
+    public func welcomeCaret(width: Int, height: Int) -> Caret? {
+        guard focus == .composer, height >= 3 else { return nil }
+        let layout = composerLayout(width: width)
+        let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
+        return Caret(row: height - 3, column: min(layout.textColumn + field.caret, max(0, width - 1)))
+    }
+
+    /// The wordmark and its prompt, centred in the body when it is tall and wide enough, else the short brand line.
+    private func drawWelcome(into canvas: inout ScreenCanvas, top: Int, height: Int, width: Int) {
+        let wordmark = [
+            "█   █  █▀▀▀  █▀▀▀  ▀▀█▀▀",
+            "▀█ █▀  █▄▄   █▄▄     █  ",
+            "  █    █     █       █  ",
+            "  ▀    ▀▀▀▀  ▀▀▀▀    ▀  ",
+        ]
+        let showsWordmark = width >= 30 && height >= 9
+        let lines = showsWordmark ? wordmark + ["", "What are we building?"] : ["YEET /", "", "What are we building?"]
+        let block = showsWordmark ? 8 : 3
+        let first = top + max(0, height - block) / 2
+        for (index, line) in lines.enumerated() where index < block {
+            let columns = ScreenText.columns(of: line)
+            // Rust's centring rounds the spare columns up on the left, so a line one column short sits a column right.
+            let column = max(0, (width - columns + 1) / 2)
+            canvas.write(line, row: first + index, column: column, style: .bold, maxWidth: max(0, width - column))
+        }
+    }
+
     /// Where the terminal caret goes: on the composer's input row, at the draft's caret. Nil unless the composer has focus.
     public func caret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 2 else { return nil }
@@ -606,13 +647,16 @@ public struct HomeScreen: Equatable, Sendable {
     }
 
     /// The composer on `row`, with the model line above the input row: the marker, the draft or the placeholder, and the arrow.
-    private func drawComposer(into canvas: inout ScreenCanvas, row: Int, width: Int) {
+    /// The composer on `row` and the input row under it. The session composer has no model line and shows no placeholder.
+    private func drawComposer(into canvas: inout ScreenCanvas, row: Int, width: Int, session: Bool = false) {
         let layout = composerLayout(width: width)
-        canvas.write("model: auto  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, width - layout.textColumn))
-        let input = row + 1
+        if !session {
+            canvas.write("model: auto  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, width - layout.textColumn))
+        }
+        let input = session ? row : row + 1
         let markerColumn = layout.textColumn - ComposerRow.marker.count
         if draft.isEmpty {
-            canvas.write(ComposerRow.marker + ComposerRow.placeholder, row: input, column: markerColumn, maxWidth: layout.room + ComposerRow.marker.count)
+            canvas.write(ComposerRow.marker + (session ? "" : ComposerRow.placeholder), row: input, column: markerColumn, maxWidth: layout.room + ComposerRow.marker.count)
         } else {
             let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
             canvas.write(ComposerRow.marker + field.text, row: input, column: markerColumn, maxWidth: layout.room + ComposerRow.marker.count)

@@ -62,6 +62,26 @@ func homeKey(_ code: Int32) -> HomeKey? {
     }
 }
 
+/// A workbench tab key, read before the view takes the key, as the Rust workbench reads it first.
+enum TabKey {
+    case cycle(backwards: Bool)
+    case move(by: Int)
+    case close
+}
+
+/// The tab key for a value from `yeet_tui_read_key`: `≥` and `≤` cycle the tabs, `˘` and `¯` move the diff tab, and Ctrl+W
+/// closes the shown tab. The Rust app's Alt bindings cannot be told apart from Esc in a terminal, so they are not read.
+func tabKey(_ code: Int32) -> TabKey? {
+    switch code {
+    case 0x2265: return .cycle(backwards: false) // ≥
+    case 0x2264: return .cycle(backwards: true) // ≤
+    case 0x02D8: return .move(by: 1) // ˘
+    case 0x00AF: return .move(by: -1) // ¯
+    case 23: return .close // Ctrl-W
+    default: return nil
+    }
+}
+
 /// The transcript of session `id`, with `streaming` drawn after it while its run is live. A session that cannot be read
 /// shows its load error in place of the transcript.
 func openSession(_ id: String, title: String, model: String, store: SessionStore, streaming: String?) async -> SessionScreen {
@@ -97,7 +117,7 @@ func paint(_ canvas: ScreenCanvas, rows: Int) {
 }
 
 /// Draws the open transcript when there is one, the active diff when its tab is shown, and the Home overview otherwise.
-func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], activeDiff: Int?) {
+func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], activeDiff: Int?, welcome: Bool) {
     let rows = Int(yeet_tui_rows())
     let cols = Int(yeet_tui_cols())
     yeet_tui_clear()
@@ -122,6 +142,10 @@ func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], active
         let tabs = WorkbenchChrome.tabs(
             sessionTitle: home.sessionTabTitle, diffTitles: diffs.map(\.title), active: .diff(index))
         paint(diffs[index].canvas(width: cols, height: rows, now: Date(), tabs: tabs), rows: rows)
+    } else if welcome {
+        // The session tab with no conversation yet shows the wordmark over the composer.
+        paint(home.welcomeCanvas(width: cols, height: rows, diffTitles: diffs.map(\.title)), rows: rows)
+        caret = home.welcomeCaret(width: cols, height: rows)
     } else {
         // Home fills the terminal, as the Rust Home does: the canvas holds the tabs, the panes, the composer and the status.
         paint(home.canvas(width: cols, height: rows, diffTitles: diffs.map(\.title)), rows: rows)
@@ -154,9 +178,11 @@ var live: LiveRun?
 /// The diff tabs in the order the tab row shows them, and the one shown in place of Home, when there is one.
 var diffs: [DiffScreen] = []
 var activeDiff: Int?
+/// The session tab is shown with no conversation yet, so the composer and the wordmark are drawn in its place.
+var welcomeTab = false
 /// The session or diff last recorded as visited, so a view is recorded once per visit rather than once per key.
 var observed: RecentView.Target?
-draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff)
+draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab)
 loop: while true {
     var dirty = false
     // Run updates are applied between keys, so the key loop is the only place that redraws.
@@ -201,6 +227,65 @@ loop: while true {
     case yeet_tui_named_key(YEET_TUI_KEY_RESIZE):
         dirty = true
     default:
+        // Tab keys act before the view takes the key. Ctrl-W stays a word delete while the Home composer holds a draft.
+        let composerEditing = session == nil && activeDiff == nil && home.focus == .composer && !home.draft.isEmpty
+        if let tab = tabKey(code), !(code == 23 && composerEditing) {
+            dirty = true
+            // The tab shown now, with the session tab always in the strip as the Home tab row shows it.
+            let place: TabPlace = if session != nil || welcomeTab {
+                .session
+            } else if let index = activeDiff {
+                .diff(index)
+            } else {
+                .home
+            }
+            var next = place
+            switch tab {
+            case .cycle(let backwards):
+                next = TabOrder.cycled(from: place, hasSession: true, diffCount: diffs.count, backwards: backwards)
+            case .move(let delta):
+                if case .diff(let index) = place {
+                    let to = TabOrder.moved(diff: index, by: delta, diffCount: diffs.count)
+                    let moving = diffs.remove(at: index)
+                    diffs.insert(moving, at: to)
+                    next = .diff(to)
+                }
+            case .close:
+                // Ctrl-W on the session tab returns to Home, as Rust does; the session tab itself stays in the strip.
+                if case .session = place {
+                    next = .home
+                } else {
+                    next = TabOrder.focusAfterClosing(place, hasSession: true, diffCount: diffs.count)
+                    if case .diff(let index) = place {
+                        diffs.remove(at: index)
+                    }
+                }
+            }
+            switch next {
+            case .home:
+                session = nil
+                activeDiff = nil
+                welcomeTab = false
+            case .session:
+                activeDiff = nil
+                if let id = home.sessionTabID {
+                    welcomeTab = false
+                    if session == nil {
+                        session = await openSession(
+                            id, title: home.sessionTabTitle, model: "", store: store,
+                            streaming: live?.sessionID == id ? live?.text : nil)
+                    }
+                } else {
+                    session = nil
+                    welcomeTab = true
+                }
+            case .diff(let index):
+                session = nil
+                activeDiff = index
+                welcomeTab = false
+            }
+            break
+        }
         guard let key = homeKey(code) else { break }
         dirty = true
         if var current = session {
@@ -250,6 +335,7 @@ loop: while true {
                     home.clearDraft()
                     home.notice = nil
                     session = await openSession(id, title: prompt, model: "", store: store, streaming: "")
+                    welcomeTab = false
                     home.sessionTabID = id
                     if let refreshed = try? await store.list(workspace: workspace) {
                         home.replaceSessions(refreshed)
@@ -259,12 +345,14 @@ loop: while true {
                 }
             }
             if let request = home.takeOpenRequest() {
+                welcomeTab = false
                 let streaming: String? = live?.sessionID == request.id ? live?.text : nil
                 session = await openSession(
                     request.id, title: request.title, model: request.model, store: store, streaming: streaming)
                 home.sessionTabID = request.id
             }
             if let path = home.takeDiffRequest() {
+                welcomeTab = false
                 diffs.append(DiffScreen.open(workspace: homeWorkspace, selecting: path))
                 activeDiff = diffs.count - 1
             }
@@ -287,7 +375,7 @@ loop: while true {
         dirty = true
     }
     if dirty {
-        draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff)
+        draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab)
     }
 }
 yeet_tui_stop()
