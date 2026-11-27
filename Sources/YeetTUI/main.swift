@@ -123,20 +123,9 @@ func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], active
     yeet_tui_clear()
     var caret: Caret?
     if let session {
-        yeet_tui_box()
-        // The body sits between the border and the footer, with one blank row above the footer.
-        if rows >= 6 && cols >= 24 {
-            let width = cols - 4
-            let height = rows - 4
-            for (index, line) in session.body(width: width, height: height).enumerated() {
-                yeet_tui_put(Int32(index + 1), 2, line.text, terminalStyle(line.style))
-            }
-            yeet_tui_put(Int32(rows - 2), 2, ScreenText.fit(session.footer, width), YEET_TUI_STYLE_PLAIN)
-        }
-        // The body starts one row down and two columns in, inside the border.
-        if rows >= 6 && cols >= 24 {
-            caret = session.caret(width: cols - 4, height: rows - 4).map { Caret(row: $0.row + 1, column: $0.column + 2) }
-        }
+        // The session fills the terminal under the same tab row as Home: the transcript, the model chip, the composer, the status.
+        paint(session.canvas(width: cols, height: rows, location: home.location, diffTitles: diffs.map(\.title)), rows: rows)
+        caret = session.caret(width: cols, height: rows)
     } else if let index = activeDiff, diffs.indices.contains(index) {
         // A diff fills the terminal under the same tab row as Home.
         let tabs = WorkbenchChrome.tabs(

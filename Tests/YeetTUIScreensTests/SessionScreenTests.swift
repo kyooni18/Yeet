@@ -26,79 +26,71 @@ import Testing
         ])
     }
 
+    /// The transcript rows of a 40 by 12 terminal, trimmed: four rows between the top margin and the chip.
+    private func visible(_ screen: SessionScreen) -> [String] {
+        let canvas = screen.canvas(width: 40, height: 12, location: "", diffTitles: [])
+        return (2..<6).map { canvas.text(row: $0).trimmingCharacters(in: .whitespaces) }
+    }
+
     /// The view follows the newest line, scrolls back by line, page and top, and returns to the newest line at the end.
-    /// Esc returns to Home, and `q` quits. A message wraps under its marker.
+    /// Esc returns to Home, and `q` quits.
     @Test func sessionFollowsTheNewestLineAndReturnsHome() {
         var screen = SessionScreen(
-            sessionID: "s", title: "Demo", model: "model",
-            entries: (1...6).map { TranscriptEntry(.assistant, "line \($0)") })
-        // The header takes three rows, so six rows leave three for the transcript.
-        #expect(screen.lines(width: 40, height: 6).map(\.text) == [
-            "Session  Demo", "model", "", "line 5", "", "line 6",
-        ])
+            sessionID: "s", title: "Demo", model: "", entries: (1...6).map { TranscriptEntry(.assistant, "line \($0)") })
+        #expect(visible(screen) == ["", "line 5", "", "line 6"])
 
         screen.handle(.up)
         screen.handle(.up)
-        #expect(screen.lines(width: 40, height: 6).map(\.text) == [
-            "Session  Demo", "model", "", "line 4", "", "line 5",
-        ])
+        #expect(visible(screen) == ["", "line 4", "", "line 5"])
 
         screen.handle(.home)
-        #expect(screen.lines(width: 40, height: 6).map(\.text) == [
-            "Session  Demo", "model", "", "line 1", "", "line 2",
-        ])
+        #expect(visible(screen) == ["line 1", "", "line 2", ""])
 
         screen.handle(.end)
-        #expect(screen.lines(width: 40, height: 6).last?.text == "line 6")
+        #expect(visible(screen) == ["", "line 5", "", "line 6"])
 
-        let back = screen.handle(.escape)
-        let quit = screen.handle(.character("q"))
-        #expect(back == .back)
-        #expect(quit == .quit)
-
-        let wrapped = SessionScreen(
-            sessionID: "s", title: "W", model: "", entries: [TranscriptEntry(.user, "one two three four")])
-        #expect(wrapped.lines(width: 12, height: 6).map(\.text) == [
-            "Session  W", "", "> one two", "  three four", "", "",
-        ])
+        #expect(screen.handle(.escape) == .back)
+        #expect(screen.handle(.character("q")) == .quit)
     }
 
-    /// A live reply draws after the stored entries and names the stop key in the footer. Replacing the transcript keeps
-    /// the scroll position.
-    @Test func liveReplyDrawsAfterTheStoredEntries() {
+    /// A live reply draws after the stored entries. The composer takes text while it has focus, so `q` is typed rather than
+    /// quitting, and Enter requests the draft. Esc returns to the transcript before it returns to Home.
+    @Test func liveReplyDrawsAndTheComposerTakesText() {
         var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [TranscriptEntry(.user, "hi")])
         screen.setStreaming("partial")
-        #expect(screen.lines(width: 40, height: 6).map(\.text) == ["Session  Demo", "", "> hi", "", "partial", ""])
-        #expect(screen.footer.contains("Ctrl-C stop"))
+        #expect(visible(screen) == ["hi", "", "partial", ""])
 
-        screen.handle(.up)
-        screen.setTranscript([TranscriptEntry(.user, "hi"), TranscriptEntry(.assistant, "done")])
-        screen.setStreaming(nil)
-        #expect(screen.scrollBack == 1)
-        #expect(!screen.footer.contains("Ctrl-C stop"))
-    }
-
-    /// The composer takes text while it has focus, so `q` is typed rather than quitting. Enter requests the draft, and
-    /// Esc returns to the transcript before it returns to Home.
-    @Test func composerTakesTextUntilEscReturnsToTheTranscript() {
-        var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [])
-        #expect(screen.handle(.character("q")) == .quit)
         screen.handle(.character("i"))
-        for character in "hi" {
+        for character in "hiq" {
             screen.handle(.character(character))
         }
-        #expect(screen.handle(.character("q")) == .stay)
-        #expect(screen.body(width: 40, height: 4).last?.text == "+  hiq")
+        #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 9).hasPrefix("  +  hiq"))
 
         screen.handle(.enter)
         #expect(screen.takeSubmitRequest() == "hiq")
         #expect(screen.takeSubmitRequest() == nil)
-        #expect(screen.draft.text == "hiq")
         screen.clearDraft()
         #expect(screen.draft.isEmpty)
 
         screen.handle(.escape)
         #expect(screen.focus == .transcript)
         #expect(screen.handle(.escape) == .back)
+    }
+
+    /// A 100 by 28 session matches the Rust capture: the tab row, a user bubble shrink-wrapped to its text at the right with a
+    /// blank row above and below, the assistant's line at the left, the model chip at row 23 and the composer at row 25.
+    @Test func sessionMatchesTheRustLayoutAt100ByTwentyEight() {
+        let screen = SessionScreen(
+            sessionID: "s", title: "Refresh the index", model: "claude-sonnet-5-5",
+            entries: [TranscriptEntry(.user, "Refresh it"), TranscriptEntry(.assistant, "Done.")])
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        let nbsp = String(repeating: "\u{a0}", count: 14)
+        #expect(canvas.text(row: 2).hasPrefix(String(repeating: " ", count: 84) + nbsp))
+        #expect(canvas.text(row: 3).hasPrefix(String(repeating: " ", count: 86) + "Refresh it"))
+        #expect(canvas.text(row: 6).hasPrefix("  Done."))
+        #expect(canvas.text(row: 23).hasPrefix("  │  claude-sonnet-5-5 (auto)  │"))
+        #expect(canvas.text(row: 25).hasPrefix("  +"))
+        #expect(canvas.text(row: 25).trimmingCharacters(in: .whitespaces).hasSuffix("→"))
+        #expect(canvas.text(row: 0).hasPrefix(" "))
     }
 }

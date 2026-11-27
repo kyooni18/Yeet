@@ -10,15 +10,17 @@ import Testing
         #expect(ScreenText.wrap("안녕 하세요", width: 4) == ["안녕", "하세", "요"])
     }
 
-    /// The caret sits after two syllables in four columns, and a narrow row keeps only the syllable before the caret.
+    /// The caret sits after two syllables, four columns past the text's start, so the column counts the syllables' width.
     @Test func composerCaretCountsColumns() {
         var draft = ComposerDraft()
         for character in "안녕" {
             draft.insert(character)
         }
-        // The marker takes three columns, and the two syllables take four more.
-        #expect(ComposerRow.caretColumn(draft: draft, width: 10) == 7)
-        #expect(ComposerRow.caretColumn(draft: draft, width: 6) == 5)
-        #expect(ComposerRow.lines(draft: draft, notice: nil, width: 6)[1].text == "+  녕")
+        let layout = ComposerRow.layout(width: 40)
+        let caret = layout.textColumn + ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count).caret
+        #expect(caret == 9)
+        var canvas = ScreenCanvas(width: 40, height: 1)
+        ComposerRow.drawInput(into: &canvas, row: 0, width: 40, draft: draft, placeholder: nil)
+        #expect(canvas.text(row: 0).hasPrefix("  +  안녕"))
     }
 }

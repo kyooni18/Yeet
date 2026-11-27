@@ -1,29 +1,31 @@
 import Foundation
 
-/// The composer at the foot of a body, drawn the same on Home and in a session: a notice row, then the marker and the draft,
-/// scrolled so the caret stays in view. The keys that edit the draft are the same on both screens, and each screen decides
-/// what Esc does.
+/// The composer form drawn at the foot of Home and of a session: a marker, the draft scrolled so the caret stays in view, and
+/// an arrow at the right edge. The keys that edit the draft are the same on both screens, and each screen decides what Esc does.
 enum ComposerRow {
     static let marker = "+  "
     static let placeholder = "Ask Yeet..."
-    /// The rows the composer takes at the foot: the notice, then the composer.
-    static let rows = 2
 
-    /// The notice row, then the composer row, for a body `width` columns wide. An empty draft shows the placeholder.
-    static func lines(draft: ComposerDraft, notice: String?, width: Int) -> [ScreenLine] {
-        let noticeLine = ScreenLine(notice.map { ScreenText.fit($0, width) } ?? "")
-        let composerLine: ScreenLine
-        if draft.isEmpty {
-            composerLine = ScreenLine(marker + placeholder)
-        } else {
-            composerLine = ScreenLine(marker + field(draft: draft, columns: width).text)
-        }
-        return [noticeLine, composerLine]
+    /// Where the composer's text starts and how many columns it may take: after the marker's inset, and clear of the arrow.
+    static func layout(width: Int) -> (textColumn: Int, room: Int) {
+        let inset = max(width * 30 / 1208, 2)
+        let textColumn = inset + marker.count
+        return (textColumn, max(0, width - textColumn - 6))
     }
 
-    /// The caret's column on the composer row: after the marker and the draft's text before the caret, in the window.
-    static func caretColumn(draft: ComposerDraft, width: Int) -> Int {
-        min(marker.count + field(draft: draft, columns: width).caret, max(0, width - 1))
+    /// Draws the marker and the draft on `row`, and the arrow at the right edge. An empty draft shows `placeholder`.
+    static func drawInput(
+        into canvas: inout ScreenCanvas, row: Int, width: Int, draft: ComposerDraft, placeholder: String?
+    ) {
+        let layout = layout(width: width)
+        let markerColumn = layout.textColumn - marker.count
+        let room = layout.room + marker.count
+        if draft.isEmpty {
+            canvas.write(marker + (placeholder ?? ""), row: row, column: markerColumn, maxWidth: room)
+        } else {
+            canvas.write(marker + field(draft: draft, columns: room).text, row: row, column: markerColumn, maxWidth: room)
+        }
+        canvas.write("→", row: row, column: width - 5)
     }
 
     /// The draft's visible text in a row `columns` wide, marker included, and the caret's column counted from the text's start.

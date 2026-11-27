@@ -21,8 +21,12 @@ public struct SessionScreen: Equatable, Sendable {
     /// Scrolling stops this many lines back. Home jumps here, and the view clamps the offset to the transcript.
     private static let topOffset = 1 << 32
     private static let pageLines = 8
-    /// The rows the composer takes at the foot of the body.
-    private static let composerRows = ComposerRow.rows
+    /// The transcript's first row: the body's top margin is the row above it.
+    private static let transcriptTop = 2
+    /// The rows at the foot that the transcript does not use: a blank row, the model chip, a blank row, the composer's input,
+    /// a blank row, and the status row.
+    private static let footRows = 6
+    private static let nbsp = "\u{a0}"
 
     public let sessionID: String
     public let title: String
@@ -40,7 +44,7 @@ public struct SessionScreen: Equatable, Sendable {
     public private(set) var draft = ComposerDraft()
     /// The prompt the user asked to send. The caller takes it with `takeSubmitRequest`, which clears it.
     public private(set) var submitRequest: String?
-    /// A one-line message above the composer, such as why a send did not start. Nil shows nothing.
+    /// A one-line message in the status row, such as why a send did not start. Nil shows the location and the clock.
     public var notice: String?
 
     public init(sessionID: String, title: String, model: String, entries: [TranscriptEntry], loadError: String? = nil,
@@ -51,16 +55,6 @@ public struct SessionScreen: Equatable, Sendable {
         self.entries = entries
         self.loadError = loadError
         self.streamingText = streamingText
-    }
-
-    /// The hint line under the body, for the current focus. While a run is live, it names the key that stops it.
-    public var footer: String {
-        let hint: String
-        switch focus {
-        case .transcript: hint = "↑↓/jk scroll  PgUp/PgDn page  i write  Esc back"
-        case .composer: hint = "Enter send  Esc browse"
-        }
-        return streamingText == nil ? hint : hint + "  Ctrl-C stop"
     }
 
     /// Replaces the stored entries after a run settles. The scroll position stays where it is.
@@ -102,50 +96,44 @@ public struct SessionScreen: Equatable, Sendable {
         }
     }
 
-    /// The body rows for a body `width` columns wide and `height` rows tall: the transcript above the composer, padded to
-    /// `height` rows, with the notice and the composer on the last rows.
-    public func body(width: Int, height: Int) -> [ScreenLine] {
-        let rows = max(0, height)
-        let transcriptRows = max(0, rows - Self.composerRows)
-        var above = lines(width: width, height: transcriptRows)
-        above += Array(repeating: ScreenLine(""), count: transcriptRows - above.count)
-        return Array((above + composerLines(width: width)).prefix(rows))
+    /// The session screen for a `width` by `height` terminal, as the Rust session view lays it out: the tab row, the
+    /// transcript under it, the model chip and the composer at the foot, and the status row last.
+    public func canvas(width: Int, height: Int, now: Date = Date(), location: String, diffTitles: [String] = []) -> ScreenCanvas {
+        var canvas = ScreenCanvas(width: width, height: height)
+        let tabs = WorkbenchChrome.tabs(sessionTitle: tabTitle, diffTitles: diffTitles, active: .session)
+        WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
+
+        let transcriptWidth = max(0, width - 4)
+        let capacity = max(0, height - Self.footRows - Self.transcriptTop)
+        let inset = ComposerRow.layout(width: width).textColumn - ComposerRow.marker.count
+        for (index, row) in visibleRows(width: transcriptWidth, capacity: capacity).enumerated() {
+            draw(row, into: &canvas, top: Self.transcriptTop + index, left: 2, width: transcriptWidth)
+        }
+        if !model.isEmpty, height >= 5 {
+            let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
+            canvas.write("│" + body + "│", row: height - 5, column: inset, maxWidth: max(0, transcriptWidth))
+        }
+        if height >= 3 {
+            ComposerRow.drawInput(into: &canvas, row: height - 3, width: width, draft: draft, placeholder: nil)
+        }
+        if height >= 1 {
+            WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
+        }
+        return canvas
     }
 
-    /// Where the terminal caret goes for a body `height` rows tall: on the composer row, at the draft's caret. Nil unless the
+    /// Where the terminal caret goes on the session canvas: on the composer's input row, at the draft's caret. Nil unless the
     /// composer has focus.
     public func caret(width: Int, height: Int) -> Caret? {
-        let rows = max(0, height)
-        guard focus == .composer, rows >= Self.composerRows else { return nil }
-        return Caret(row: rows - 1, column: ComposerRow.caretColumn(draft: draft, width: width))
+        guard focus == .composer, height >= 3 else { return nil }
+        let layout = ComposerRow.layout(width: width)
+        let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
+        return Caret(row: height - 3, column: min(layout.textColumn + field.caret, max(0, width - 1)))
     }
 
-    /// The rows for a body `width` columns wide and `height` rows tall: a header, then the transcript. The rows fill the
-    /// view from the top, so a short transcript leaves blank rows at the bottom.
-    public func lines(width: Int, height: Int) -> [ScreenLine] {
-        let rows = max(0, height)
-        var header = [ScreenLine(ScreenText.fit("Session  \(title)", width), .bold)]
-        if !model.isEmpty {
-            header.append(ScreenLine(ScreenText.fit(model, width)))
-        }
-        header.append(ScreenLine(""))
-        if let loadError {
-            let failure = ScreenLine(ScreenText.fit("Failed: \(loadError)", width))
-            return Array((header + [failure]).prefix(rows))
-        }
-        let transcript = transcriptLines(width: width)
-        let capacity = max(0, rows - header.count)
-        // The window ends `scrollBack` lines above the newest line, and never above the first line.
-        let end = transcript.count - min(scrollBack, max(0, transcript.count - capacity))
-        let start = max(0, end - capacity)
-        var lines = header + transcript[start..<end]
-        lines += Array(repeating: ScreenLine(""), count: max(0, rows - lines.count))
-        return Array(lines.prefix(rows))
-    }
-
-    /// The composer rows: the notice, then the draft.
-    private func composerLines(width: Int) -> [ScreenLine] {
-        ComposerRow.lines(draft: draft, notice: notice, width: width)
+    /// The session's name on its tab, or "New conversation" for a session without one.
+    private var tabTitle: String {
+        title.isEmpty ? "New conversation" : title
     }
 
     private mutating func handleTranscriptKey(_ key: HomeKey) -> SessionAction {
@@ -164,39 +152,94 @@ public struct SessionScreen: Equatable, Sendable {
         return .stay
     }
 
-    /// Every stored entry, then the live reply, wrapped to `width`, with a blank row between entries.
-    private func transcriptLines(width: Int) -> [ScreenLine] {
-        var lines: [ScreenLine] = []
+    /// The rows the transcript shows: the window of `capacity` rows that ends `scrollBack` rows above the newest, and never
+    /// above the first row.
+    private func visibleRows(width: Int, capacity: Int) -> [Row] {
+        let rows = transcriptRows(width: width)
+        let end = rows.count - min(scrollBack, max(0, rows.count - capacity))
+        let start = max(0, end - capacity)
+        return Array(rows[start..<end])
+    }
+
+    /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries.
+    private func transcriptRows(width: Int) -> [Row] {
+        if let loadError {
+            return [.text("Failed: \(loadError)")]
+        }
+        var rows: [Row] = []
         for entry in entries {
-            if !lines.isEmpty {
-                lines.append(ScreenLine(""))
+            if !rows.isEmpty {
+                rows.append(.text(""))
             }
-            lines += Self.entryLines(kind: entry.kind, text: entry.text, width: width)
+            rows += Self.entryRows(kind: entry.kind, text: entry.text, width: width)
         }
         if let streamingText, !streamingText.isEmpty {
-            if !lines.isEmpty {
-                lines.append(ScreenLine(""))
+            if !rows.isEmpty {
+                rows.append(.text(""))
             }
-            lines += Self.entryLines(kind: .assistant, text: streamingText, width: width)
+            rows += Self.entryRows(kind: .assistant, text: streamingText, width: width)
         }
-        return lines.isEmpty ? [ScreenLine("No messages")] : lines
+        return rows.isEmpty ? [.text("No messages")] : rows
     }
 
-    /// One entry wrapped to `width`. The first row carries the marker, and the rows after it indent under the text.
-    private static func entryLines(kind: TranscriptEntry.Kind, text: String, width: Int) -> [ScreenLine] {
-        let lead = marker(for: kind)
-        let indent = String(repeating: " ", count: lead.count)
-        let rows = ScreenText.wrap(text, width: max(1, width - lead.count))
-        return rows.enumerated().map { index, row in
-            ScreenLine((index == 0 ? lead : indent) + row, kind == .user && index == 0 ? .bold : .plain)
-        }
-    }
-
-    private static func marker(for kind: TranscriptEntry.Kind) -> String {
+    /// The rows of one entry. A user message is a bubble shrink-wrapped to its longest line, at the right of the transcript.
+    /// The assistant's text fills the width, and the other entries keep a leading marker.
+    private static func entryRows(kind: TranscriptEntry.Kind, text: String, width: Int) -> [Row] {
         switch kind {
-        case .user: "> "
-        case .assistant: ""
-        case .system, .tool: "· "
+        case .user:
+            return bubbleRows(text, width: width)
+        case .assistant:
+            return ScreenText.wrap(text, width: max(1, width)).map { Row.text($0) }
+        case .system, .tool:
+            let lead = "· "
+            let indent = String(repeating: " ", count: lead.count)
+            return ScreenText.wrap(text, width: max(1, width - lead.count)).enumerated().map { index, row in
+                Row.text((index == 0 ? lead : indent) + row)
+            }
         }
+    }
+
+    /// The rows of a user message bubble. The bubble is as wide as its longest line plus four columns, and no wider than 55
+    /// per cent of the width (80 when the transcript is narrow). From 90 columns it has a blank row above and below.
+    private static func bubbleRows(_ text: String, width: Int) -> [Row] {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let longest = lines.map(ScreenText.columns(of:)).max() ?? 0
+        let cap = width >= 90 ? width * 55 / 100 : max(width * 80 / 100, 6)
+        let bubble = min(max(longest + 4, 6), max(cap, 6))
+        let indent = max(0, width - bubble)
+        let padded = width >= 90
+        var rows: [Row] = padded ? [.blank(indent: indent, width: bubble)] : []
+        for line in lines {
+            if line.allSatisfy(\.isWhitespace) {
+                rows.append(.blank(indent: indent, width: bubble))
+                continue
+            }
+            for part in ScreenText.wrap(line, width: max(1, bubble - 2)) {
+                rows.append(.bubble("  " + part, indent: indent))
+            }
+        }
+        if padded {
+            rows.append(.blank(indent: indent, width: bubble))
+        }
+        return rows
+    }
+
+    private func draw(_ row: Row, into canvas: inout ScreenCanvas, top: Int, left: Int, width: Int) {
+        switch row {
+        case .text(let text, let style):
+            canvas.write(text, row: top, column: left, style: style, maxWidth: width)
+        case .bubble(let text, let indent):
+            canvas.write(text, row: top, column: left + indent, maxWidth: max(0, width - indent))
+        case .blank(let indent, let bubble):
+            canvas.write(String(repeating: Self.nbsp, count: bubble), row: top, column: left + indent, maxWidth: width)
+        }
+    }
+
+    /// One row of the transcript: plain text from the left column, a row of a user bubble from its indent, or the shaded
+    /// blank row of a bubble, which is drawn as non-breaking spaces so the row keeps its colour.
+    private enum Row: Equatable {
+        case text(String, ScreenLine.Style = .plain)
+        case bubble(String, indent: Int)
+        case blank(indent: Int, width: Int)
     }
 }

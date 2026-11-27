@@ -52,7 +52,7 @@ public struct Caret: Equatable, Sendable {
 public struct HomeScreen: Equatable, Sendable {
     public let workspaceName: String
     /// The workspace path with the home folder written as `~`, as the status row shows it.
-    private let location: String
+    public let location: String
     /// The sessions of this workspace, newest first, as `SessionStore.list` returns them.
     public private(set) var sessions: [SessionSummary]
     /// Why the sessions could not be listed. The activity list shows this message in place of the sessions.
@@ -284,7 +284,7 @@ public struct HomeScreen: Equatable, Sendable {
     /// Where the terminal caret goes on the welcome canvas: on its input row, when the composer has focus.
     public func welcomeCaret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 3 else { return nil }
-        let layout = composerLayout(width: width)
+        let layout = ComposerRow.layout(width: width)
         let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
         return Caret(row: height - 3, column: min(layout.textColumn + field.caret, max(0, width - 1)))
     }
@@ -312,7 +312,7 @@ public struct HomeScreen: Equatable, Sendable {
     /// Where the terminal caret goes: on the composer's input row, at the draft's caret. Nil unless the composer has focus.
     public func caret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 2 else { return nil }
-        let layout = composerLayout(width: width)
+        let layout = ComposerRow.layout(width: width)
         let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
         return Caret(row: height - 2, column: min(layout.textColumn + field.caret, max(0, width - 1)))
     }
@@ -649,19 +649,13 @@ public struct HomeScreen: Equatable, Sendable {
     /// The composer on `row`, with the model line above the input row: the marker, the draft or the placeholder, and the arrow.
     /// The composer on `row` and the input row under it. The session composer has no model line and shows no placeholder.
     private func drawComposer(into canvas: inout ScreenCanvas, row: Int, width: Int, session: Bool = false) {
-        let layout = composerLayout(width: width)
         if !session {
+            let layout = ComposerRow.layout(width: width)
             canvas.write("model: auto  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, width - layout.textColumn))
         }
-        let input = session ? row : row + 1
-        let markerColumn = layout.textColumn - ComposerRow.marker.count
-        if draft.isEmpty {
-            canvas.write(ComposerRow.marker + (session ? "" : ComposerRow.placeholder), row: input, column: markerColumn, maxWidth: layout.room + ComposerRow.marker.count)
-        } else {
-            let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
-            canvas.write(ComposerRow.marker + field.text, row: input, column: markerColumn, maxWidth: layout.room + ComposerRow.marker.count)
-        }
-        canvas.write("→", row: input, column: width - 5)
+        ComposerRow.drawInput(
+            into: &canvas, row: session ? row : row + 1, width: width, draft: draft,
+            placeholder: session ? nil : ComposerRow.placeholder)
     }
 
     /// The last row: the notice when there is one, and otherwise the workspace on the left and the clock on the right.
@@ -675,13 +669,6 @@ public struct HomeScreen: Equatable, Sendable {
         let clockWidth = ScreenText.columns(of: clock)
         canvas.write(" " + ScreenText.fit(location, max(0, width - clockWidth - 3)), row: row, column: 0)
         canvas.write(clock, row: row, column: max(0, width - clockWidth - 1), style: .muted)
-    }
-
-    /// Where the composer's text starts and how many columns it may take: after the marker's inset, and clear of the arrow.
-    private func composerLayout(width: Int) -> (textColumn: Int, room: Int) {
-        let inset = max(width * 30 / 1208, 2)
-        let textColumn = inset + ComposerRow.marker.count
-        return (textColumn, max(0, width - textColumn - 6))
     }
 
     private func put(
