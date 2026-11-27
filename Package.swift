@@ -1,6 +1,14 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+// PDCursesMod has one terminal backend per platform: the VT backend for macOS and Linux, the console backend for Windows.
+// The manifest is evaluated on the host, which is the target for native builds.
+#if os(Windows)
+let cursesBackend = "wincon"
+#else
+let cursesBackend = "vt"
+#endif
+
 let package = Package(
     name: "YeetCore",
     platforms: [.macOS(.v13), .iOS(.v16)],
@@ -16,6 +24,24 @@ let package = Package(
     targets: [
         // The system SQLite library backs the memory store. Windows has no system SQLite here, so the store fails closed.
         .systemLibrary(name: "CSQLite", path: "Sources/CSQLite"),
+        // The vendored C terminal library under the Swift TUI. Only the core and the chosen backend are compiled. The
+        // backend's `#include`s of `common/` pull in those files, so `common/` is not a separate source list.
+        .target(
+            name: "CPDCurses",
+            path: "Sources/CPDCurses",
+            exclude: ["README.md"],
+            sources: ["pdcurses", cursesBackend],
+            cSettings: [
+                .headerSearchPath("."),
+                .define("PDC_WIDE"),
+                .define("PDC_FORCE_UTF8"),
+                // The Apple SDK's Darwin module exports the system curses prototypes, which clash with PDCurses's own
+                // definitions (`wgetch`, `mvwgetch`) once a file imports a time header. Clang modules are off here.
+                // `-Wno-shorten-64-to-32` silences one upstream `long`→`int` assignment in `getch.c`; the vendored source
+                // is kept unmodified.
+                .unsafeFlags(["-fno-modules", "-Wno-shorten-64-to-32"], .when(platforms: [.macOS, .iOS])),
+            ]
+        ),
         .target(name: "YeetCore", dependencies: [
             .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
