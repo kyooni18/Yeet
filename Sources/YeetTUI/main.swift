@@ -5,7 +5,7 @@ import YeetService
 import YeetTUIScreens
 
 // The Home screen is the workspace overview. In its rail, `n` or `+` starts a new session in the composer, `i` or Tab
-// writes, Enter or Right opens the highlighted session, and `q` quits. In the composer, Enter sends the draft as a new
+// writes, Enter or Right opens the highlighted session or changed file, and `q` quits. A diff tab shows a changed file's patch: the arrows move between files and the lines, `f` toggles the whole file, `r` reads git again, and Esc returns to Home. In the composer, Enter sends the draft as a new
 // session, and Esc returns to the rail. In a session, the arrows and PageUp/PageDown scroll the transcript, `i` or Tab
 // writes a follow-up, Enter sends it into the session, and Esc returns to Home from the transcript. A sent prompt streams
 // its reply into the transcript. Ctrl-C stops a reply that is streaming and quits otherwise, and a resize redraws. The
@@ -87,8 +87,17 @@ func stopLiveRun(_ runner: SessionRunner) async {
     }
 }
 
-/// Draws the open transcript when there is one, and the Home overview otherwise.
-func draw(home: HomeScreen, session: SessionScreen?) {
+/// Writes every span of a canvas to the terminal, row by row.
+func paint(_ canvas: ScreenCanvas, rows: Int) {
+    for row in 0..<rows {
+        for span in canvas.spans(row: row) {
+            yeet_tui_put(Int32(row), Int32(span.column), span.text, terminalStyle(span.style))
+        }
+    }
+}
+
+/// Draws the open transcript when there is one, the active diff when its tab is shown, and the Home overview otherwise.
+func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], activeDiff: Int?) {
     let rows = Int(yeet_tui_rows())
     let cols = Int(yeet_tui_cols())
     yeet_tui_clear()
@@ -108,14 +117,14 @@ func draw(home: HomeScreen, session: SessionScreen?) {
         if rows >= 6 && cols >= 24 {
             caret = session.caret(width: cols - 4, height: rows - 4).map { Caret(row: $0.row + 1, column: $0.column + 2) }
         }
+    } else if let index = activeDiff, diffs.indices.contains(index) {
+        // A diff fills the terminal under the same tab row as Home.
+        let tabs = WorkbenchChrome.tabs(
+            sessionTitle: home.sessionTabTitle, diffTitles: diffs.map(\.title), active: .diff(index))
+        paint(diffs[index].canvas(width: cols, height: rows, now: Date(), tabs: tabs), rows: rows)
     } else {
         // Home fills the terminal, as the Rust Home does: the canvas holds the tabs, the panes, the composer and the status.
-        let canvas = home.canvas(width: cols, height: rows)
-        for row in 0..<rows {
-            for span in canvas.spans(row: row) {
-                yeet_tui_put(Int32(row), Int32(span.column), span.text, terminalStyle(span.style))
-            }
-        }
+        paint(home.canvas(width: cols, height: rows, diffTitles: diffs.map(\.title)), rows: rows)
         caret = home.caret(width: cols, height: rows)
     }
     if let caret {
@@ -142,7 +151,10 @@ var home = HomeScreen(
     git: GitSnapshot.load(workspace: homeWorkspace))
 var session: SessionScreen?
 var live: LiveRun?
-draw(home: home, session: session)
+/// The diff tabs in the order the tab row shows them, and the one shown in place of Home, when there is one.
+var diffs: [DiffScreen] = []
+var activeDiff: Int?
+draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff)
 loop: while true {
     var dirty = false
     // Run updates are applied between keys, so the key loop is the only place that redraws.
@@ -215,6 +227,10 @@ loop: while true {
                 }
                 session = current
             }
+        } else if let index = activeDiff {
+            if diffs[index].handle(key) {
+                activeDiff = nil
+            }
         } else {
             if home.handle(key) {
                 await stopLiveRun(runner)
@@ -246,10 +262,14 @@ loop: while true {
                     request.id, title: request.title, model: request.model, store: store, streaming: streaming)
                 home.sessionTabID = request.id
             }
+            if let path = home.takeDiffRequest() {
+                diffs.append(DiffScreen.open(workspace: homeWorkspace, selecting: path))
+                activeDiff = diffs.count - 1
+            }
         }
     }
     if dirty {
-        draw(home: home, session: session)
+        draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff)
     }
 }
 yeet_tui_stop()

@@ -50,14 +50,6 @@ public struct Caret: Equatable, Sendable {
 /// row under them, laid out as the Rust Home view lays them out below 110 columns. The screen holds no terminal state. A key
 /// changes it, and the caller redraws the canvas it returns.
 public struct HomeScreen: Equatable, Sendable {
-    /// The Nerd Font glyphs the Rust Home draws: the home tab's icon, the chat icon that marks each session, and the diff icon
-    /// that marks each changed file.
-    static let homeIcon = "\u{f015}"
-    static let sessionIcon = "\u{f27a}"
-    static let diffIcon = "\u{f407}"
-    /// Below this width the tab bar leaves out the session tab, as the Rust tab bar does.
-    private static let narrowWidth = 70
-
     public let workspaceName: String
     /// The workspace path with the home folder written as `~`, as the status row shows it.
     private let location: String
@@ -71,6 +63,8 @@ public struct HomeScreen: Equatable, Sendable {
     public private(set) var draft = ComposerDraft()
     /// The session the user asked to open. The caller takes it with `takeOpenRequest`, which clears it.
     public private(set) var openRequest: SessionSummary?
+    /// The changed file the user asked to open as a diff. The caller takes it with `takeDiffRequest`, which clears it.
+    public private(set) var diffRequest: String?
     /// The prompt the user asked to send as a new session. The caller takes it with `takeSubmitRequest`, which clears it.
     public private(set) var submitRequest: String?
     /// A one-line message the caller shows on the status row, such as why a send did not start. Nil shows the status.
@@ -126,6 +120,12 @@ public struct HomeScreen: Equatable, Sendable {
     public mutating func takeOpenRequest() -> SessionSummary? {
         defer { openRequest = nil }
         return openRequest
+    }
+
+    /// The request to open the highlighted changed file as a diff, once. The path is relative to the git root.
+    public mutating func takeDiffRequest() -> String? {
+        defer { diffRequest = nil }
+        return diffRequest
     }
 
     /// The prompt to send as a new session, once. Nil when no send is pending.
@@ -188,9 +188,9 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// The Home view on a `width` by `height` canvas: the tab row, the activity list and the inspector, the composer on the
     /// two rows above the status row, and the status row. `now` dates the relative ages.
-    public func canvas(width: Int, height: Int, now: Date = Date()) -> ScreenCanvas {
+    public func canvas(width: Int, height: Int, now: Date = Date(), diffTitles: [String] = []) -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height)
-        drawTabs(into: &canvas, width: width)
+        drawTabs(into: &canvas, width: width, diffTitles: diffTitles)
         let bodyHeight = max(0, height - 4)
         // The activity list takes 55 percent of the width. Narrow screens give the whole width to it.
         let split = width >= 75 ? width * 55 / 100 : width
@@ -228,9 +228,10 @@ public struct HomeScreen: Equatable, Sendable {
         case .end:
             select(items.count - 1)
         case .enter, .right:
-            // A changed file has no diff view yet, so Enter leaves it as it is.
             if let session = selectedSession {
                 openRequest = session
+            } else if let change = selectedChange {
+                diffRequest = change.path
             }
         case .character("q"), .character("Q"):
             return true
@@ -309,32 +310,17 @@ public struct HomeScreen: Equatable, Sendable {
     }
 
     /// The title on the session tab: the saved title of the session it shows, or "New conversation" when there is none.
-    private var sessionTabTitle: String {
+    public var sessionTabTitle: String {
         if let id = sessionTabID, let title = sessions.first(where: { $0.id == id })?.title, !title.isEmpty {
             return title
         }
         return "New conversation"
     }
 
-    /// The tab row, as the Rust tab bar lays it out: the Home tab, the session tab with its close control, then the launcher
-    /// that starts a new conversation. The Home tab is as wide as the Rust tab bar. The session tab is left out below 70
-    /// columns and when the row has no room for it.
-    private func drawTabs(into canvas: inout ScreenCanvas, width: Int) {
-        guard width >= 4 else { return }
-        let homeLabel = " \(Self.homeIcon) Home"
-        let home = max(ScreenText.columns(of: homeLabel), width * 160 / 1440)
-        canvas.fill(row: 0, column: 0, width: home, style: .selected)
-        canvas.write(homeLabel, row: 0, column: 0, style: .selected, maxWidth: home)
-
-        let session = " \(Self.sessionIcon) \(ScreenText.fit(sessionTabTitle, 26)) "
-        let sessionWidth = ScreenText.columns(of: session) + 2
-        let showsSession = width >= Self.narrowWidth && home + sessionWidth <= width - 4
-        if showsSession {
-            canvas.fill(row: 0, column: home, width: sessionWidth, style: .muted)
-            canvas.write(session, row: 0, column: home, style: .muted, maxWidth: sessionWidth - 2)
-            canvas.write("×", row: 0, column: home + sessionWidth - 2, style: .muted)
-        }
-        canvas.write(" + ", row: 0, column: home + (showsSession ? sessionWidth : 0))
+    /// The tab row: the Home tab, the session tab, then one tab per open diff. Home is the active tab.
+    private func drawTabs(into canvas: inout ScreenCanvas, width: Int, diffTitles: [String]) {
+        let tabs = WorkbenchChrome.tabs(sessionTitle: sessionTabTitle, diffTitles: diffTitles, active: .home)
+        WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
     }
 
     /// The overview, then the activity list from the third row, with the provider usage at the foot when the body is tall enough.
@@ -384,7 +370,7 @@ public struct HomeScreen: Equatable, Sendable {
         let age = RelativeAge.label(for: session.updatedAt, now: now).replacingOccurrences(of: " ago", with: "")
         let ageWidth = min(ScreenText.columns(of: age), width / 2)
         // The Rust Home draws the session's chat icon at column 2 and the title at column 5, two columns clear of the age.
-        canvas.write(Self.sessionIcon, row: row, column: 2, style: style)
+        canvas.write(WorkbenchChrome.sessionIcon, row: row, column: 2, style: style)
         let titleWidth = max(0, width - ageWidth - 5)
         canvas.write(ScreenText.fit(session.title, titleWidth), row: row, column: 5, style: style)
         canvas.write(ScreenText.fit(age, ageWidth), row: row, column: 2 + width - ageWidth, style: selected ? style : .muted)
@@ -398,7 +384,7 @@ public struct HomeScreen: Equatable, Sendable {
         let selected = selection == sessions.count + index
         let style = selected ? ScreenLine.Style.selected : .plain
         canvas.fill(row: row, column: 2, width: width, style: style)
-        canvas.write(Self.diffIcon, row: row, column: 2, style: style)
+        canvas.write(WorkbenchChrome.diffIcon, row: row, column: 2, style: style)
         let right = change.stats.map { "+\($0.added) \u{2212}\($0.removed)" } ?? change.status
         let rightWidth = min(ScreenText.columns(of: right), width / 2)
         let titleWidth = max(0, width - rightWidth - 5)

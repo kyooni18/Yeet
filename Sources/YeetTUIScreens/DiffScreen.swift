@@ -1,0 +1,497 @@
+import Foundation
+import YeetCore
+
+/// The diff view of the changed files, laid out as the Rust diff view lays it out: a rail of the changed files on the left,
+/// the unified patch of the selected file in the middle, and an inspector on the right. Scroll is an index into the patch lines,
+/// as in the Rust state, and the view moves it to the first row it draws, so the keys act on the same rows as the Rust view.
+public struct DiffScreen: Equatable, Sendable {
+    /// The workspace folder the diff was opened from, shown on the status row.
+    public let location: String
+    /// The git root the paths are relative to.
+    public private(set) var root: String
+    public private(set) var paths: [String] = []
+    public private(set) var statuses: [String] = []
+    private var previousPaths: [String?] = []
+    public private(set) var selected = 0
+    public private(set) var lines: [String] = []
+    public private(set) var full = false
+    public private(set) var scroll = 0
+    public private(set) var error: String?
+    public private(set) var branch = ""
+    public private(set) var base = ""
+    public private(set) var addedTotal = 0
+    public private(set) var removedTotal = 0
+
+    /// One row of the rail, a directory or a changed file. A blank row separates the top-level groups.
+    private struct RailRow {
+        let label: String
+        /// The index of the changed file, or nil for a directory and a blank row.
+        let index: Int?
+    }
+
+    /// One row of the patch: the raw line it came from, and the text it draws at columns relative to the patch.
+    private struct PatchRow {
+        let index: Int
+        let segments: [Segment]
+    }
+
+    private struct Segment {
+        let column: Int
+        let text: String
+        let style: ScreenLine.Style
+    }
+
+    init(
+        location: String, root: String, paths: [String] = [], statuses: [String] = [], previousPaths: [String?] = [],
+        selected: Int = 0, lines: [String] = [], error: String? = nil, branch: String = "", base: String = ""
+    ) {
+        self.location = location
+        self.root = root
+        self.paths = paths
+        self.statuses = statuses
+        self.previousPaths = previousPaths
+        self.selected = selected
+        self.lines = lines
+        self.error = error
+        self.branch = branch
+        self.base = base
+    }
+
+    /// Opens the diff of the repository that holds the workspace, with the file at `path` (relative to the root) selected when
+    /// one is given. A file that is not changed is added to the list as clean, so it can still be shown.
+    public static func open(workspace: URL, selecting path: String? = nil) -> DiffScreen {
+        let snapshot = GitSnapshot.load(workspace: workspace)
+        var screen = DiffScreen(location: WorkbenchChrome.displayPath(workspace.path), root: snapshot.root)
+        screen.apply(snapshot, keeping: nil)
+        if let path { screen.select(path: path) }
+        screen.settle()
+        return screen
+    }
+
+    /// The tab title: the selected file's name, or "Diff" when nothing is selected.
+    public var title: String {
+        guard let path = selectedPath else { return "Diff" }
+        return path.split(separator: "/").last.map(String.init) ?? "Diff"
+    }
+
+    /// Handles one key and returns true when Escape asks for the Home tab. Enter and `o` open the file in Files, which is not
+    /// ported yet, so they do nothing here.
+    public mutating func handle(_ key: HomeKey) -> Bool {
+        switch key {
+        case .escape:
+            return true
+        case .down, .character("j"):
+            scroll = min(scroll + 1, lastLine)
+        case .up, .character("k"):
+            scroll = max(scroll - 1, 0)
+        case .pageDown:
+            scroll = min(scroll + 15, lastLine)
+        case .pageUp:
+            scroll = max(scroll - 15, 0)
+        case .home:
+            scroll = 0
+        case .end:
+            scroll = lastLine
+        case .right, .character("]"):
+            moveSelection(by: 1)
+        case .left, .character("["):
+            moveSelection(by: -1)
+        case .character("f"):
+            full.toggle()
+            scroll = 0
+            patch()
+        case .character("r"):
+            reload()
+            scroll = 0
+            patch()
+        case .character("n"):
+            if let index = lines.indices.first(where: { $0 > scroll && lines[$0].hasPrefix("@@") }) { scroll = index }
+        case .character("p"):
+            if let index = lines.indices.last(where: { $0 < scroll && lines[$0].hasPrefix("@@") }) { scroll = index }
+        default:
+            break
+        }
+        settle()
+        return false
+    }
+
+    /// Draws the whole screen: the tab row, the rail, the patch, the summary, the inspector, the composer and the status row.
+    /// The composer shows the shared draft but takes no input here.
+    public func canvas(width: Int, height: Int, now: Date, tabs: [WorkbenchTab], draft: String = "") -> ScreenCanvas {
+        var canvas = ScreenCanvas(width: width, height: height)
+        guard width >= 8, height >= 5 else { return canvas }
+        WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
+
+        let body = height - 2
+        let railWidth = width >= 60 ? width / 6 : 0
+        let inspectorWidth = width >= 100 ? width * 17 / 100 : 0
+        let mainX = railWidth
+        let mainWidth = width - railWidth - inspectorWidth
+        let mainBottom = 1 + body
+        let inset = mainWidth >= 50 ? 4 : 1
+
+        drawRail(into: &canvas, width: railWidth, body: body)
+        drawHeading(into: &canvas, x: mainX, width: mainWidth, inset: inset)
+        let patch = renderPatch(inset: inset)
+        drawPatch(into: &canvas, x: mainX, width: mainWidth, top: 4, height: max(body - 6, 0), inset: inset, rows: patch.rows)
+        let hunks = lines.filter { $0.hasPrefix("@@") }.count
+        let summary = " \(hunks) hunks · +\(patch.additions) -\(patch.deletions) · \(stateLabel) "
+        canvas.write(
+            summary, row: mainBottom - 3, column: mainX + 1, style: .plain,
+            maxWidth: min(summary.count, max(mainWidth - 2, 0)))
+        if inspectorWidth > 0 {
+            drawInspector(
+                into: &canvas, x: mainX + mainWidth, width: inspectorWidth, height: body,
+                additions: patch.additions, deletions: patch.deletions)
+        }
+        drawComposer(into: &canvas, x: mainX, width: mainWidth, row: mainBottom - 2, inset: inset, draft: draft)
+        WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now)
+        return canvas
+    }
+
+    // MARK: - State
+
+    private var selectedPath: String? {
+        paths.indices.contains(selected) ? paths[selected] : nil
+    }
+
+    private var status: String {
+        statuses.indices.contains(selected) ? statuses[selected] : "  "
+    }
+
+    private var lastLine: Int { max(lines.count - 1, 0) }
+
+    /// The state word of the summary, from the porcelain pair of the selected file.
+    private var stateLabel: String {
+        let status = self.status
+        if status == "??" { return "untracked" }
+        if status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "clean" }
+        let second = status.utf8.dropFirst().first
+        if let second, second != 32, !status.hasPrefix(" ") { return "staged + unstaged" }
+        if status.hasPrefix(" ") { return "unstaged" }
+        return "staged"
+    }
+
+    /// Reads the changed files again and keeps the selection on the same path when it is still listed.
+    private mutating func reload() {
+        let previous = selectedPath
+        apply(GitSnapshot.load(workspace: URL(fileURLWithPath: root)), keeping: previous)
+    }
+
+    private mutating func apply(_ snapshot: GitSnapshot, keeping previous: String?) {
+        (branch, base) = GitReview.identity(root: root)
+        paths = []
+        statuses = []
+        previousPaths = []
+        addedTotal = 0
+        removedTotal = 0
+        error = snapshot.message
+        for change in snapshot.changes {
+            if let stats = change.stats {
+                addedTotal += stats.added
+                removedTotal += stats.removed
+            }
+            paths.append(change.path)
+            statuses.append(change.status)
+            previousPaths.append(change.previousPath)
+        }
+        selected = min(selected, max(paths.count - 1, 0))
+        if let previous { select(path: previous) }
+        patch()
+    }
+
+    /// Selects a listed file, or adds an existing file that is not changed as a clean entry and selects it.
+    private mutating func select(path: String) {
+        if let index = paths.firstIndex(of: path) {
+            selected = index
+        } else if isFile(path) {
+            paths.append(path)
+            statuses.append("  ")
+            previousPaths.append(nil)
+            selected = paths.count - 1
+        } else {
+            return
+        }
+        scroll = 0
+        patch()
+    }
+
+    private func isFile(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: root + "/" + path, isDirectory: &isDirectory) && !isDirectory.boolValue
+    }
+
+    /// Moves the selection by one file, and clamps it to the list. Each move starts the new file at the top.
+    private mutating func moveSelection(by delta: Int) {
+        if !paths.isEmpty {
+            selected = min(max(selected + delta, 0), paths.count - 1)
+        }
+        scroll = 0
+        patch()
+    }
+
+    /// Reads the patch of the selected file. The scroll stays within the patch, and a read failure becomes the error.
+    private mutating func patch() {
+        lines = []
+        guard paths.indices.contains(selected) else { return }
+        error = nil
+        do {
+            lines = try GitReview.patch(
+                root: root, path: paths[selected], previousPath: previousPaths[selected],
+                untracked: statuses[selected] == "??", hasBase: !base.isEmpty, full: full)
+        } catch {
+            self.error = error.message
+        }
+        scroll = min(scroll, lastLine)
+    }
+
+    /// Moves the scroll to the first row the patch draws, as the Rust view does while it draws. Only a patch on screen moves it.
+    private mutating func settle() {
+        guard error == nil, !paths.isEmpty, !lines.isEmpty else { return }
+        if let row = renderPatch(inset: 1).rows.first(where: { $0.index >= scroll }) {
+            scroll = row.index
+        }
+    }
+
+    // MARK: - Patch
+
+    /// The rows of the patch, with the hunk headers, the line numbers and the counts of added and removed lines. Transport
+    /// headers are hidden, and the binary, rename and mode lines before a hunk are kept. The indices do not depend on `inset`.
+    private func renderPatch(inset: Int) -> (rows: [PatchRow], additions: Int, deletions: Int) {
+        var rows: [PatchRow] = []
+        var additions = 0
+        var deletions = 0
+        var old = 0
+        var new = 0
+        var inHunk = false
+        let indent = String(repeating: " ", count: inset)
+        for (index, line) in lines.enumerated() {
+            if line.hasPrefix("@@") {
+                let numbers = line.split(whereSeparator: \.isWhitespace).dropFirst()
+                old = Self.start(numbers.first, sign: "-")
+                new = Self.start(numbers.dropFirst().first, sign: "+")
+                inHunk = true
+                if !rows.isEmpty { rows.append(PatchRow(index: index, segments: [])) }
+                let context = Self.context(of: line)
+                let label = context.isEmpty ? line : "@@ \(context)"
+                rows.append(PatchRow(index: index, segments: [Segment(column: 0, text: indent + label, style: .muted)]))
+                rows.append(PatchRow(index: index, segments: []))
+                continue
+            }
+            let marker = line.first ?? " "
+            if !inHunk {
+                if line.hasPrefix("Binary files") || line.hasPrefix("rename ") || line.hasPrefix("old mode")
+                    || line.hasPrefix("new mode")
+                {
+                    rows.append(PatchRow(index: index, segments: [Segment(column: 0, text: indent + line, style: .muted)]))
+                }
+                continue
+            }
+            let number: Int
+            switch marker {
+            case "+":
+                number = new
+                new += 1
+                additions += 1
+            case "-":
+                number = old
+                old += 1
+                deletions += 1
+            case " ":
+                number = new
+                old += 1
+                new += 1
+            default:
+                rows.append(PatchRow(index: index, segments: [Segment(column: 0, text: line, style: .muted)]))
+                continue
+            }
+            let gutter = String(repeating: " ", count: max(inset - 1, 0)) + Self.padded(number) + "  "
+            let gutterWidth = gutter.count
+            rows.append(
+                PatchRow(
+                    index: index,
+                    segments: [
+                        Segment(column: 0, text: gutter, style: .muted),
+                        Segment(column: gutterWidth, text: "\(marker)  ", style: .plain),
+                        Segment(column: gutterWidth + 3, text: String(line.dropFirst()), style: .plain),
+                    ]))
+        }
+        return (rows, additions, deletions)
+    }
+
+    private func drawPatch(
+        into canvas: inout ScreenCanvas, x: Int, width: Int, top: Int, height: Int, inset: Int, rows: [PatchRow]
+    ) {
+        if let error {
+            canvas.write(error, row: top, column: x, style: .plain, maxWidth: width)
+        } else if paths.isEmpty {
+            canvas.write(" Working tree clean — no changes to review.", row: top, column: x, style: .muted, maxWidth: width)
+        } else if lines.isEmpty {
+            canvas.write(" No content changes for this file.", row: top, column: x, style: .muted, maxWidth: width)
+        } else {
+            let first = rows.firstIndex(where: { $0.index >= scroll }) ?? rows.count
+            for (offset, row) in rows.dropFirst(first).prefix(height).enumerated() {
+                for segment in row.segments {
+                    canvas.write(
+                        segment.text, row: top + offset, column: x + segment.column, style: segment.style,
+                        maxWidth: max(width - segment.column, 0))
+                }
+            }
+        }
+    }
+
+    /// The text after the second `@@` of a hunk header, which names the function the hunk is in.
+    private static func context(of line: String) -> String {
+        let parts = line.components(separatedBy: "@@")
+        return parts.count > 2 ? parts[2].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    }
+
+    /// The first line number of a hunk range such as `-1,2`, or 0 when it cannot be read.
+    private static func start(_ range: Substring?, sign: Character) -> Int {
+        guard let range else { return 0 }
+        let digits = range.drop(while: { $0 == sign })
+        return Int(digits.split(separator: ",", omittingEmptySubsequences: false).first ?? "") ?? 0
+    }
+
+    /// The number right-aligned in three columns, as the patch gutter shows it.
+    private static func padded(_ number: Int) -> String {
+        let text = String(number)
+        return String(repeating: " ", count: max(3 - text.count, 0)) + text
+    }
+
+    // MARK: - Rail
+
+    private func drawRail(into canvas: inout ScreenCanvas, width: Int, body: Int) {
+        guard width > 0 else { return }
+        let rows = railRows()
+        let available = max(body - 4, 0)
+        let selectedRow = rows.firstIndex(where: { $0.index == selected }) ?? 0
+        let start = max(selectedRow - max(available - 1, 0), 0)
+        var last = 2
+        for (offset, row) in rows.dropFirst(start).prefix(available).enumerated() {
+            let style: ScreenLine.Style = row.index == selected ? .selected : (row.index == nil ? .muted : .plain)
+            canvas.write(row.label, row: 2 + offset, column: 0, style: style, maxWidth: width)
+            last = 4 + offset
+        }
+        let count = " \(paths.count) files  "
+        let countRow = min(last, body)
+        canvas.write(count, row: countRow, column: 0, style: .muted, maxWidth: width)
+        canvas.write(
+            "+\(addedTotal)  -\(removedTotal)", row: countRow, column: min(ScreenText.columns(of: count), width),
+            style: .plain, maxWidth: max(width - ScreenText.columns(of: count), 0))
+    }
+
+    /// The rail rows: a directory row for each folder that changes from the row above, a row for each file, and a blank row
+    /// between the top-level folders.
+    private func railRows() -> [RailRow] {
+        var rows: [RailRow] = []
+        var previous: [String] = []
+        for (index, path) in paths.enumerated() {
+            let parts = path.split(separator: "/").map(String.init)
+            let folders = Array(parts.dropLast())
+            var directory: [String] = []
+            for (depth, folder) in folders.enumerated() {
+                directory.append(folder)
+                let shared = previous.count >= directory.count && Array(previous.prefix(directory.count)) == directory
+                if !shared {
+                    if !rows.isEmpty && depth == 0 { rows.append(RailRow(label: "", index: nil)) }
+                    let label = " " + String(repeating: "  ", count: depth) + Self.expandedChevron
+                        + " " + Self.closedFolder + " " + folder
+                    rows.append(RailRow(label: label, index: nil))
+                }
+            }
+            let name = parts.last ?? path
+            let label = " " + String(repeating: "  ", count: folders.count + 1) + Self.fileIcon(name) + " " + name
+            rows.append(RailRow(label: label, index: index))
+            previous = folders
+        }
+        return rows
+    }
+
+    /// The rail's folder rows show an expanded chevron and a closed folder, as the Rust rail does.
+    private static let expandedChevron = "\u{f078}"
+    private static let closedFolder = "\u{f07b}"
+
+    /// The Nerd Font glyph for a file, by its extension. The table is the Rust `icons::file` table.
+    static func fileIcon(_ name: String) -> String {
+        guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return "\u{f15b}" }
+        switch name[name.index(after: dot)...].lowercased() {
+        case "rs": return "\u{e7a8}"
+        case "py": return "\u{e73c}"
+        case "js", "jsx": return "\u{e74e}"
+        case "ts", "tsx": return "\u{e628}"
+        case "c", "h", "cpp": return "\u{e61e}"
+        case "go", "swift", "java", "rb", "sh": return "\u{f121}"
+        case "md", "txt", "rst": return "\u{e73e}"
+        case "json", "toml", "yaml", "yml", "ini", "cfg": return "\u{e615}"
+        case "png", "jpg", "jpeg", "gif", "svg", "webp": return "\u{f1c5}"
+        case "lock": return "\u{f023}"
+        default: return "\u{f15b}"
+        }
+    }
+
+    // MARK: - Chrome
+
+    private func drawHeading(into canvas: inout ScreenCanvas, x: Int, width: Int, inset: Int) {
+        let controls = width >= 44 ? 27 : 0
+        let headingWidth = max(width - inset, 0)
+        canvas.write(
+            title, row: 2, column: x + inset, style: .bold, maxWidth: max(headingWidth - controls, 0))
+        guard controls > 0 else { return }
+        let start = x + width - controls - 1
+        canvas.write(" full file ", row: 2, column: start, style: full ? .selected : .muted, maxWidth: 11)
+        canvas.write(" changes only ", row: 2, column: start + 13, style: full ? .muted : .selected, maxWidth: 14)
+    }
+
+    /// The inspector beside the patch: the file, its status and counts, its position in the list, the base and branch, the
+    /// hunk contexts, and the keys. The text is cut at the inspector's inner width, as the Rust paragraph is.
+    private func drawInspector(
+        into canvas: inout ScreenCanvas, x: Int, width: Int, height: Int, additions: Int, deletions: Int
+    ) {
+        let innerX = x + 2
+        let innerWidth = max(width - 3, 0)
+        var contexts: [String] = []
+        for line in lines where line.hasPrefix("@@") {
+            let context = Self.context(of: line)
+            if !context.isEmpty && !contexts.contains(context) { contexts.append(context) }
+        }
+        let statusText = status.trimmingCharacters(in: .whitespacesAndNewlines)
+        var rows: [(text: String, style: ScreenLine.Style)] = [
+            (title, .bold),
+            ("", .plain),
+            ("\(statusText)  +\(additions)  -\(deletions)", .plain),
+            ("", .plain),
+            ("", .plain),
+            ("\(paths.isEmpty ? 0 : selected + 1) / \(paths.count)", .plain),
+            ("", .plain),
+            (base, .muted),
+            ("", .plain),
+            ("", .plain),
+        ]
+        rows += contexts.prefix(6).map { (text: $0, style: .plain) }
+        rows += [
+            ("", .plain),
+            ("", .plain),
+            (branch, .muted),
+            ("", .plain),
+            ("f context · n/p hunk", .muted),
+            ("←/→ file · Enter open", .muted),
+        ]
+        for (offset, row) in rows.prefix(max(height - 1, 0)).enumerated() {
+            canvas.write(row.text, row: 2 + offset, column: innerX, style: row.style, maxWidth: innerWidth)
+        }
+    }
+
+    /// The composer rows: the marker, the shared draft, and the arrow at the right edge. The draft starts where the Rust
+    /// composer starts it, three columns after the marker.
+    private func drawComposer(
+        into canvas: inout ScreenCanvas, x: Int, width: Int, row: Int, inset: Int, draft: String
+    ) {
+        let textX = max(min(x + inset + 2, x + width / 3), x + 5)
+        let innerRow = row + 1
+        let right = x + width
+        canvas.write("+", row: innerRow, column: textX - 3, style: .plain)
+        canvas.write(draft, row: innerRow, column: textX, style: .plain, maxWidth: max(right - (textX + 7), 0))
+        canvas.write("→", row: innerRow, column: right - 5, style: .plain)
+    }
+}

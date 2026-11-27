@@ -17,6 +17,13 @@ public struct GitSnapshot: Equatable, Sendable {
         public let status: String
         /// Nil for a binary file or one whose counts are unavailable, which is different from no changes.
         public let stats: Stats?
+
+        public init(path: String, previousPath: String?, status: String, stats: Stats?) {
+            self.path = path
+            self.previousPath = previousPath
+            self.status = status
+            self.stats = stats
+        }
     }
 
     public let workspace: String

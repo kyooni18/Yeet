@@ -228,5 +228,6 @@ import Testing
         #expect(inspector(13) == "Review diff →")
         screen.handle(.enter)
         #expect(screen.takeOpenRequest() == nil)
+        #expect(screen.takeDiffRequest() == "Sources/App.swift")
     }
 }
