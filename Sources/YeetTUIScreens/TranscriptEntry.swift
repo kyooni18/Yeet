@@ -1,3 +1,4 @@
+import Foundation
 import YeetCore
 
 /// One conversation entry as the session view reads it: who spoke or what ran, and the text to show. Reasoning and activity
@@ -17,12 +18,15 @@ public struct TranscriptEntry: Equatable, Sendable {
     public let status: String?
     /// The Nerd Font glyph of a tool call's kind, as the Rust view draws it. Nil for other entries.
     public let icon: String?
+    /// Whether a tool call has details the Rust view would show behind a chevron. Nil or false for other entries.
+    public let expandable: Bool
 
-    public init(_ kind: Kind, _ text: String, status: String? = nil, icon: String? = nil) {
+    public init(_ kind: Kind, _ text: String, status: String? = nil, icon: String? = nil, expandable: Bool = false) {
         self.kind = kind
         self.text = text
         self.status = status
         self.icon = icon
+        self.expandable = expandable
     }
 
     /// The glyph for a tool name, as the Rust `icon_for_tool` picks it: a terminal for shell tools, a file for reads, and so
@@ -93,6 +97,113 @@ public struct TranscriptEntry: Equatable, Sendable {
         }
     }
 
+    /// The arguments of a stored tool call, read from their JSON text. Arguments that are not an object have none.
+    static func toolArguments(_ raw: String?) -> JSONValue? {
+        guard let raw, let value = try? JSONValue(parsing: Data(raw.utf8)) else { return nil }
+        guard case .object = value else { return nil }
+        return value
+    }
+
+    /// The argument a tool row shows after its title, as the Rust view picks it for each tool: a shell command, the file a
+    /// read names, a search query, or the URL a web read fetches. Nil when the call has none, or it is blank.
+    static func toolSummary(name: String?, arguments: JSONValue?, detail: String?) -> String? {
+        guard let summary = rawToolSummary(name: name, arguments: arguments, detail: detail),
+              !summary.trimmingCharacters(in: .whitespaces).isEmpty
+        else { return nil }
+        return summary
+    }
+
+    private static func rawToolSummary(name: String?, arguments: JSONValue?, detail: String?) -> String? {
+        func field(_ keys: [String]) -> String? { argument(arguments, keys) }
+        let nonEmptyDetail = detail.flatMap { $0.isEmpty ? nil : $0 }
+        let fallback: () -> String? = { field(["purpose"]) ?? nonEmptyDetail }
+        let bare = (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
+        switch bare {
+        case "run_shell":
+            return field(["command"]) ?? nonEmptyDetail
+        case "apply_file_edits":
+            // The edited files are not parsed yet, so the row shows the purpose or the detail.
+            return fallback()
+        case "read_file", "read_files", "read_artifact", "read_document":
+            let paths = readPaths(arguments)
+            guard let first = paths.first else { return fallback() }
+            return paths.count > 1 ? "\(compactPath(first)) · +\(paths.count - 1) files" : compactPath(first)
+        case "web_search", "search_workspace", "search_artifact", "search_tools":
+            return field(["query", "q", "search", "text", "pattern"]) ?? fallback()
+        case "web_read":
+            return field(["url", "href", "ref_id", "refId"]) ?? fallback()
+        default:
+            return fallback() ?? field(["query", "path", "url", "service", "name", "id", "action"])
+        }
+    }
+
+    /// The files a read names: its `path`, then the `path` of each request in `requests`, without repeats.
+    private static func readPaths(_ arguments: JSONValue?) -> [String] {
+        var paths: [String] = []
+        if let path = string(arguments?["path"]), !path.isEmpty {
+            paths.append(path)
+        }
+        if case .array(let requests)? = arguments?["requests"] {
+            for request in requests {
+                if let path = string(request["path"]), !path.isEmpty, !paths.contains(path) {
+                    paths.append(path)
+                }
+            }
+        }
+        return paths
+    }
+
+    /// The first of `keys` that holds text in the arguments, trimmed and not empty.
+    private static func argument(_ arguments: JSONValue?, _ keys: [String]) -> String? {
+        for key in keys {
+            if let text = string(arguments?[key])?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                return text
+            }
+        }
+        return nil
+    }
+
+    private static func bareToolName(_ name: String?) -> String {
+        (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
+    }
+
+    /// Whether a tool call has details, so the Rust view puts a chevron on its row. A call has details when it has a command,
+    /// a working directory, or the files a read names; when its arguments are not an empty object (for a tool that shows
+    /// them compactly); when it has a result, an error, or a duration. The files an edit changes are not read yet.
+    static func toolExpandable(name: String?, rawArguments: String?, arguments: JSONValue?, call: JSONValue) -> Bool {
+        func hasText(_ value: JSONValue?) -> Bool {
+            string(value)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        }
+        let bare = bareToolName(name)
+        let raw = (rawArguments ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let compact = bare == "run_shell" || bare == "apply_file_edits"
+            || ["read_file", "read_files", "read_artifact", "read_document"].contains(bare)
+        let specific: Bool
+        switch bare {
+        case "run_shell":
+            specific = argument(arguments, ["command"]) != nil
+                || argument(arguments, ["workingDirectory", "working_directory", "cwd"]) != nil
+        case "read_file", "read_files", "read_artifact", "read_document":
+            specific = !readPaths(arguments).isEmpty
+        default:
+            specific = false
+        }
+        let duration: Bool
+        switch call["durationMs"] {
+        case .integer?, .unsignedInteger?, .double?: duration = true
+        default: duration = false
+        }
+        return specific || (!raw.isEmpty && (!compact || raw != "{}"))
+            || hasText(call["result"]) || hasText(call["error"]) || duration
+    }
+
+    /// The last two parts of a path, with backslashes read as slashes, as the Rust view shortens it. A short path stays whole.
+    static func compactPath(_ value: String) -> String {
+        let normalized = value.replacingOccurrences(of: "\\", with: "/")
+        let pieces = normalized.split(separator: "/")
+        return pieces.count > 2 ? pieces.suffix(2).joined(separator: "/") : normalized
+    }
+
     /// The entries a stored conversation shows, in order. An entry the view does not know is skipped.
     public static func entries(from conversation: [JSONValue]) -> [TranscriptEntry] {
         conversation.compactMap(entry)
@@ -106,9 +217,15 @@ public struct TranscriptEntry: Equatable, Sendable {
         case "system": return message(.system, kind)
         case "toolCall":
             guard let call = kind["toolCall"] else { return nil }
+            let name = string(call["name"])
+            let rawArguments = string(call["arguments"])
+            let arguments = toolArguments(rawArguments)
+            let title = toolTitle(name: name, label: string(call["label"]))
+            let summary = toolSummary(name: name, arguments: arguments, detail: string(call["detail"]))
             return TranscriptEntry(
-                .tool, toolTitle(name: string(call["name"]), label: string(call["label"])),
-                status: toolStatus(string(call["status"])), icon: toolIcon(name: string(call["name"])))
+                .tool, summary.map { "\(title) · \($0)" } ?? title,
+                status: toolStatus(string(call["status"])), icon: toolIcon(name: name),
+                expandable: toolExpandable(name: name, rawArguments: rawArguments, arguments: arguments, call: call))
         case "skill":
             return TranscriptEntry(.tool, "skill \(string(kind["name"]) ?? "")")
         case "mcp":

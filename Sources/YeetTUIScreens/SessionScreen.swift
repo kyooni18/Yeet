@@ -345,13 +345,11 @@ public struct SessionScreen: Equatable, Sendable {
         case .assistant:
             return ScreenText.wrap(entry.text, width: max(1, width)).map { Row.text($0) }
         case .tool:
-            let lead = "\(entry.icon ?? Self.toolIcon) "
-            let indent = String(repeating: " ", count: ScreenText.columns(of: lead))
-            let text = entry.status.map { "\(entry.text) · \($0)" } ?? entry.text
+            let icon = entry.icon ?? Self.toolIcon
             let style: ScreenLine.Style = selected ? .selected : .plain
-            return ScreenText.wrap(text, width: max(1, width - indent.count)).enumerated().map { index, row in
-                Row.text((index == 0 ? lead : indent) + row, style)
-            }
+            let line = Self.workRow(
+                title: "\(icon) \(entry.text)", status: entry.status, expandable: entry.expandable, width: width)
+            return [Row.text(line, style)]
         case .system:
             let lead = "· "
             let indent = String(repeating: " ", count: lead.count)
@@ -363,6 +361,49 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// The Nerd Font gear that Rust draws for a tool call whose kind it does not map to an icon.
     private static let toolIcon = "\u{f013}"
+
+    /// The chevron a row with details shows while it is collapsed.
+    private static let chevron = "\u{f054}"
+
+    /// A tool row on one line, as the Rust work row draws it: the action, then the target after a dot that loses its space,
+    /// then the status and the chevron. The action keeps its room first, and the target and suffix cut with an ellipsis.
+    static func workRow(title: String, status: String?, expandable: Bool, width: Int) -> String {
+        var suffix = ""
+        if let status { suffix += " · \(status)" }
+        if expandable { suffix += " \(chevron)" }
+        let drawnSuffix = suffix.isEmpty || width <= 0 ? "" : " " + fit(suffix, width: width - 1)
+        let budget = max(0, width - ScreenText.columns(of: drawnSuffix))
+        let action: String
+        let target: String
+        if let range = title.range(of: " · ") {
+            action = String(title[..<range.lowerBound])
+            target = String(title[range.upperBound...])
+        } else {
+            action = title
+            target = ""
+        }
+        let drawnAction = fit(action, width: budget)
+        let remaining = max(0, budget - ScreenText.columns(of: drawnAction))
+        let drawnTarget = target.isEmpty ? "" : fit(" · \(target)", width: remaining)
+        return drawnAction + drawnTarget + drawnSuffix
+    }
+
+    /// A label cut to a width in columns as the Rust view cuts it: runs of whitespace become one space, and a label too
+    /// wide ends in an ellipsis.
+    static func fit(_ value: String, width: Int) -> String {
+        let collapsed = value.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        if ScreenText.columns(of: collapsed) <= width { return collapsed }
+        if width <= 0 { return "" }
+        var result = ""
+        var used = 0
+        for character in collapsed {
+            let cells = ScreenText.columns(of: String(character))
+            if used + cells > width - 1 { break }
+            result.append(character)
+            used += cells
+        }
+        return result + "…"
+    }
 
     /// The rows of a user message bubble. The bubble is as wide as its longest line plus four columns, and no wider than 55
     /// per cent of the width (80 when the transcript is narrow). From 90 columns it has a blank row above and below.

@@ -134,6 +134,28 @@ import Testing
         #expect(TranscriptEntry.toolIcon(name: "mcp_docs_search") == "\u{f013}")
     }
 
+    /// A tool row shows its argument after its title: the command of a shell call, the shortened path of a read with the
+    /// count of the other files, and the query of a search, as the Rust view does.
+    @Test func toolRowsShowTheirArgumentSummary() throws {
+        let json = #"""
+        [
+          {"id":"1","kind":{"type":"toolCall","toolCall":{"id":"a","name":"run_shell","label":"Run swift test","arguments":"{\"command\":\"swift test\"}","status":"failed"}}},
+          {"id":"2","kind":{"type":"toolCall","toolCall":{"id":"b","name":"read_files","arguments":"{\"requests\":[{\"path\":\"Sources/YeetCore/Parser.swift\"},{\"path\":\"Tests/ParserTests.swift\"}]}","status":"completed"}}},
+          {"id":"3","kind":{"type":"toolCall","toolCall":{"id":"c","name":"mcp_docs_search","arguments":"{\"query\":\"tab stops\"}","status":"completed"}}}
+        ]
+        """#
+        guard case .array(let items) = try JSONValue(parsing: Data(json.utf8)) else {
+            Issue.record("the conversation is not an array")
+            return
+        }
+        #expect(TranscriptEntry.entries(from: items) == [
+            TranscriptEntry(.tool, "Command · swift test", status: "Failed", icon: "\u{f120}", expandable: true),
+            TranscriptEntry(
+                .tool, "Read file · YeetCore/Parser.swift · +1 files", status: "Completed", icon: "\u{f15c}", expandable: true),
+            TranscriptEntry(.tool, "MCP · tab stops", status: "Completed", icon: "\u{f013}", expandable: true),
+        ])
+    }
+
     /// A tool row is titled by its kind, as the Rust view titles it, and consecutive tool calls stack with no blank row between.
     @Test func consecutiveToolCallsStackUnderTheirKindTitles() {
         let screen = SessionScreen(
