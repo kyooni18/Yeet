@@ -606,7 +606,7 @@ public struct HomeScreen: Equatable, Sendable {
         }
         let buttonRow = min(detailRow + detailLines.count + 2, bottom - 3)
         canvas.write("Open session →", row: buttonRow, column: column, maxWidth: width)
-        canvas.write("Esc  Browse   j/k  Select   Enter  Open", row: bottom - 2, column: column, style: .muted, maxWidth: width)
+        Self.drawHint(into: &canvas, bottom: bottom, column: column, width: width)
     }
 
     /// The inspector of a recent diff: its path, the visit's elapsed time, the absolute path, and the button that opens the diff.
@@ -628,7 +628,7 @@ public struct HomeScreen: Equatable, Sendable {
         }
         let buttonRow = min(detailRow + detailLines.count + 2, bottom - 3)
         canvas.write("Review diff →", row: buttonRow, column: column, maxWidth: width)
-        canvas.write("Esc  Browse   j/k  Select   Enter  Open", row: bottom - 2, column: column, style: .muted, maxWidth: width)
+        Self.drawHint(into: &canvas, bottom: bottom, column: column, width: width)
     }
 
     /// The inspector of a changed file, as the Rust Home draws it: the path, the porcelain status, the absolute path with the
@@ -655,7 +655,7 @@ public struct HomeScreen: Equatable, Sendable {
         }
         let buttonRow = min(detailRow + detailLines.count + 2, bottom - 3)
         canvas.write("Review diff →", row: buttonRow, column: column, maxWidth: width)
-        canvas.write("Esc  Browse   j/k  Select   Enter  Open", row: bottom - 2, column: column, style: .muted, maxWidth: width)
+        Self.drawHint(into: &canvas, bottom: bottom, column: column, width: width)
     }
 
     /// The composer on `row`, with the model line above the input row: the marker, the draft or the placeholder, and the arrow.
@@ -672,21 +672,55 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// The last row: the notice when there is one, and otherwise the workspace on the left and the clock on the right.
     private func drawStatus(into canvas: inout ScreenCanvas, row: Int, width: Int, now: Date) {
-        canvas.fill(row: row, column: 0, width: width, style: .plain)
-        if let notice {
-            put(notice, row: row, column: 1, width: max(0, width - 1), into: &canvas)
-            return
-        }
-        let clock = Self.clock(now)
-        let clockWidth = ScreenText.columns(of: clock)
-        canvas.write(" " + ScreenText.fit(location, max(0, width - clockWidth - 3)), row: row, column: 0)
-        canvas.write(clock, row: row, column: max(0, width - clockWidth - 1), style: .muted)
+        WorkbenchChrome.drawStatus(into: &canvas, row: row, width: width, location: location, now: now, notice: notice)
     }
 
     private func put(
         _ text: String, row: Int, column: Int, width: Int, into canvas: inout ScreenCanvas, style: ScreenLine.Style = .plain
     ) {
         canvas.write(ScreenText.fit(text, width), row: row, column: column, style: style, maxWidth: width)
+    }
+
+    private static let hint = "Esc  Browse   j/k  Select   Enter  Open"
+
+    /// The hint cut at words, each line keeping the spaces inside it, and a space run at a break dropped, as the Rust paragraph
+    /// wraps it.
+    private static func hintLines(_ text: String, width: Int) -> [String] {
+        var lines: [String] = []
+        var line = ""
+        var gap = ""
+        var word = ""
+        func flushWord() {
+            guard !word.isEmpty else { return }
+            if line.isEmpty {
+                line = word
+            } else if ScreenText.columns(of: line + gap + word) <= width {
+                line += gap + word
+            } else {
+                lines.append(line)
+                line = word
+            }
+            word = ""
+            gap = ""
+        }
+        for character in text {
+            if character == " " {
+                flushWord()
+                gap += " "
+            } else {
+                word.append(character)
+            }
+        }
+        flushWord()
+        if !line.isEmpty { lines.append(line) }
+        return lines
+    }
+
+    /// The key hint under an inspector: two rows from the bottom, word-wrapped as the Rust paragraph wraps it.
+    private static func drawHint(into canvas: inout ScreenCanvas, bottom: Int, column: Int, width: Int) {
+        for (offset, line) in hintLines(hint, width: width).prefix(2).enumerated() {
+            canvas.write(line, row: bottom - 2 + offset, column: column, style: .muted, maxWidth: width)
+        }
     }
 
     private static func wrapped(_ text: String, width: Int) -> [String] {
