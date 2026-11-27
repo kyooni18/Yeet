@@ -13,6 +13,12 @@ public actor SessionStore {
         directory = configDirectory.appendingPathComponent("sessions", isDirectory: true)
     }
 
+    /// Creates the store directory, private to the user. Rust's `prepare` also migrates legacy layouts, backfills workspace
+    /// ids, and sweeps stale materialization links. Those steps are not ported: this store reads only the current layout.
+    public func prepare() throws {
+        try PrivateFiles.prepareDirectory(directory)
+    }
+
     public func save(_ session: StoredSession) async throws {
         try withSessionLock(session.id, exclusive: true) {
             try saveUnlocked(session)
