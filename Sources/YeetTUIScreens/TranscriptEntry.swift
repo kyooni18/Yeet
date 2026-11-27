@@ -669,7 +669,7 @@ public struct TranscriptEntry: Equatable, Sendable {
         conversation.compactMap(entry)
     }
 
-    private static func entry(_ stored: JSONValue) -> TranscriptEntry? {
+    static func entry(_ stored: JSONValue) -> TranscriptEntry? {
         guard let kind = stored["kind"], let type = string(kind["type"]) else { return nil }
         switch type {
         case "user": return message(.user, kind)
@@ -677,21 +677,7 @@ public struct TranscriptEntry: Equatable, Sendable {
         case "system": return message(.system, kind)
         case "toolCall":
             guard let call = kind["toolCall"] else { return nil }
-            let name = string(call["name"])
-            let rawArguments = string(call["arguments"])
-            let arguments = toolArguments(rawArguments)
-            let title = toolTitle(name: name, label: string(call["label"]))
-            let result = string(call["result"])
-            let summary = toolSummary(name: name, arguments: arguments, result: result, detail: string(call["detail"]))
-            let body = toolBody(
-                name: name, rawArguments: rawArguments, arguments: arguments, result: result,
-                rawResult: string(call["rawResult"]), error: string(call["error"]))
-            return TranscriptEntry(
-                .tool, summary.map { "\(title) · \($0)" } ?? title,
-                status: toolStatus(string(call["status"])), icon: toolIcon(name: name),
-                id: string(call["id"]).map { "tool:\($0)" },
-                rich: body.rich, details: body.details,
-                duration: toolDuration(call["durationMs"]))
+            return toolEntry(call)
         case "skill":
             return TranscriptEntry(.tool, "skill \(string(kind["name"]) ?? "")")
         case "mcp":
@@ -701,13 +687,32 @@ public struct TranscriptEntry: Equatable, Sendable {
         }
     }
 
+    /// One tool call as the stored conversation holds it, whether it is its own entry or one of an assistant turn's calls.
+    static func toolEntry(_ call: JSONValue) -> TranscriptEntry {
+        let name = string(call["name"])
+        let rawArguments = string(call["arguments"])
+        let arguments = toolArguments(rawArguments)
+        let title = toolTitle(name: name, label: string(call["label"]))
+        let result = string(call["result"])
+        let summary = toolSummary(name: name, arguments: arguments, result: result, detail: string(call["detail"]))
+        let body = toolBody(
+            name: name, rawArguments: rawArguments, arguments: arguments, result: result,
+            rawResult: string(call["rawResult"]), error: string(call["error"]))
+        return TranscriptEntry(
+            .tool, summary.map { "\(title) · \($0)" } ?? title,
+            status: toolStatus(string(call["status"])), icon: toolIcon(name: name),
+            id: string(call["id"]).map { "tool:\($0)" },
+            rich: body.rich, details: body.details,
+            duration: toolDuration(call["durationMs"]))
+    }
+
     /// A message entry, or nil when its text is empty. An assistant turn that only called tools has no text to show.
     private static func message(_ kind: Kind, _ payload: JSONValue) -> TranscriptEntry? {
         guard let text = string(payload["content"]), !text.isEmpty else { return nil }
         return TranscriptEntry(kind, text)
     }
 
-    private static func string(_ value: JSONValue?) -> String? {
+    static func string(_ value: JSONValue?) -> String? {
         guard case .string(let text)? = value else { return nil }
         return text
     }

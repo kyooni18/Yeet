@@ -45,8 +45,10 @@ public struct SessionScreen: Equatable, Sendable {
     public let sessionID: String
     public let title: String
     public let model: String
-    /// The transcript as stored. `setTranscript` replaces it when a run settles.
-    public private(set) var entries: [TranscriptEntry]
+    /// The transcript as stored, in the order the view draws it. `setTranscript` replaces it when a run settles.
+    public private(set) var items: [TranscriptItem]
+    /// The stored entries in order. A narration counts as its text followed by its tool calls.
+    public var entries: [TranscriptEntry] { items.flatMap(\.entries) }
     /// Why the session could not be loaded. The transcript is replaced by this message.
     public let loadError: String?
     /// The reply a live run has streamed so far, drawn after the stored entries. Nil when no run is live for this session.
@@ -80,11 +82,19 @@ public struct SessionScreen: Equatable, Sendable {
     public init(sessionID: String, title: String, model: String, entries: [TranscriptEntry], loadError: String? = nil,
                 streamingText: String? = nil, storedMessageCount: Int = 0, updatedAt: SessionTimestamp? = nil,
                 sidebar: [SidebarSession] = []) {
+        self.init(
+            sessionID: sessionID, title: title, model: model, items: TranscriptItem.grouping(entries), loadError: loadError,
+            streamingText: streamingText, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
+    }
+
+    public init(sessionID: String, title: String, model: String, items: [TranscriptItem], loadError: String? = nil,
+                streamingText: String? = nil, storedMessageCount: Int = 0, updatedAt: SessionTimestamp? = nil,
+                sidebar: [SidebarSession] = []) {
         self.sidebar = sidebar
         self.sessionID = sessionID
         self.title = title
         self.model = model
-        self.entries = entries
+        self.items = items
         self.loadError = loadError
         self.streamingText = streamingText
         self.storedMessageCount = storedMessageCount
@@ -93,7 +103,12 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// Replaces the stored entries after a run settles. The scroll position stays where it is.
     public mutating func setTranscript(_ entries: [TranscriptEntry]) {
-        self.entries = entries
+        items = TranscriptItem.grouping(entries)
+    }
+
+    /// Replaces the stored items after a run settles. The scroll position stays where it is.
+    public mutating func setTranscript(items: [TranscriptItem]) {
+        self.items = items
     }
 
     /// Shows the reply a live run has streamed so far, or nil once the run is no longer live. The scroll position stays.
@@ -547,24 +562,48 @@ public struct SessionScreen: Equatable, Sendable {
         }
         var rows: [Row] = []
         var stops: [Stop] = []
-        var previous: TranscriptEntry.Kind?
-        for entry in entries {
-            if !rows.isEmpty && !(entry.kind == .tool && previous == .tool) {
+        // The tool row is the stop before its raw disclosure, which Up and Down reach as the next stop.
+        func appendTool(_ entry: TranscriptEntry, width: Int, railed: Bool) {
+            let tool = Self.toolRows(
+                entry, width: width, selected: selectedWork == stops.count, expanded: isExpanded(entry.id),
+                rawSelected: selectedWork == stops.count + 1, rawExpanded: isRawExpanded(entry.id))
+            stops.append(Stop(row: rows.count, id: entry.id, raw: false))
+            if let raw = tool.raw {
+                stops.append(Stop(row: rows.count + raw, id: entry.id, raw: true))
+            }
+            rows += tool.rows.map { railed ? Self.railed($0) : $0 }
+        }
+        var previousWasEntry = false
+        for item in items {
+            let isEntry: Bool
+            if case .entry = item { isEntry = true } else { isEntry = false }
+            // As the Rust shared transcript: an item gets a blank row before it when it or the item before it is an entry.
+            if !rows.isEmpty && (isEntry || previousWasEntry) {
                 rows.append(.text(""))
             }
-            previous = entry.kind
-            if entry.kind == .tool {
-                // The tool row is the stop before its raw disclosure, which Up and Down reach as the next stop.
-                let tool = Self.toolRows(
-                    entry, width: width, selected: selectedWork == stops.count, expanded: isExpanded(entry.id),
-                    rawSelected: selectedWork == stops.count + 1, rawExpanded: isRawExpanded(entry.id))
-                stops.append(Stop(row: rows.count, id: entry.id, raw: false))
-                if let raw = tool.raw {
-                    stops.append(Stop(row: rows.count + raw, id: entry.id, raw: true))
-                }
-                rows += tool.rows
-            } else {
+            previousWasEntry = isEntry
+            switch item {
+            case .entry(let entry):
                 rows += Self.entryRows(entry, width: width, bubbleWidth: bubbleWidth ?? width)
+            case .tools(let tools):
+                for tool in tools { appendTool(tool, width: width, railed: false) }
+            case .narration(let id, let text, let tools):
+                // The header is the first line of the assistant text, drawn raw. Its other lines follow muted, and the
+                // calls sit behind its disclosure, railed.
+                let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                let first = lines.first ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let open = isExpanded(id)
+                stops.append(Stop(row: rows.count, id: id, raw: false))
+                let header = Self.workRow(title: first, status: nil, expandable: true, expanded: open, width: width)
+                rows.append(.text(header, selectedWork == stops.count - 1 ? .selected : .plain))
+                for extra in lines.dropFirst() {
+                    rows += Self.prefixedWrap(extra, width: max(1, width - 2)).map { Row.text("  " + $0, .muted) }
+                }
+                if open {
+                    for tool in tools { appendTool(tool, width: max(0, width - min(width, 2)), railed: true) }
+                }
             }
         }
         if let streamingText, !streamingText.isEmpty {
@@ -574,6 +613,12 @@ public struct SessionScreen: Equatable, Sendable {
             rows += Self.entryRows(TranscriptEntry(.assistant, streamingText), width: width)
         }
         return (rows, stops)
+    }
+
+    /// A row with the Rust rail, `│ `, in front of its text.
+    private static func railed(_ row: Row) -> Row {
+        if case .text(let text, let style) = row { return .text("│ " + text, style) }
+        return row
     }
 
     /// A row Up and Down can select: a tool row, or a rich tool row's raw disclosure. `row` is the row it starts at.
@@ -593,7 +638,7 @@ public struct SessionScreen: Equatable, Sendable {
         case .user:
             return bubbleRows(entry.text, width: bubbleWidth ?? width)
         case .assistant:
-            return ScreenText.wrap(entry.text, width: max(1, width)).map { Row.text($0) }
+            return Markdown.sessionRows(entry.text, width: max(1, width)).map { Row.text($0) }
         case .tool:
             return toolRows(entry, width: width, selected: selected, expanded: expanded, rawSelected: false, rawExpanded: false).rows
         case .system:

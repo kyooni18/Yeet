@@ -157,6 +157,30 @@ import Testing
         ])
     }
 
+    /// Assistant text that tool calls follow heads their narration group, as the Rust projection orders it.
+    @Test func assistantTextBeforeToolCallsHeadsANarrationGroup() throws {
+        let json = #"""
+        [
+          {"id":"1","kind":{"type":"user","content":"Fix it"}},
+          {"id":"2","kind":{"type":"assistant","content":"# Plan\n**Read** the parser.","toolCalls":[{"id":"a","name":"read_files","arguments":"{}","status":"completed"}]}},
+          {"id":"3","kind":{"type":"assistant","content":"Done."}}
+        ]
+        """#
+        guard case .array(let conversation) = try JSONValue(parsing: Data(json.utf8)) else {
+            Issue.record("the conversation is not an array")
+            return
+        }
+        let items = TranscriptItem.items(from: conversation)
+        #expect(items.count == 3)
+        guard case .narration(let id, let text, let tools) = items[1] else {
+            Issue.record("the second item is not a narration group")
+            return
+        }
+        #expect(id == "narration:2")
+        #expect(text == "# Plan\nRead the parser.")
+        #expect(tools.count == 1)
+    }
+
     /// A tool row is titled by its kind, as the Rust view titles it, and consecutive tool calls stack with no blank row between.
     @Test func consecutiveToolCallsStackUnderTheirKindTitles() {
         let screen = SessionScreen(
