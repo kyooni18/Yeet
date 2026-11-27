@@ -49,14 +49,19 @@ public struct SessionScreen: Equatable, Sendable {
     /// A one-line message in the status row, such as why a send did not start. Nil shows the location and the clock.
     public var notice: String?
 
+    /// The message count the session list stores for this session. With entries missing from a session that has messages,
+    /// the view says the conversation is unavailable.
+    public let storedMessageCount: Int
+
     public init(sessionID: String, title: String, model: String, entries: [TranscriptEntry], loadError: String? = nil,
-                streamingText: String? = nil) {
+                streamingText: String? = nil, storedMessageCount: Int = 0) {
         self.sessionID = sessionID
         self.title = title
         self.model = model
         self.entries = entries
         self.loadError = loadError
         self.streamingText = streamingText
+        self.storedMessageCount = storedMessageCount
     }
 
     /// Replaces the stored entries after a run settles. The scroll position stays where it is.
@@ -176,13 +181,18 @@ public struct SessionScreen: Equatable, Sendable {
         title.isEmpty ? "New conversation" : title
     }
 
-    /// What an empty transcript says, as the Rust view does: a live run with no text yet waits for its reply, and a stored
-    /// session with no messages invites the first one. Nil when there is something to show.
+    /// What an empty transcript says, as the Rust view does: a live run with no text yet waits for its reply, a stored
+    /// session that has messages but no transcript is unavailable, and a session with no messages invites the first one.
+    /// Nil when there is something to show.
     private var emptyState: (title: String, detail: String)? {
         guard loadError == nil, entries.isEmpty, (streamingText ?? "").isEmpty else { return nil }
-        return streamingText == nil
-            ? ("New session", "Write a message below to begin this conversation.")
-            : ("Waiting for a response", "The conversation will appear here as it arrives.")
+        if streamingText != nil {
+            return ("Waiting for a response", "The conversation will appear here as it arrives.")
+        }
+        if storedMessageCount > 0 {
+            return ("Conversation unavailable", "Choose the session again with Alt+S to reload it.")
+        }
+        return ("New session", "Write a message below to begin this conversation.")
     }
 
     /// Draws the empty state's title and detail in the transcript area: the title a third of the way down, the detail two

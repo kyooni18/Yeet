@@ -134,6 +134,14 @@ import Testing
         #expect(TranscriptEntry.toolIcon(name: "mcp_docs_search") == "\u{f013}")
     }
 
+    /// A stored session that has messages but no transcript says the conversation is unavailable, as the Rust view does.
+    @Test func storedSessionWithoutATranscriptIsUnavailable() {
+        let screen = SessionScreen(sessionID: "s", title: "Restored", model: "", entries: [], storedMessageCount: 3)
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 8).contains("Conversation unavailable"))
+        #expect(canvas.text(row: 10).contains("Choose the session again with Alt+S to reload it."))
+    }
+
     /// Up selects the last tool row above the view and brings it to the top, with its status after a dot. The status row then
     /// counts the lines below it, as the Rust view does.
     @Test func upSelectsTheToolRowAndScrollsItToTheTop() {
