@@ -264,6 +264,10 @@ public struct HomeScreen: Equatable, Sendable {
     public func canvas(width: Int, height: Int, now: Date = Date(), diffTitles: [String] = []) -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height)
         drawTabs(into: &canvas, width: width, diffTitles: diffTitles)
+        if width >= Self.wideWidth {
+            drawWide(into: &canvas, width: width, height: height, now: now)
+            return canvas
+        }
         let bodyHeight = max(0, height - 4)
         // The activity list takes 55 percent of the width. Narrow screens give the whole width to it.
         let split = width >= 75 ? width * 55 / 100 : width
@@ -274,6 +278,110 @@ public struct HomeScreen: Equatable, Sendable {
         drawComposer(into: &canvas, row: height - 3, width: width)
         drawStatus(into: &canvas, row: height - 1, width: width, now: now)
         return canvas
+    }
+
+    /// The width from which Home lays the rail, the activity list, the inspector and the composer out side by side, as the Rust
+    /// Home does at 110 columns.
+    static let wideWidth = 110
+
+    /// A size on the Rust Home's 1440 by 864 design, scaled to `width` columns.
+    private static func scaleX(_ px: Int, _ width: Int) -> Int { width * px / 1440 }
+
+    /// A size on the Rust Home's 1440 by 864 design, scaled to `height` rows.
+    private static func scaleY(_ px: Int, _ height: Int) -> Int { (height * px + 432) / 864 }
+
+    /// The rows of the wide layout: the body between the tab row and the composer, then the composer's and the status row's.
+    private static func wideRows(height: Int) -> (body: Int, composer: Int, status: Int) {
+        let composer = max(2, scaleY(48, height))
+        let status = max(1, scaleY(24, height))
+        return (max(0, height - 1 - composer - status), composer, status)
+    }
+
+    /// The Home at `wideWidth` columns and more: the rail beside the composer, the activity list, the inspector at the right, and
+    /// the status row, placed as the Rust Home's `draw` places them.
+    private func drawWide(into canvas: inout ScreenCanvas, width: Int, height: Int, now: Date) {
+        let rows = Self.wideRows(height: height)
+        let railWidth = Self.scaleX(232, width)
+        drawRail(into: &canvas, top: 1, height: rows.body + rows.composer, width: railWidth, now: now)
+
+        // The activity list is drawn on a canvas of its own and then copied to its column, so its rows keep their insets.
+        let activityWidth = min(Self.scaleX(540, width), width - railWidth)
+        let activityColumn = railWidth + Self.scaleX(30, width)
+        var activity = ScreenCanvas(width: activityWidth, height: height)
+        drawActivity(into: &activity, top: 1, height: rows.body, width: activityWidth, now: now, sessionsInRail: true)
+        canvas.place(activity, column: activityColumn, lines: 1..<(1 + rows.body), columns: activityWidth)
+
+        let inspectorColumn = Self.scaleX(832, width)
+        let inspectorInset = Self.scaleX(24, width)
+        drawInspector(
+            into: &canvas, top: 1, height: rows.body, column: inspectorColumn + inspectorInset,
+            width: max(0, width - inspectorColumn - inspectorInset * 2), now: now)
+
+        drawComposer(into: &canvas, row: 1 + rows.body, origin: railWidth, width: width - railWidth)
+        drawStatus(into: &canvas, row: height - 1, width: width, now: now)
+    }
+
+    /// The rail beside the composer: the new-session button, then the recent items, each with its marker, title and age.
+    private func drawRail(into canvas: inout ScreenCanvas, top: Int, height: Int, width: Int, now: Date) {
+        guard width > 0, height >= 3 else { return }
+        let buttonWidth = max(0, width - 2)
+        let label = ScreenText.fit("+  New session", buttonWidth)
+        canvas.write(label, row: top + 1, column: 1 + (buttonWidth - ScreenText.columns(of: label)) / 2, maxWidth: buttonWidth)
+
+        let entries = railEntries(now: now)
+        guard !entries.isEmpty else {
+            for (offset, line) in Self.wrapped("No recent objects", width: buttonWidth).prefix(2).enumerated() {
+                canvas.write(line, row: top + 3 + offset, column: 1, style: .muted, maxWidth: buttonWidth)
+            }
+            return
+        }
+        let count = max(0, height - 4)
+        let selectedIndex = entries.firstIndex { $0.target == selected } ?? 0
+        let offset = max(0, selectedIndex - max(0, count - 1))
+        for (index, entry) in entries.dropFirst(offset).prefix(count).enumerated() {
+            let row = top + 3 + index
+            let style: ScreenLine.Style = entry.target == selected ? .selected : .plain
+            canvas.fill(row: row, column: 0, width: width, style: style)
+            let age = width >= 23 ? entry.age.replacingOccurrences(of: " ago", with: "") : ""
+            let ageWidth = ScreenText.columns(of: age)
+            let titleWidth = max(0, width - 5 - ageWidth)
+            canvas.write(" · " + ScreenText.fit(entry.title, titleWidth), row: row, column: 0, style: style, maxWidth: width - ageWidth)
+            if ageWidth > 0 {
+                canvas.write(age, row: row, column: width - ageWidth - 1, style: .muted)
+            }
+        }
+    }
+
+    /// One entry of the rail: the target it selects, its title, and its age.
+    private struct RailEntry {
+        let target: RecentView.Target
+        let title: String
+        let age: String
+    }
+
+    /// The rail's entries in the order the Rust recent list keeps them: the recent views, then the changed files, then the
+    /// sessions, each target once.
+    private func railEntries(now: Date) -> [RailEntry] {
+        var entries: [RailEntry] = []
+        func append(_ target: RecentView.Target, title: String, age: String) {
+            guard !entries.contains(where: { $0.target == target }) else { return }
+            entries.append(RailEntry(target: target, title: title, age: age))
+        }
+        for view in visibleRecentViews {
+            switch view.target {
+            case .session(let id):
+                append(view.target, title: sessions.first { $0.id == id }?.title ?? "", age: view.elapsed(now: now))
+            case .diff(let path):
+                append(view.target, title: path, age: view.elapsed(now: now))
+            }
+        }
+        for change in changes {
+            append(.diff(change.path), title: change.path, age: "")
+        }
+        for session in sessions {
+            append(.session(session.id), title: session.title, age: RelativeAge.label(for: session.updatedAt, now: now))
+        }
+        return entries
     }
 
     /// The session tab with no conversation yet, as the Rust session view shows it: the wordmark and its prompt in the body,
@@ -320,9 +428,15 @@ public struct HomeScreen: Equatable, Sendable {
     /// Where the terminal caret goes: on the composer's input row, at the draft's caret. Nil unless the composer has focus.
     public func caret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 2 else { return nil }
-        let layout = ComposerRow.layout(width: width, anchor: ComposerRow.homeAnchor(width: width))
+        let wide = width >= Self.wideWidth
+        let origin = wide ? Self.scaleX(232, width) : 0
+        let composerWidth = width - origin
+        let anchor = origin + ComposerRow.homeAnchor(width: composerWidth)
+        let layout = ComposerRow.layout(origin: origin, width: composerWidth, anchor: anchor)
         let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
-        return Caret(row: height - 2, column: min(layout.textColumn + field.caret, max(0, width - 1)))
+        // The input row sits under the model line: the second row of the composer in both layouts.
+        let row = wide ? Self.wideRows(height: height).body + 2 : height - 2
+        return Caret(row: row, column: min(layout.textColumn + field.caret, max(0, width - 1)))
     }
 
     private mutating func handleRailKey(_ key: HomeKey) -> Bool {
@@ -449,7 +563,9 @@ public struct HomeScreen: Equatable, Sendable {
     }
 
     /// The overview, then the activity list from the third row, with the provider usage at the foot when the body is tall enough.
-    private func drawActivity(into canvas: inout ScreenCanvas, top: Int, height: Int, width: Int, now: Date) {
+    private func drawActivity(
+        into canvas: inout ScreenCanvas, top: Int, height: Int, width: Int, now: Date, sessionsInRail: Bool = false
+    ) {
         guard height >= 3, width >= 8 else { return }
         let inner = width - 4
         put("Overview", row: top, column: 2, width: inner, into: &canvas, style: .bold)
@@ -457,7 +573,8 @@ public struct HomeScreen: Equatable, Sendable {
 
         let usage = height >= 16 ? 4 : 0
         let capacity = max(0, height - usage - 3)
-        let rows = activityRows
+        // The wide Home lists the sessions in its rail, so the activity list starts after the sessions' gap, as Rust does.
+        let rows = sessionsInRail ? Array(activityRows.drop { $0 != .gap }.dropFirst()) : activityRows
         let items = self.items
         let selectedRow = selection.flatMap { rows.firstIndex(of: .item($0)) }
         let offset = selectedRow.map { $0 >= capacity ? $0 - capacity + 1 : 0 } ?? 0
@@ -660,13 +777,14 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// The composer on `row`, with the model line above the input row: the marker, the draft or the placeholder, and the arrow.
     /// The composer on `row` and the input row under it. The session composer has no model line and shows no placeholder.
-    private func drawComposer(into canvas: inout ScreenCanvas, row: Int, width: Int, session: Bool = false) {
+    private func drawComposer(into canvas: inout ScreenCanvas, row: Int, origin: Int = 0, width: Int, session: Bool = false) {
+        let anchor = origin + ComposerRow.homeAnchor(width: width)
         if !session {
-            let layout = ComposerRow.layout(width: width, anchor: ComposerRow.homeAnchor(width: width))
-            canvas.write("model: auto  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, width - layout.textColumn))
+            let layout = ComposerRow.layout(origin: origin, width: width, anchor: anchor)
+            canvas.write("model: auto  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, origin + width - layout.textColumn))
         }
         ComposerRow.drawInput(
-            into: &canvas, row: session ? row : row + 1, width: width, anchor: ComposerRow.homeAnchor(width: width), draft: draft,
+            into: &canvas, row: session ? row : row + 1, origin: origin, width: width, anchor: anchor, draft: draft,
             placeholder: session ? nil : ComposerRow.placeholder)
     }
 

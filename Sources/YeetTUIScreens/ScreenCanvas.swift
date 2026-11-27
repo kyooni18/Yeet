@@ -59,6 +59,16 @@ public struct ScreenCanvas: Equatable, Sendable {
         }
     }
 
+    /// Copies the first `columns` columns of `other`, in the rows `lines`, onto this canvas from `column`. A region drawn on a
+    /// canvas of its own lands where it belongs, with the cells and styles it was drawn with.
+    public mutating func place(_ other: ScreenCanvas, column: Int, lines: Range<Int>, columns: Int) {
+        for row in lines where row >= 0 && row < height && row < other.height {
+            for offset in 0..<max(0, min(columns, other.width)) where column + offset >= 0 && column + offset < width {
+                rows[row][column + offset] = other.rows[row][offset]
+            }
+        }
+    }
+
     /// The runs of one row, merged where the style does not change. Terminals draw each run at its column.
     public func spans(row: Int) -> [Span] {
         guard row >= 0, row < height else { return [] }
