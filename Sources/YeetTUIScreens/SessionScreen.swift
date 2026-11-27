@@ -182,7 +182,7 @@ public struct SessionScreen: Equatable, Sendable {
             for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
                 draw(row, into: &canvas, top: top + index, left: left, width: placement.bubbleWidth)
             }
-            drawScrollbar(into: &canvas, column: width - 2, top: top, capacity: view.viewport,
+            drawScrollbar(into: &canvas, column: left + transcriptWidth, top: top, capacity: view.viewport,
                           total: rows.count, position: view.top)
         }
         // The portrait shape draws no task row unless the turn is streaming, as the Rust view does.
