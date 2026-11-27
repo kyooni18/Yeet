@@ -14,9 +14,12 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
     ],
     targets: [
+        // The system SQLite library backs the memory store. Windows has no system SQLite here, so the store fails closed.
+        .systemLibrary(name: "CSQLite", path: "Sources/CSQLite"),
         .target(name: "YeetCore", dependencies: [
             .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
+            .target(name: "CSQLite", condition: .when(platforms: [.macOS, .iOS, .linux])),
         ]),
         // The service layer turns CLI words into core calls and formats the results. It holds no harness rules.
         .target(name: "YeetService", dependencies: ["YeetCore"]),
