@@ -1,0 +1,265 @@
+import Foundation
+import GenericAI
+
+/// Barebone agent execution engine: model routing + settings + the tool loop, in one class.
+/// Build richer harnesses (sessions, permissions, UI) by subclassing-free composition:
+/// supply `tools`, `toolGate`, `prepare` and consume `run(...)` events.
+///
+/// Settings sources (later wins): `Settings` value → files in `settingsDirectory`
+/// (`config.json` + `credentials.json`, same format as Yeet's `~/.yeet`) → `apiKeys` / `setAPIKey`.
+public final class Harness: @unchecked Sendable {
+
+    // MARK: Settings
+
+    public struct Settings: Sendable, Codable {
+        public var defaultModel: String?          // "provider/model"
+        public var systemPrompt: String?
+        public var maxTurns: Int = 50
+        public var maxTokens: Int?
+        public var temperature: Double?
+        public var reasoning: String?             // ReasoningEffort raw value
+        /// OpenAI-compatible endpoints, keyed by provider id (Yeet `config.json` "providers").
+        public var providers: [String: CustomProvider] = [:]
+        public init() {}
+    }
+
+    public struct CustomProvider: Sendable, Codable {
+        public var baseUrl: String
+        public var headers: [String: String]?
+        public var requireApiKey: Bool?
+        public init(baseUrl: String, headers: [String: String]? = nil, requireApiKey: Bool? = nil) {
+            self.baseUrl = baseUrl; self.headers = headers; self.requireApiKey = requireApiKey
+        }
+    }
+
+    // MARK: Events / hooks
+
+    public enum Event: Sendable {
+        case text(String)
+        case reasoning(String)
+        case toolCall(ToolCall)
+        case toolResult(ToolResult)
+        case turn(Int, ChatResponse)
+        case finished(Result)
+    }
+
+    public struct Result: Sendable {
+        public var messages: [Message]       // full transcript incl. new turns (system excluded)
+        public var usage: Usage
+        public var turns: Int
+        public var finishReason: FinishReason
+        public var hitTurnLimit: Bool
+    }
+
+    public enum ToolDecision: Sendable { case allow, deny(String) }
+
+    public enum HarnessError: Error, CustomStringConvertible {
+        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String)
+        public var description: String {
+            switch self {
+            case .noModel: "No model given and no defaultModel configured"
+            case .badModel(let m): "Model must use provider/model form, got: \(m)"
+            case .unknownProvider(let p): "Unknown provider: \(p)"
+            case .missingKey(let p): "Missing API key for \(p)"
+            case .badURL(let u): "Invalid provider base URL: \(u)"
+            }
+        }
+    }
+
+    // MARK: State
+
+    public var settings: Settings { lock.withLock { _settings } }
+    /// Tools offered to the model on every run (merged with per-run tools).
+    public var tools: [Tool] { get { lock.withLock { _tools } } set { lock.withLock { _tools = newValue } } }
+    /// Called before each tool executes; return `.deny(reason)` to feed an error result to the model instead.
+    public var toolGate: (@Sendable (ToolCall) async -> ToolDecision)? {
+        get { lock.withLock { _gate } } set { lock.withLock { _gate = newValue } }
+    }
+    /// Called with the request messages before every model call (compaction, request-only guidance…).
+    public var prepare: (@Sendable ([Message]) async -> [Message])? {
+        get { lock.withLock { _prepare } } set { lock.withLock { _prepare = newValue } }
+    }
+
+    private let lock = NSLock()
+    private var _settings: Settings
+    private var _tools: [Tool] = []
+    private var _gate: (@Sendable (ToolCall) async -> ToolDecision)?
+    private var _prepare: (@Sendable ([Message]) async -> [Message])?
+    private var keys: [String: String] = [:]
+    private var injected: [String: any Provider] = [:]
+    private var directory: URL?
+    private let session: URLSession
+
+    /// - Parameters:
+    ///   - settingsDirectory: folder holding `config.json` / `credentials.json` (e.g. `~/.yeet`). Optional.
+    ///   - apiKeys: keys set by hand, by provider id (`anthropic`, `claude-api`, `gemini`, `openai`, `openrouter`, custom ids).
+    public init(settings: Settings = Settings(), settingsDirectory: URL? = nil,
+                apiKeys: [String: String] = [:], session: URLSession = .shared) {
+        _settings = settings; directory = settingsDirectory; keys = apiKeys; self.session = session
+        if settingsDirectory != nil { try? reload() }
+        for (k, v) in apiKeys { keys[k] = v }
+    }
+
+    /// Re-reads the settings directory. File values overlay `Settings`; hand-set keys are kept.
+    public func reload() throws {
+        guard let dir = directory else { return }
+        let manual = lock.withLock { keys }
+        var s = lock.withLock { _settings }
+        var fileKeys: [String: String] = [:]
+        if let data = try? Data(contentsOf: dir.appendingPathComponent("config.json")),
+           let o = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let v = o["defaultModel"] as? String { s.defaultModel = v }
+            if let v = o["systemPrompt"] as? String { s.systemPrompt = v }
+            if let v = o["maxTurns"] as? Int { s.maxTurns = v }
+            if let v = o["maxTokens"] as? Int { s.maxTokens = v }
+            if let v = o["temperature"] as? Double { s.temperature = v }
+            if let v = o["reasoning"] as? String { s.reasoning = v }
+            if let p = o["providers"], let d = try? JSONSerialization.data(withJSONObject: p),
+               let c = try? JSONDecoder().decode([String: CustomProvider].self, from: d) { s.providers.merge(c) { $1 } }
+        }
+        if let data = try? Data(contentsOf: dir.appendingPathComponent("credentials.json")),
+           let o = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let p = o["providers"] as? [String: [String: Any]] {
+            for (id, rec) in p where rec["type"] as? String == "api-key" {
+                if let v = rec["value"] as? String, !v.isEmpty { fileKeys[id] = v }
+            }
+        }
+        lock.withLock { _settings = s; keys = fileKeys.merging(manual) { $1 } }
+    }
+
+    public func update(_ change: (inout Settings) -> Void) { lock.withLock { change(&_settings) } }
+    public func setAPIKey(_ key: String?, for provider: String) { lock.withLock { keys[provider] = key } }
+    /// Plug in any `GenericAI.Provider` under an id (wins over built-ins).
+    public func register(_ provider: any Provider, as id: String) { lock.withLock { injected[id] = provider } }
+
+    // MARK: Provider routing
+
+    private static let envKeys = ["openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "claude-api": "ANTHROPIC_API_KEY",
+                                  "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY"]
+
+    private func key(_ id: String) -> String? {
+        lock.withLock { keys[id] } ?? Self.envKeys[id].flatMap { ProcessInfo.processInfo.environment[$0] }
+    }
+
+    /// Resolves `"provider/model"` into a provider and the provider-local model name.
+    public func resolve(_ model: String) throws -> (provider: any Provider, model: String) {
+        guard let slash = model.firstIndex(of: "/"), slash != model.startIndex, model.index(after: slash) != model.endIndex
+        else { throw HarnessError.badModel(model) }
+        let id = String(model[..<slash]).trimmingCharacters(in: .whitespaces)
+        let name = String(model[model.index(after: slash)...]).trimmingCharacters(in: .whitespaces)
+        if let p = lock.withLock({ injected[id] }) { return (p, name) }
+        func url(_ s: String) throws -> URL { guard let u = URL(string: s) else { throw HarnessError.badURL(s) }; return u }
+        switch id {
+        case "anthropic", "claude-api":
+            guard let k = key(id) ?? key("claude-api") ?? key("anthropic") else { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url("https://api.anthropic.com/v1"), format: .anthropic(),
+                                 auth: .header("x-api-key", k), session: session), name)
+        case "gemini":
+            guard let k = key(id) else { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url("https://generativelanguage.googleapis.com/v1beta"), format: .gemini,
+                                 auth: .header("x-goog-api-key", k), session: session), name)
+        case "openai":
+            guard let k = key(id) else { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url("https://api.openai.com/v1"), format: .openAIResponses(),
+                                 auth: .bearer(k), session: session), name)
+        case "openrouter":
+            guard let k = key(id) else { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url("https://openrouter.ai/api/v1"),
+                                 format: .openAIChat(ChatCompletionsOptions(reasoningField: "reasoning")),
+                                 auth: .bearer(k), session: session), name)
+        default:
+            guard let c = settings.providers[id] else { throw HarnessError.unknownProvider(id) }
+            let k = key(id)
+            if c.requireApiKey == true && k == nil { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url(c.baseUrl.hasSuffix("/") ? String(c.baseUrl.dropLast()) : c.baseUrl),
+                                 format: .openAIChat(), auth: k.map { .bearer($0) } ?? .none,
+                                 headers: c.headers ?? [:], session: session), name)
+        }
+    }
+
+    // MARK: Run
+
+    /// Runs the agent loop: model call → execute tool calls (concurrently) → repeat until the model
+    /// answers without tools, `maxTurns` is hit, or the consuming task is cancelled.
+    public func run(_ input: [Message], model: String? = nil, system: String? = nil, tools extra: [Tool] = [],
+                    toolChoice: ToolChoice? = nil, maxTurns: Int? = nil) -> AsyncThrowingStream<Event, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task { [self] in
+                do { continuation.yield(.finished(try await loop(input, model, system, extra, toolChoice, maxTurns, continuation))); continuation.finish() }
+                catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    public func run(_ prompt: String, model: String? = nil, system: String? = nil, tools extra: [Tool] = []) -> AsyncThrowingStream<Event, Error> {
+        run([.user(prompt)], model: model, system: system, tools: extra)
+    }
+
+    /// Convenience: run to completion and return the result.
+    public func complete(_ prompt: String, model: String? = nil, system: String? = nil, tools extra: [Tool] = []) async throws -> (text: String, result: Result) {
+        var text = "", final: Result?
+        for try await e in run(prompt, model: model, system: system, tools: extra) {
+            if case .text(let t) = e { text += t }
+            if case .turn(_, let r) = e { text = r.text }
+            if case .finished(let r) = e { final = r }
+        }
+        return (text, final!)
+    }
+
+    private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
+                      _ turns: Int?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
+        let s = settings
+        guard let modelId = model ?? s.defaultModel else { throw HarnessError.noModel }
+        let (provider, name) = try resolve(modelId)
+        var built = Toolbox(tools); built.add(extra)
+        let box = built
+        let sys = system ?? s.systemPrompt
+        let limit = turns ?? s.maxTurns
+        var messages = input.filter { $0.role != .system }
+        var usage = Usage.zero
+        var finish: FinishReason = .stop
+        var turn = 0
+        while turn < limit {
+            try Task.checkCancellation()
+            turn += 1
+            var wire = messages
+            if let p = prepare { wire = await p(wire) }
+            if let sys, !sys.isEmpty { wire.insert(.system(sys), at: 0) }
+            var req = ChatRequest(model: name, messages: wire, tools: box.tools, toolChoice: box.tools.isEmpty ? nil : choice,
+                                  maxTokens: s.maxTokens, temperature: s.temperature)
+            if let r = s.reasoning { req.reasoning = ReasoningEffort(r) }
+            var response: ChatResponse?
+            for try await e in provider.stream(req) {
+                switch e {
+                case .text(let t): out.yield(.text(t))
+                case .reasoning(let t): out.yield(.reasoning(t))
+                case .toolCall(let c): out.yield(.toolCall(c))
+                case .done(let r): response = r
+                }
+            }
+            guard let r = response else { throw GenericAIError.noResponse }
+            usage += r.usage
+            finish = r.finishReason
+            messages.append(r.message)
+            out.yield(.turn(turn, r))
+            let calls = r.message.toolCalls
+            if calls.isEmpty { return Result(messages: messages, usage: usage, turns: turn, finishReason: finish, hitTurnLimit: false) }
+            let gate = toolGate
+            let results = await withTaskGroup(of: (Int, ToolResult).self) { g in
+                for (i, c) in calls.enumerated() {
+                    g.addTask {
+                        if let gate, case .deny(let why) = await gate(c) { return (i, ToolResult(call: c, why, isError: true)) }
+                        return (i, await box.run(c))
+                    }
+                }
+                var acc: [(Int, ToolResult)] = []
+                for await x in g { acc.append(x) }
+                return acc.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+            for r in results { out.yield(.toolResult(r)) }
+            messages.append(.tool(results))
+        }
+        return Result(messages: messages, usage: usage, turns: turn, finishReason: finish, hitTurnLimit: true)
+    }
+}
