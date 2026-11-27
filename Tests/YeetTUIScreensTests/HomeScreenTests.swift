@@ -235,6 +235,16 @@ import Testing
     }
 
     /// A revisited diff moves to the front of Recent views, one entry per file, and each entry shows the time since its visit.
+    /// A session with a live run is marked `●` in the wide rail, and an idle one keeps the `·`.
+    @Test func runningSessionIsMarkedInTheRail() {
+        var screen = HomeScreen(
+            workspace: Self.workspace, sessions: [Self.session("a", "Fix the parser"), Self.session("b", "Refresh")])
+        screen.runningSessionIDs = ["a"]
+        let canvas = screen.canvas(width: 120, height: 36, now: Date(timeIntervalSince1970: 0))
+        #expect(canvas.text(row: 4).hasPrefix(" ● Fix the parser"))
+        #expect(canvas.text(row: 5).hasPrefix(" · Refresh"))
+    }
+
     @Test func visitedDiffsAreListedMostRecentFirst() {
         let git = GitSnapshot(
             workspace: "/work/demo", root: "/work/demo", branch: "main",

@@ -385,6 +385,7 @@ loop: while true {
         dirty = true
     }
     if dirty {
+        home.runningSessionIDs = live.map { [$0.sessionID] } ?? []
         draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab)
     }
 }

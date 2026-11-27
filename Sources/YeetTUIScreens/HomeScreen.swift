@@ -72,6 +72,8 @@ public struct HomeScreen: Equatable, Sendable {
     public private(set) var submitRequest: String?
     /// A one-line message the caller shows on the status row, such as why a send did not start. Nil shows the status.
     public var notice: String?
+    /// The sessions with a live run. The rail marks each one with `●`, as the Rust recent list marks a running session.
+    public var runningSessionIDs: Set<String> = []
     /// The session the session tab shows. The tab shows its saved title, or "New conversation" when it has none.
     public var sessionTabID: String?
     /// The git state of the workspace, or nil before it has been read. A read that failed carries git's own message.
@@ -345,7 +347,8 @@ public struct HomeScreen: Equatable, Sendable {
             let age = width >= 23 ? entry.age.replacingOccurrences(of: " ago", with: "") : ""
             let ageWidth = ScreenText.columns(of: age)
             let titleWidth = max(0, width - 5 - ageWidth)
-            canvas.write(" · " + ScreenText.fit(entry.title, titleWidth), row: row, column: 0, style: style, maxWidth: width - ageWidth)
+            let marker = entry.running ? "●" : "·"
+            canvas.write(" \(marker) " + ScreenText.fit(entry.title, titleWidth), row: row, column: 0, style: style, maxWidth: width - ageWidth)
             if ageWidth > 0 {
                 canvas.write(age, row: row, column: width - ageWidth - 1, style: .muted)
             }
@@ -357,20 +360,23 @@ public struct HomeScreen: Equatable, Sendable {
         let target: RecentView.Target
         let title: String
         let age: String
+        /// A session with a live run, which the rail marks with `●`.
+        let running: Bool
     }
 
     /// The rail's entries in the order the Rust recent list keeps them: the recent views, then the changed files, then the
     /// sessions, each target once.
     private func railEntries(now: Date) -> [RailEntry] {
         var entries: [RailEntry] = []
-        func append(_ target: RecentView.Target, title: String, age: String) {
+        func append(_ target: RecentView.Target, title: String, age: String, running: Bool = false) {
             guard !entries.contains(where: { $0.target == target }) else { return }
-            entries.append(RailEntry(target: target, title: title, age: age))
+            entries.append(RailEntry(target: target, title: title, age: age, running: running))
         }
         for view in visibleRecentViews {
             switch view.target {
             case .session(let id):
-                append(view.target, title: sessions.first { $0.id == id }?.title ?? "", age: view.elapsed(now: now))
+                append(view.target, title: sessions.first { $0.id == id }?.title ?? "", age: view.elapsed(now: now),
+                       running: runningSessionIDs.contains(id))
             case .diff(let path):
                 append(view.target, title: path, age: view.elapsed(now: now))
             }
@@ -379,7 +385,8 @@ public struct HomeScreen: Equatable, Sendable {
             append(.diff(change.path), title: change.path, age: "")
         }
         for session in sessions {
-            append(.session(session.id), title: session.title, age: RelativeAge.label(for: session.updatedAt, now: now))
+            append(.session(session.id), title: session.title, age: RelativeAge.label(for: session.updatedAt, now: now),
+                   running: runningSessionIDs.contains(session.id))
         }
         return entries
     }
