@@ -68,5 +68,20 @@ import YeetService
         #expect(report["sessionId"] == .string("cache-1"))
         #expect(report["attempts"] == .integer(1))
     }
+
+    /// `memory reconcile` prints the Rust report shape. With default settings nothing is captured and nothing is
+    /// backfilled.
+    @Test func memoryReconcileReportsRustShape() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+
+        let cli = CLICommands(config: ConfigStore(directory: root), workspace: workspace)
+        let output = try await cli.run(["memory", "reconcile"])
+        let report = try JSONValue(parsing: Data(output.joined(separator: "\n").utf8))
+        #expect(report["captured"] == .integer(0))
+        #expect(report["historicalBackfill"] == .bool(false))
+    }
     #endif
 }

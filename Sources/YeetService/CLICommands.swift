@@ -12,7 +12,8 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
     public var description: String { message }
 }
 
-/// The subcommands of `src/cli.rs` that work on config, files and sessions: `theme`, `model`, `extension` and `cache`.
+/// The subcommands of `src/cli.rs` that work on config, files and sessions: `theme`, `model`, `extension`, `cache` and
+/// `memory reconcile`.
 /// Each returns the lines `yeet` prints, so the executable and the tests share one path. Other subcommands depend on
 /// modules that are not ported yet, so they are refused by name rather than guessed at.
 public struct CLICommands {
@@ -21,7 +22,7 @@ public struct CLICommands {
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "doctor", "install", "uninstall", "update", "memory", "memories", "run", "agent", "auth",
+        "doctor", "install", "uninstall", "update", "memories", "run", "agent", "auth",
         "usage", "provider", "providers", "endpoint", "endpoints", "skill", "skills",
         "mcp", "mcpserver", "search", "sandbox",
     ]
@@ -52,6 +53,8 @@ public struct CLICommands {
             return try ExtensionCLI(config: config, workspace: workspace).run(rest)
         case "cache":
             return try await cache(rest)
+        case "memory":
+            return try await memory(rest)
         case let command where Self.unportedCommands.contains(command):
             throw CLIError("'\(command)' is not ported to the Swift harness yet")
         case let command:
@@ -81,6 +84,23 @@ public struct CLICommands {
             }
         }
         report = Self.withSessionFields(report, session)
+        return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
+    }
+
+    /// `yeet memory reconcile`: retries the eligible committed runs of this workspace's sessions into the memory store and
+    /// prints how many were captured. It never backfills history from before whole-session capture was enabled. The other
+    /// `memory` subcommands are not ported yet.
+    private func memory(_ args: [String]) async throws -> [String] {
+        guard args == ["reconcile"] else {
+            throw CLIError("Usage: yeet memory reconcile (other memory subcommands are not ported yet)")
+        }
+        let sessions = SessionStore(configDirectory: config.directory)
+        let store = try MemoryStore(directory: config.directory.appendingPathComponent("memory", isDirectory: true))
+        let captured = try await store.reconcileWorkspace(sessions: sessions, workspace: workspace)
+        let report = JSONValue.object([
+            JSONMember("captured", .integer(Int64(captured))),
+            JSONMember("historicalBackfill", .bool(false)),
+        ])
         return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
     }
 
