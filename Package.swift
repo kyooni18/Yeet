@@ -15,6 +15,7 @@ let package = Package(
     products: [
         .library(name: "YeetCore", targets: ["YeetCore"]),
         .library(name: "YeetService", targets: ["YeetService"]),
+        .executable(name: "yeet-tui", targets: ["YeetTUI"]),
     ],
     dependencies: [
         .package(path: "../GenericAI"),
@@ -42,6 +43,20 @@ let package = Package(
                 .unsafeFlags(["-fno-modules", "-Wno-shorten-64-to-32"], .when(platforms: [.macOS, .iOS])),
             ]
         ),
+        // The C surface the Swift TUI calls. It is a separate target so Swift never imports the PDCurses headers, whose
+        // names clash with the Apple SDK's curses (see CPDCurses).
+        .target(
+            name: "CYeetTUI",
+            dependencies: ["CPDCurses"],
+            path: "Sources/CYeetTUI",
+            cSettings: [
+                .define("PDC_WIDE"),
+                .define("PDC_FORCE_UTF8"),
+                // Clang modules are off on Apple for the same reason as in CPDCurses: this file includes <pdcurses.h>.
+                .unsafeFlags(["-fno-modules"], .when(platforms: [.macOS, .iOS])),
+            ]
+        ),
+        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI"]),
         .target(name: "YeetCore", dependencies: [
             .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),

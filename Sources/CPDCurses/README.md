@@ -16,7 +16,7 @@ Not vendored: the other ports (ncurses, x11, sdl, gl, dos, os2, mac, plan9, fb, 
 ## Deviations from upstream
 
 - `curses.h`, `panel.h`, and `term.h` are renamed to `pdcurses.h`, `pdcpanel.h`, and `pdcterm.h`. The Apple SDK ships all three names as system headers, and the clashing declarations broke the macOS build. Every `#include` of the renamed headers in the vendored sources is rewritten to match.
-- On macOS and iOS the target builds with `-fno-modules` and `-Wno-shorten-64-to-32` (see `Package.swift`). With clang modules on, the SDK's Darwin module exports the system curses prototypes, and `pdcurses/getch.c` then fails to compile. SwiftPM rejects `unsafeFlags` in dependency packages, so this package cannot be consumed by another package until those flags are removed.
+- On macOS and iOS the target builds with `-fno-modules` and `-Wno-shorten-64-to-32` (see `Package.swift`). The `CYeetTUI` shim, which includes `pdcurses.h`, also builds with `-fno-modules`. With clang modules on, the SDK's Darwin module exports the system curses prototypes, and `pdcurses/getch.c` then fails to compile. SwiftPM rejects `unsafeFlags` in dependency packages, so this package cannot be consumed by another package until those flags are removed.
 
 ## Verification
 
