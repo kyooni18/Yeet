@@ -3,7 +3,7 @@
 - Status: Phase 0 (inventory) complete. Stop point: awaiting scope approval. No Phase 1 work has started.
 - Column rules (computed by the generator from each file): lines = lines in the file; pub_items = lines starting with a `pub` visibility modifier at any indent (includes `pub use`, fields and variants); tests = `#[test]` and `#[tokio::test]`; crates = a textual `name::` match, `extern crate name`, or (serde only) `#[serde(`. The crate rule can miss macro-only uses and can match a local module with the same name, so crate counts are approximate.
 - Date: 2026-11-27
-- Rust source: branch `yeet-swift-rewrite` at `f1fd286d`. Rust tree changed since HEAD: yes (7 paths).
+- Rust source: branch `yeet-swift-rewrite` at `6d256937`. Rust tree changed since HEAD: yes (7 paths).
 - Generator: `yeet-swift/tools/gen_parity_matrix.py`. Inputs: `yeet-swift/docs/parity/inventory.tsv` and `files.txt`. Every count below is computed by the generator. Re-run after the Rust tree or the inventory changes.
 
 ## 1. Legend
@@ -29,8 +29,8 @@ Phases:
 
 - In-scope Rust files: **324** (`src/` 70, `Harness/` 148, `UI/` 43, `Platforms/` 63). Per-file list in section 13.
 - In-scope lines (total, including tests): **121,748**. Rust `#[test]` functions in scope: **607**.
-- Row classes: PORT 243, REPLACE 42, DROP 6, DECIDE 33. Unclassified rows: 0 (the generator aborts otherwise).
-- Rows blocked on a decision (DECIDE): **33**. These resolve when D1 to D18 are answered.
+- Row classes: PORT 242, REPLACE 43, DROP 6, DECIDE 33. Unclassified rows: 0 (the generator aborts otherwise).
+- Rows blocked on a decision (DECIDE): **33**. These resolve when D1 to D19 are answered.
 - Files over 1,200 total lines: 17. Files without a `//!` module doc in their first 80 lines: 67. `docs/CODEBASE.md` requires one on every module.
 - `Platforms/mod.rs` was missing from the first listing. `src/lib.rs` compiles it through `#[path]`, so it was added to `inventory.tsv` and `files.txt` in this phase. The generator checks that every `#[path]` module is in the inventory.
 
@@ -38,7 +38,7 @@ Phases:
 
 | Area | Files | Lines | #[test] | PORT | REPLACE | DROP | DECIDE |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| src | 25 | 17,370 | 76 | 10 | 4 | 3 | 8 |
+| src | 25 | 17,370 | 76 | 9 | 5 | 3 | 8 |
 | src/remote | 10 | 4,918 | 17 | 3 | 1 | 0 | 6 |
 | src/mcp_server | 8 | 4,852 | 10 | 4 | 0 | 0 | 4 |
 | src/shell | 5 | 2,440 | 23 | 0 | 0 | 0 | 5 |
@@ -59,7 +59,7 @@ Phases:
 | UI | 43 | 12,212 | 58 | 43 | 0 | 0 | 0 |
 | Platforms/(top level) | 1 | 2 | 0 | 0 | 1 | 0 | 0 |
 | Platforms/tui | 62 | 25,966 | 158 | 26 | 36 | 0 | 0 |
-| **Total** | **324** | **121,748** | **607** | 243 | 42 | 6 | 33 |
+| **Total** | **324** | **121,748** | **607** | 242 | 43 | 6 | 33 |
 
 ### 2.2 By phase
 
@@ -102,7 +102,7 @@ Each decision lists the context (computed from the inventory and the repository)
 ### D5. tree-sitter: where it is used and whether it returns
 
 - Context: tree-sitter grammars in Cargo.toml: 8 (bash, c, cpp, javascript, python, rust, swift, typescript). Importers: tree_sitter `Harness/tools/symbols.rs`, `Harness/tools/syntax_edit.rs`, `src/shell/parse.rs`; tree_sitter_bash `src/shell/parse.rs`. `ShellPolicy.swift`'s header says it replaces tree-sitter-bash with a hand-written tokenizer. `Symbols.swift`'s header says Yeet uses tree-sitter for Rust, TypeScript and JavaScript only; YeetCore uses a language-table lexer. Those are not equivalent.
-- Recommendation: Vendor the tree-sitter C runtime and C grammars in a SwiftPM C target. Exclude tree-sitter-cpp unless the locked version stays C-only (section 6). Keep the hand shell tokenizer only if fixtures show identical allow and deny results on the Rust corpus.
+- Recommendation: Vendor the tree-sitter C runtime and C grammars in a SwiftPM C target. Exclude tree-sitter-cpp unless the locked version stays C-only (section 6). Keep the hand shell tokenizer only if fixtures show identical allow and deny results on the Rust corpus. Two sub-decisions from the file-tools assessment still need sign-off. F6: keep the five tree-sitter declaration edit kinds in the always-on tool schema (recommended for Phase 3 parity, with schema tokens measured in Phase 7), or move them behind a capability. F11: share one language table between semantic edits and outline/find_symbol (recommended; it adds py, c, cpp and swift to symbol lookup as a Phase 7 fixture delta), or keep semantic edits limited to Rust, TypeScript and JavaScript.
 
 ### D6. Per-OS sandbox enforcement
 
@@ -151,7 +151,7 @@ Each decision lists the context (computed from the inventory and the repository)
 
 ### D15. Extensions, skyline, jobs
 
-- Context: `src/extensions.rs` first //! line: "(no module doc)". Top-level `Extensions/` holds 1 file(s); `skyline/` has 43 files and `docs/shared-runtime.md` calls Skyline a separate deployment/service capability; `jobs/` holds dated directories (for example 2026-09-19__13-21-25).
+- Context: `src/extensions.rs` first //! line: "(no module doc)". Top-level `Extensions/` holds 1 file(s); `skyline/` has 0 files and `docs/shared-runtime.md` calls Skyline a separate deployment/service capability; `jobs/` holds dated directories (for example 2026-09-19__13-21-25).
 - Recommendation: Out of scope. Confirm what `jobs/` is before anyone reads it as source.
 
 ### D16. Parity oracle: fixtures, not 1:1 unit tests
@@ -168,6 +168,11 @@ Each decision lists the context (computed from the inventory and the repository)
 
 - Context: `src/debate.rs`, `src/debate/`, `Harness/service/debate_context.rs`, `Harness/service/debate_runtime.rs`; `src/web_search/install.rs` and `src/web_search/setup.rs`.
 - Recommendation: Keep debate in Phase 6 as a PORT. Treat the web search installer and setup as DECIDE until you confirm they are wanted.
+
+### D19. File edit engine: replace the TypeScript edit daemon with in-process Swift
+
+- Context: `src/edit.rs` (REPLACE, not PORT) and `RuntimeSource/src/edit-backend/` (14 TypeScript files, 2,111 lines) run the edit daemon over NDJSON on stdio. A self-anchored replaceText today costs 3 full-file reads and 4 IPC round trips (FILE_TOOLS_ASSESSMENT.md F1). The daemon's `s_` snapshot handles are internal and are not part of the public contract. Its `57:a1b2|code` anchors (F2) use a different mark format from the 2-letter `57qk|code` form that the Rust front end uses.
+- Recommendation: Adopt an in-process Swift `EditTransaction` (Sources/YeetCore/Tools/Files/). Keep the snapshot store limits, journal format and recovery in spec section 5.13. Keep the model-facing contracts: public `r_` handles, 2-letter line marks, and the existing error texts. Phase 7 fixtures must record the intentional deltas listed in spec section 12.8. Status: adopted from the file-tools assessment; formal sign-off is still needed before Phase 3 codegen.
 
 Also needing a decision but not a numbered item: the canonical JSON writer. Swift `Encodable` does not preserve field order and Rust `serde_json` does. Byte-level compatibility of session files and remote frames needs an ordered writer in Phase 1. See section 8.
 
@@ -283,27 +288,25 @@ Not classified as Rust-to-Swift work in Phases 1 to 7 unless a decision moves it
 
 | Path | Files | Code files | Code lines | Disposition |
 |---|---:|---:|---:|---|
-| `RuntimeSource` | 310 | 200 | 30,869 | Node provider sidecar (TypeScript) and yeet-runtime binary; D1, fixture oracle |
-| `web` | 282 | 105 | 10,537 | Web client and Playwright specs; D2 (remote UI); oracle for remote behavior |
-| `native` | 70 | 33 | 3,473 | Tauri 2 host (native/src-tauri); D8 |
-| `frontend` | 29 | 11 | 2,185 | Frontend workspace; AGENTS.md names frontend/react-native as the primary frontend; D10 |
+| `RuntimeSource` | 113 | 104 | 22,979 | Node provider sidecar (TypeScript) and yeet-runtime binary; the TypeScript edit daemon in edit-backend/ is replaced in-process (D19); D1, fixture oracle |
+| `web` | 132 | 104 | 10,572 | Web client and Playwright specs; D2 (remote UI); oracle for remote behavior |
+| `native` | 64 | 33 | 3,516 | Tauri 2 host (native/src-tauri); D8 |
+| `frontend` | 23 | 11 | 2,185 | Frontend workspace; AGENTS.md names frontend/react-native as the primary frontend; D10 |
 | `Scripts` | 10 | 10 | 1,244 | Install, release and lifecycle scripts, Linux container test; D13, D17 |
-| `third_party` | 26 | 14 | 1,154 | Vendored open-computer-use; D14 |
 | `examples` | 9 | 9 | 937 | Rust examples; ui_*_fixture examples are golden-frame sources for P5 (D16) |
-| `benchmarks` | 15 | 10 | 486 | Terminal-bench scripts and Python; not ported |
+| `benchmarks` | 14 | 10 | 486 | Terminal-bench scripts and Python; not ported |
 | `install.sh` | 1 | 1 | 377 | Installer; D13 |
-| `tests` | 2 | 1 | 275 | Rust integration tests; fixture source for D16 |
 | `install.ps1` | 1 | 1 | 199 | Installer; D13 |
 | `build.rs` | 1 | 1 | 171 | Embeds the web dist when YEET_EXPERIMENTAL_WEBUI is 1 (dist from YEET_FRONTEND_DIST, default web/dist); D2 |
 | `docs` | 36 | 1 | 142 | Architecture and contract docs; D10 |
 | `Platforms/web` | 1 | 1 | 134 |  |
-| `vune-native-site` | 13 | 3 | 125 | Vune UI demo site and tarball; not Yeet code |
-| `.claude` | 1 | 0 | 0 | Local agent settings; not product code |
+| `vune-native-site` | 9 | 3 | 125 | Vune UI demo site and tarball; not Yeet code |
+| `.claude` | 0 | 0 | 0 | Local agent settings; not product code |
 | `.dockerignore` | 1 | 0 | 0 | Docker ignore list (tracked); not ported; the Linux image is D17 |
 | `.doctor-process-output.txt` | 1 | 0 | 0 | Stray tracked text file at the repo root; not source; not ported |
 | `.env` | 1 | 0 | 0 | Git-ignored local environment file; contents deliberately not read; not ported |
 | `.env.example` | 1 | 0 | 0 | Tracked environment variable template; not ported |
-| `.github` | 5 | 0 | 0 | CI, native and release workflows; D17 |
+| `.github` | 4 | 0 | 0 | CI, native and release workflows; D17 |
 | `.gitignore` | 1 | 0 | 0 | Ignore rules |
 | `.pi` | not measured | not measured | not measured | Untracked local directory; not measured; not ported |
 | `.tracked-child-check.txt` | 1 | 0 | 0 | Stray text file at the repo root; not source; not ported; the owner should decide whether to delete it |
@@ -323,17 +326,19 @@ Not classified as Rust-to-Swift work in Phases 1 to 7 unless a decision moves it
 | `Dockerfile` | 1 | 0 | 0 | Linux verification image; D17 |
 | `Extensions` | 1 | 0 | 0 | Extension sample tree; D15 |
 | `LICENSE.txt` | 1 | 0 | 0 | License |
-| `MCP` | 1 | 0 | 0 | MCP directory; no source files (only .DS_Store) |
+| `MCP` | 0 | 0 | 0 | MCP directory; no source files (only .DS_Store) |
 | `README.md` | 1 | 0 | 0 | Project readme |
-| `Sources` | 2 | 0 | 0 | Placeholder directory (only .DS_Store); no code |
+| `Sources` | 0 | 0 | 0 | Placeholder directory (only .DS_Store); no code |
 | `TUI_WHITEBOARD.md` | 1 | 0 | 0 | TUI behavior notes; source for section 12 |
 | `YEET.md` | 1 | 0 | 0 | Project memo for agents; not ported |
-| `app` | 5 | 0 | 0 | UI design placeholder (app/ui/README.md says the UI is not yet designed); no code |
+| `app` | 3 | 0 | 0 | UI design placeholder (app/ui/README.md says the UI is not yet designed); no code |
 | `home-mockup.png` | 1 | 0 | 0 | Reference image for the Home view; P5 reference |
 | `home-preview.png` | 1 | 0 | 0 | Reference image for the Home view; P5 reference |
-| `jobs` | 2063 | 0 | 0 | Dated directories of run output, not source; D15 |
-| `skyline` | 43 | 0 | 0 | Skyline runtime data and config; separate per docs/shared-runtime.md; D15 |
+| `jobs` | 2028 | 0 | 0 | Dated directories of run output, not source; D15 |
+| `skyline` | 0 | 0 | 0 | Skyline runtime data and config; separate per docs/shared-runtime.md; D15 |
 | `target` | not measured | not measured | not measured | Git-ignored Cargo build output; not measured |
+| `tests` | 0 | 0 | 0 | Rust integration tests; fixture source for D16 |
+| `third_party` | 0 | 0 | 0 | Vendored open-computer-use; D14 |
 
 Plus the in-scope trees `src/`, `Harness/`, `UI/` and `Platforms/tui/` (section 2). `Platforms/mod.rs` is in scope (section 2).
 
@@ -344,7 +349,7 @@ Existing package: sibling checkout `../YeetCore` (outside this repository; `swif
 | YeetCore file | Lines | Rust counterpart | Status |
 |---|---:|---|---|
 | `Compaction.swift` | 54 | Harness/agent compaction; simplified single-summary form | partial |
-| `FileEdit.swift` | 435 | src/edit.rs; Harness/tools/editing.rs without semantic or tree-sitter edits | partial |
+| `FileEdit.swift` | 435 | src/edit.rs (replaced in-process, D19); Harness/tools/editing.rs without semantic or tree-sitter edits | partial |
 | `FileTools.swift` | 165 | Harness/tools/io.rs subset | partial |
 | `Harness.swift` | 355 | Harness/agent/* engine | partial |
 | `Hashing.swift` | 13 | sha2 usage | partial; CryptoKit / swift-crypto |
@@ -448,7 +453,7 @@ All 324 files from `files.txt`, grouped by area. `Prod` counts production lines 
 | `src/computer_use.rs` | 142 | 142 | 5 | 0 | DECIDE | - | - | D14 | anyhow, serde_json, tempfile, uuid | desktop control | Installation of the independent Open Computer Use runtime for the bui… |
 | `src/config.rs` | 400 | 372 | 28 | 1 | PORT | P1 | YeetCore/Config |  | anyhow, serde, serde_json, tempfile |  |  |
 | `src/debate.rs` | 1411 | 1409 | 114 | 0 | PORT | P6 | YeetCore/Debate | D18 | anyhow, serde, serde_json |  | Fixed-stage debate with isolated advocates and order-balanced jury ba… |
-| `src/edit.rs` | 422 | 422 | 68 | 0 | PORT | P3 | YeetCore/Tools (FileEdit) |  | anyhow, serde, serde_json, uuid | partial overlap with FileEdit.swift (section 8) |  |
+| `src/edit.rs` | 422 | 422 | 68 | 0 | REPLACE | P3 | YeetCore/Tools/Files (EditTransaction, LineAnchor… | D19 | anyhow, serde, serde_json, uuid | replaced by an in-process Swift edit engine; the TypeScript edit daemon is removed (FILE_TOOLS_ASSESSMENT.md … |  |
 | `src/extensions.rs` | 935 | 935 | 59 | 0 | DECIDE | - | - | D15 | anyhow, chrono, dirs, serde, serde_json | extension loader |  |
 | `src/general.rs` | 835 | 835 | 7 | 0 | DECIDE | P3 | YeetCore/Documents | D4 | anyhow, calamine, csv, pdf_extract, quick_xml, serde_json, … | document readers and archives; see crates column |  |
 | `src/harness_ffi.rs` | 237 | 237 | 7 | 0 | DECIDE | - | (none) | D8 | serde_json | FFI surface for the native host; role in the First //! column | C ABI for embedding the frontend-neutral Yeet harness in native hosts. |

@@ -93,6 +93,16 @@ def git(*args):
         return ""
 
 
+def visible_files(rel):
+    """Tracked plus untracked, non-ignored files under a repo-relative directory.
+
+    Build and test output (node_modules, test-results, playwright-report) is git-ignored,
+    so these counts do not change with local runs.
+    """
+    listing = git("ls-files", "-co", "--exclude-standard", "--", rel)
+    return [REPO / p for p in listing.splitlines() if p and not set(Path(p).parts) & SKIP_DIRS]
+
+
 # ---- src/ ----------------------------------------------------------------------
 EXACT.update({
     "src/actions.rs": drop("re-export shim"),
@@ -114,7 +124,7 @@ EXACT.update({
     "src/general.rs": decide("YeetCore/Documents", P3, "D4", "document readers and archives; see crates column"),
     "src/computer_use.rs": decide("-", "-", "D14", "desktop control"),
     "src/extensions.rs": decide("-", "-", "D15", "extension loader"),
-    "src/edit.rs": port("YeetCore/Tools (FileEdit)", P3, "", "partial overlap with FileEdit.swift (section 8)"),
+    "src/edit.rs": repl("YeetCore/Tools/Files (EditTransaction, LineAnchors, TextEditLowering)", P3, "D19", "replaced by an in-process Swift edit engine; the TypeScript edit daemon is removed (FILE_TOOLS_ASSESSMENT.md F1)"),
     "src/sandbox_cli.rs": port("YeetCore/Sandbox", P3, "D6", ""),
     "src/shell.rs": decide("YeetCore/Shell", P3, "D6, D7", "process spawning and sandbox enforcement; see crates column"),
     "src/web_search.rs": port("YeetCore/Web", P3, "", ""),
@@ -323,7 +333,7 @@ OUT_OF_SCOPE_NOTES = {
     "jobs": "Dated directories of run output, not source; D15",
     "MCP": "MCP directory; no source files (only .DS_Store)",
     "native": "Tauri 2 host (native/src-tauri); D8",
-    "RuntimeSource": "Node provider sidecar (TypeScript) and yeet-runtime binary; D1, fixture oracle",
+    "RuntimeSource": "Node provider sidecar (TypeScript) and yeet-runtime binary; the TypeScript edit daemon in edit-backend/ is replaced in-process (D19); D1, fixture oracle",
     "Scripts": "Install, release and lifecycle scripts, Linux container test; D13, D17",
     "skyline": "Skyline runtime data and config; separate per docs/shared-runtime.md; D15",
     "Sources": "Placeholder directory (only .DS_Store); no code",
@@ -794,8 +804,7 @@ def main():
             node_files += 1
             node_cases += len(re.findall(r"\b(?:test|it)\s*\(", read(p)))
 
-    web_specs = sum(1 for p in walk_files(REPO / "web", SKIP_DIRS)
-                    if re.search(r"\.spec\.(ts|tsx|js)$", p))
+    web_specs = sum(1 for p in visible_files("web") if re.search(r"\.spec\.(ts|tsx|js)$", str(p)))
     ycore_total = sum(ycore_tests.values())
 
     # Cargo dependency reachability
@@ -913,7 +922,7 @@ def main():
         full = REPO / name
         if full.is_dir():
             files = code_files = code_lines = 0
-            for p in walk_files(full, SKIP_DIRS):
+            for p in visible_files(name):
                 files += 1
                 if os.path.splitext(p)[1] in CODE_EXT:
                     code_files += 1
@@ -929,7 +938,7 @@ def main():
         if name in ("tui", ".DS_Store") or not full.is_dir():
             continue
         files = code_files = code_lines = 0
-        for p in walk_files(full, SKIP_DIRS):
+        for p in visible_files("Platforms/" + name):
             files += 1
             if os.path.splitext(p)[1] in CODE_EXT:
                 code_files += 1
@@ -981,7 +990,7 @@ def main():
     w("- Row classes: PORT " + str(class_count["PORT"]) + ", REPLACE " + str(class_count["REPLACE"]) +
       ", DROP " + str(class_count["DROP"]) + ", DECIDE " + str(class_count["DECIDE"]) +
       ". Unclassified rows: 0 (the generator aborts otherwise).")
-    w("- Rows blocked on a decision (DECIDE): **" + str(len(decide_rows)) + "**. These resolve when D1 to D18 are answered.")
+    w("- Rows blocked on a decision (DECIDE): **" + str(len(decide_rows)) + "**. These resolve when D1 to D19 are answered.")
     w("- Files over 1,200 total lines: " + str(len(big)) + ". Files without a `//!` module doc in their first 80 lines: " +
       str(len(no_doc)) + ". `docs/CODEBASE.md` requires one on every module.")
     w("- `Platforms/mod.rs` was missing from the first listing. `src/lib.rs` compiles it through `#[path]`, so it was added to `inventory.tsv` and `files.txt` in this phase. The generator checks that every `#[path]` module is in the inventory.")
@@ -1046,7 +1055,7 @@ def main():
         ("D5", "tree-sitter: where it is used and whether it returns",
          "tree-sitter grammars in Cargo.toml: " + str(n_grammars) + " (" + grammar_short + "). Importers: tree_sitter " +
          uses("tree_sitter") + "; tree_sitter_bash " + uses("tree_sitter_bash") + ". `ShellPolicy.swift`'s header says it replaces tree-sitter-bash with a hand-written tokenizer. `Symbols.swift`'s header says Yeet uses tree-sitter for Rust, TypeScript and JavaScript only; YeetCore uses a language-table lexer. Those are not equivalent.",
-         "Vendor the tree-sitter C runtime and C grammars in a SwiftPM C target. Exclude tree-sitter-cpp unless the locked version stays C-only (section 6). Keep the hand shell tokenizer only if fixtures show identical allow and deny results on the Rust corpus."),
+         "Vendor the tree-sitter C runtime and C grammars in a SwiftPM C target. Exclude tree-sitter-cpp unless the locked version stays C-only (section 6). Keep the hand shell tokenizer only if fixtures show identical allow and deny results on the Rust corpus. Two sub-decisions from the file-tools assessment still need sign-off. F6: keep the five tree-sitter declaration edit kinds in the always-on tool schema (recommended for Phase 3 parity, with schema tokens measured in Phase 7), or move them behind a capability. F11: share one language table between semantic edits and outline/find_symbol (recommended; it adds py, c, cpp and swift to symbol lookup as a Phase 7 fixture delta), or keep semantic edits limited to Rust, TypeScript and JavaScript."),
         ("D6", "Per-OS sandbox enforcement",
          "Seatbelt (`sandbox-exec`) call sites in Rust: " + fl(sandbox_rust, 8) + ". In YeetCore: " + fl(ycore_sandbox_hits, 8) +
          ". Linux nono: " + uses("nono") + ". Windows io_harness: " + uses("io_harness") +
@@ -1103,6 +1112,9 @@ def main():
         ("D18", "Optional features: debate, web search installer and setup",
          "`src/debate.rs`, `src/debate/`, `Harness/service/debate_context.rs`, `Harness/service/debate_runtime.rs`; `src/web_search/install.rs` and `src/web_search/setup.rs`.",
          "Keep debate in Phase 6 as a PORT. Treat the web search installer and setup as DECIDE until you confirm they are wanted."),
+        ("D19", "File edit engine: replace the TypeScript edit daemon with in-process Swift",
+         "`src/edit.rs` (REPLACE, not PORT) and `RuntimeSource/src/edit-backend/` (14 TypeScript files, 2,111 lines) run the edit daemon over NDJSON on stdio. A self-anchored replaceText today costs 3 full-file reads and 4 IPC round trips (FILE_TOOLS_ASSESSMENT.md F1). The daemon's `s_` snapshot handles are internal and are not part of the public contract. Its `57:a1b2|code` anchors (F2) use a different mark format from the 2-letter `57qk|code` form that the Rust front end uses.",
+         "Adopt an in-process Swift `EditTransaction` (Sources/YeetCore/Tools/Files/). Keep the snapshot store limits, journal format and recovery in spec section 5.13. Keep the model-facing contracts: public `r_` handles, 2-letter line marks, and the existing error texts. Phase 7 fixtures must record the intentional deltas listed in spec section 12.8. Status: adopted from the file-tools assessment; formal sign-off is still needed before Phase 3 codegen."),
     ]
     for did, title, ctx, rec in decisions:
         w("### " + did + ". " + title)
@@ -1212,7 +1224,7 @@ def main():
         "Hashing.swift": ("sha2 usage", "partial; CryptoKit / swift-crypto"),
         "PathRules.swift": ("Harness/tools/paths.rs (lexical checks)", "partial"),
         "FileTools.swift": ("Harness/tools/io.rs subset", "partial"),
-        "FileEdit.swift": ("src/edit.rs; Harness/tools/editing.rs without semantic or tree-sitter edits", "partial"),
+        "FileEdit.swift": ("src/edit.rs (replaced in-process, D19); Harness/tools/editing.rs without semantic or tree-sitter edits", "partial"),
         "Harness.swift": ("Harness/agent/* engine", "partial"),
         "ShellPolicy.swift": ("src/shell/parse.rs and policy.rs; hand tokenizer instead of tree-sitter-bash", "DIVERGENT, security-sensitive (D5)"),
         "ShellProcess.swift": ("process groups and signals for shell jobs; Windows refused", "partial"),
