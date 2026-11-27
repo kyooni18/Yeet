@@ -31,8 +31,8 @@ All of these are also readable from `config.json` (`promptCache`, `compactAtToke
 ## Web tools
 `h.useWebTools(backend)` adds `web_search` and `web_read`, backed by the same services as Yeet: `ExaSearch()` (Exa's public MCP endpoint, no key), `SearXNGSearch(baseURL:)` (your instance with JSON format enabled), or `ChainedSearch([ExaSearch(), SearXNGSearch(baseURL: …)])` for Yeet's auto order. Searches run in-process, not through `run_shell`, because the sandbox has no network.
 - `web_search`: one call takes up to 4 `queries` with 1–8 results each. `timeRange`, `language` and `page` are SearXNG-only; Exa refuses them, so a chain sends those calls to SearXNG.
-- `web_read`: fetches only URLs that a `web_search` in this session returned. Allows http(s) only, refuses credentials, localhost and private or reserved IP literals, re-checks redirects, and accepts text content types only. Returns 2,000–4,000 characters per call (`offset` continues) wrapped as untrusted data.
-- Limits: hostnames are not resolved, so a public name that points at a private address is not blocked (Yeet resolves DNS first). Search queries are sent to the backend.
+- `web_read`: fetches only URLs that a `web_search` in this session returned. Allows http(s) only, refuses credentials, localhost and hosts that resolve to private or reserved addresses, re-checks redirects, and accepts text content types only. Returns 2,000–4,000 characters per call (`offset` continues) wrapped as untrusted data.
+- Limits: every address a host resolves to must be public (as in Yeet), checked for each redirect too. The fetch resolves the host again when it connects, so a DNS-rebinding race is not closed. Search queries are sent to the backend.
 
 ## Code symbols (multi-language)
 

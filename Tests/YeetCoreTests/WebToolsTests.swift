@@ -32,5 +32,7 @@ import Testing
             #expect(throws: WebError.self) { _ = try WebURLPolicy.check(bad) }
         }
         #expect((try? WebURLPolicy.check("https://www.swift.org/blog/")) != nil)
+        // A trailing-dot name bypasses the name check; the DNS check must still refuse it (localhost resolves to 127.0.0.1).
+        #expect(throws: WebError.self) { try WebURLPolicy.checkResolved(URL(string: "http://localhost./")!) }
     }
 }

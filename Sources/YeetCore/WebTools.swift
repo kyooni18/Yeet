@@ -3,6 +3,15 @@ import GenericAI
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(WinSDK)
+import WinSDK
+#endif
 
 // Web search for the harness: `web_search` and `web_read`, backed by the same services as Yeet
 // (Exa's public MCP endpoint and a SearXNG instance). Nothing is added by default; opt in with
@@ -269,6 +278,7 @@ public final class WebTools: @unchecked Sendable {
             throw WebError("web_read only reads URLs returned by web_search in this session; pass one exactly as returned")
         }
         let url = try WebURLPolicy.check(raw)
+        try WebURLPolicy.checkResolved(url)
         let maxChars = min(max(a["maxChars"]?.int ?? 4_000, 2_000), 4_000)
         let offset = max(a["offset"]?.int ?? 0, 0)
         let page = try await fetch(url)
@@ -330,6 +340,37 @@ enum WebURLPolicy {
         return url
     }
 
+    /// Resolves the host and refuses it if any returned address is non-public. Fails closed if resolution fails.
+    /// Blocking: `getaddrinfo` runs on the calling thread.
+    static func checkResolved(_ url: URL) throws {
+        guard var host = url.host?.lowercased(), !host.isEmpty else { throw WebError("web_read URL has no host") }
+        if host.hasPrefix("[") && host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        for address in try addresses(of: host) where isNonPublic(address) {
+            throw WebError("web_read refuses hosts that resolve to local or private network addresses")
+        }
+    }
+
+    static func addresses(of host: String) throws -> [String] {
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        var result: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &result) == 0, let first = result else {
+            throw WebError("web_read could not resolve \(host)")
+        }
+        defer { freeaddrinfo(first) }
+        var out: [String] = []
+        var node: UnsafeMutablePointer<addrinfo>? = first
+        while let ai = node {
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(ai.pointee.ai_addr, ai.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 {
+                out.append(String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+            }
+            node = ai.pointee.ai_next
+        }
+        guard !out.isEmpty else { throw WebError("web_read could not resolve \(host)") }
+        return out
+    }
+
     static func isNonPublic(_ host: String) -> Bool {
         if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") { return true }
         if host.contains(":") {
@@ -362,7 +403,8 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         do {
-            _ = try WebURLPolicy.check(request.url?.absoluteString ?? "")
+            let url = try WebURLPolicy.check(request.url?.absoluteString ?? "")
+            try WebURLPolicy.checkResolved(url)
             completionHandler(request)
         } catch {
             lock.withLock { refused = "\(error)" }
