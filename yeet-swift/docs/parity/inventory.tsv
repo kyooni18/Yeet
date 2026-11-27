@@ -1,0 +1,325 @@
+path	lines	pub_items	tests	crates
+Harness/agent.rs	575	5	0	anyhow serde_json
+Harness/agent/api.rs	116	22	0	serde_json
+Harness/agent/cache.rs	942	7	6	serde_json sha2
+Harness/agent/cache/tests.rs	547	0	17	
+Harness/agent/cache/wire_tests.rs	76	0	2	
+Harness/agent/context.rs	941	25	8	anyhow serde serde_json tempfile uuid
+Harness/agent/continuity_tests.rs	503	0	8	serde_json tempfile
+Harness/agent/coordinator_support.rs	236	11	0	anyhow serde_json
+Harness/agent/goal.rs	467	42	8	serde serde_json
+Harness/agent/history.rs	133	3	4	
+Harness/agent/history/tests.rs	591	0	14	serde_json
+Harness/agent/hooks.rs	258	6	2	serde serde_json tempfile
+Harness/agent/job.rs	342	2	0	serde_json uuid
+Harness/agent/limits.rs	14	7	0	
+Harness/agent/loop_budget.rs	290	15	6	
+Harness/agent/model_stream.rs	158	9	0	anyhow
+Harness/agent/nested_instructions.rs	224	1	1	tempfile
+Harness/agent/phase.rs	93	9	1	
+Harness/agent/policy.rs	4	1	0	
+Harness/agent/progress.rs	386	6	4	serde_json
+Harness/agent/repo_context.rs	48	2	1	
+Harness/agent/request_assembly.rs	199	44	0	anyhow serde_json
+Harness/agent/session.rs	110	7	0	anyhow uuid
+Harness/agent/session_controls.rs	362	25	3	anyhow serde_json uuid
+Harness/agent/tool_discovery.rs	293	11	3	serde_json
+Harness/agent/tool_protocol.rs	1042	6	6	serde_json uuid
+Harness/agent/tool_round.rs	309	35	0	anyhow serde_json
+Harness/agent/turn_setup.rs	386	19	3	serde_json tempfile
+Harness/agent/turn_state.rs	1012	24	4	serde_json
+Harness/agent/turn_state/write_observation_tests.rs	38	0	1	serde_json
+Harness/agents/actions.rs	227	1	1	serde serde_json
+Harness/agents/group/commands.rs	114	6	2	anyhow serde_json
+Harness/agents/group/control_commands.rs	69	8	0	serde_json
+Harness/agents/group/mod.rs	24	7	0	
+Harness/agents/group/policy.rs	39	4	0	
+Harness/agents/group/runtime.rs	725	37	0	anyhow chrono
+Harness/agents/group/scheduler.rs	78	2	1	anyhow
+Harness/agents/group/snapshot.rs	83	3	0	serde_json
+Harness/agents/group/state.rs	283	44	0	chrono serde uuid
+Harness/agents/group/tests.rs	454	0	10	anyhow serde_json
+Harness/agents/group/worker.rs	321	6	0	anyhow
+Harness/agents/group/workspace.rs	14	1	0	serde
+Harness/agents/handle.rs	581	14	0	anyhow serde_json
+Harness/agents/member/mod.rs	14	3	0	
+Harness/agents/member/model.rs	89	17	0	anyhow serde
+Harness/agents/member/prompt.rs	31	2	1	
+Harness/agents/member/runtime.rs	263	16	0	anyhow
+Harness/agents/mod.rs	21	9	0	
+Harness/agents/registry.rs	172	10	0	anyhow
+Harness/agents/runtime/factory.rs	94	4	0	anyhow
+Harness/agents/runtime/mod.rs	8	2	0	
+Harness/agents/runtime/run_manager.rs	103	6	2	
+Harness/agents/state.rs	33	13	0	serde uuid
+Harness/agents/supervisor.rs	108	13	0	anyhow
+Harness/agents/task/mod.rs	5	1	0	
+Harness/agents/task/model.rs	109	20	1	serde uuid
+Harness/agents/tests.rs	50	0	2	anyhow
+Harness/core.rs	769	202	2	anyhow base64 serde serde_json uuid
+Harness/core/detached_requests.rs	75	4	1	
+Harness/core/mcp_runtime.rs	51	5	0	anyhow serde_json
+Harness/core/provider_bridge.rs	1062	65	0	anyhow serde serde_json
+Harness/core/runtime.rs	113	5	0	anyhow
+Harness/event_queue.rs	188	5	2	
+Harness/memory/capture.rs	237	2	0	anyhow chrono rusqlite serde_json sha2 uuid
+Harness/memory/chunking.rs	54	5	0	anyhow serde
+Harness/memory/cloud.rs	51	1	0	anyhow serde_json
+Harness/memory/embedding.rs	80	16	0	anyhow serde serde_json sha2
+Harness/memory/local.rs	192	5	1	anyhow candle_core candle_nn candle_transformers serde_json tokenizers
+Harness/memory/management.rs	316	18	0	anyhow
+Harness/memory/mod.rs	28	9	0	
+Harness/memory/model_install.rs	326	28	1	anyhow fs2 serde sha2 tempfile ureq
+Harness/memory/retrieval.rs	329	8	0	anyhow rusqlite serde serde_json
+Harness/memory/store.rs	631	19	0	anyhow chrono rusqlite serde_json sha2 uuid
+Harness/memory/tests.rs	496	0	7	tempfile
+Harness/memory/types.rs	194	58	0	anyhow serde
+Harness/mod.rs	227	32	2	anyhow tempfile uuid
+Harness/model.rs	796	264	1	chrono serde serde_json
+Harness/permission.rs	439	21	3	uuid
+Harness/resources/files.rs	223	25	1	serde tempfile
+Harness/resources/git.rs	249	16	0	
+Harness/resources/mod.rs	16	4	0	
+Harness/resources/refresh.rs	64	4	0	
+Harness/resources/review.rs	67	2	0	
+Harness/sandbox.rs	605	43	1	anyhow serde serde_json tempfile uuid
+Harness/service.rs	764	11	0	anyhow chrono serde_json uuid
+Harness/service/autonomy.rs	173	12	1	
+Harness/service/bootstrap.rs	68	1	0	
+Harness/service/capabilities.rs	286	4	0	
+Harness/service/commands.rs	758	7	0	
+Harness/service/debate_context.rs	333	4	0	serde_json
+Harness/service/debate_runtime.rs	708	1	0	anyhow serde_json
+Harness/service/events.rs	494	3	4	
+Harness/service/group_events.rs	107	1	0	serde_json
+Harness/service/input_context.rs	87	4	0	serde_json
+Harness/service/lifecycle.rs	449	11	0	anyhow
+Harness/service/persistence.rs	173	11	0	
+Harness/service/replay.rs	212	10	3	
+Harness/service/run.rs	735	11	3	serde_json tempfile
+Harness/service/service_methods.rs	110	4	0	
+Harness/service/settings.rs	605	18	0	url
+Harness/service/settings_support.rs	315	10	0	
+Harness/service/state.rs	744	37	6	
+Harness/service/sync.rs	119	15	0	
+Harness/service/tasks.rs	63	2	0	
+Harness/service/titles.rs	228	10	1	
+Harness/service/transport.rs	193	11	0	anyhow dirs serde_json
+Harness/session_store.rs	1302	57	16	anyhow chrono fs2 serde serde_json sha2 tempfile uuid
+Harness/session_store/events.rs	217	7	0	serde serde_json
+Harness/session_store/export.rs	224	6	0	serde_json tar
+Harness/session_store/locking.rs	56	4	0	
+Harness/session_store/migration.rs	189	6	0	serde_json
+Harness/session_store/objects.rs	186	9	0	
+Harness/session_store/workspace.rs	246	25	0	serde serde_json
+Harness/tasks.rs	610	29	2	anyhow chrono fs2 rusqlite serde serde_json tempfile uuid
+Harness/theme_resources.rs	346	43	0	serde serde_json
+Harness/tools.rs	849	61	0	anyhow serde_json
+Harness/tools/artifact_output.rs	175	4	1	anyhow serde_json
+Harness/tools/artifact_stream.rs	257	2	1	anyhow serde_json tempfile
+Harness/tools/auto_check.rs	50	2	0	
+Harness/tools/bridge_handle.rs	208	28	0	anyhow serde_json
+Harness/tools/capability_runtime.rs	232	4	0	
+Harness/tools/catalog.rs	289	26	3	tempfile
+Harness/tools/computer_use.rs	40	2	0	anyhow serde_json
+Harness/tools/context.rs	195	19	1	tempfile
+Harness/tools/definitions.rs	496	6	0	serde_json
+Harness/tools/edit_lock.rs	103	2	1	anyhow fs2 sha2 tempfile
+Harness/tools/editing.rs	1212	7	3	anyhow serde_json tempfile
+Harness/tools/environment.rs	165	8	0	anyhow
+Harness/tools/evidence.rs	183	25	3	
+Harness/tools/external.rs	66	1	0	
+Harness/tools/io.rs	1139	18	0	ignore regex serde_json sha2
+Harness/tools/io/tests.rs	812	0	16	serde_json tempfile
+Harness/tools/memory.rs	211	2	0	anyhow serde_json
+Harness/tools/paths.rs	160	3	0	anyhow sha2
+Harness/tools/repo_map.rs	380	10	1	sha2
+Harness/tools/service_backends.rs	159	6	1	tempfile
+Harness/tools/session_capabilities.rs	58	4	0	
+Harness/tools/session_tools.rs	42	1	0	
+Harness/tools/shell_jobs.rs	1241	40	8	libc serde_json tempfile uuid
+Harness/tools/shell_runtime.rs	1234	7	5	anyhow dirs serde_json tempfile uuid
+Harness/tools/spec.rs	597	19	3	
+Harness/tools/support.rs	535	43	1	anyhow serde_json sha2 tempfile url uuid
+Harness/tools/symbol_tools.rs	134	2	0	
+Harness/tools/symbols.rs	300	13	1	tree_sitter tree_sitter_javascript tree_sitter_rust tree_sitter_typescript
+Harness/tools/syntax_edit.rs	839	2	3	anyhow serde_json tree_sitter tree_sitter_c tree_sitter_cpp tree_sitter_javascript tree_sitter_python tree_sitter_rust tree_sitter_swift tree_sitter_typescript
+Harness/tools/text_edit.rs	771	3	5	anyhow serde_json
+Harness/tools/token_efficiency.rs	234	7	1	anyhow serde_json tempfile
+Harness/workers.rs	90	13	0	anyhow serde_json
+Platforms/mod.rs	2	1	0	
+Platforms/tui/app.rs	1618	133	0	anyhow crossterm ratatui
+Platforms/tui/app/actions.rs	17	1	0	anyhow
+Platforms/tui/app/agent_group.rs	170	5	1	crossterm
+Platforms/tui/app/agents.rs	310	14	1	anyhow crossterm ratatui
+Platforms/tui/app/attachments.rs	228	5	3	anyhow serde_json tempfile url uuid
+Platforms/tui/app/chat.rs	346	3	0	anyhow
+Platforms/tui/app/composer.rs	225	4	1	anyhow
+Platforms/tui/app/diff.rs	602	33	3	crossterm ratatui tempfile
+Platforms/tui/app/files.rs	639	42	4	crossterm tempfile
+Platforms/tui/app/home.rs	409	13	3	anyhow crossterm ratatui tempfile
+Platforms/tui/app/input.rs	244	20	0	
+Platforms/tui/app/keymap.rs	270	16	1	crossterm
+Platforms/tui/app/memories.rs	447	13	1	anyhow ratatui serde_json tempfile
+Platforms/tui/app/navigation.rs	757	17	6	anyhow crossterm ratatui tempfile
+Platforms/tui/app/selection.rs	752	24	0	anyhow crossterm
+Platforms/tui/app/session_management.rs	339	12	3	anyhow
+Platforms/tui/app/settings.rs	886	35	1	anyhow
+Platforms/tui/app/sidebar.rs	133	2	1	crossterm
+Platforms/tui/app/tasks.rs	419	22	1	anyhow chrono ratatui tempfile uuid
+Platforms/tui/app/tests.rs	1415	0	47	crossterm serde_json tempfile
+Platforms/tui/kit/mod.rs	54	2	2	ratatui
+Platforms/tui/kit/surfaces.rs	101	16	0	ratatui
+Platforms/tui/kit/widgets.rs	67	9	0	ratatui
+Platforms/tui/mod.rs	11	5	0	
+Platforms/tui/runtime.rs	689	2	4	anyhow base64 crossterm libc ratatui
+Platforms/tui/ui.rs	17	4	0	
+Platforms/tui/ui/components/chrome.rs	140	1	0	ratatui
+Platforms/tui/ui/components/composer.rs	141	2	1	ratatui
+Platforms/tui/ui/components/mod.rs	5	4	0	
+Platforms/tui/ui/components/status.rs	237	4	0	chrono ratatui
+Platforms/tui/ui/components/tabbar.rs	248	3	0	chrono ratatui
+Platforms/tui/ui/dialogs/agent_group.rs	105	1	0	
+Platforms/tui/ui/dialogs/capabilities.rs	363	2	2	
+Platforms/tui/ui/dialogs/memories.rs	253	1	0	
+Platforms/tui/ui/dialogs/mod.rs	1332	19	0	ratatui
+Platforms/tui/ui/dialogs/navigation.rs	408	11	0	
+Platforms/tui/ui/dialogs/session_management.rs	73	1	0	
+Platforms/tui/ui/dialogs/status.rs	428	1	0	chrono ratatui
+Platforms/tui/ui/dialogs/tasks.rs	188	1	0	
+Platforms/tui/ui/render.rs	375	1	2	ratatui
+Platforms/tui/ui/render_tests.rs	607	0	24	chrono ratatui serde_json tempfile
+Platforms/tui/ui/shell.rs	477	6	3	chrono ratatui
+Platforms/tui/ui/support/icons.rs	139	11	0	
+Platforms/tui/ui/support/markdown.rs	904	2	3	ratatui
+Platforms/tui/ui/support/mod.rs	7	6	0	
+Platforms/tui/ui/support/responsive.rs	214	15	0	ratatui
+Platforms/tui/ui/support/text.rs	299	7	0	ratatui
+Platforms/tui/ui/support/theme.rs	247	39	0	dark_light ratatui
+Platforms/tui/ui/support/yeet_brand.rs	55	1	0	ratatui
+Platforms/tui/ui/task/mod.rs	521	14	2	ratatui
+Platforms/tui/ui/task/tests.rs	319	0	8	ratatui serde_json uuid
+Platforms/tui/ui/views/agents.rs	950	1	1	chrono crossterm ratatui
+Platforms/tui/ui/views/diff.rs	584	2	1	ratatui
+Platforms/tui/ui/views/files.rs	843	1	0	chrono ratatui
+Platforms/tui/ui/views/home.rs	712	1	1	chrono crossterm ratatui
+Platforms/tui/ui/views/mod.rs	75	7	0	ratatui
+Platforms/tui/ui/views/session_picker.rs	286	1	0	chrono ratatui
+Platforms/tui/ui/views/sessions.rs	736	5	0	ratatui
+Platforms/tui/ui/views/sessions/rich.rs	1184	2	7	ratatui serde_json
+Platforms/tui/ui/views/sessions/shared.rs	251	2	4	serde_json
+Platforms/tui/ui/views/sessions/tests.rs	218	0	5	crossterm ratatui serde_json
+Platforms/tui/ui/views/sessions/tools.rs	877	9	11	serde_json
+UI/actions.rs	95	2	1	serde serde_json
+UI/agents.rs	10	2	0	
+UI/agents/projection.rs	335	5	0	serde_json
+UI/agents/state.rs	165	4	0	
+UI/agents/tests.rs	152	0	3	serde_json
+UI/agents/types.rs	154	76	0	serde
+UI/agents_session.rs	118	14	1	serde serde_json
+UI/application.rs	105	7	1	serde
+UI/application_session.rs	1170	79	8	serde serde_json
+UI/composer.rs	8	2	0	
+UI/composer/state.rs	473	7	0	serde
+UI/composer/tests.rs	212	0	4	
+UI/composer/types.rs	196	77	0	serde
+UI/composer_session.rs	88	13	0	serde serde_json
+UI/conversation.rs	14	5	0	
+UI/conversation/compact.rs	476	7	0	serde_json
+UI/conversation/projection.rs	779	3	0	serde_json
+UI/conversation/readable.rs	129	1	1	serde_json
+UI/conversation/rich.rs	820	1	5	serde_json
+UI/conversation/state.rs	178	11	0	serde
+UI/conversation/tests.rs	739	0	13	serde_json
+UI/conversation/tools.rs	440	3	1	serde_json
+UI/conversation/types.rs	652	174	0	serde
+UI/conversation_session.rs	124	17	0	serde serde_json
+UI/diff.rs	64	13	1	serde serde_json
+UI/home/content.rs	254	23	0	chrono serde
+UI/home/mod.rs	337	24	2	serde_json
+UI/home/recent.rs	45	8	0	chrono
+UI/home/types.rs	89	36	0	serde
+UI/mod.rs	30	21	0	
+UI/navigation.rs	332	32	2	serde
+UI/presentation.rs	67	2	2	chrono
+UI/settings.rs	8	2	0	
+UI/settings/projection.rs	533	1	0	
+UI/settings/state.rs	276	8	0	serde
+UI/settings/tests.rs	230	0	5	
+UI/settings/types.rs	146	54	0	serde
+UI/settings_session.rs	88	14	0	serde serde_json
+UI/shell.rs	362	26	2	serde
+UI/surfaces.rs	115	17	1	serde
+UI/theme.rs	792	54	1	
+UI/toolbar.rs	619	45	3	serde
+UI/workbench.rs	193	15	1	serde serde_json
+src/actions.rs	6	2	0	
+src/backend.rs	4	1	0	
+src/background.rs	1372	5	7	anyhow serde_json tempfile
+src/background/client_writer.rs	193	6	3	anyhow serde_json
+src/background/connection.rs	562	6	3	anyhow serde_json tempfile
+src/background/daemon_lifecycle.rs	375	26	0	anyhow fs2
+src/background/protocol.rs	200	18	3	anyhow serde serde_json
+src/background/routing.rs	145	9	0	anyhow
+src/background/runtime_process.rs	346	15	1	anyhow
+src/background/session_runtime.rs	127	15	2	anyhow
+src/background/wake.rs	75	4	3	
+src/cli.rs	1189	3	0	anyhow nono rpassword serde_json url
+src/cli/cache_report.rs	1058	3	0	serde_json
+src/cli/memory.rs	248	1	0	anyhow serde serde_json
+src/computer_use.rs	142	5	0	anyhow serde_json tempfile uuid
+src/config.rs	400	28	1	anyhow serde serde_json tempfile
+src/debate.rs	1411	114	0	anyhow serde serde_json
+src/debate/general.rs	314	28	3	anyhow serde serde_json
+src/debate/knowledge.rs	138	17	0	anyhow serde serde_json
+src/debate/requests.rs	379	6	0	serde_json sha2
+src/debate/research.rs	838	3	0	anyhow serde_json sha2
+src/debate/tests.rs	571	11	6	serde_json sha2
+src/edit.rs	422	68	0	anyhow serde serde_json uuid
+src/extensions.rs	935	59	0	anyhow chrono dirs serde serde_json
+src/general.rs	835	7	0	anyhow calamine csv pdf_extract quick_xml serde_json zip
+src/harness_ffi.rs	237	7	0	serde_json
+src/install.rs	286	2	0	anyhow dirs
+src/lib.rs	53	34	0	
+src/main.rs	222	0	0	anyhow rpassword
+src/mcp_server.rs	1824	11	19	anyhow dirs libc serde_json sha2 tempfile uuid
+src/mcp_server/attachments.rs	360	15	3	anyhow serde serde_json url
+src/mcp_server/auth.rs	933	34	4	anyhow argon2 base64 serde serde_json sha2 tempfile ureq url uuid
+src/mcp_server/daemon.rs	1311	2	0	anyhow fs2 rpassword serde serde_json sha2 url
+src/mcp_server/http.rs	1660	12	2	anyhow serde_json socket2 tempfile url uuid
+src/mcp_server/http/auth_support.rs	161	7	0	anyhow serde_json url
+src/mcp_server/http/runtime_support.rs	110	8	1	serde_json
+src/mcp_server/http/wire.rs	225	22	0	serde_json
+src/mcp_server/trace.rs	92	1	0	serde_json
+src/platform.rs	1228	39	10	dirs libc tempfile uuid
+src/project_settings.rs	445	35	5	anyhow serde serde_json tempfile uuid
+src/remote.rs	1704	40	2	anyhow argon2 axum crossterm dirs ratatui serde serde_json sha2 uuid webauthn_rs
+src/remote/assets.rs	73	4	1	
+src/remote/embedded.rs	112	8	0	anyhow axum serde_json tokio
+src/remote/lifecycle_tests.rs	354	0	3	dirs libc tempfile
+src/remote/protocol.rs	406	16	0	serde serde_json
+src/remote/render.rs	191	1	0	ratatui
+src/remote/server.rs	653	1	1	axum serde serde_json tokio
+src/remote/ui_host.rs	215	8	0	anyhow tokio
+src/remote/websocket.rs	2130	11	10	anyhow axum dirs serde_json tempfile tokio uuid
+src/remote/websocket/socket.rs	458	2	0	serde_json tokio uuid
+src/remote/workspace_views.rs	326	43	2	anyhow serde tempfile
+src/sandbox.rs	2	1	0	
+src/sandbox_cli.rs	370	2	0	anyhow
+src/shell.rs	2147	55	14	anyhow dirs io_harness libc nono serde serde_json tempfile tokio uuid
+src/shell/environment.rs	145	2	1	libc
+src/shell/log.rs	696	54	8	anyhow base64 serde tempfile
+src/shell/parse.rs	290	13	2	tree_sitter tree_sitter_bash
+src/shell/policy.rs	586	4	4	base64
+src/shell/selection.rs	723	15	8	anyhow base64 dirs serde tempfile
+src/text_layout.rs	258	10	3	ratatui unicode_segmentation
+src/theme.rs	266	8	9	tempfile
+src/update.rs	293	1	0	anyhow flate2 semver serde serde_json sha2 tar tempfile ureq zip
+src/web_search.rs	1319	21	6	anyhow libc serde serde_json tempfile ureq url uuid
+src/web_search/install.rs	268	7	0	serde_json
+src/web_search/normalize.rs	328	9	0	serde_json
+src/web_search/setup.rs	375	30	1	serde
+src/workbench/content.rs	2	1	0	
+src/workbench/mod.rs	12	3	0	
+src/workbench/recent.rs	2	1	0	
+src/workbench/tests.rs	191	0	2	tempfile
