@@ -46,6 +46,12 @@ enum PathRules {
 
     /// Resolves `.` and `..` lexically and unifies separators. Windows also lowercases, since NTFS is case-insensitive by default.
     static func normalize(_ path: String, style: Style) -> String {
+        let out = lexicalNormalize(path, style: style)
+        return style == .windows ? out.lowercased() : out
+    }
+
+    /// `normalize` without case folding, for display keys that keep the case the caller used.
+    static func lexicalNormalize(_ path: String, style: Style) -> String {
         var s = path
         var head = ""
         if style == .windows {
@@ -71,8 +77,7 @@ enum PathRules {
             default: stack.append(part)
             }
         }
-        let out = head + (absolute ? "/" : "") + stack.joined(separator: "/")
-        return style == .windows ? out.lowercased() : out
+        return head + (absolute ? "/" : "") + stack.joined(separator: "/")
     }
 
     private static func hasDrive<S: StringProtocol>(_ s: S) -> Bool {
