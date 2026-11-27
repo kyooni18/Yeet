@@ -40,6 +40,17 @@ struct Scripted: Provider {
         _ = try h.resolve("gemini/g")           // hand key wins over file key
         #expect(throws: Harness.HarnessError.self) { try h.resolve("nope/m") }
     }
+
+    @Test func malformedConfigIsReported() throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        try "{ not json".write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+        let h = Harness(settingsDirectory: d)
+        #expect(h.settingsError != nil)
+        try #"{"maxTurns":3}"#.write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+        try h.reload()
+        #expect(h.settingsError == nil && h.settings.maxTurns == 3)
+    }
 }
 
 @Suite struct LiveTests {

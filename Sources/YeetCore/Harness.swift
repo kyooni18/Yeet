@@ -102,6 +102,7 @@ public final class Harness: @unchecked Sendable {
     private var keys: [String: String] = [:]
     private var injected: [String: any Provider] = [:]
     private var directory: URL?
+    private var _settingsError: Error?
     /// Registry of shell jobs started by the built-in `run_shell` tool (set by `useBuiltinTools`).
     public internal(set) var shellJobs: ShellJobs?
     private var _usage = Usage.zero
@@ -120,8 +121,17 @@ public final class Harness: @unchecked Sendable {
 
     deinit { shellJobs?.shutdown() }
 
+    /// Error from the last read of the settings directory; nil if it loaded or there is no directory.
+    public var settingsError: Error? { lock.withLock { _settingsError } }
+
     /// Re-reads the settings directory. File values overlay `Settings`; hand-set keys are kept.
+    /// A malformed file throws and is also kept in `settingsError`, rather than being silently ignored.
     public func reload() throws {
+        do { try readSettingsFiles(); lock.withLock { _settingsError = nil } }
+        catch { lock.withLock { _settingsError = error }; throw error }
+    }
+
+    private func readSettingsFiles() throws {
         guard let dir = directory else { return }
         let manual = lock.withLock { keys }
         var s = lock.withLock { _settings }
@@ -138,10 +148,14 @@ public final class Harness: @unchecked Sendable {
             if let v = o["compactAtTokens"] as? Int { s.compactAtTokens = v }
             if let v = o["keepRecentTokens"] as? Int { s.keepRecentTokens = v }
             if let v = o["compactModel"] as? String { s.compactModel = v }
-            if let p = o["pricing"], let d = try? JSONSerialization.data(withJSONObject: p),
-               let c = try? JSONDecoder().decode([String: Pricing].self, from: d) { s.pricing.merge(c) { $1 } }
-            if let p = o["providers"], let d = try? JSONSerialization.data(withJSONObject: p),
-               let c = try? JSONDecoder().decode([String: CustomProvider].self, from: d) { s.providers.merge(c) { $1 } }
+            if let p = o["pricing"] {
+                let c = try JSONDecoder().decode([String: Pricing].self, from: JSONSerialization.data(withJSONObject: p))
+                s.pricing.merge(c) { $1 }
+            }
+            if let p = o["providers"] {
+                let c = try JSONDecoder().decode([String: CustomProvider].self, from: JSONSerialization.data(withJSONObject: p))
+                s.providers.merge(c) { $1 }
+            }
         }
         if let data = try? Data(contentsOf: dir.appendingPathComponent("credentials.json")),
            let o = try JSONSerialization.jsonObject(with: data) as? [String: Any],
