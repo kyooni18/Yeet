@@ -28,4 +28,13 @@ import Testing
         #expect(try cli.run(["model", "context", "set", "128k"]) == ["openai/gpt-x\t128000\tmanual"])
         #expect(try cli.run(["model", "context", "auto"]) == ["openai/gpt-x\tauto"])
     }
+
+    /// Empty input prints help, `version` prints the crate version, and unported or unknown names are refused.
+    @Test func dispatchRoutesHelpAndRefusesOthers() throws {
+        let cli = CLICommands(config: ConfigStore(directory: FileManager.default.temporaryDirectory))
+        #expect(try cli.run([]).first == "yeet \(CLICommands.version)")
+        #expect(try cli.run(["version"]) == [CLICommands.version])
+        #expect(throws: CLIError.self) { _ = try cli.run(["doctor"]) }
+        #expect(throws: CLIError.self) { _ = try cli.run(["nope"]) }
+    }
 }

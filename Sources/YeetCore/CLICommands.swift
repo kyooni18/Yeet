@@ -15,6 +15,16 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
 /// so the executable and the tests share one path. Other subcommands depend on modules that are not ported
 /// yet, so they are refused by name rather than guessed at.
 public struct CLICommands {
+    /// The crate version from Yeet's Cargo.toml, printed by `help` and `version`.
+    public static let version = "0.1.15"
+
+    /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
+    private static let unportedCommands: Set<String> = [
+        "doctor", "install", "uninstall", "update", "cache", "memory", "memories", "run", "agent", "auth",
+        "usage", "provider", "providers", "endpoint", "endpoints", "extension", "extensions", "skill", "skills",
+        "mcp", "mcpserver", "search", "sandbox",
+    ]
+
     public let config: ConfigStore
 
     public init(config: ConfigStore) {
@@ -24,11 +34,17 @@ public struct CLICommands {
     /// Runs one subcommand. `arguments` are the words after the program name, as `cli::run` receives them.
     public func run(_ arguments: [String]) throws -> [String] {
         let rest = Array(arguments.dropFirst())
-        switch arguments.first {
+        switch arguments.first ?? "help" {
+        case "-h", "--help", "help":
+            return ["yeet \(Self.version)", ""] + CLIHelp.text.components(separatedBy: "\n")
+        case "-v", "--version", "version":
+            return [Self.version]
         case "theme": return try theme(rest)
         case "model": return try model(rest)
-        case let command?: throw CLIError("'\(command)' is not ported to the Swift harness yet")
-        case nil: throw CLIError("No command given; help is not ported to the Swift harness yet")
+        case let command where Self.unportedCommands.contains(command):
+            throw CLIError("'\(command)' is not ported to the Swift harness yet")
+        case let command:
+            throw CLIError("Unknown command: \(command)")
         }
     }
 
