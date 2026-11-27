@@ -19,6 +19,35 @@ struct Replying: Provider {
     func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
 }
 
+/// Answers with the number of messages it was sent, so a test can tell how much history a request carried.
+struct Counting: Provider {
+    func stream(_ request: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield(.done(ChatResponse(message: .assistant("\(request.messages.count)"), finishReason: .stop)))
+            continuation.finish()
+        }
+    }
+
+    func models() async throws -> [ModelInfo] { [] }
+    func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
+}
+
+/// The text of one stored conversation entry.
+private func storedText(_ entry: JSONValue) -> String? {
+    guard case .string(let text)? = entry["kind"]?["content"] else { return nil }
+    return text
+}
+
+/// Starts a run and waits for it to settle. Nil only when the updates end without a settlement.
+private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: String? = nil) async throws -> RunOutcome? {
+    let (updates, continuation) = AsyncStream<RunUpdate>.makeStream()
+    _ = try await runner.start(prompt, in: sessionID) { continuation.yield($0) }
+    for await update in updates {
+        if case .settled(let outcome) = update { return outcome }
+    }
+    return nil
+}
+
 @Suite struct RunTests {
     /// One run holds the slot at a time, a cancel reaches the run that holds it, and releasing the slot frees it.
     @Test func oneRunAtATimeAndCancelReachesIt() {
@@ -65,5 +94,28 @@ struct Replying: Provider {
             return
         }
         #expect(reply == "pong")
+    }
+
+    /// A follow-up writes into the same session, and the model reads the earlier turns before the new prompt.
+    @Test func followUpContinuesTheSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let harness = Harness(settings: .init())
+        await harness.register(Counting(), as: "mock")
+        await harness.update { $0.defaultModel = "mock/m" }
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config", isDirectory: true))
+        let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
+
+        let first = try #require(try await settle(runner, "one"))
+        let second = try #require(try await settle(runner, "two", in: first.sessionID))
+        #expect(second.sessionID == first.sessionID && second.status == .completed)
+
+        let saved = try await store.load(first.sessionID)
+        #expect(saved.conversation.count == 4)
+        let firstCount = try #require(storedText(saved.conversation[1]).flatMap { Int($0) })
+        let secondCount = try #require(storedText(saved.conversation[3]).flatMap { Int($0) })
+        // The second request carries the first exchange: the user's turn and the reply, one more message each.
+        #expect(secondCount == firstCount + 2)
     }
 }

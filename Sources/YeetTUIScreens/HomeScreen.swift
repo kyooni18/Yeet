@@ -42,12 +42,6 @@ public struct Caret: Equatable, Sendable {
 /// The Home screen: the workspace overview over the rail of recent sessions, with the composer under it, as the Rust Home
 /// view shows them. The screen holds no terminal state. A key changes it, and the caller redraws the lines it returns.
 public struct HomeScreen: Equatable, Sendable {
-    /// The marker in front of the composer text. Its width is the column the draft starts at.
-    private static let composerMarker = "+  "
-    private static let composerPlaceholder = "Ask Yeet..."
-    /// The rows at the bottom of the body: a blank row, then the composer.
-    private static let composerRows = 2
-
     public let workspaceName: String
     /// The sessions of this workspace, newest first, as `SessionStore.list` returns them.
     public private(set) var sessions: [SessionSummary]
@@ -146,7 +140,7 @@ public struct HomeScreen: Equatable, Sendable {
         } else if sessions.isEmpty {
             lines.append(ScreenLine("No recent objects"))
         } else {
-            let capacity = max(0, rows - lines.count - Self.composerRows)
+            let capacity = max(0, rows - lines.count - ComposerRow.rows)
             let start = visibleStart(capacity: capacity)
             let end = min(sessions.count, start + capacity)
             for index in start..<end {
@@ -155,11 +149,10 @@ public struct HomeScreen: Equatable, Sendable {
         }
         // The composer takes the last rows, with the notice on the row above it. Blank rows fill the gap, and the top gives
         // way when the body is short.
-        let above = max(0, rows - Self.composerRows)
+        let above = max(0, rows - ComposerRow.rows)
         lines = Array(lines.prefix(above))
         lines += Array(repeating: ScreenLine(""), count: above - lines.count)
-        lines.append(ScreenLine(notice.map { ScreenText.fit($0, width) } ?? ""))
-        lines.append(composerLine(width: width))
+        lines += ComposerRow.lines(draft: draft, notice: notice, width: width)
         return Array(lines.prefix(rows))
     }
 
@@ -167,10 +160,8 @@ public struct HomeScreen: Equatable, Sendable {
     /// body is tall enough to show it.
     public func caret(width: Int, height: Int) -> Caret? {
         let rows = max(0, height)
-        guard focus == .composer, rows >= Self.composerRows else { return nil }
-        let view = composerView(width: width)
-        let column = Self.composerMarker.count + draft.cursor - view.start
-        return Caret(row: rows - 1, column: min(column, max(0, width - 1)))
+        guard focus == .composer, rows >= ComposerRow.rows else { return nil }
+        return Caret(row: rows - 1, column: ComposerRow.caretColumn(draft: draft, width: width))
     }
 
     private mutating func handleRailKey(_ key: HomeKey) -> Bool {
@@ -203,29 +194,10 @@ public struct HomeScreen: Equatable, Sendable {
     }
 
     private mutating func handleComposerKey(_ key: HomeKey) {
-        switch key {
-        case .escape:
+        if key == .escape {
             focus = .rail
-        case .character(let character):
-            draft.insert(character)
-        case .backspace:
-            draft.deleteBackward()
-        case .left:
-            draft.moveLeft()
-        case .right:
-            draft.moveRight()
-        case .home:
-            draft.moveToStart()
-        case .end:
-            draft.moveToEnd()
-        case .enter:
-            let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !prompt.isEmpty {
-                submitRequest = prompt
-            }
-        // The arrows up and down and the tab keep the draft as it is.
-        default:
-            break
+        } else if let prompt = ComposerRow.edit(key, draft: &draft) {
+            submitRequest = prompt
         }
     }
 
@@ -257,22 +229,5 @@ public struct HomeScreen: Equatable, Sendable {
         let gap = max(1, width - marker.count - title.count - age.count)
         let text = ScreenText.fit(marker + title + String(repeating: " ", count: gap) + age, width)
         return ScreenLine(text, index == selection ? .selected : .plain)
-    }
-
-    /// The composer row: the marker, then the draft scrolled so the caret stays in view. An empty draft shows the placeholder.
-    private func composerLine(width: Int) -> ScreenLine {
-        guard !draft.isEmpty else {
-            return ScreenLine(Self.composerMarker + Self.composerPlaceholder)
-        }
-        let view = composerView(width: width)
-        return ScreenLine(Self.composerMarker + String(draft.text.dropFirst(view.start).prefix(view.room)))
-    }
-
-    /// The draft's visible window: `room` characters from `start`. The window slides right only when the caret would
-    /// otherwise fall off its last column.
-    private func composerView(width: Int) -> (start: Int, room: Int) {
-        let room = max(1, width - Self.composerMarker.count)
-        let start = draft.cursor >= room ? draft.cursor - room + 1 : 0
-        return (start, room)
     }
 }

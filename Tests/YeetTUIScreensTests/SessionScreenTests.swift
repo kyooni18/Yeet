@@ -77,4 +77,28 @@ import Testing
         #expect(screen.scrollBack == 1)
         #expect(!screen.footer.contains("Ctrl-C stop"))
     }
+
+    /// The composer takes text while it has focus, so `q` is typed rather than quitting. Enter requests the draft, and
+    /// Esc returns to the transcript before it returns to Home.
+    @Test func composerTakesTextUntilEscReturnsToTheTranscript() {
+        var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [])
+        #expect(screen.handle(.character("q")) == .quit)
+        screen.handle(.character("i"))
+        for character in "hi" {
+            screen.handle(.character(character))
+        }
+        #expect(screen.handle(.character("q")) == .stay)
+        #expect(screen.body(width: 40, height: 4).last?.text == "+  hiq")
+
+        screen.handle(.enter)
+        #expect(screen.takeSubmitRequest() == "hiq")
+        #expect(screen.takeSubmitRequest() == nil)
+        #expect(screen.draft.text == "hiq")
+        screen.clearDraft()
+        #expect(screen.draft.isEmpty)
+
+        screen.handle(.escape)
+        #expect(screen.focus == .transcript)
+        #expect(screen.handle(.escape) == .back)
+    }
 }

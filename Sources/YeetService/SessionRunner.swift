@@ -37,9 +37,9 @@ public enum SessionRunnerError: Error, CustomStringConvertible {
     }
 }
 
-/// Starts a prompt as a new session and streams its reply. The prompt is saved before the reply starts, and the reply is
-/// saved when the run settles, so a session keeps what was said even when the run fails or is cancelled. Only top-level
-/// runs with no tools are ported, and a run always starts a session: continuing one is not ported yet.
+/// Starts a prompt as a new session, or as the next turn of an existing one, and streams its reply. The prompt is saved
+/// before the reply starts, and the reply is saved when the run settles, so a session keeps what was said even when the
+/// run fails or is cancelled. Only top-level runs with no tools are ported.
 public actor SessionRunner {
     private let harness: Harness
     private let store: SessionStore
@@ -61,23 +61,41 @@ public actor SessionRunner {
         runs.cancelActive()
     }
 
-    /// Starts a new session for `prompt` and returns its id. Each text chunk, then the settlement, goes to `onUpdate`.
-    /// Throws before anything is written when the prompt is empty, no model is configured, or another run holds the slot.
-    public func start(_ prompt: String, onUpdate: @escaping @Sendable (RunUpdate) -> Void) async throws -> String {
+    /// Starts a run for `prompt` and returns the id of the session it writes to. With `sessionID`, the prompt is the next turn
+    /// of that session, and the model reads its earlier turns first; without it, the prompt starts a new session. Each text
+    /// chunk, then the settlement, goes to `onUpdate`. Throws before anything is written when the prompt is empty, another
+    /// run holds the slot, no model is configured, or the session cannot be loaded.
+    public func start(_ prompt: String, in sessionID: String? = nil,
+                      onUpdate: @escaping @Sendable (RunUpdate) -> Void) async throws -> String {
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SessionRunnerError.emptyPrompt }
-        guard let model = await harness.settings.defaultModel else { throw Harness.HarnessError.noModel }
         guard let token = runs.admit(UUID().uuidString.lowercased()) else { throw SessionRunnerError.busy }
         do {
+            var previous: StoredSession?
+            if let sessionID {
+                previous = try await store.load(sessionID)
+            }
+            // A continued session keeps its own model, and a new session takes the configured default.
+            var model: String? = await harness.settings.defaultModel
+            if let kept = previous?.model, !kept.isEmpty {
+                model = kept
+            }
+            guard let model else { throw Harness.HarnessError.noModel }
             try await store.prepare()
-            let workspaceId = try SessionWorkspace.ensureId(at: workspace)
             let now = SessionTimestamp.now()
-            var session = StoredSession(
-                id: UUID().uuidString.lowercased(), title: Self.title(for: prompt), createdAt: now, updatedAt: now,
-                workspaceRoot: workspace.path, model: model, workspaceId: workspaceId)
-            session.conversation = [Self.entry("user", [JSONMember("content", .string(prompt))])]
+            var session: StoredSession
+            if let previous {
+                session = previous
+            } else {
+                let workspaceId = try SessionWorkspace.ensureId(at: workspace)
+                session = StoredSession(
+                    id: UUID().uuidString.lowercased(), title: Self.title(for: prompt), createdAt: now, updatedAt: now,
+                    workspaceRoot: workspace.path, model: model, workspaceId: workspaceId)
+            }
+            session.updatedAt = now
+            session.conversation.append(Self.entry("user", [JSONMember("content", .string(prompt))]))
             try await store.save(session)
             let saved = session
-            Task { await self.execute(token, session: saved, prompt: prompt, onUpdate: onUpdate) }
+            Task { await self.execute(token, session: saved, onUpdate: onUpdate) }
             return saved.id
         } catch {
             runs.release(token)
@@ -86,15 +104,16 @@ public actor SessionRunner {
     }
 
     /// Streams the reply, saves it, and then settles the run. The slot is released before the settlement is reported, so a
-    /// caller that starts a run on receiving it finds the slot free.
-    private func execute(_ token: RunToken, session start: StoredSession, prompt: String,
+    /// caller that starts a run on receiving it finds the slot free. The conversation already ends with the prompt, so its
+    /// messages are the whole request.
+    private func execute(_ token: RunToken, session start: StoredSession,
                          onUpdate: @escaping @Sendable (RunUpdate) -> Void) async {
         var session = start
         var streamed = ""
         var finalText: String?
         var failure: String?
         do {
-            let events = await harness.run([.user(prompt)], model: session.model)
+            let events = await harness.run(session.messages, model: session.model)
             for try await event in events {
                 // A cancelled stream can end without throwing, so the flag is checked at every event.
                 if token.isCancelled { break }

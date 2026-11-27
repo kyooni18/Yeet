@@ -6,9 +6,10 @@ import YeetTUIScreens
 
 // The Home screen is the workspace overview. In its rail, `n` or `+` starts a new session in the composer, `i` or Tab
 // writes, Enter or Right opens the highlighted session, and `q` quits. In the composer, Enter sends the draft as a new
-// session, and Esc returns to the rail. A session is a read-only transcript: the arrows and PageUp/PageDown scroll, and
-// Esc returns to Home. A sent prompt streams its reply into the transcript. Ctrl-C stops a reply that is streaming and
-// quits otherwise, and a resize redraws. The sessions are listed before the terminal starts, so a failure shows in the rail.
+// session, and Esc returns to the rail. In a session, the arrows and PageUp/PageDown scroll the transcript, `i` or Tab
+// writes a follow-up, Enter sends it into the session, and Esc returns to Home from the transcript. A sent prompt streams
+// its reply into the transcript. Ctrl-C stops a reply that is streaming and quits otherwise, and a resize redraws. The
+// sessions are listed before the terminal starts, so a failure shows in the rail.
 let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath()
 let configDirectory = ConfigStore().directory
 let store = SessionStore(configDirectory: configDirectory)
@@ -93,8 +94,9 @@ func draw(home: HomeScreen, session: SessionScreen?) {
         let body: [ScreenLine]
         let footer: String
         if let session {
-            body = session.lines(width: width, height: height)
+            body = session.body(width: width, height: height)
             footer = session.footer
+            caret = session.caret(width: width, height: height)
         } else {
             body = home.lines(width: width, height: height)
             footer = home.footer
@@ -170,10 +172,29 @@ loop: while true {
         dirty = true
         if var current = session {
             let action = current.handle(key)
-            session = action == .back ? nil : current
             if action == .quit {
                 await stopLiveRun(runner)
                 break loop
+            }
+            if action == .back {
+                session = nil
+            } else {
+                if let prompt = current.takeSubmitRequest() {
+                    let sink = mailbox
+                    do {
+                        let id = try await runner.start(prompt, in: current.sessionID) { sink.post($0) }
+                        live = LiveRun(sessionID: id, text: "")
+                        current.clearDraft()
+                        current.notice = nil
+                        if let stored = try? await store.load(id) {
+                            current.setTranscript(TranscriptEntry.entries(from: stored.conversation))
+                        }
+                        current.setStreaming("")
+                    } catch {
+                        current.notice = String(describing: error)
+                    }
+                }
+                session = current
             }
         } else {
             if home.handle(key) {
