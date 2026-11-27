@@ -208,4 +208,25 @@ import Testing
         #expect(left(14).hasPrefix("\u{f407}  logo.png"))
         #expect(left(14).hasSuffix("??"))
     }
+
+    /// With no sessions the highlight starts on the first changed file, and its inspector shows the file's diff detail. Enter
+    /// on a changed file requests no session.
+    @Test func highlightedChangedFileShowsItsDiffInspector() {
+        let git = GitSnapshot(
+            workspace: "/work/demo", root: "/work/demo", branch: "main",
+            changes: [.init(path: "Sources/App.swift", previousPath: nil, status: " M", stats: .init(added: 27, removed: 8))],
+            message: nil)
+        var screen = HomeScreen(workspace: Self.workspace, sessions: [], git: git)
+        let canvas = screen.canvas(width: 100, height: 29)
+        func inspector(_ row: Int) -> String { String(canvas.text(row: row).dropFirst(57)).trimmingCharacters(in: .whitespaces) }
+
+        #expect(inspector(3) == "Sources/App.swift")
+        #expect(inspector(4) == "M")
+        #expect(inspector(7) == "/work/demo/Sources/App.swift")
+        #expect(inspector(9).hasPrefix("Index / working tree:"))
+        #expect(inspector(10) == "27 added · 8 removed")
+        #expect(inspector(13) == "Review diff →")
+        screen.handle(.enter)
+        #expect(screen.takeOpenRequest() == nil)
+    }
 }

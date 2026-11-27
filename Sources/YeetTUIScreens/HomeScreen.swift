@@ -65,7 +65,7 @@ public struct HomeScreen: Equatable, Sendable {
     public private(set) var sessions: [SessionSummary]
     /// Why the sessions could not be listed. The activity list shows this message in place of the sessions.
     public private(set) var loadError: String?
-    /// The index of the highlighted session, or `nil` when there is none.
+    /// The index of the highlighted item: a session, then a changed file. Nil when the list is empty.
     public private(set) var selection: Int?
     public private(set) var focus = HomeFocus.rail
     public private(set) var draft = ComposerDraft()
@@ -88,12 +88,38 @@ public struct HomeScreen: Equatable, Sendable {
         self.location = Self.displayPath(workspace.path)
         self.sessions = sessions
         self.loadError = loadError
-        self.selection = sessions.isEmpty ? nil : 0
+        self.selection = sessions.isEmpty && (git?.changes ?? []).isEmpty ? nil : 0
         self.git = git
     }
 
     public var selectedSession: SessionSummary? {
-        selection.map { sessions[$0] }
+        guard let selection, sessions.indices.contains(selection) else { return nil }
+        return sessions[selection]
+    }
+
+    /// The highlighted changed file, or nil when the highlight is on a session or on nothing.
+    private var selectedChange: GitSnapshot.Change? {
+        guard let selection, selection >= sessions.count, changes.indices.contains(selection - sessions.count) else {
+            return nil
+        }
+        return changes[selection - sessions.count]
+    }
+
+    /// One selectable item, by identity, so the highlight can follow it across a refresh.
+    private enum Item: Equatable {
+        case session(String)
+        case change(String)
+    }
+
+    /// The selectable items in Rust's order: the sessions, then the changed files. The recent views and agent tasks are not
+    /// modeled yet, so they add none.
+    private var items: [Item] {
+        sessions.map { Item.session($0.id) } + changes.map { Item.change($0.path) }
+    }
+
+    private var selectedItem: Item? {
+        guard let selection, items.indices.contains(selection) else { return nil }
+        return items[selection]
     }
 
     /// The request to open the highlighted session, once. Nil when no request is pending.
@@ -114,9 +140,11 @@ public struct HomeScreen: Equatable, Sendable {
         return refreshRequested
     }
 
-    /// Swaps in a fresh git read. The highlight, the draft and focus stay.
+    /// Swaps in a fresh git read. The highlight stays on the same file when it is still listed. The draft and focus stay.
     public mutating func replaceGit(_ git: GitSnapshot) {
+        let previous = selectedItem
         self.git = git
+        restoreSelection(previous)
     }
 
     /// Empties the composer. The caller clears it once a send has started, so a refused send keeps its text.
@@ -126,13 +154,18 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// Swaps in a fresh listing. The highlight stays on the same session when it is still listed. The draft and focus stay.
     public mutating func replaceSessions(_ sessions: [SessionSummary]) {
-        let previous = selectedSession?.id
+        let previous = selectedItem
         self.sessions = sessions
         loadError = nil
-        if let previous, let index = sessions.firstIndex(where: { $0.id == previous }) {
+        restoreSelection(previous)
+    }
+
+    /// Keeps the highlight on `previous` when it is still listed. Otherwise the old position is clamped to the list.
+    private mutating func restoreSelection(_ previous: Item?) {
+        if let previous, let index = items.firstIndex(of: previous) {
             selection = index
         } else {
-            selection = sessions.isEmpty ? nil : min(selection ?? 0, sessions.count - 1)
+            selection = items.isEmpty ? nil : min(selection ?? 0, items.count - 1)
         }
     }
 
@@ -193,10 +226,11 @@ public struct HomeScreen: Equatable, Sendable {
         case .home:
             select(0)
         case .end:
-            select(sessions.count - 1)
+            select(items.count - 1)
         case .enter, .right:
-            if let selection {
-                openRequest = sessions[selection]
+            // A changed file has no diff view yet, so Enter leaves it as it is.
+            if let session = selectedSession {
+                openRequest = session
             }
         case .character("q"), .character("Q"):
             return true
@@ -218,8 +252,8 @@ public struct HomeScreen: Equatable, Sendable {
     }
 
     private mutating func select(_ index: Int) {
-        guard !sessions.isEmpty else { return }
-        selection = min(max(index, 0), sessions.count - 1)
+        guard !items.isEmpty else { return }
+        selection = min(max(index, 0), items.count - 1)
     }
 
     // MARK: - Layout
@@ -313,7 +347,9 @@ public struct HomeScreen: Equatable, Sendable {
         let usage = height >= 16 ? 4 : 0
         let capacity = max(0, height - usage - 3)
         let rows = activityRows
-        let selectedRow = rows.firstIndex { $0 == .session(selection ?? -1) }
+        let selectedRow = selection.flatMap { index in
+            rows.firstIndex(of: index < sessions.count ? .session(index) : .change(index - sessions.count))
+        }
         let offset = selectedRow.map { $0 >= capacity ? $0 - capacity + 1 : 0 } ?? 0
         for (index, row) in rows.dropFirst(offset).prefix(capacity).enumerated() {
             let line = top + 2 + index
@@ -359,14 +395,17 @@ public struct HomeScreen: Equatable, Sendable {
     /// counts green and red, which a terminal without color draws plain.
     private func drawChangeRow(_ index: Int, row: Int, width: Int, into canvas: inout ScreenCanvas) {
         let change = changes[index]
-        canvas.write(Self.diffIcon, row: row, column: 2)
+        let selected = selection == sessions.count + index
+        let style = selected ? ScreenLine.Style.selected : .plain
+        canvas.fill(row: row, column: 2, width: width, style: style)
+        canvas.write(Self.diffIcon, row: row, column: 2, style: style)
         let right = change.stats.map { "+\($0.added) \u{2212}\($0.removed)" } ?? change.status
         let rightWidth = min(ScreenText.columns(of: right), width / 2)
         let titleWidth = max(0, width - rightWidth - 5)
-        canvas.write(ScreenText.fit(change.path, titleWidth), row: row, column: 5)
+        canvas.write(ScreenText.fit(change.path, titleWidth), row: row, column: 5, style: style)
         canvas.write(
             String(ScreenText.head(Substring(right), columns: rightWidth)), row: row, column: 2 + width - rightWidth,
-            style: .muted)
+            style: selected ? style : .muted)
     }
 
     /// The inspector of the highlighted session: its title, its age, its details, and the button that opens it. With no
@@ -374,6 +413,10 @@ public struct HomeScreen: Equatable, Sendable {
     private func drawInspector(into canvas: inout ScreenCanvas, top: Int, height: Int, column: Int, width: Int, now: Date) {
         guard width > 0, height >= 5 else { return }
         let bottom = top + height
+        if let change = selectedChange {
+            drawDiffInspector(change, into: &canvas, top: top, bottom: bottom, column: column, width: width)
+            return
+        }
         guard let session = selectedSession else {
             let text = [
                 workspaceName, "", "Select a session, recent view, task or changed file.", "", "Esc  Browse Home",
@@ -404,6 +447,33 @@ public struct HomeScreen: Equatable, Sendable {
         }
         let buttonRow = min(detailRow + detailLines.count + 2, bottom - 3)
         canvas.write("Open session →", row: buttonRow, column: column, maxWidth: width)
+        canvas.write("Esc  Browse   j/k  Select   Enter  Open", row: bottom - 2, column: column, style: .muted, maxWidth: width)
+    }
+
+    /// The inspector of a changed file, as the Rust Home draws it: the path, the porcelain status, the absolute path with the
+    /// index and working-tree state and the line counts, and the button that opens its diff. The diff view is not ported yet.
+    private func drawDiffInspector(
+        _ change: GitSnapshot.Change, into canvas: inout ScreenCanvas, top: Int, bottom: Int, column: Int, width: Int
+    ) {
+        let titleLines = Array(Self.wrapped(change.path, width: width).prefix(3))
+        for (offset, line) in titleLines.enumerated() {
+            canvas.write(line, row: top + 2 + offset, column: column, style: .bold, maxWidth: width)
+        }
+        let contextRow = top + 2 + titleLines.count
+        canvas.write(change.status, row: contextRow, column: column, style: .muted, maxWidth: width)
+
+        let counts = change.stats.map { "\($0.added) added · \($0.removed) removed" } ?? "Binary file or line counts unavailable"
+        var detail = "\(git?.root ?? "")/\(change.path)\n\nIndex / working tree: \(change.status)\n\(counts)"
+        if let previousPath = change.previousPath {
+            detail += "\nRenamed from: \(previousPath)"
+        }
+        let detailLines = Self.wrapped(detail, width: width)
+        let detailRow = contextRow + 3
+        for (offset, line) in detailLines.enumerated() {
+            canvas.write(line, row: detailRow + offset, column: column, maxWidth: width)
+        }
+        let buttonRow = min(detailRow + detailLines.count + 2, bottom - 3)
+        canvas.write("Review diff →", row: buttonRow, column: column, maxWidth: width)
         canvas.write("Esc  Browse   j/k  Select   Enter  Open", row: bottom - 2, column: column, style: .muted, maxWidth: width)
     }
 
