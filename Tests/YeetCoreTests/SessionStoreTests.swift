@@ -137,6 +137,41 @@ struct SessionStoreTests {
         }
     }
 
+    /// A restart marks the runs still recorded as running as interrupted, and their activity with them. A second
+    /// reconcile finds nothing left to change, so it saves nothing and reports nothing.
+    @Test func orphanedRunsAreInterruptedOnceAndSavedOnlyWhenChanged() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionStore(configDirectory: root)
+        var orphaned = Self.session(id: "zeta")
+        orphaned.runs = [.object([
+            JSONMember("id", .string("run-1")),
+            JSONMember("status", .string("running")),
+            JSONMember("startedAt", .string("2023-11-14T22:13:20Z")),
+        ])]
+        orphaned.conversation.append(.object([JSONMember("kind", .object([
+            JSONMember("type", .string("activity")),
+            JSONMember("activity", .object([
+                JSONMember("phase", .string("running")),
+                JSONMember("title", .string("Working")),
+                JSONMember("run_id", .string("run-1")),
+            ])),
+        ]))]))
+        try await store.save(orphaned)
+
+        let reason = "The app stopped before this run finished."
+        let changed = try await store.reconcileOrphanedRuns("zeta", reason: reason)
+        #expect(changed)
+        let loaded = try await store.load("zeta")
+        #expect(loaded.runs.first?["status"] == .string("interrupted"))
+        #expect(loaded.runs.first?["error"] == .string(reason))
+        #expect(loaded.runs.first?["finishedAt"] != nil)
+        #expect(loaded.conversation.last?["kind"]?["activity"]?["phase"] == .string("interrupted"))
+
+        let again = try await store.reconcileOrphanedRuns("zeta", reason: reason)
+        #expect(!again)
+    }
+
     private static func session(id: String) -> StoredSession {
         let stamp = SessionTimestamp(unixSeconds: 1_700_000_000, nanoseconds: 0)
         return StoredSession(
