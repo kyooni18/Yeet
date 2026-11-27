@@ -220,6 +220,7 @@ loop: while true {
                     home.clearDraft()
                     home.notice = nil
                     session = await openSession(id, title: prompt, model: "", store: store, streaming: "")
+                    home.sessionTabID = id
                     if let refreshed = try? await store.list(workspace: workspace) {
                         home.replaceSessions(refreshed)
                     }
@@ -231,6 +232,7 @@ loop: while true {
                 let streaming: String? = live?.sessionID == request.id ? live?.text : nil
                 session = await openSession(
                     request.id, title: request.title, model: request.model, store: store, streaming: streaming)
+                home.sessionTabID = request.id
             }
         }
     }

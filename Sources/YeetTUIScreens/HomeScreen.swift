@@ -55,6 +55,8 @@ public struct HomeScreen: Equatable, Sendable {
     /// The Nerd Font glyphs the Rust Home draws: the home tab's icon, and the chat icon that marks each session.
     static let homeIcon = "\u{f015}"
     static let sessionIcon = "\u{f27a}"
+    /// Below this width the tab bar leaves out the session tab, as the Rust tab bar does.
+    private static let narrowWidth = 70
 
     public let workspaceName: String
     /// The workspace path with the home folder written as `~`, as the status row shows it.
@@ -73,6 +75,8 @@ public struct HomeScreen: Equatable, Sendable {
     public private(set) var submitRequest: String?
     /// A one-line message the caller shows on the status row, such as why a send did not start. Nil shows the status.
     public var notice: String?
+    /// The session the session tab shows. The tab shows its saved title, or "New conversation" when it has none.
+    public var sessionTabID: String?
 
     public init(workspace: URL, sessions: [SessionSummary], loadError: String? = nil) {
         let name = workspace.lastPathComponent
@@ -227,13 +231,33 @@ public struct HomeScreen: Equatable, Sendable {
         return rows
     }
 
-    /// The tab row: the Home tab, then the launcher that starts a new conversation. The tab is as wide as the Rust tab bar.
+    /// The title on the session tab: the saved title of the session it shows, or "New conversation" when there is none.
+    private var sessionTabTitle: String {
+        if let id = sessionTabID, let title = sessions.first(where: { $0.id == id })?.title, !title.isEmpty {
+            return title
+        }
+        return "New conversation"
+    }
+
+    /// The tab row, as the Rust tab bar lays it out: the Home tab, the session tab with its close control, then the launcher
+    /// that starts a new conversation. The Home tab is as wide as the Rust tab bar. The session tab is left out below 70
+    /// columns and when the row has no room for it.
     private func drawTabs(into canvas: inout ScreenCanvas, width: Int) {
-        let label = " \(Self.homeIcon) Home"
-        let tab = max(ScreenText.columns(of: label), width * 160 / 1440)
-        canvas.fill(row: 0, column: 0, width: tab, style: .selected)
-        canvas.write(label, row: 0, column: 0, style: .selected, maxWidth: tab)
-        canvas.write("  +", row: 0, column: tab)
+        guard width >= 4 else { return }
+        let homeLabel = " \(Self.homeIcon) Home"
+        let home = max(ScreenText.columns(of: homeLabel), width * 160 / 1440)
+        canvas.fill(row: 0, column: 0, width: home, style: .selected)
+        canvas.write(homeLabel, row: 0, column: 0, style: .selected, maxWidth: home)
+
+        let session = " \(Self.sessionIcon) \(ScreenText.fit(sessionTabTitle, 26)) "
+        let sessionWidth = ScreenText.columns(of: session) + 2
+        let showsSession = width >= Self.narrowWidth && home + sessionWidth <= width - 4
+        if showsSession {
+            canvas.fill(row: 0, column: home, width: sessionWidth, style: .muted)
+            canvas.write(session, row: 0, column: home, style: .muted, maxWidth: sessionWidth - 2)
+            canvas.write("×", row: 0, column: home + sessionWidth - 2, style: .muted)
+        }
+        canvas.write(" + ", row: 0, column: home + (showsSession ? sessionWidth : 0))
     }
 
     /// The overview, then the activity list from the third row, with the provider usage at the foot when the body is tall enough.

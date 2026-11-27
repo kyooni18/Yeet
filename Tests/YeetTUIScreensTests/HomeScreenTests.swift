@@ -161,8 +161,10 @@ import Testing
         func trimmed(_ row: Int) -> String { String(text(row).prefix(55)).trimmingCharacters(in: .whitespaces) }
         func inspector(_ row: Int) -> String { String(text(row).dropFirst(57)).trimmingCharacters(in: .whitespaces) }
 
-        // The home icon sits at column 1 and the label at column 3, as the Rust tab draws them.
+        // The home icon sits at column 1 and the label at column 3, as the Rust tab draws them. The session tab that starts
+        // the conversation shows "New conversation" with its close control, and the launcher follows it.
         #expect(String(text(0).dropFirst(3).prefix(4)) == "Home")
+        #expect(text(0).hasPrefix(" \u{f015} Home     \u{f27a} New conversation ×  +"))
         #expect(trimmed(1) == "Overview")
         #expect(trimmed(2) == "workspace · local · Git status unavailable")
         #expect(trimmed(8) == "Recent views")
