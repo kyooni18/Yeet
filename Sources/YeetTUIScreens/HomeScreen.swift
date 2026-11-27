@@ -271,8 +271,9 @@ public struct HomeScreen: Equatable, Sendable {
             return canvas
         }
         let bodyHeight = max(0, height - 4)
-        // The activity list takes 55 percent of the width. Narrow screens give the whole width to it.
-        let split = width >= 75 ? width * 55 / 100 : width
+        // The activity list takes 55 percent of the width, rounded to the nearest column as the Rust layout rounds it. Narrow
+        // screens give the whole width to it.
+        let split = width >= 75 ? (width * 55 + 50) / 100 : width
         drawActivity(into: &canvas, top: 1, height: bodyHeight, width: split, now: now)
         if width >= 75 {
             drawInspector(into: &canvas, top: 1, height: bodyHeight, column: split + 2, width: width - split - 4, now: now)
