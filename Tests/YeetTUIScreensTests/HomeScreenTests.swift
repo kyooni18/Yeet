@@ -62,6 +62,7 @@ import Testing
     @Test func typingGoesToTheDraftOnlyWhileTheComposerHasFocus() {
         var screen = HomeScreen(
             workspace: Self.workspace, sessions: [Self.session("a", "First"), Self.session("b", "Second")])
+        screen.handle(.escape)
         let quitFromRail = screen.handle(.character("q"))
         #expect(quitFromRail)
         screen.handle(.character("i"))
@@ -101,6 +102,7 @@ import Testing
     @Test func enterAndRightRequestTheHighlightedSession() {
         var screen = HomeScreen(
             workspace: Self.workspace, sessions: [Self.session("a", "First"), Self.session("b", "Second")])
+        screen.handle(.escape)
         screen.move(by: 1)
         screen.handle(.enter)
         let opened = screen.takeOpenRequest()
@@ -113,10 +115,10 @@ import Testing
         #expect(viaRight?.id == "b")
     }
 
-    /// `n` opens the composer, and Enter requests the trimmed draft as a new session. The draft stays until the caller clears it.
+    /// The composer starts focused, so typing fills the draft. Enter requests the trimmed draft as a new session, and the
+    /// draft stays until the caller clears it.
     @Test func enterRequestsTheTrimmedDraftUntilTheCallerClearsIt() {
         var screen = HomeScreen(workspace: Self.workspace, sessions: [])
-        screen.handle(.character("n"))
         #expect(screen.focus == .composer)
         for character in "  hi  " {
             screen.handle(.character(character))
@@ -226,6 +228,7 @@ import Testing
         #expect(inspector(9).hasPrefix("Index / working tree:"))
         #expect(inspector(10) == "27 added · 8 removed")
         #expect(inspector(13) == "Review diff →")
+        screen.handle(.escape)
         screen.handle(.enter)
         #expect(screen.takeOpenRequest() == nil)
         #expect(screen.takeDiffRequest() == "Sources/App.swift")

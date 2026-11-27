@@ -59,7 +59,8 @@ public struct HomeScreen: Equatable, Sendable {
     public private(set) var loadError: String?
     /// The index of the highlighted item: a session, then a changed file. Nil when the list is empty.
     public private(set) var selection: Int?
-    public private(set) var focus = HomeFocus.rail
+    /// The composer has focus at start, as the Rust app starts with its input focused. Esc moves to the rail.
+    public private(set) var focus = HomeFocus.composer
     public private(set) var draft = ComposerDraft()
     /// The session the user asked to open. The caller takes it with `takeOpenRequest`, which clears it.
     public private(set) var openRequest: SessionSummary?
