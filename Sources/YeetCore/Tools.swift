@@ -9,6 +9,10 @@ public struct Workspace: Sendable {
     /// Run shell commands under macOS Seatbelt: writes only inside the workspace (+tmp), `.git`/`.yeet` read-only, no network.
     public var sandboxShell = true
     public var shellTimeout: TimeInterval = 120
+    /// Commands `ShellPolicy.restrictedOperation` flags (rm, git push, npm install, …) are not run unless this returns true.
+    /// nil ⇒ restricted commands are refused. Set `enforceShellPolicy = false` to disable the classifier.
+    public var approveRestricted: (@Sendable (_ command: String, _ operation: String) async -> Bool)?
+    public var enforceShellPolicy = true
     public var maxOutputBytes = 64 * 1024
     public var maxReadBytes = 256 * 1024
     public init(root: URL) { self.root = Self.canonical(root) }
@@ -134,67 +138,134 @@ public enum BuiltinTools {
     }
 
     public static func shell(_ ws: Workspace) -> Tool {
-        Tool("shell", "Run a shell command (zsh) in the workspace root. Output is combined stdout/stderr, truncated; the exit code is appended."
-             + (ws.sandboxShell ? " Runs sandboxed: writes only inside the workspace, no network." : ""),
-             parameters: .object(["command": .string("Command line"), "timeout_seconds": .optional(.integer("Timeout, default \(Int(ws.shellTimeout))"))])) { (a: JSON) in
+        Tool("shell", "Run one command (bash syntax) in the workspace root. Output is combined stdout/stderr, head+tail truncated; the exit code is appended. "
+             + "The shell starts clean and non-interactive; only the working directory (always the workspace root) is fixed, so never prefix `cd <dir> &&`. "
+             + "Commands run without pagers or prompts (PAGER=cat, GIT_EDITOR=true, GIT_TERMINAL_PROMPT=0)."
+             + (ws.sandboxShell ? " Runs sandboxed: writes only inside the workspace (never .git/.yeet), no network." : ""),
+             parameters: .object(["command": .string("Command line"), "timeout_seconds": .optional(.integer("Hard timeout, default \(Int(ws.shellTimeout)), max 600"))])) { (a: JSON) in
             let cmd = str(a, "command") ?? ""
+            if ws.enforceShellPolicy, let op = ShellPolicy.restrictedOperation(cmd) {
+                guard let approve = ws.approveRestricted, await approve(cmd, op) else {
+                    throw Workspace.Denied(description: "Command requires approval (\(op)) and was not run.")
+                }
+            }
             let timeout = min(Double(a["timeout_seconds"]?.int ?? Int(ws.shellTimeout)), 600)
-            var exe = "/bin/zsh", args = ["-c", cmd]
-            if ws.sandboxShell { exe = "/usr/bin/sandbox-exec"; args = ["-p", seatbelt(ws), "/bin/zsh", "-c", cmd] }
-            let r = await Proc.run(exe, args, cwd: ws.root, timeout: timeout, maxBytes: ws.maxOutputBytes)
-            return r.output + (r.truncated ? "\n[output truncated]" : "")
-                + (r.timedOut ? "\n[timed out after \(Int(timeout))s]" : "") + "\n[exit \(r.status)]"
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("yeet-scratch-" + UUID().uuidString)
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            let sandboxScratch = Workspace.canonical(scratch)
+            var exe = "/bin/bash", args = ["--noprofile", "--norc", "-c", cmd]
+            var env = nonInteractiveEnv(pty: false)
+            if ws.sandboxShell {
+                exe = "/usr/bin/sandbox-exec"; args = ["-p", seatbelt(ws, scratch: sandboxScratch), "/bin/bash", "--noprofile", "--norc", "-c", cmd]
+                env = sandboxEnv(ws, scratch: sandboxScratch).merging(env) { $1 }
+            } else { env = ProcessInfo.processInfo.environment.merging(env) { $1 } }
+            let r = await Proc.run(exe, args, cwd: ws.root, env: env, timeout: timeout, maxBytes: ws.maxOutputBytes)
+            if r.timedOut {
+                return "Shell command timed out after \(Int(timeout)) seconds. Partial output (tail; \(r.total) bytes):\n\(r.output)\nFor long-running work, run it in the background with output redirected to a file."
+            }
+            return r.output + "\n[exit \(r.status)]"
         }
     }
 
-    /// Seatbelt profile (last matching rule wins): all writes denied, then the workspace/tmp allowed, then `.git`/`.yeet` denied again.
-    static func seatbelt(_ ws: Workspace) -> String {
-        let q = { (s: String) in "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
-        var p = "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n(allow file-write* (subpath \"/dev\") (subpath \"/private/tmp\") (subpath \"/private/var/folders\"))\n"
+    // MARK: Sandbox (spec Ch06 §2.3, §2.7, §2.9)
+
+    static func trustedRoots() -> [String] {
+        let home = NSHomeDirectory()
+        var roots = ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/libexec", "/usr/local", "/opt/homebrew", "/Applications/Xcode.app", "/Library/Developer"]
+        roots += [".cargo/bin", ".cargo/registry", ".cargo/git", ".rustup", ".rustup/toolchains", ".local/bin", ".bun/bin", "Library/pnpm"].map { home + "/" + $0 }
+        if let d = ProcessInfo.processInfo.environment["DEVELOPER_DIR"] { roots.append(d) }
+        return roots.filter { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Yeet's macOS profile: deny default + system.sb; read-only trusted tool roots; writable scratch;
+    /// workspace read, and write except any `.git`/`.yeet` path component.
+    static func seatbelt(_ ws: Workspace, scratch: URL) -> String {
+        func e(_ s: String) -> String { s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
+        var p = ["(version 1)", "(deny default)", "(import \"system.sb\")", "(allow process-exec)", "(allow process-fork)",
+                 "(allow signal (target self))", "(allow file-read-metadata file-test-existence)"]
+        for r in trustedRoots() { p.append("(allow file-read* file-test-existence file-map-executable (subpath \"\(e(r))\"))") }
+        let sp = e(scratch.path)
+        p.append("(allow file-read-metadata file-test-existence (path-ancestors \"\(sp)\"))")
+        p.append("(allow file-read* file-write* file-test-existence (subpath \"\(sp)\"))")
+        let root = e(ws.root.path)
+        p.append("(allow file-read-metadata file-test-existence (path-ancestors \"\(root)\"))")
+        p.append("(allow file-read* file-test-existence file-map-executable (subpath \"\(root)\"))")
         if ws.allowWrites {
-            p += "(allow file-write* (subpath \(q(ws.root.path))))\n"
-            p += "(deny file-write* (subpath \(q(ws.root.path + "/.git"))) (subpath \(q(ws.root.path + "/.yeet"))))\n"
+            p.append("(allow file-write* (require-all (subpath \"\(root)\") (require-not (regex #\"/\\.(git|yeet)(/|$)\"))))")
         }
-        return p
+        return p.joined(separator: "\n")
+    }
+
+    static func nonInteractiveEnv(pty: Bool) -> [String: String] {
+        var e = ["PAGER": "cat", "GIT_PAGER": "cat", "GH_PAGER": "cat", "MANPAGER": "cat", "NO_COLOR": "1", "PIP_PROGRESS_BAR": "off", "TQDM_DISABLE": "1", "YEET_AGENT": "1"]
+        if !pty { e["TERM"] = "dumb"; e["GIT_TERMINAL_PROMPT"] = "0"; e["GIT_EDITOR"] = "true" }
+        return e
+    }
+
+    /// Sandboxed runs get ONLY this environment (HOME is the scratch dir).
+    static func sandboxEnv(_ ws: Workspace, scratch: URL) -> [String: String] {
+        var path: [String] = []
+        for r in trustedRoots() {
+            if r.hasSuffix("bin") || r.hasSuffix("sbin") { path.append(r) }
+            else if r == "/opt/homebrew" || r == "/usr/local" { path += [r + "/bin", r + "/sbin"] }
+        }
+        var e = ["HOME": scratch.path, "TMPDIR": scratch.path + "/", "PATH": path.joined(separator: ":"), "LANG": "en_US.UTF-8",
+                 "TERM": "dumb", "YEET_SANDBOX": "1", "PWD": ws.root.path]
+        for (k, d) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] where FileManager.default.fileExists(atPath: NSHomeDirectory() + "/" + d) {
+            e[k] = NSHomeDirectory() + "/" + d
+        }
+        return e
     }
 }
 
-/// Subprocess runner: combined output capped, timeout and task-cancellation both terminate the process.
+/// Subprocess runner: combined output kept as head (limit/2) + tail ring (limit/2) like Yeet's BoundedOutput;
+/// timeout and task cancellation both terminate the process.
 enum Proc {
-    struct Result: Sendable { var output: String; var status: Int32; var truncated: Bool; var timedOut: Bool }
+    struct Result: Sendable { var output: String; var status: Int32; var truncated: Bool; var timedOut: Bool; var total: Int }
 
     final class State: @unchecked Sendable {
-        let lock = NSLock(); var data = Data(); var truncated = false; var timedOut = false
-    }
-
-    static func run(_ exe: String, _ args: [String], cwd: URL, timeout: TimeInterval, maxBytes: Int) async -> Result {
-        let p = Process(), pipe = Pipe(), st = State()
-        p.executableURL = URL(fileURLWithPath: exe); p.arguments = args; p.currentDirectoryURL = cwd
-        p.standardOutput = pipe; p.standardError = pipe; p.standardInput = FileHandle.nullDevice
-        pipe.fileHandleForReading.readabilityHandler = { h in
-            let d = h.availableData
-            st.lock.withLock {
-                let room = maxBytes - st.data.count
-                if d.count > room { st.truncated = true }
-                if room > 0 { st.data.append(d.prefix(room)) }
+        let lock = NSLock(); var head = Data(), tail = Data(), total = 0, timedOut = false
+        let headLimit: Int, tailLimit: Int
+        init(_ limit: Int) { headLimit = limit / 2; tailLimit = limit - limit / 2 }
+        func push(_ d: Data) {
+            lock.withLock {
+                total += d.count
+                var rest = d
+                if head.count < headLimit { let n = min(headLimit - head.count, rest.count); head.append(rest.prefix(n)); rest = rest.dropFirst(n) }
+                if !rest.isEmpty { tail.append(rest); if tail.count > tailLimit { tail = tail.suffix(tailLimit) } }
             }
         }
+        func text() -> (String, Bool) {
+            lock.withLock {
+                let truncated = total > headLimit + tailLimit
+                guard truncated else { return (String(decoding: head + tail, as: UTF8.self), false) }
+                var h = head; var t = tail
+                var n = 0; while n < 3, let f = t.first, f & 0xC0 == 0x80 { t = t.dropFirst(); n += 1 }
+                while let l = h.last, l & 0xC0 == 0x80 || l >= 0xC0 { h = h.dropLast(); if l >= 0xC0 { break } }   // drop an incomplete trailing scalar
+                let omitted = total - h.count - t.count
+                return (String(decoding: h, as: UTF8.self) + "\n... [\(omitted) bytes omitted] ...\n" + String(decoding: t, as: UTF8.self), true)
+            }
+        }
+    }
+
+    static func run(_ exe: String, _ args: [String], cwd: URL, env: [String: String]? = nil, timeout: TimeInterval, maxBytes: Int) async -> Result {
+        let p = Process(), pipe = Pipe(), st = State(maxBytes)
+        p.executableURL = URL(fileURLWithPath: exe); p.arguments = args; p.currentDirectoryURL = cwd
+        if let env { p.environment = env }
+        p.standardOutput = pipe; p.standardError = pipe; p.standardInput = FileHandle.nullDevice
+        pipe.fileHandleForReading.readabilityHandler = { h in st.push(h.availableData) }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (c: CheckedContinuation<Result, Never>) in
                 p.terminationHandler = { proc in
                     pipe.fileHandleForReading.readabilityHandler = nil
-                    let rest = pipe.fileHandleForReading.availableData
-                    let out: Data = st.lock.withLock {
-                        let room = maxBytes - st.data.count
-                        if rest.count > room { st.truncated = true }
-                        if room > 0 { st.data.append(rest.prefix(room)) }
-                        return st.data
-                    }
-                    c.resume(returning: Result(output: String(decoding: out, as: UTF8.self), status: proc.terminationStatus,
-                                               truncated: st.lock.withLock { st.truncated }, timedOut: st.lock.withLock { st.timedOut }))
+                    st.push(pipe.fileHandleForReading.availableData)
+                    let (text, trunc) = st.text()
+                    c.resume(returning: Result(output: text, status: proc.terminationStatus, truncated: trunc,
+                                               timedOut: st.lock.withLock { st.timedOut }, total: st.lock.withLock { st.total }))
                 }
                 do { try p.run() } catch {
-                    c.resume(returning: Result(output: "Failed to start: \(error)", status: 127, truncated: false, timedOut: false)); return
+                    c.resume(returning: Result(output: "Failed to start: \(error)", status: 127, truncated: false, timedOut: false, total: 0)); return
                 }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                     if p.isRunning { st.lock.withLock { st.timedOut = true }; p.terminate() }

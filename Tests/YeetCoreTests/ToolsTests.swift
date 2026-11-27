@@ -37,4 +37,23 @@ import GenericAI
         #expect(slow.contains("timed out"))
         _ = ws
     }
+
+    @Test func shellPolicy() async throws {
+        let r = ShellPolicy.restrictedOperation
+        #expect(r("rm -rf x") == "rm" && r("ls; rm a") == "rm" && r("echo $(rm a)") == "rm")
+        #expect(r("git status") == nil && r("git push origin main") == "git push" && r("git -C /x commit -m m") == "git commit")
+        #expect(r("npm install left-pad") == "npm install" && r("cargo build") == nil)
+        #expect(r("sed -i s/a/b/ f") == "sed -i" && r("sed -n 1p f") == nil)
+        #expect(r("find . -name x -delete") == "find -delete" && r("find . -exec rm {} ;") == "rm")
+        #expect(r("bash -c 'rm x'") == "rm" && r("env FOO=1 sudo -u me rm x") == "rm" && r("timeout 5 ls") == nil)
+        #expect(r("eval \"rm x\"") == "rm" && r("echo 'rm x'") == nil && r("grep rm file") == nil)
+        #expect(ShellPolicy.isReadOnlyInspection("git log | head -5") && !ShellPolicy.isReadOnlyInspection("cat a > b")
+                && ShellPolicy.isReadOnlyInspection("cat a 2>/dev/null") && !ShellPolicy.isReadOnlyInspection("rm a"))
+        let (ws, t) = try make()
+        let denied = await call(t["shell"]!, ["command": "rm -rf nothing"])
+        #expect(denied.isError && denied.text.contains("requires approval (rm)"))
+        var ws2 = ws; ws2.approveRestricted = { _, _ in true }
+        let ok = await call(BuiltinTools.shell(ws2), ["command": "rm -f nothing; echo done"])
+        #expect(ok.text.contains("done") && ok.text.contains("[exit 0]"))
+    }
 }
