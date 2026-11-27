@@ -200,10 +200,9 @@ public struct ChainedSearch: WebSearchBackend {
 
 /// `web_search` and `web_read` for one harness. Keeps the URLs returned by searches so `web_read`
 /// only fetches what the model was shown.
-public final class WebTools: @unchecked Sendable {
+public actor WebTools {
     private let backend: any WebSearchBackend
     private let session: URLSession
-    private let lock = NSLock()
     private var seen = Set<String>()
 
     /// Largest response body read before text extraction.
@@ -213,7 +212,7 @@ public final class WebTools: @unchecked Sendable {
         self.backend = backend; self.session = session
     }
 
-    public var tools: [Tool] {
+    public nonisolated var tools: [Tool] {
         [Tool("web_search", Self.searchDescription, parameters: Self.searchSchema) { (a: JSON) in
             try await self.search(a)
         }, Tool("web_read", Self.readDescription, parameters: Self.readSchema) { (a: JSON) in
@@ -261,7 +260,7 @@ public final class WebTools: @unchecked Sendable {
         var sections: [String] = []
         for query in queries {
             let hits = try await backend.search(query, request)
-            lock.withLock { seen.formUnion(hits.map(\.url)) }
+            seen.formUnion(hits.map(\.url))
             var lines = ["Results for \"\(query)\":"]
             if hits.isEmpty { lines.append("(no results)") }
             for (i, hit) in hits.enumerated() {
@@ -274,7 +273,7 @@ public final class WebTools: @unchecked Sendable {
 
     private func read(_ a: JSON) async throws -> String {
         let raw = (a["url"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard lock.withLock({ seen.contains(raw) }) else {
+        guard seen.contains(raw) else {
             throw WebError("web_read only reads URLs returned by web_search in this session; pass one exactly as returned")
         }
         let url = try WebURLPolicy.check(raw)

@@ -20,36 +20,40 @@ struct Scripted: Provider {
 @Suite struct HarnessTests {
     @Test func toolLoopAndGate() async throws {
         let h = Harness(settings: .init())
-        h.register(Scripted(), as: "mock")
-        h.tools = [Tool("echo", "echo", parameters: .object(["x": .string()])) { (a: JSON) in a["x"]?.string ?? "" }]
+        await h.register(Scripted(), as: "mock")
+        await h.setTools([Tool("echo", "echo", parameters: .object(["x": .string()])) { (a: JSON) in a["x"]?.string ?? "" }])
         let (text, r) = try await h.complete("go", model: "mock/m")
         #expect(text == "done" && r.turns == 2 && !r.hitTurnLimit)
-        h.toolGate = { _ in .deny("no") }
+        await h.setToolGate { _ in .deny("no") }
         let (_, r2) = try await h.complete("go", model: "mock/m")
         #expect(r2.messages.contains { $0.toolResults.contains { $0.isError } })
     }
 
-    @Test func settingsDirectoryAndKeys() throws {
+    @Test func settingsDirectoryAndKeys() async throws {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         try #"{"version":1,"defaultModel":"x/y","maxTurns":3,"providers":{"local":{"baseUrl":"http://localhost:1/v1"}}}"#.write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
         try #"{"version":1,"providers":{"gemini":{"type":"api-key","value":"file-key"}}}"#.write(to: d.appendingPathComponent("credentials.json"), atomically: true, encoding: .utf8)
         let h = Harness(settingsDirectory: d, apiKeys: ["gemini": "hand-key"])
-        #expect(h.settings.defaultModel == "x/y" && h.settings.maxTurns == 3)
-        _ = try h.resolve("local/m")            // custom provider from file, no key required
-        _ = try h.resolve("gemini/g")           // hand key wins over file key
-        #expect(throws: Harness.HarnessError.self) { try h.resolve("nope/m") }
+        let s = await h.settings
+        #expect(s.defaultModel == "x/y" && s.maxTurns == 3)
+        _ = try await h.resolve("local/m")            // custom provider from file, no key required
+        _ = try await h.resolve("gemini/g")           // hand key wins over file key
+        await #expect(throws: Harness.HarnessError.self) { try await h.resolve("nope/m") }
     }
 
-    @Test func malformedConfigIsReported() throws {
+    @Test func malformedConfigIsReported() async throws {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         try "{ not json".write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
         let h = Harness(settingsDirectory: d)
-        #expect(h.settingsError != nil)
+        let failed = await h.settingsError
+        #expect(failed != nil)
         try #"{"maxTurns":3}"#.write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
-        try h.reload()
-        #expect(h.settingsError == nil && h.settings.maxTurns == 3)
+        try await h.reload()
+        let recovered = await h.settingsError
+        let s = await h.settings
+        #expect(recovered == nil && s.maxTurns == 3)
     }
 }
 
@@ -58,11 +62,12 @@ struct Scripted: Provider {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["YEETCORE_LIVE"] != nil))
     func liveToolLoop() async throws {
         let h = Harness(settings: .init(), settingsDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".yeet"))
-        h.update { $0.maxTokens = 200 }
-        h.tools = [Tool("get_weather", "Get weather", parameters: .object(["city": .string()])) { (_: JSON) in "sunny" }]
+        await h.update { $0.maxTokens = 200 }
+        await h.setTools([Tool("get_weather", "Get weather", parameters: .object(["city": .string()])) { (_: JSON) in "sunny" }])
         let (text, r) = try await h.complete("Call get_weather for Paris, then reply in 3 words.", model: "claude-api/claude-haiku-5-5", system: "Be terse.")
-        #expect(h.usage.totalTokens == r.usage.totalTokens)
-        print("LIVE turns=\(r.turns) text=\(text) usage=\(r.usage) total=\(h.usage.totalTokens)")
+        let total = await h.usage.totalTokens
+        #expect(total == r.usage.totalTokens)
+        print("LIVE turns=\(r.turns) text=\(text) usage=\(r.usage) total=\(total)")
         #expect(r.turns >= 2)
     }
 }
@@ -90,19 +95,23 @@ struct Scripted: Provider {
 
     @Test func compactionAndUsage() async throws {
         let h = Harness(settings: .init())
-        h.register(Summarizer(), as: "mock")
-        h.update { $0.compactAtTokens = 200; $0.keepRecentTokens = 100; $0.pricing["mock/m"] = Pricing(input: 1, output: 1) }
+        await h.register(Summarizer(), as: "mock")
+        await h.update { $0.compactAtTokens = 200; $0.keepRecentTokens = 100; $0.pricing["mock/m"] = Pricing(input: 1, output: 1) }
         var history: [Message] = []
         for i in 0..<6 { history += [.user("question \(i) " + String(repeating: "x", count: 300)), .assistant("answer \(i)")] }
         history.append(.user("latest"))
         var compacted = false
         var result: Harness.Result?
-        for try await e in h.run(history, model: "mock/m") {
+        let stream = await h.run(history, model: "mock/m")
+        for try await e in stream {
             if case .compacted(let b, let a) = e { compacted = a < b }
             if case .finished(let r) = e { result = r }
         }
         #expect(compacted && result!.messages.first!.text.hasPrefix(Compaction.header))
-        #expect(h.usage.requests == 2 && h.usageByModel["mock/m"]!.outputTokens == 2 && h.estimatedCostUSD! > 0)
+        let usage = await h.usage
+        let byModel = await h.usageByModel
+        let cost = await h.estimatedCostUSD
+        #expect(usage.requests == 2 && byModel["mock/m"]!.outputTokens == 2 && cost! > 0)
     }
 }
 
@@ -125,8 +134,8 @@ struct Summarizer: Provider {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yc-live-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let h = Harness(settings: .init(), settingsDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".yeet"))
-        h.update { $0.maxTokens = 400 }
-        h.useBuiltinTools(Workspace(root: dir))
+        await h.update { $0.maxTokens = 400 }
+        await h.useBuiltinTools(Workspace(root: dir))
         let (text, r) = try await h.complete("Write hello.txt containing 'hi' (apply_file_edits with fileOp create), then run `wc -c hello.txt` with run_shell and report the count.",
                                              model: "claude-api/claude-haiku-5-5", system: "Be terse.")
         print("LIVETOOLS turns=\(r.turns) text=\(text) file=\((try? String(contentsOf: dir.appendingPathComponent("hello.txt"))) ?? "nil")")

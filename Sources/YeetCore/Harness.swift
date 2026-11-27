@@ -4,13 +4,16 @@ import FoundationNetworking
 #endif
 import GenericAI
 
-/// Barebone agent execution engine: model routing + settings + the tool loop, in one class.
-/// Build richer harnesses (sessions, permissions, UI) by subclassing-free composition:
+/// Barebone agent execution engine: model routing + settings + the tool loop, in one actor.
+/// Build richer harnesses (sessions, permissions, UI) by composition:
 /// supply `tools`, `toolGate`, `prepare` and consume `run(...)` events.
 ///
 /// Settings sources (later wins): `Settings` value → files in `settingsDirectory`
 /// (`config.json` + `credentials.json`, same format as Yeet's `~/.yeet`) → `apiKeys` / `setAPIKey`.
-public final class Harness: @unchecked Sendable {
+///
+/// Instance members are isolated to the actor, so callers outside it write `await`. Settings are read once per run,
+/// so a run keeps the settings it started with even if `update(_:)` runs while it is awaiting a model.
+public actor Harness {
 
     // MARK: Settings
 
@@ -82,31 +85,25 @@ public final class Harness: @unchecked Sendable {
 
     // MARK: State
 
-    public var settings: Settings { lock.withLock { _settings } }
-    /// Tools offered to the model on every run (merged with per-run tools).
-    public var tools: [Tool] { get { lock.withLock { _tools } } set { lock.withLock { _tools = newValue } } }
-    /// Called before each tool executes; return `.deny(reason)` to feed an error result to the model instead.
-    public var toolGate: (@Sendable (ToolCall) async -> ToolDecision)? {
-        get { lock.withLock { _gate } } set { lock.withLock { _gate = newValue } }
-    }
-    /// Called with the request messages before every model call (compaction, request-only guidance…).
-    public var prepare: (@Sendable ([Message]) async -> [Message])? {
-        get { lock.withLock { _prepare } } set { lock.withLock { _prepare = newValue } }
-    }
+    /// Current settings. Change them with `update(_:)`, or re-read the settings directory with `reload()`.
+    public private(set) var settings: Settings
+    /// Tools offered to the model on every run (merged with per-run tools). Set with `setTools(_:)`.
+    public internal(set) var tools: [Tool] = []
+    /// Called before each tool executes; return `.deny(reason)` to feed an error result to the model instead. Set with `setToolGate(_:)`.
+    public private(set) var toolGate: (@Sendable (ToolCall) async -> ToolDecision)?
+    /// Called with the request messages before every model call (compaction, request-only guidance…). Set with `setPrepare(_:)`.
+    public private(set) var prepare: (@Sendable ([Message]) async -> [Message])?
 
-    private let lock = NSLock()
-    private var _settings: Settings
-    private var _tools: [Tool] = []
-    private var _gate: (@Sendable (ToolCall) async -> ToolDecision)?
-    private var _prepare: (@Sendable ([Message]) async -> [Message])?
     private var keys: [String: String] = [:]
     private var injected: [String: any Provider] = [:]
     private var directory: URL?
-    private var _settingsError: Error?
+    /// Error from the last read of the settings directory; nil if it loaded or there is no directory.
+    public private(set) var settingsError: Error?
     /// Registry of shell jobs started by the built-in `run_shell` tool (set by `useBuiltinTools`).
     public internal(set) var shellJobs: ShellJobs?
-    private var _usage = Usage.zero
-    private var _usageByModel: [String: Usage] = [:]
+    /// Cumulative usage of every model call made through this harness (including compaction calls).
+    public private(set) var usage = Usage.zero
+    public private(set) var usageByModel: [String: Usage] = [:]
     private let session: URLSession
 
     /// - Parameters:
@@ -114,27 +111,38 @@ public final class Harness: @unchecked Sendable {
     ///   - apiKeys: keys set by hand, by provider id (`anthropic`, `claude-api`, `gemini`, `openai`, `openrouter`, custom ids).
     public init(settings: Settings = Settings(), settingsDirectory: URL? = nil,
                 apiKeys: [String: String] = [:], session: URLSession = .shared) {
-        _settings = settings; directory = settingsDirectory; keys = apiKeys; self.session = session
-        if settingsDirectory != nil { try? reload() }
-        for (k, v) in apiKeys { keys[k] = v }
+        self.settings = settings; directory = settingsDirectory; keys = apiKeys; self.session = session
+        if let dir = settingsDirectory {
+            do {
+                let loaded = try Self.readSettingsFiles(in: dir, base: settings)
+                self.settings = loaded.settings
+                keys = loaded.fileKeys.merging(apiKeys) { $1 }
+            } catch { settingsError = error }
+        }
     }
 
     deinit { shellJobs?.shutdown() }
 
-    /// Error from the last read of the settings directory; nil if it loaded or there is no directory.
-    public var settingsError: Error? { lock.withLock { _settingsError } }
-
     /// Re-reads the settings directory. File values overlay `Settings`; hand-set keys are kept.
     /// A malformed file throws and is also kept in `settingsError`, rather than being silently ignored.
     public func reload() throws {
-        do { try readSettingsFiles(); lock.withLock { _settingsError = nil } }
-        catch { lock.withLock { _settingsError = error }; throw error }
+        do {
+            if let dir = directory {
+                let loaded = try Self.readSettingsFiles(in: dir, base: settings)
+                settings = loaded.settings
+                keys = loaded.fileKeys.merging(keys) { $1 }
+            }
+            settingsError = nil
+        } catch {
+            settingsError = error
+            throw error
+        }
     }
 
-    private func readSettingsFiles() throws {
-        guard let dir = directory else { return }
-        let manual = lock.withLock { keys }
-        var s = lock.withLock { _settings }
+    /// Reads `config.json` and `credentials.json` from `dir` over `base`. It is static, so `init` can call it
+    /// before the actor's state is ready.
+    private static func readSettingsFiles(in dir: URL, base: Settings) throws -> (settings: Settings, fileKeys: [String: String]) {
+        var s = base
         var fileKeys: [String: String] = [:]
         if let data = try? Data(contentsOf: dir.appendingPathComponent("config.json")),
            let o = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -164,28 +172,27 @@ public final class Harness: @unchecked Sendable {
                 if let v = rec["value"] as? String, !v.isEmpty { fileKeys[id] = v }
             }
         }
-        lock.withLock { _settings = s; keys = fileKeys.merging(manual) { $1 } }
+        return (s, fileKeys)
     }
 
-    public func update(_ change: (inout Settings) -> Void) { lock.withLock { change(&_settings) } }
-    public func setAPIKey(_ key: String?, for provider: String) { lock.withLock { keys[provider] = key } }
+    public func update(_ change: (inout Settings) -> Void) { change(&settings) }
+    public func setAPIKey(_ key: String?, for provider: String) { keys[provider] = key }
     /// Plug in any `GenericAI.Provider` under an id (wins over built-ins).
-    public func register(_ provider: any Provider, as id: String) { lock.withLock { injected[id] = provider } }
+    public func register(_ provider: any Provider, as id: String) { injected[id] = provider }
+    public func setTools(_ tools: [Tool]) { self.tools = tools }
+    public func setToolGate(_ gate: (@Sendable (ToolCall) async -> ToolDecision)?) { toolGate = gate }
+    public func setPrepare(_ hook: (@Sendable ([Message]) async -> [Message])?) { prepare = hook }
 
     // MARK: Usage
 
-    /// Cumulative usage of every model call made through this harness (including compaction calls).
-    public var usage: Usage { lock.withLock { _usage } }
-    public var usageByModel: [String: Usage] { lock.withLock { _usageByModel } }
     /// Cost of `usageByModel` using `settings.pricing`; nil if nothing priced.
     public var estimatedCostUSD: Double? {
-        let (by, price) = lock.withLock { (_usageByModel, _settings.pricing) }
-        let priced = by.compactMap { k, u in price[k].map { $0.cost(u) } }
+        let priced = usageByModel.compactMap { k, u in settings.pricing[k].map { $0.cost(u) } }
         return priced.isEmpty ? nil : priced.reduce(0, +)
     }
-    public func resetUsage() { lock.withLock { _usage = .zero; _usageByModel = [:] } }
+    public func resetUsage() { usage = .zero; usageByModel = [:] }
     private func record(_ u: Usage, _ model: String) {
-        lock.withLock { _usage += u; _usageByModel[model, default: .zero] += u }
+        usage += u; usageByModel[model, default: .zero] += u
     }
 
     // MARK: Provider routing
@@ -194,7 +201,7 @@ public final class Harness: @unchecked Sendable {
                                   "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY"]
 
     private func key(_ id: String) -> String? {
-        lock.withLock { keys[id] } ?? Self.envKeys[id].flatMap { ProcessInfo.processInfo.environment[$0] }
+        keys[id] ?? Self.envKeys[id].flatMap { ProcessInfo.processInfo.environment[$0] }
     }
 
     /// Resolves `"provider/model"` into a provider and the provider-local model name.
@@ -203,7 +210,7 @@ public final class Harness: @unchecked Sendable {
         else { throw HarnessError.badModel(model) }
         let id = String(model[..<slash]).trimmingCharacters(in: .whitespaces)
         let name = String(model[model.index(after: slash)...]).trimmingCharacters(in: .whitespaces)
-        if let p = lock.withLock({ injected[id] }) { return (p, name) }
+        if let p = injected[id] { return (p, name) }
         func url(_ s: String) throws -> URL { guard let u = URL(string: s) else { throw HarnessError.badURL(s) }; return u }
         switch id {
         case "anthropic", "claude-api":
