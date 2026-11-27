@@ -50,15 +50,19 @@ public struct HomeScreen: Equatable, Sendable {
 
     public let workspaceName: String
     /// The sessions of this workspace, newest first, as `SessionStore.list` returns them.
-    public let sessions: [SessionSummary]
+    public private(set) var sessions: [SessionSummary]
     /// Why the sessions could not be listed. The rail is replaced by this message.
-    public let loadError: String?
+    public private(set) var loadError: String?
     /// The index of the highlighted session, or `nil` when there is none.
     public private(set) var selection: Int?
     public private(set) var focus = HomeFocus.rail
     public private(set) var draft = ComposerDraft()
     /// The session the user asked to open. The caller takes it with `takeOpenRequest`, which clears it.
     public private(set) var openRequest: SessionSummary?
+    /// The prompt the user asked to send as a new session. The caller takes it with `takeSubmitRequest`, which clears it.
+    public private(set) var submitRequest: String?
+    /// A one-line message the caller shows above the composer, such as why a send did not start. Nil shows nothing.
+    public var notice: String?
 
     public init(workspace: URL, sessions: [SessionSummary], loadError: String? = nil) {
         let name = workspace.lastPathComponent
@@ -78,11 +82,34 @@ public struct HomeScreen: Equatable, Sendable {
         return openRequest
     }
 
+    /// The prompt to send as a new session, once. Nil when no send is pending.
+    public mutating func takeSubmitRequest() -> String? {
+        defer { submitRequest = nil }
+        return submitRequest
+    }
+
+    /// Empties the composer. The caller clears it once a send has started, so a refused send keeps its text.
+    public mutating func clearDraft() {
+        draft = ComposerDraft()
+    }
+
+    /// Swaps in a fresh listing. The highlight stays on the same session when it is still listed. The draft and focus stay.
+    public mutating func replaceSessions(_ sessions: [SessionSummary]) {
+        let previous = selectedSession?.id
+        self.sessions = sessions
+        loadError = nil
+        if let previous, let index = sessions.firstIndex(where: { $0.id == previous }) {
+            selection = index
+        } else {
+            selection = sessions.isEmpty ? nil : min(selection ?? 0, sessions.count - 1)
+        }
+    }
+
     /// The hint line under the body, for the current focus.
     public var footer: String {
         switch focus {
         case .rail: "↑↓/jk select  Enter open  i write  q quit"
-        case .composer: "Esc browse"
+        case .composer: "Enter send  Esc browse"
         }
     }
 
@@ -126,11 +153,12 @@ public struct HomeScreen: Equatable, Sendable {
                 lines.append(sessionLine(index, width: width, now: now))
             }
         }
-        // The composer takes the last rows. Blank rows fill the gap above it, and the top gives way when the body is short.
+        // The composer takes the last rows, with the notice on the row above it. Blank rows fill the gap, and the top gives
+        // way when the body is short.
         let above = max(0, rows - Self.composerRows)
         lines = Array(lines.prefix(above))
         lines += Array(repeating: ScreenLine(""), count: above - lines.count)
-        lines.append(ScreenLine(""))
+        lines.append(ScreenLine(notice.map { ScreenText.fit($0, width) } ?? ""))
         lines.append(composerLine(width: width))
         return Array(lines.prefix(rows))
     }
@@ -147,7 +175,7 @@ public struct HomeScreen: Equatable, Sendable {
 
     private mutating func handleRailKey(_ key: HomeKey) -> Bool {
         switch key {
-        case .character("i"), .escape, .tab:
+        case .character("i"), .character("n"), .character("N"), .character("+"), .escape, .tab:
             focus = .composer
         case .character("j"), .down:
             move(by: 1)
@@ -167,7 +195,7 @@ public struct HomeScreen: Equatable, Sendable {
             }
         case .character("q"), .character("Q"):
             return true
-        // New session and refresh are not wired yet: they need the run manager.
+        // Refresh (r) and the tab bar are not wired yet.
         default:
             break
         }
@@ -190,7 +218,12 @@ public struct HomeScreen: Equatable, Sendable {
             draft.moveToStart()
         case .end:
             draft.moveToEnd()
-        // Sending waits for the run manager, so Enter, the arrows up and down, and the tab keep the draft as it is.
+        case .enter:
+            let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prompt.isEmpty {
+                submitRequest = prompt
+            }
+        // The arrows up and down and the tab keep the draft as it is.
         default:
             break
         }

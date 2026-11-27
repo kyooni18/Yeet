@@ -85,7 +85,8 @@ void yeet_tui_hide_cursor(void) {
     curs_set(0);
 }
 
-int yeet_tui_read_key(void) {
+int yeet_tui_read_key(int timeout_ms) {
+    timeout(timeout_ms);
     return getch();
 }
 

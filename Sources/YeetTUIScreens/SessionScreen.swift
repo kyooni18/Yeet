@@ -8,29 +8,51 @@ public enum SessionAction: Equatable, Sendable {
 }
 
 /// A stored session as a read-only transcript. The newest lines sit at the bottom, and the view follows them until the
-/// reader scrolls. The view takes no text, so a message cannot be sent from here until the run manager is ported.
+/// reader scrolls. The view never sends a prompt: a live run streams its reply in through `setStreaming`, and the stored
+/// transcript replaces the old one through `setTranscript` once the run settles.
 public struct SessionScreen: Equatable, Sendable {
     /// Scrolling stops this many lines back. Home jumps here, and the view clamps the offset to the transcript.
     private static let topOffset = 1 << 32
     private static let pageLines = 8
 
+    public let sessionID: String
     public let title: String
     public let model: String
-    public let entries: [TranscriptEntry]
+    /// The transcript as stored. `setTranscript` replaces it when a run settles.
+    public private(set) var entries: [TranscriptEntry]
     /// Why the session could not be loaded. The transcript is replaced by this message.
     public let loadError: String?
+    /// The reply a live run has streamed so far, drawn after the stored entries. Nil when no run is live for this session.
+    public private(set) var streamingText: String?
     /// Lines between the newest line and the bottom of the view. Zero follows the newest line.
     public private(set) var scrollBack = 0
 
-    public init(title: String, model: String, entries: [TranscriptEntry], loadError: String? = nil) {
+    public init(sessionID: String, title: String, model: String, entries: [TranscriptEntry], loadError: String? = nil,
+                streamingText: String? = nil) {
+        self.sessionID = sessionID
         self.title = title
         self.model = model
         self.entries = entries
         self.loadError = loadError
+        self.streamingText = streamingText
     }
 
-    /// The hint line under the body.
-    public var footer: String { "↑↓/jk scroll  PgUp/PgDn page  Esc back" }
+    /// The hint line under the body. While a run is live, it names the key that stops it.
+    public var footer: String {
+        streamingText == nil
+            ? "↑↓/jk scroll  PgUp/PgDn page  Esc back"
+            : "↑↓/jk scroll  PgUp/PgDn page  Ctrl-C stop  Esc back"
+    }
+
+    /// Replaces the stored entries after a run settles. The scroll position stays where it is.
+    public mutating func setTranscript(_ entries: [TranscriptEntry]) {
+        self.entries = entries
+    }
+
+    /// Shows the reply a live run has streamed so far, or nil once the run is no longer live. The scroll position stays.
+    public mutating func setStreaming(_ text: String?) {
+        streamingText = text
+    }
 
     /// Reads one key. Esc, Left and Backspace return to Home, and `q` quits. The other keys scroll.
     @discardableResult
@@ -72,26 +94,31 @@ public struct SessionScreen: Equatable, Sendable {
         return Array(lines.prefix(rows))
     }
 
-    /// Every entry wrapped to `width`, with a blank row between entries.
+    /// Every stored entry, then the live reply, wrapped to `width`, with a blank row between entries.
     private func transcriptLines(width: Int) -> [ScreenLine] {
-        guard !entries.isEmpty else { return [ScreenLine("No messages")] }
         var lines: [ScreenLine] = []
         for entry in entries {
             if !lines.isEmpty {
                 lines.append(ScreenLine(""))
             }
-            lines += Self.entryLines(entry, width: width)
+            lines += Self.entryLines(kind: entry.kind, text: entry.text, width: width)
         }
-        return lines
+        if let streamingText, !streamingText.isEmpty {
+            if !lines.isEmpty {
+                lines.append(ScreenLine(""))
+            }
+            lines += Self.entryLines(kind: .assistant, text: streamingText, width: width)
+        }
+        return lines.isEmpty ? [ScreenLine("No messages")] : lines
     }
 
     /// One entry wrapped to `width`. The first row carries the marker, and the rows after it indent under the text.
-    private static func entryLines(_ entry: TranscriptEntry, width: Int) -> [ScreenLine] {
-        let lead = marker(for: entry.kind)
+    private static func entryLines(kind: TranscriptEntry.Kind, text: String, width: Int) -> [ScreenLine] {
+        let lead = marker(for: kind)
         let indent = String(repeating: " ", count: lead.count)
-        let rows = ScreenText.wrap(entry.text, width: max(1, width - lead.count))
+        let rows = ScreenText.wrap(text, width: max(1, width - lead.count))
         return rows.enumerated().map { index, row in
-            ScreenLine((index == 0 ? lead : indent) + row, entry.kind == .user && index == 0 ? .bold : .plain)
+            ScreenLine((index == 0 ? lead : indent) + row, kind == .user && index == 0 ? .bold : .plain)
         }
     }
 

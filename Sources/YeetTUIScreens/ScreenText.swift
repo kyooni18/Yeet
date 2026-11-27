@@ -1,8 +1,8 @@
 /// Fits text to screen rows. Widths count Characters, as the composer does, so a wide East Asian glyph takes one column
 /// here. That is a known limit of the row layout.
-enum ScreenText {
+public enum ScreenText {
     /// `text` clipped to `width` characters. A clipped text ends with an ellipsis.
-    static func fit(_ text: String, _ width: Int) -> String {
+    public static func fit(_ text: String, _ width: Int) -> String {
         guard width > 0 else { return "" }
         guard text.count > width else { return text }
         return String(text.prefix(width - 1)) + "…"

@@ -35,8 +35,9 @@ void yeet_tui_refresh(void);
 void yeet_tui_show_cursor(int row, int col);
 void yeet_tui_hide_cursor(void);
 
-/* Blocks until a key arrives. Returns the key code, or -1 on error. */
-int yeet_tui_read_key(void);
+/* Waits up to `timeout_ms` milliseconds for a key and returns its code. Returns -1 when no key arrived in time or the read
+ * failed, so the caller can redraw on its own clock. */
+int yeet_tui_read_key(int timeout_ms);
 
 /* Keys without a printable character. `yeet_tui_named_key` returns the code PDCurses reports for one of them. */
 #define YEET_TUI_KEY_UP 1

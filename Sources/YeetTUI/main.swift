@@ -1,14 +1,19 @@
 import CYeetTUI
 import Foundation
 import YeetCore
+import YeetService
 import YeetTUIScreens
 
-// The Home screen is the workspace overview. In its rail, `i` or Tab writes a prompt, Enter or Right opens the highlighted
-// session, and `q` quits. In the composer, keys type, and Esc returns to the rail. An opened session is a read-only
-// transcript: the arrows and PageUp/PageDown scroll, and Esc returns to Home. Ctrl-C quits from anywhere, and a resize
-// redraws. The sessions are listed before the terminal starts, so a failure shows in the rail.
+// The Home screen is the workspace overview. In its rail, `n` or `+` starts a new session in the composer, `i` or Tab
+// writes, Enter or Right opens the highlighted session, and `q` quits. In the composer, Enter sends the draft as a new
+// session, and Esc returns to the rail. A session is a read-only transcript: the arrows and PageUp/PageDown scroll, and
+// Esc returns to Home. A sent prompt streams its reply into the transcript. Ctrl-C stops a reply that is streaming and
+// quits otherwise, and a resize redraws. The sessions are listed before the terminal starts, so a failure shows in the rail.
 let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath()
-let store = SessionStore(configDirectory: ConfigStore().directory)
+let configDirectory = ConfigStore().directory
+let store = SessionStore(configDirectory: configDirectory)
+let runner = SessionRunner(harness: Harness(settingsDirectory: configDirectory), store: store, workspace: workspace)
+let mailbox = RunMailbox()
 var sessions: [SessionSummary] = []
 var loadError: String?
 do {
@@ -21,6 +26,12 @@ let started = yeet_tui_start()
 guard started == 0 else {
     print(started == 2 ? "yeet-tui: run it in a terminal" : "yeet-tui: the terminal could not be started")
     exit(1)
+}
+
+/// The run in flight: the session it writes to, and the reply streamed so far.
+struct LiveRun {
+    let sessionID: String
+    var text: String
 }
 
 /// The key for a curses key code, or nil for a key the screens do not read.
@@ -43,17 +54,28 @@ func homeKey(_ code: Int32) -> HomeKey? {
     }
 }
 
-/// The transcript of a session opened from Home. A session that cannot be read shows its load error in place of the
-/// transcript.
-func openSession(_ summary: SessionSummary, store: SessionStore) async -> SessionScreen {
+/// The transcript of session `id`, with `streaming` drawn after it while its run is live. A session that cannot be read
+/// shows its load error in place of the transcript.
+func openSession(_ id: String, title: String, model: String, store: SessionStore, streaming: String?) async -> SessionScreen {
     do {
-        let stored = try await store.load(summary.id)
+        let stored = try await store.load(id)
         return SessionScreen(
-            title: stored.title, model: stored.model,
-            entries: TranscriptEntry.entries(from: stored.conversation))
+            sessionID: id, title: stored.title, model: stored.model,
+            entries: TranscriptEntry.entries(from: stored.conversation), streamingText: streaming)
     } catch {
         return SessionScreen(
-            title: summary.title, model: summary.model, entries: [], loadError: String(describing: error))
+            sessionID: id, title: title, model: model, entries: [], loadError: String(describing: error),
+            streamingText: streaming)
+    }
+}
+
+/// Cancels a live run and waits up to two seconds for it to save its partial reply, so quitting keeps what streamed.
+func stopLiveRun(_ runner: SessionRunner) async {
+    guard runner.isBusy else { return }
+    runner.cancel()
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while runner.isBusy, ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(50))
     }
 }
 
@@ -87,7 +109,7 @@ func draw(home: HomeScreen, session: SessionScreen?) {
             }
             yeet_tui_put(Int32(index + 1), 2, line.text, style)
         }
-        yeet_tui_put(Int32(rows - 2), 2, footer, YEET_TUI_STYLE_PLAIN)
+        yeet_tui_put(Int32(rows - 2), 2, ScreenText.fit(footer, width), YEET_TUI_STYLE_PLAIN)
     }
     // The body starts one row down and two columns in, inside the border.
     if let caret {
@@ -100,32 +122,87 @@ func draw(home: HomeScreen, session: SessionScreen?) {
 
 var home = HomeScreen(workspace: workspace, sessions: sessions, loadError: loadError)
 var session: SessionScreen?
+var live: LiveRun?
 draw(home: home, session: session)
 loop: while true {
-    let code = yeet_tui_read_key()
+    var dirty = false
+    // Run updates are applied between keys, so the key loop is the only place that redraws.
+    for update in mailbox.drain() {
+        dirty = true
+        switch update {
+        case .text(let chunk):
+            live?.text += chunk
+            if let run = live, session?.sessionID == run.sessionID {
+                session?.setStreaming(run.text)
+            }
+        case .settled(let outcome):
+            live = nil
+            if let refreshed = try? await store.list(workspace: workspace) {
+                home.replaceSessions(refreshed)
+            }
+            if session?.sessionID == outcome.sessionID {
+                if let stored = try? await store.load(outcome.sessionID) {
+                    session?.setTranscript(TranscriptEntry.entries(from: stored.conversation))
+                }
+                session?.setStreaming(nil)
+            }
+            if case .failed(let message) = outcome.status, session?.sessionID != outcome.sessionID {
+                home.notice = "Run failed: \(message)"
+            }
+        }
+    }
+
+    // A read with no key in time returns -1, so the loop comes back here to pick up run updates.
+    let code = yeet_tui_read_key(50)
     switch code {
-    case -1: // The terminal closed or failed to read. Stop, or the loop would spin on the error.
-        break loop
-    case 3: // Ctrl-C
-        break loop
+    case -1:
+        break
+    case 3: // Ctrl-C stops a live reply, and quits when nothing is running.
+        if runner.isBusy {
+            runner.cancel()
+        } else {
+            break loop
+        }
     case yeet_tui_named_key(YEET_TUI_KEY_RESIZE):
-        draw(home: home, session: session)
+        dirty = true
     default:
-        guard let key = homeKey(code) else { continue }
+        guard let key = homeKey(code) else { break }
+        dirty = true
         if var current = session {
             let action = current.handle(key)
             session = action == .back ? nil : current
             if action == .quit {
+                await stopLiveRun(runner)
                 break loop
             }
         } else {
             if home.handle(key) {
+                await stopLiveRun(runner)
                 break loop
             }
+            if let prompt = home.takeSubmitRequest() {
+                let sink = mailbox
+                do {
+                    let id = try await runner.start(prompt) { sink.post($0) }
+                    live = LiveRun(sessionID: id, text: "")
+                    home.clearDraft()
+                    home.notice = nil
+                    session = await openSession(id, title: prompt, model: "", store: store, streaming: "")
+                    if let refreshed = try? await store.list(workspace: workspace) {
+                        home.replaceSessions(refreshed)
+                    }
+                } catch {
+                    home.notice = String(describing: error)
+                }
+            }
             if let request = home.takeOpenRequest() {
-                session = await openSession(request, store: store)
+                let streaming: String? = live?.sessionID == request.id ? live?.text : nil
+                session = await openSession(
+                    request.id, title: request.title, model: request.model, store: store, streaming: streaming)
             }
         }
+    }
+    if dirty {
         draw(home: home, session: session)
     }
 }

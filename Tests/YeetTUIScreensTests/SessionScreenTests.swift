@@ -30,7 +30,7 @@ import Testing
     /// Esc returns to Home, and `q` quits. A message wraps under its marker.
     @Test func sessionFollowsTheNewestLineAndReturnsHome() {
         var screen = SessionScreen(
-            title: "Demo", model: "model",
+            sessionID: "s", title: "Demo", model: "model",
             entries: (1...6).map { TranscriptEntry(.assistant, "line \($0)") })
         // The header takes three rows, so six rows leave three for the transcript.
         #expect(screen.lines(width: 40, height: 6).map(\.text) == [
@@ -56,9 +56,25 @@ import Testing
         #expect(back == .back)
         #expect(quit == .quit)
 
-        let wrapped = SessionScreen(title: "W", model: "", entries: [TranscriptEntry(.user, "one two three four")])
+        let wrapped = SessionScreen(
+            sessionID: "s", title: "W", model: "", entries: [TranscriptEntry(.user, "one two three four")])
         #expect(wrapped.lines(width: 12, height: 6).map(\.text) == [
             "Session  W", "", "> one two", "  three four", "", "",
         ])
+    }
+
+    /// A live reply draws after the stored entries and names the stop key in the footer. Replacing the transcript keeps
+    /// the scroll position.
+    @Test func liveReplyDrawsAfterTheStoredEntries() {
+        var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [TranscriptEntry(.user, "hi")])
+        screen.setStreaming("partial")
+        #expect(screen.lines(width: 40, height: 6).map(\.text) == ["Session  Demo", "", "> hi", "", "partial", ""])
+        #expect(screen.footer.contains("Ctrl-C stop"))
+
+        screen.handle(.up)
+        screen.setTranscript([TranscriptEntry(.user, "hi"), TranscriptEntry(.assistant, "done")])
+        screen.setStreaming(nil)
+        #expect(screen.scrollBack == 1)
+        #expect(!screen.footer.contains("Ctrl-C stop"))
     }
 }

@@ -110,4 +110,29 @@ import Testing
         let viaRight = screen.takeOpenRequest()
         #expect(viaRight?.id == "b")
     }
+
+    /// `n` opens the composer, and Enter requests the trimmed draft as a new session. The draft stays until the caller clears it.
+    @Test func enterRequestsTheTrimmedDraftUntilTheCallerClearsIt() {
+        var screen = HomeScreen(workspace: Self.workspace, sessions: [])
+        screen.handle(.character("n"))
+        #expect(screen.focus == .composer)
+        for character in "  hi  " {
+            screen.handle(.character(character))
+        }
+        screen.handle(.enter)
+        #expect(screen.takeSubmitRequest() == "hi")
+        #expect(screen.takeSubmitRequest() == nil)
+        #expect(screen.draft.text == "  hi  ")
+        screen.clearDraft()
+        #expect(screen.draft.isEmpty)
+    }
+
+    /// A fresh listing keeps the highlight on the same session when a newer one is listed above it.
+    @Test func refreshKeepsTheHighlightOnTheSameSession() {
+        var screen = HomeScreen(
+            workspace: Self.workspace, sessions: [Self.session("a", "First"), Self.session("b", "Second")])
+        screen.move(by: 1)
+        screen.replaceSessions([Self.session("c", "New"), Self.session("a", "First"), Self.session("b", "Second")])
+        #expect(screen.selectedSession?.id == "b")
+    }
 }

@@ -58,7 +58,7 @@ let package = Package(
         ),
         // The screens' state and lines, free of terminal calls so they can be tested.
         .target(name: "YeetTUIScreens", dependencies: ["YeetCore"]),
-        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore"]),
+        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore", "YeetService"]),
         .target(name: "YeetCore", dependencies: [
             .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
