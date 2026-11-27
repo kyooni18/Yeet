@@ -83,6 +83,22 @@ extension MemoryStore {
         }
     }
 
+    /// Captures every session of `workspace` the store can still hold, and returns how many records were added. It is the
+    /// restart retry of live capture (Rust `reconcile_workspace`): it reads the same enablement epoch, so it never
+    /// backfills history. Cancelling the calling task stops it between sessions.
+    public func reconcileWorkspace(sessions: SessionStore, workspace: URL) async throws -> Int {
+        let id = try SessionWorkspace.ensureId(at: workspace)
+        guard MemoryStore.captureEnabled(try settings(workspaceId: id)) else { return 0 }
+        var captured = 0
+        for summary in try await sessions.list(workspace: workspace) {
+            try Task.checkCancellation()
+            let session = try await sessions.load(summary.id)
+            guard session.workspaceId == id else { continue }
+            captured += try captureSession(session)
+        }
+        return captured
+    }
+
     private static func captureEnabled(_ settings: MemorySettings) -> Bool {
         let kind = settings.kind(.wholeSession)
         return kind.enabled && !kind.localOnly
@@ -218,13 +234,34 @@ private func jsonString(_ value: JSONValue?) -> String? {
 }
 
 extension SessionStore {
+    /// The memory store directory, only when the store already exists. Nothing here creates it, so a session store alone
+    /// never makes one.
+    fileprivate var existingMemoryDirectory: URL? {
+        let memoryDirectory = directory.deletingLastPathComponent().appendingPathComponent("memory", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: memoryDirectory.appendingPathComponent("shared.sqlite3").path) else {
+            return nil
+        }
+        return memoryDirectory
+    }
+
     /// Captures `session` into the memory store when that store already exists. The transcript committed before this
     /// runs, so a failure here is dropped rather than reported.
     func captureMemory(_ session: StoredSession) async {
-        let memoryDirectory = directory.deletingLastPathComponent().appendingPathComponent("memory", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: memoryDirectory.appendingPathComponent("shared.sqlite3").path),
+        guard let memoryDirectory = existingMemoryDirectory,
               let memory = try? MemoryStore(directory: memoryDirectory)
         else { return }
         _ = try? await memory.captureSession(session)
+    }
+
+    /// Starts the restart-time reconcile of `workspace` on a background task, or returns `nil` when no memory store
+    /// exists yet. The task holds no session lock and starts no provider. Cancelling the returned task stops it between
+    /// sessions. Its errors are dropped, as the Rust service drops them.
+    public func startMemoryReconcile(workspace: URL) -> Task<Void, Never>? {
+        guard let memoryDirectory = existingMemoryDirectory else { return nil }
+        let sessions = self
+        return Task.detached(priority: .background) {
+            guard let memory = try? MemoryStore(directory: memoryDirectory) else { return }
+            _ = try? await memory.reconcileWorkspace(sessions: sessions, workspace: workspace)
+        }
     }
 }
