@@ -187,8 +187,8 @@ public struct SessionScreen: Equatable, Sendable {
         }
         // The portrait shape draws no task row unless the turn is streaming, as the Rust view does.
         if scrolled && !portrait {
-            Self.drawHistoryRow(into: &canvas, row: top + view.viewport + 1, width: width, maxScroll: view.maxTop,
-                                metrics: turnMetrics)
+            Self.drawHistoryRow(into: &canvas, row: top + view.viewport + 1, left: left, width: width,
+                                maxScroll: view.maxTop, metrics: turnMetrics)
         }
         if !model.isEmpty, width >= 100, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
@@ -286,13 +286,15 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// The task row under a scrolled transcript: the ready mark, and whether the view is reading history or is at its
     /// oldest line already, as the Rust task row reads it.
-    private static func drawHistoryRow(into canvas: inout ScreenCanvas, row: Int, width: Int, maxScroll: Int, metrics: String) {
+    private static func drawHistoryRow(
+        into canvas: inout ScreenCanvas, row: Int, left: Int, width: Int, maxScroll: Int, metrics: String
+    ) {
         let headline = " ○ Ready"
         let history = maxScroll > 0 ? "Reading history" : "History Ctrl+End latest"
         let detail = metrics.isEmpty ? history : "\(metrics) · \(history)"
-        canvas.write(headline, row: row, column: 2, style: .bold, maxWidth: max(0, width - 2))
-        canvas.write("  · " + detail, row: row, column: 2 + ScreenText.columns(of: headline), style: .muted,
-                     maxWidth: max(0, width - 2 - ScreenText.columns(of: headline)))
+        canvas.write(headline, row: row, column: left, style: .bold, maxWidth: max(0, width - left))
+        canvas.write("  · " + detail, row: row, column: left + ScreenText.columns(of: headline), style: .muted,
+                     maxWidth: max(0, width - left - ScreenText.columns(of: headline)))
     }
 
     /// The counts of the latest turn's tool calls the task row shows, as the Rust task row words them: running, done, and
@@ -615,9 +617,10 @@ public struct SessionScreen: Equatable, Sendable {
         return (rows, stops)
     }
 
-    /// A row with the Rust rail, `│ `, in front of its text.
+    /// A row with the Rust rail, `│`, in front of its text. The Rust rail is `│` alone: its trailing space is trimmed as the
+    /// view fits it, so the row starts on the rail's next column.
     private static func railed(_ row: Row) -> Row {
-        if case .text(let text, let style) = row { return .text("│ " + text, style) }
+        if case .text(let text, let style) = row { return .text("│" + text, style) }
         return row
     }
 
