@@ -82,20 +82,25 @@ func tabKey(_ code: Int32) -> TabKey? {
     }
 }
 
+/// The sessions the sidebar lists beside session `id`: the others, most recently updated first, up to four.
+@MainActor func sidebarEntries(excluding id: String) -> [SidebarSession] {
+    sessions.filter { $0.id != id }.prefix(4).map { SidebarSession(title: $0.title, updatedAt: $0.updatedAt) }
+}
+
 /// The transcript of session `id`, with `streaming` drawn after it while its run is live. A session that cannot be read
 /// shows its load error in place of the transcript.
 func openSession(_ id: String, title: String, model: String, store: SessionStore, streaming: String?,
-                 storedMessageCount: Int, updatedAt: SessionTimestamp?) async -> SessionScreen {
+                 storedMessageCount: Int, updatedAt: SessionTimestamp?, sidebar: [SidebarSession]) async -> SessionScreen {
     do {
         let stored = try await store.load(id)
         return SessionScreen(
             sessionID: id, title: stored.title, model: stored.model,
             entries: TranscriptEntry.entries(from: stored.conversation), streamingText: streaming,
-            storedMessageCount: storedMessageCount, updatedAt: updatedAt)
+            storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     } catch {
         return SessionScreen(
             sessionID: id, title: title, model: model, entries: [], loadError: String(describing: error),
-            streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt)
+            streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     }
 }
 
@@ -266,7 +271,8 @@ loop: while true {
                             id, title: home.sessionTabTitle, model: "", store: store,
                             streaming: live?.sessionID == id ? live?.text : nil,
                             storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
-                            updatedAt: sessions.first { $0.id == id }?.updatedAt)
+                            updatedAt: sessions.first { $0.id == id }?.updatedAt,
+                            sidebar: sidebarEntries(excluding: id))
                     }
                 } else {
                     session = nil
@@ -334,7 +340,8 @@ loop: while true {
                     home.notice = nil
                     session = await openSession(id, title: prompt, model: "", store: store, streaming: "",
                                                 storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
-                                                updatedAt: sessions.first { $0.id == id }?.updatedAt)
+                                                updatedAt: sessions.first { $0.id == id }?.updatedAt,
+                            sidebar: sidebarEntries(excluding: id))
                     welcomeTab = false
                     home.sessionTabID = id
                     if let refreshed = try? await store.list(workspace: workspace) {
@@ -350,7 +357,8 @@ loop: while true {
                 session = await openSession(
                     request.id, title: request.title, model: request.model, store: store, streaming: streaming,
                     storedMessageCount: sessions.first { $0.id == request.id }?.messageCount ?? 0,
-                    updatedAt: sessions.first { $0.id == request.id }?.updatedAt)
+                    updatedAt: sessions.first { $0.id == request.id }?.updatedAt,
+                            sidebar: sidebarEntries(excluding: request.id))
                 home.sessionTabID = request.id
             }
             if let path = home.takeDiffRequest() {

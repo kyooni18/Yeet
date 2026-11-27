@@ -18,6 +18,17 @@ public enum SessionFocus: Equatable, Sendable {
 /// the newest line until the reader scrolls. The view starts no run itself: the caller takes a sent prompt with
 /// `takeSubmitRequest` and starts it, streams the reply in through `setStreaming`, and replaces the transcript through
 /// `setTranscript` once the run settles.
+/// One session the sidebar lists beside the current one: its title and when it was last updated.
+public struct SidebarSession: Equatable, Sendable {
+    public let title: String
+    public let updatedAt: SessionTimestamp
+
+    public init(title: String, updatedAt: SessionTimestamp) {
+        self.title = title
+        self.updatedAt = updatedAt
+    }
+}
+
 public struct SessionScreen: Equatable, Sendable {
     private static let pageLines = 10
     /// Up and Down move this many lines when the transcript has no tool rows to select, as the Rust view does.
@@ -63,9 +74,13 @@ public struct SessionScreen: Equatable, Sendable {
     public let storedMessageCount: Int
     /// When the session was last updated. The narrow title row shows its age; nil shows the time of day instead.
     public let updatedAt: SessionTimestamp?
+    /// The other sessions the sidebar lists under the current one, most recently updated first. The sidebar shows the first four.
+    public let sidebar: [SidebarSession]
 
     public init(sessionID: String, title: String, model: String, entries: [TranscriptEntry], loadError: String? = nil,
-                streamingText: String? = nil, storedMessageCount: Int = 0, updatedAt: SessionTimestamp? = nil) {
+                streamingText: String? = nil, storedMessageCount: Int = 0, updatedAt: SessionTimestamp? = nil,
+                sidebar: [SidebarSession] = []) {
+        self.sidebar = sidebar
         self.sessionID = sessionID
         self.title = title
         self.model = model
@@ -134,8 +149,13 @@ public struct SessionScreen: Equatable, Sendable {
         let left = placement.left
         let transcriptWidth = placement.textWidth
         let capacity = placement.capacity
-        // The model chip sits two columns in from the pane's left edge, as the Rust usage line does.
-        let chipColumn = 2
+        // The main pane starts after the sidebar, if there is one. The model chip sits two columns in from its left edge, as the
+        // Rust usage line does.
+        let side = Self.sidebarWidth(width: width, height: height)
+        if side > 0 {
+            drawSidebar(into: &canvas, side: side, height: height, now: now)
+        }
+        let chipColumn = side + 2
         // Scrolled back, the transcript gives up its last row to the task row under it, as the Rust view does.
         let scrolled = scrollY != nil && emptyState == nil
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
@@ -160,7 +180,7 @@ public struct SessionScreen: Equatable, Sendable {
             canvas.write("│" + body + "│", row: height - 5 - (portrait ? 1 : 0), column: chipColumn, maxWidth: max(0, transcriptWidth))
         }
         if height >= 3 {
-            ComposerRow.drawInput(into: &canvas, row: height - 3 - (portrait ? 1 : 0), width: width,
+            ComposerRow.drawInput(into: &canvas, row: height - 3 - (portrait ? 1 : 0), origin: side, width: width - side,
                                   anchor: Self.composerAnchor(width: width, height: height), draft: draft, placeholder: nil)
         }
         if height >= 1 {
@@ -205,9 +225,18 @@ public struct SessionScreen: Equatable, Sendable {
             portrait: portrait,
             top: top,
             left: column.x + 1,
-            textWidth: portrait ? max(0, width - 4) : transcriptWidth,
+            textWidth: transcriptWidth,
             bubbleWidth: transcriptWidth,
             capacity: max(0, height - foot - top))
+    }
+
+    /// The width of the sidebar beside the session, or 0 when the shape has none. The Wide and UltraWide shapes draw one at
+    /// 33 columns, narrowed to a quarter of the terminal and at least 24, and only while the main pane keeps 96 columns.
+    static func sidebarWidth(width: Int, height: Int) -> Int {
+        guard height >= 20, width >= 132, width * 100 / max(1, height * 2) >= 150 else { return 0 }
+        guard width - 33 >= 82 else { return 0 }
+        let side = min(33, width / 4) > 24 ? min(33, width / 4) : 24
+        return width - side >= 96 ? side : 0
     }
 
     /// The column the session composer's text anchors at: one column in from the content column, as the Rust render passes it.
@@ -219,10 +248,12 @@ public struct SessionScreen: Equatable, Sendable {
     /// the shape's widest content width.
     static func contentColumn(width: Int, height: Int) -> (x: Int, width: Int) {
         let rules = columnRules(width: width, height: height)
-        let margin = min(rules.margin, width / 2)
-        let available = width - 2 * margin
+        let side = sidebarWidth(width: width, height: height)
+        let body = width - side
+        let margin = min(rules.margin, body / 2)
+        let available = body - 2 * margin
         let contentWidth = min(available, rules.maxWidth)
-        return (margin + (available - contentWidth) / 2, contentWidth)
+        return (side + margin + (available - contentWidth) / 2, contentWidth)
     }
 
     /// The horizontal margin and the widest content column of the Rust shape, as `(margin, maxWidth)`, in the order the Rust
@@ -283,7 +314,9 @@ public struct SessionScreen: Equatable, Sendable {
     /// composer has focus.
     public func caret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 3 else { return nil }
-        let layout = ComposerRow.layout(width: width, anchor: Self.composerAnchor(width: width, height: height))
+        let side = Self.sidebarWidth(width: width, height: height)
+        let layout = ComposerRow.layout(origin: side, width: width - side,
+                                        anchor: Self.composerAnchor(width: width, height: height))
         let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
         let row = height - 3 - (Self.isPortrait(width: width, height: height) ? 1 : 0)
         return Caret(row: row, column: min(layout.textColumn + field.caret, max(0, width - 1)))
@@ -296,6 +329,43 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// The row a session shows under 70 columns in place of the tab row, as the Rust title row does: the bold title on the
     /// left, and on the right the age of the session without its " ago", or the time of day when its age is unknown.
+    /// The sidebar beside the session, as the Rust shell draws it: a `+` row for a new session, then the current session, which
+    /// is selected, and up to four others, each with its age on the right. The list starts under the header's two rows.
+    private func drawSidebar(into canvas: inout ScreenCanvas, side: Int, height: Int, now: Date) {
+        let innerWidth = side - 2
+        let plusColumn = 1 + max(0, innerWidth - 1) / 2
+        canvas.write("+", row: 2, column: plusColumn, style: .bold)
+
+        let currentDetail = updatedAt.map { RelativeAge.label(for: $0, now: now).replacingOccurrences(of: " ago", with: "") } ?? ""
+        var rows: [(prefix: String, label: String, detail: String, current: Bool)] = [
+            (" ○ ", tabTitle, currentDetail, true),
+        ]
+        for other in sidebar.prefix(4) {
+            let age = RelativeAge.label(for: other.updatedAt, now: now).replacingOccurrences(of: " ago", with: "")
+            rows.append((" · ", other.title.isEmpty ? "New conversation" : other.title, age, false))
+        }
+        let visible = max(0, height - 6)
+        for (index, row) in rows.prefix(visible).enumerated() {
+            let line = 4 + index
+            if row.current {
+                canvas.fill(row: line, column: 1, width: innerWidth, style: .selected)
+            }
+            let style: ScreenLine.Style = row.current ? .selected : .plain
+            let prefix = ScreenText.fit(row.prefix, innerWidth)
+            let width = max(0, innerWidth - ScreenText.columns(of: prefix))
+            // The label keeps at least half the row, and the detail stays flush right, as the Rust sidebar aligns them.
+            let detail = ScreenText.fit(row.detail, max(0, width - 1) / 2)
+            let detailWidth = ScreenText.columns(of: detail)
+            let label = ScreenText.fit(row.label, max(0, width - detailWidth - (detailWidth > 0 ? 1 : 0)))
+            let gap = max(0, width - ScreenText.columns(of: label) - detailWidth)
+            canvas.write(prefix, row: line, column: 1, style: row.current ? .selected : .muted, maxWidth: innerWidth)
+            let labelColumn = 1 + ScreenText.columns(of: prefix)
+            canvas.write(label, row: line, column: labelColumn, style: style, maxWidth: width)
+            canvas.write(detail, row: line, column: labelColumn + ScreenText.columns(of: label) + gap,
+                         style: row.current ? .selected : .muted, maxWidth: detailWidth)
+        }
+    }
+
     private func drawTitleRow(into canvas: inout ScreenCanvas, width: Int, now: Date) {
         let clock: String
         if let updatedAt {

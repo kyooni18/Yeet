@@ -14,17 +14,18 @@ enum ComposerRow {
     /// Where the composer's text starts and how many columns it may take, as the Rust composer lays them out. The anchor is
     /// the column the caller would start the text at; the text starts no further right than a third of the row and no
     /// further left than column 5, and the marker sits three columns before it. The text stops two columns before the arrow.
-    static func layout(width: Int, anchor: Int) -> (textColumn: Int, room: Int) {
-        let textColumn = max(min(anchor, width / 3), 5)
-        return (textColumn, max(0, width - textColumn - 7))
+    static func layout(origin: Int = 0, width: Int, anchor: Int) -> (textColumn: Int, room: Int) {
+        let textColumn = max(min(anchor, origin + width / 3), origin + 5)
+        return (textColumn, max(0, origin + width - textColumn - 7))
     }
 
     /// Draws the marker and the draft on `row`, and the arrow at the right edge. An empty draft shows `placeholder`. The
     /// `anchor` is the text anchor `layout(width:anchor:)` takes.
     static func drawInput(
-        into canvas: inout ScreenCanvas, row: Int, width: Int, anchor: Int, draft: ComposerDraft, placeholder: String?
+        into canvas: inout ScreenCanvas, row: Int, origin: Int = 0, width: Int, anchor: Int, draft: ComposerDraft,
+        placeholder: String?
     ) {
-        let layout = layout(width: width, anchor: anchor)
+        let layout = layout(origin: origin, width: width, anchor: anchor)
         let markerColumn = layout.textColumn - marker.count
         let room = layout.room + marker.count
         if draft.isEmpty {
@@ -32,7 +33,7 @@ enum ComposerRow {
         } else {
             canvas.write(marker + field(draft: draft, columns: room).text, row: row, column: markerColumn, maxWidth: room)
         }
-        canvas.write("→", row: row, column: width - 5)
+        canvas.write("→", row: row, column: origin + width - 5)
     }
 
     /// The draft's visible text in a row `columns` wide, marker included, and the caret's column counted from the text's start.
