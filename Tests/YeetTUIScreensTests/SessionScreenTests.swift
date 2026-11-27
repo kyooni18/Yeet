@@ -77,6 +77,17 @@ import Testing
         #expect(screen.handle(.escape) == .back)
     }
 
+    /// A session with no messages shows its invitation a third of the way down, and a live run with no text yet waits.
+    @Test func emptySessionInvitesTheFirstMessage() {
+        var screen = SessionScreen(sessionID: "s", title: "Empty session", model: "", entries: [])
+        let indent = String(repeating: " ", count: 14)
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 8).hasPrefix(indent + "New session"))
+        #expect(canvas.text(row: 10).hasPrefix(indent + "Write a message below to begin this conversation."))
+        screen.setStreaming("")
+        #expect(screen.canvas(width: 100, height: 28, location: "", diffTitles: []).text(row: 8).hasPrefix(indent + "Waiting for a response"))
+    }
+
     /// A 100 by 28 session matches the Rust capture: the tab row, a user bubble shrink-wrapped to its text at the right with a
     /// blank row above and below, the assistant's line at the left, the model chip at row 23 and the composer at row 25.
     @Test func sessionMatchesTheRustLayoutAt100ByTwentyEight() {

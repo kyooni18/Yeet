@@ -106,8 +106,12 @@ public struct SessionScreen: Equatable, Sendable {
         let transcriptWidth = max(0, width - 4)
         let capacity = max(0, height - Self.footRows - Self.transcriptTop)
         let inset = ComposerRow.layout(width: width).textColumn - ComposerRow.marker.count
-        for (index, row) in visibleRows(width: transcriptWidth, capacity: capacity).enumerated() {
-            draw(row, into: &canvas, top: Self.transcriptTop + index, left: 2, width: transcriptWidth)
+        if let empty = emptyState {
+            drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
+        } else {
+            for (index, row) in visibleRows(width: transcriptWidth, capacity: capacity).enumerated() {
+                draw(row, into: &canvas, top: Self.transcriptTop + index, left: 2, width: transcriptWidth)
+            }
         }
         if !model.isEmpty, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
@@ -134,6 +138,27 @@ public struct SessionScreen: Equatable, Sendable {
     /// The session's name on its tab, or "New conversation" for a session without one.
     private var tabTitle: String {
         title.isEmpty ? "New conversation" : title
+    }
+
+    /// What an empty transcript says, as the Rust view does: a live run with no text yet waits for its reply, and a stored
+    /// session with no messages invites the first one. Nil when there is something to show.
+    private var emptyState: (title: String, detail: String)? {
+        guard loadError == nil, entries.isEmpty, (streamingText ?? "").isEmpty else { return nil }
+        return streamingText == nil
+            ? ("New session", "Write a message below to begin this conversation.")
+            : ("Waiting for a response", "The conversation will appear here as it arrives.")
+    }
+
+    /// Draws the empty state's title and detail in the transcript area: the title a third of the way down, the detail two
+    /// rows under it, both centred in the width less the margins and at most 72 columns wide, as Rust centres them.
+    private func drawEmptyState(_ state: (title: String, detail: String), into canvas: inout ScreenCanvas, width: Int,
+                                capacity: Int) {
+        let areaWidth = max(0, width - 2)
+        let textWidth = min(max(0, areaWidth - 4), 72)
+        let column = 1 + (areaWidth - textWidth) / 2
+        let row = Self.transcriptTop + capacity / 3
+        canvas.write(state.title, row: row, column: column, style: .bold, maxWidth: textWidth)
+        canvas.write(state.detail, row: row + 2, column: column, style: .muted, maxWidth: textWidth)
     }
 
     private mutating func handleTranscriptKey(_ key: HomeKey) -> SessionAction {
@@ -179,7 +204,7 @@ public struct SessionScreen: Equatable, Sendable {
             }
             rows += Self.entryRows(kind: .assistant, text: streamingText, width: width)
         }
-        return rows.isEmpty ? [.text("No messages")] : rows
+        return rows
     }
 
     /// The rows of one entry. A user message is a bubble shrink-wrapped to its longest line, at the right of the transcript.
