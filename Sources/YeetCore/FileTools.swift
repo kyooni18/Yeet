@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 import GenericAI
 
 /// Yeet-compatible workspace read / search / edit tools (spec Ch03 §8, §12), implemented without the edit daemon:
@@ -18,7 +17,7 @@ enum FileKit {
         if t.isEmpty { return [] }
         var l = t.components(separatedBy: "\n"); if l.last == "" { l.removeLast() }; return l
     }
-    static func sha(_ s: String) -> [UInt8] { Array(SHA256.hash(data: Data(s.utf8))) }
+    static func sha(_ s: String) -> [UInt8] { Hashing.sha256(Data(s.utf8)) }
     static func snapshot(_ t: String) -> String { "r_" + sha(t).map { String(format: "%02x", $0) }.joined() }
     static func mark(_ line: String) -> String { let h = sha(line); return String([letters[Int(h[0]) % 24], letters[Int(h[1]) % 24]]) }
     static func daemonHash(_ line: String) -> String { sha(line).prefix(2).map { String(format: "%02x", $0) }.joined() }

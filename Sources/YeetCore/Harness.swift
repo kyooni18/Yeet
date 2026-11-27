@@ -1,6 +1,8 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import GenericAI
-import CryptoKit
 
 /// Barebone agent execution engine: model routing + settings + the tool loop, in one class.
 /// Build richer harnesses (sessions, permissions, UI) by subclassing-free composition:
@@ -251,7 +253,7 @@ public final class Harness: @unchecked Sendable {
     /// Yeet's OpenAI cache key: "yeet-v2-" + first 48 hex of sha256(JSON{version,model,family}).
     static func cacheKeyHash(model: String, family: String) -> String {
         let json = "{\"version\":2,\"model\":\"\(model)\",\"family\":\"\(family)\"}"
-        return "yeet-v2-" + SHA256.hash(data: Data(json.utf8)).map { String(format: "%02x", $0) }.joined().prefix(48)
+        return "yeet-v2-" + Hashing.sha256(Data(json.utf8)).map { String(format: "%02x", $0) }.joined().prefix(48)
     }
 
     /// Summarizes everything before the kept tail. Returns nil when there is nothing safe to compact.
