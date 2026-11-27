@@ -5,10 +5,12 @@ import GenericAI
 
 final class Env: @unchecked Sendable {
     let ws: Workspace, jobs: ShellJobs, tools: [String: Tool]
-    init(approve: Bool = false) throws {
+    /// `sandbox` defaults to the platform's real sandbox. Without Seatbelt, shell tests opt out explicitly so they still run.
+    init(approve: Bool = false, sandbox: Bool = Platform.hasSeatbelt) throws {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("yc-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: d.appendingPathComponent(".git"), withIntermediateDirectories: true)
         var w = Workspace(root: d)
+        w.sandboxShell = sandbox
         if approve { w.approveRestricted = { _, _ in true } }
         ws = w; jobs = ShellJobs(workspace: w)
         tools = Dictionary(uniqueKeysWithValues: BuiltinTools.all(w, jobs: jobs).map { ($0.name, $0) })
@@ -77,7 +79,7 @@ final class Env: @unchecked Sendable {
         #expect(await edit(["changes": [["path": "n/new.txt", "snapshot": "r_stale", "edits": [["kind": "replaceText", "oldText": "hello", "newText": "x"]]]]]).text.contains("not the current revision"))
     }
 
-    @Test func sandboxedShell() async throws {
+    @Test(.enabled(if: Platform.hasSeatbelt)) func sandboxedShell() async throws {
         let e = try Env()
         let ok = await e.sh("echo hi > out.txt && cat out.txt")
         #expect(ok["stdout"]?.string == "hi\n" && ok["exitCode"]?.int == 0 && ok["waitOutcome"]?.string == "finished")
@@ -87,6 +89,17 @@ final class Env: @unchecked Sendable {
         #expect(await e.sh("curl -sS -m 3 https://example.com")["exitCode"]?.int != 0)
         let slow = await e.call("run_shell", ["command": "sleep 5", "timeoutSeconds": 1])
         #expect(slow.isError && slow.text.contains("timed out after 1 seconds"))
+    }
+
+    /// Shell tools exist only with a sandbox (fail closed) or an explicit `sandboxShell = false`. Runs on every OS.
+    @Test func shellIsFailClosedWithoutSandbox() async throws {
+        let sandboxed = try Env(sandbox: true)
+        #expect((sandboxed.tools["run_shell"] != nil) == Platform.hasSeatbelt)
+        if !Platform.hasSeatbelt {
+            #expect(throws: Workspace.Denied.self) { try sandboxed.jobs.start(ShellJobs.StartOptions(command: "echo hi", cwd: sandboxed.ws.root)) }
+        }
+        let open = try Env(sandbox: false)
+        #expect(open.tools["run_shell"] != nil)
     }
 
     @Test func cwdPersistsAndCdRewrite() async throws {

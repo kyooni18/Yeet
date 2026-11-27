@@ -63,6 +63,9 @@ public final class ShellJobs: @unchecked Sendable {
                           var cwd: URL; var timeout: Int = 0; var allowWrite = true; var trackCwd = true }
 
     func start(_ o: StartOptions) throws -> Job {
+        guard ws.shellRunnable else {
+            throw Workspace.Denied(description: "Shell commands need a sandbox, and none is available on this platform (Seatbelt is macOS-only). Set sandboxShell = false to run unsandboxed; this gives no isolation.")
+        }
         prune()
         if lock.withLock({ jobs.values.filter(\.running).count }) >= Self.maxRunning {
             throw Workspace.Denied(description: "Running shell job limit reached (\(Self.maxRunning)); wait for a job to finish before starting more")

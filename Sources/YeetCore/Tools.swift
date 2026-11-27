@@ -8,6 +8,8 @@ public struct Workspace: Sendable {
     public var allowWrites = true
     /// Run shell commands under macOS Seatbelt: writes only inside the workspace (+tmp), `.git`/`.yeet` read-only, no network.
     public var sandboxShell = true
+    /// Shell tools are offered only when a sandbox exists here, or the caller opted out with `sandboxShell = false`.
+    var shellRunnable: Bool { !sandboxShell || Platform.hasSeatbelt }
     public var shellTimeout: TimeInterval = 120
     /// Commands `ShellPolicy.restrictedOperation` flags (rm, git push, npm install, …) are not run unless this returns true.
     /// nil ⇒ restricted commands are refused. Set `enforceShellPolicy = false` to disable the classifier.
@@ -58,10 +60,14 @@ public struct Workspace: Sendable {
 
 public enum BuiltinTools {
     /// read_file, list_files, search_workspace, run_shell, shell_job — plus apply_file_edits when `allowWrites`.
+    /// run_shell and shell_job are omitted when no sandbox is available (fail closed; see `Workspace.shellRunnable`).
     /// Pass the same `jobs` registry you keep (e.g. `Harness.shellJobs`) so background jobs are tracked and cleaned up.
     public static func all(_ ws: Workspace, jobs: ShellJobs? = nil) -> [Tool] {
         let j = jobs ?? ShellJobs(workspace: ws)
-        return [readFileTool(ws), listFilesTool(ws), searchWorkspaceTool(ws), outlineTool(ws), findSymbolTool(ws), runShell(ws, j), shellJob(j)] + (ws.allowWrites ? [applyFileEditsTool(ws)] : [])
+        var tools: [Tool] = [readFileTool(ws), listFilesTool(ws), searchWorkspaceTool(ws), outlineTool(ws), findSymbolTool(ws)]
+        if ws.shellRunnable { tools += [runShell(ws, j), shellJob(j)] }
+        if ws.allowWrites { tools.append(applyFileEditsTool(ws)) }
+        return tools
     }
 
     static func str(_ a: JSON, _ k: String) -> String? { a[k]?.string }
