@@ -225,8 +225,8 @@ public struct HomeScreen: Equatable, Sendable {
         let session = sessions[index]
         let marker = " · "
         let age = RelativeAge.label(for: session.updatedAt, now: now)
-        let title = ScreenText.fit(session.title, max(0, width - marker.count - age.count - 1))
-        let gap = max(1, width - marker.count - title.count - age.count)
+        let title = ScreenText.fit(session.title, max(0, width - ScreenText.columns(of: marker + age) - 1))
+        let gap = max(1, width - ScreenText.columns(of: marker + title + age))
         let text = ScreenText.fit(marker + title + String(repeating: " ", count: gap) + age, width)
         return ScreenLine(text, index == selection ? .selected : .plain)
     }

@@ -17,15 +17,17 @@ enum ComposerRow {
             composerLine = ScreenLine(marker + placeholder)
         } else {
             let view = window(draft: draft, width: width)
-            composerLine = ScreenLine(marker + String(draft.text.dropFirst(view.start).prefix(view.room)))
+            let visible = ScreenText.head(draft.text.dropFirst(view.start), columns: view.room)
+            composerLine = ScreenLine(marker + String(visible))
         }
         return [noticeLine, composerLine]
     }
 
-    /// The caret's column on the composer row, after the marker and the draft's characters the window shows.
+    /// The caret's column on the composer row: after the marker and the draft's text before the caret, in the window.
     static func caretColumn(draft: ComposerDraft, width: Int) -> Int {
         let view = window(draft: draft, width: width)
-        return min(marker.count + draft.cursor - view.start, max(0, width - 1))
+        let before = draft.text.dropFirst(view.start).prefix(draft.cursor - view.start)
+        return min(marker.count + ScreenText.columns(of: before), max(0, width - 1))
     }
 
     /// Applies a key that edits the draft. Returns the trimmed prompt when Enter sends a non-empty draft, and nil otherwise.
@@ -53,11 +55,19 @@ enum ComposerRow {
         return nil
     }
 
-    /// The draft's visible window: `room` characters from `start`. The window slides right only when the caret would
-    /// otherwise fall off its last column.
+    /// The draft's visible window: the first character shown, and the columns the window can take. The window starts as far
+    /// left as it can while the text before the caret still leaves the caret inside the last column.
     private static func window(draft: ComposerDraft, width: Int) -> (start: Int, room: Int) {
         let room = max(1, width - marker.count)
-        let start = draft.cursor >= room ? draft.cursor - room + 1 : 0
+        let characters = Array(draft.text)
+        var start = draft.cursor
+        var used = 0
+        while start > 0 {
+            let size = ScreenText.columns(of: characters[start - 1])
+            if used + size > room - 1 { break }
+            used += size
+            start -= 1
+        }
         return (start, room)
     }
 }
