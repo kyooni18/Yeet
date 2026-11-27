@@ -70,92 +70,6 @@ public enum BuiltinTools {
         return tools
     }
 
-    static func str(_ a: JSON, _ k: String) -> String? { a[k]?.string }
-
-    public static func readFile(_ ws: Workspace) -> Tool {
-        Tool("read_file", "Read a UTF-8 text file in the workspace. Optional 1-based `offset` line and `limit` lines.",
-             parameters: .object(["path": .string("File path"), "offset": .optional(.integer("First line (1-based)")),
-                                  "limit": .optional(.integer("Max lines"))])) { (a: JSON) in
-            let url = try ws.resolve(str(a, "path") ?? "")
-            let data = try Data(contentsOf: url)
-            if data.contains(0) { throw Workspace.Denied(description: "Binary file: \(url.lastPathComponent)") }
-            var text = String(decoding: data.prefix(ws.maxReadBytes), as: UTF8.self)
-            let cut = data.count > ws.maxReadBytes
-            if let off = a["offset"]?.int, off > 1 || a["limit"]?.int != nil {
-                let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-                let start = max(0, (a["offset"]?.int ?? 1) - 1)
-                text = lines.dropFirst(start).prefix(a["limit"]?.int ?? Int.max).joined(separator: "\n")
-            } else if let lim = a["limit"]?.int {
-                text = text.split(separator: "\n", omittingEmptySubsequences: false).prefix(lim).joined(separator: "\n")
-            }
-            return cut ? text + "\n[truncated at \(ws.maxReadBytes) bytes]" : text
-        }
-    }
-
-    public static func writeFile(_ ws: Workspace) -> Tool {
-        Tool("write_file", "Create or overwrite a text file in the workspace (parent directories are created).",
-             parameters: .object(["path": .string("File path"), "content": .string("Full file content")])) { (a: JSON) in
-            let url = try ws.resolve(str(a, "path") ?? "", forWrite: true)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data((str(a, "content") ?? "").utf8).write(to: url, options: .atomic)
-            return "Wrote \(url.path.dropFirst(ws.root.path.count + 1))"
-        }
-    }
-
-    public static func editFile(_ ws: Workspace) -> Tool {
-        Tool("edit_file", "Replace exact text in a file. `old_string` must match once unless `replace_all` is true.",
-             parameters: .object(["path": .string("File path"), "old_string": .string("Exact text to replace"),
-                                  "new_string": .string("Replacement"), "replace_all": .optional(.boolean("Replace every match"))])) { (a: JSON) in
-            let url = try ws.resolve(str(a, "path") ?? "", forWrite: true)
-            let old = str(a, "old_string") ?? "", new = str(a, "new_string") ?? ""
-            guard !old.isEmpty else { throw Workspace.Denied(description: "old_string must not be empty") }
-            let text = try String(contentsOf: url, encoding: .utf8)
-            let n = text.components(separatedBy: old).count - 1
-            guard n > 0 else { throw Workspace.Denied(description: "old_string not found") }
-            guard n == 1 || a["replace_all"]?.bool == true else {
-                throw Workspace.Denied(description: "old_string matches \(n) times; add context or set replace_all")
-            }
-            try Data(text.replacingOccurrences(of: old, with: new).utf8).write(to: url, options: .atomic)
-            return "Edited \(n) occurrence(s)"
-        }
-    }
-
-    public static func listDir(_ ws: Workspace) -> Tool {
-        Tool("list_dir", "List a directory (directories end with /). Optional recursive `depth` (default 1, max 4); max 500 entries.",
-             parameters: .object(["path": .optional(.string("Directory, default workspace root")), "depth": .optional(.integer("Depth"))])) { (a: JSON) in
-            let base = try ws.resolve(str(a, "path") ?? ".")
-            let depth = min(max(a["depth"]?.int ?? 1, 1), 4)
-            var out: [String] = []
-            func walk(_ dir: URL, _ d: Int) {
-                let items = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
-                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
-                for u in items where out.count < 500 {
-                    let isDir = (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                    out.append(String(u.path.dropFirst(base.path.count + 1)) + (isDir ? "/" : ""))
-                    if isDir, d < depth, u.lastPathComponent != ".git" { walk(u, d + 1) }
-                }
-            }
-            walk(base, 1)
-            return out.joined(separator: "\n") + (out.count >= 500 ? "\n[truncated at 500 entries]" : "")
-        }
-    }
-
-    public static func grep(_ ws: Workspace) -> Tool {
-        Tool("grep", "Search file contents with an extended regex; returns `path:line:text` (max 200 lines).",
-             parameters: .object(["pattern": .string("Regex"), "path": .optional(.string("Directory or file")),
-                                  "glob": .optional(.string("Filename glob, e.g. *.swift"))])) { (a: JSON) in
-            let target = try ws.resolve(str(a, "path") ?? ".")
-            var args = ["-rnIE", "--exclude-dir=.git", "--exclude-dir=.yeet", "--exclude-dir=node_modules", "--exclude-dir=.build"]
-            if let g = str(a, "glob") { args.append("--include=\(g)") }
-            args += ["-e", str(a, "pattern") ?? "", target.path]
-            let r = await Proc.run("/usr/bin/grep", args, cwd: ws.root, timeout: 30, maxBytes: ws.maxOutputBytes)
-            if r.status == 1 { return "No matches" }
-            let lines = r.output.split(separator: "\n", omittingEmptySubsequences: true).prefix(200)
-                .map { $0.replacingOccurrences(of: ws.root.path + "/", with: "") }
-            return lines.joined(separator: "\n")
-        }
-    }
-
     // MARK: Sandbox (spec Ch06 §2.3, §2.7, §2.9)
 
     static func trustedRoots() -> [String] {
@@ -207,11 +121,8 @@ public enum BuiltinTools {
     }
 }
 
-/// Subprocess runner: combined output kept as head (limit/2) + tail ring (limit/2) like Yeet's BoundedOutput;
-/// timeout and task cancellation both terminate the process.
+/// Bounded output capture for shell jobs: head (limit/2) + tail ring (limit/2), like Yeet's BoundedOutput.
 enum Proc {
-    struct Result: Sendable { var output: String; var status: Int32; var truncated: Bool; var timedOut: Bool; var total: Int }
-
     final class State: @unchecked Sendable {
         let lock = NSLock(); var head = Data(), tail = Data(), total = 0, timedOut = false
         let headLimit: Int, tailLimit: Int
@@ -235,31 +146,6 @@ enum Proc {
                 return (String(decoding: h, as: UTF8.self) + "\n... [\(omitted) bytes omitted] ...\n" + String(decoding: t, as: UTF8.self), true)
             }
         }
-    }
-
-    static func run(_ exe: String, _ args: [String], cwd: URL, env: [String: String]? = nil, timeout: TimeInterval, maxBytes: Int) async -> Result {
-        let p = Process(), pipe = Pipe(), st = State(maxBytes)
-        p.executableURL = URL(fileURLWithPath: exe); p.arguments = args; p.currentDirectoryURL = cwd
-        if let env { p.environment = env }
-        p.standardOutput = pipe; p.standardError = pipe; p.standardInput = FileHandle.nullDevice
-        pipe.fileHandleForReading.readabilityHandler = { h in st.push(h.availableData) }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (c: CheckedContinuation<Result, Never>) in
-                p.terminationHandler = { proc in
-                    pipe.fileHandleForReading.readabilityHandler = nil
-                    st.push(pipe.fileHandleForReading.availableData)
-                    let (text, trunc) = st.text()
-                    c.resume(returning: Result(output: text, status: proc.terminationStatus, truncated: trunc,
-                                               timedOut: st.lock.withLock { st.timedOut }, total: st.lock.withLock { st.total }))
-                }
-                do { try p.run() } catch {
-                    c.resume(returning: Result(output: "Failed to start: \(error)", status: 127, truncated: false, timedOut: false, total: 0)); return
-                }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                    if p.isRunning { st.lock.withLock { st.timedOut = true }; p.terminate() }
-                }
-            }
-        } onCancel: { if p.isRunning { p.terminate() } }
     }
 }
 
