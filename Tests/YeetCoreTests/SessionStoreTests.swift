@@ -109,6 +109,33 @@ struct SessionStoreTests {
         #expect(try await store.list(workspace: moved).map(\.id) == ["epsilon"])
     }
 
+    /// An export is a tar of the session that is read back before it is published. The active session is never deleted,
+    /// and a deletion that is allowed leaves no session behind.
+    @Test func exportArchivesSessionAndRefusesToDeleteActive() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config"))
+        try await store.save(Self.session(id: "delta"))
+
+        let archive = root.appendingPathComponent("out/delta.tar")
+        let kept = try await store.exportSession("delta", to: archive, deleteSource: false)
+        #expect(!kept.sourceDeleted)
+        let bytes = try Data(contentsOf: archive)
+        #expect(kept.sha256 == SessionFiles.digest(bytes))
+        #expect(try SessionArchive.entryNames(in: bytes).contains("delta/conversation.json"))
+
+        await Self.expectStoreError(.activeSessionDeletion("delta")) {
+            _ = try await store.exportSession(
+                "delta", to: root.appendingPathComponent("out/other.tar"), deleteSource: true, activeSessionId: "delta")
+        }
+        let removed = try await store.exportSession(
+            "delta", to: root.appendingPathComponent("out/moved.tar"), deleteSource: true)
+        #expect(removed.sourceDeleted)
+        await Self.expectStoreError(.sessionNotFound("delta")) {
+            _ = try await store.load("delta")
+        }
+    }
+
     private static func session(id: String) -> StoredSession {
         let stamp = SessionTimestamp(unixSeconds: 1_700_000_000, nanoseconds: 0)
         return StoredSession(

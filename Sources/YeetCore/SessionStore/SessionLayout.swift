@@ -112,6 +112,15 @@ public enum SessionStoreError: Error, Equatable, CustomStringConvertible {
     case workspaceMarkerUnreadable
     case invalidEventLog(String)
     case lockingUnavailable
+    case activeSessionDeletion(String)
+    case exportDestinationExists(String)
+    case exportInsideSession
+    /// The archive was published, but the source could not be removed. It remains at `source`.
+    case exportSourceNotRemoved(destination: String, source: String)
+    case archiveInvalid(String)
+    case archiveEntryUnsupported(String)
+    case archiveNameTooLong(String)
+    case archiveVerificationFailed(String)
     case io(path: String, code: Int32)
 
     public var description: String {
@@ -135,6 +144,15 @@ public enum SessionStoreError: Error, Equatable, CustomStringConvertible {
         case .workspaceMarkerUnreadable: return "workspace marker is unreadable"
         case .invalidEventLog(let path): return "event log is not valid UTF-8: \(path)"
         case .lockingUnavailable: return "session store locking is not available on this platform yet"
+        case .activeSessionDeletion(let id): return "Refusing to delete the active session \(id)"
+        case .exportDestinationExists(let path): return "Export destination already exists: \(path)"
+        case .exportInsideSession: return "Session exports must be written outside the source session directory"
+        case .exportSourceNotRemoved(let destination, let source):
+            return "Export succeeded at \(destination), but the source session could not be removed; it remains at \(source)"
+        case .archiveInvalid(let reason): return "invalid session archive: \(reason)"
+        case .archiveEntryUnsupported(let path): return "Refusing to archive non-regular session entry \(path)"
+        case .archiveNameTooLong(let name): return "session archive name is too long: \(name)"
+        case .archiveVerificationFailed(let reason): return "Session archive verification failed: \(reason)"
         case .io(let path, let code): return "I/O error on \(path) (errno \(code))"
         }
     }
