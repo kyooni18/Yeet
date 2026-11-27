@@ -141,7 +141,8 @@ import Testing
         [
           {"id":"1","kind":{"type":"toolCall","toolCall":{"id":"a","name":"run_shell","label":"Run swift test","arguments":"{\"command\":\"swift test\"}","status":"failed"}}},
           {"id":"2","kind":{"type":"toolCall","toolCall":{"id":"b","name":"read_files","arguments":"{\"requests\":[{\"path\":\"Sources/YeetCore/Parser.swift\"},{\"path\":\"Tests/ParserTests.swift\"}]}","status":"completed"}}},
-          {"id":"3","kind":{"type":"toolCall","toolCall":{"id":"c","name":"mcp_docs_search","arguments":"{\"query\":\"tab stops\"}","status":"completed"}}}
+          {"id":"3","kind":{"type":"toolCall","toolCall":{"id":"c","name":"mcp_docs_search","arguments":"{\"query\":\"tab stops\"}","status":"completed"}}},
+          {"id":"4","kind":{"type":"toolCall","toolCall":{"id":"d","name":"apply_file_edits","arguments":"{\"changes\":[{\"path\":\"Sources/YeetCore/Parser.swift\"},{\"path\":\"Tests/ParserTests.swift\"}]}","result":"{\"files\":[{\"path\":\"Sources/YeetCore/Parser.swift\",\"diff\":{\"hunks\":[{\"lines\":[\"+let a = 1\",\"-let a = 0\",\" context\",\"+let b = 2\"]}]}}]}","status":"completed"}}}
         ]
         """#
         guard case .array(let items) = try JSONValue(parsing: Data(json.utf8)) else {
@@ -153,6 +154,9 @@ import Testing
             TranscriptEntry(
                 .tool, "Read file · YeetCore/Parser.swift · +1 files", status: "Completed", icon: "\u{f15c}", expandable: true),
             TranscriptEntry(.tool, "MCP · tab stops", status: "Completed", icon: "\u{f013}", expandable: true),
+            TranscriptEntry(
+                .tool, "Edit files · YeetCore/Parser.swift +2 −1 · +1 files", status: "Completed", icon: "\u{f040}",
+                expandable: true),
         ])
     }
 

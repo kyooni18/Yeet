@@ -106,14 +106,14 @@ public struct TranscriptEntry: Equatable, Sendable {
 
     /// The argument a tool row shows after its title, as the Rust view picks it for each tool: a shell command, the file a
     /// read names, a search query, or the URL a web read fetches. Nil when the call has none, or it is blank.
-    static func toolSummary(name: String?, arguments: JSONValue?, detail: String?) -> String? {
-        guard let summary = rawToolSummary(name: name, arguments: arguments, detail: detail),
+    static func toolSummary(name: String?, arguments: JSONValue?, result: String?, detail: String?) -> String? {
+        guard let summary = rawToolSummary(name: name, arguments: arguments, result: result, detail: detail),
               !summary.trimmingCharacters(in: .whitespaces).isEmpty
         else { return nil }
         return summary
     }
 
-    private static func rawToolSummary(name: String?, arguments: JSONValue?, detail: String?) -> String? {
+    private static func rawToolSummary(name: String?, arguments: JSONValue?, result: String?, detail: String?) -> String? {
         func field(_ keys: [String]) -> String? { argument(arguments, keys) }
         let nonEmptyDetail = detail.flatMap { $0.isEmpty ? nil : $0 }
         let fallback: () -> String? = { field(["purpose"]) ?? nonEmptyDetail }
@@ -122,8 +122,10 @@ public struct TranscriptEntry: Equatable, Sendable {
         case "run_shell":
             return field(["command"]) ?? nonEmptyDetail
         case "apply_file_edits":
-            // The edited files are not parsed yet, so the row shows the purpose or the detail.
-            return fallback()
+            let files = editedFiles(arguments: arguments, result: result)
+            guard let first = files.first else { return fallback() }
+            let text = [compactPath(first.path), delta(first)].compactMap { $0 }.joined(separator: " ")
+            return files.count > 1 ? "\(text) · +\(files.count - 1) files" : text
         case "read_file", "read_files", "read_artifact", "read_document":
             let paths = readPaths(arguments)
             guard let first = paths.first else { return fallback() }
@@ -153,6 +155,70 @@ public struct TranscriptEntry: Equatable, Sendable {
         return paths
     }
 
+    /// A file an edit changed: its path, and the lines it added and removed when its result gives a diff.
+    private struct EditedFile {
+        var path: String
+        var added: Int?
+        var removed: Int?
+    }
+
+    /// The files an edit changed, as the Rust view reads them: the files its result lists, with the lines each added and
+    /// removed, then the files its `changes` argument names that the result does not list.
+    private static func editedFiles(arguments: JSONValue?, result: String?) -> [EditedFile] {
+        var argumentFiles: [EditedFile] = []
+        if case .array(let changes)? = arguments?["changes"] {
+            for change in changes {
+                guard let source = string(change["path"]), !source.isEmpty else { continue }
+                let path = trimmed(change["fileOp"]?["destination"]) ?? source
+                argumentFiles.append(EditedFile(path: path, added: nil, removed: nil))
+            }
+        }
+        var files: [EditedFile] = []
+        if case .array(let entries)? = toolArguments(result)?["files"] {
+            for entry in entries {
+                guard let path = trimmed(entry["destination"]) ?? trimmed(entry["path"]) else { continue }
+                var file = EditedFile(path: path, added: nil, removed: nil)
+                if case .array(let hunks)? = entry["diff"]?["hunks"] {
+                    var added = 0
+                    var removed = 0
+                    for hunk in hunks {
+                        guard case .array(let lines)? = hunk["lines"] else { continue }
+                        for case .string(let line) in lines {
+                            if line.hasPrefix("+") { added += 1 }
+                            if line.hasPrefix("-") { removed += 1 }
+                        }
+                    }
+                    file.added = added
+                    file.removed = removed
+                }
+                files.append(file)
+            }
+        }
+        if files.isEmpty { return argumentFiles }
+        for file in argumentFiles where !files.contains(where: { $0.path == file.path }) {
+            files.append(file)
+        }
+        return files
+    }
+
+    /// The line counts of an edit as the Rust view words them: "+3", "−1", or "+3 −1". Nil when nothing changed or the
+    /// counts are unknown.
+    private static func delta(_ file: EditedFile) -> String? {
+        guard let added = file.added, let removed = file.removed else { return nil }
+        switch (added, removed) {
+        case (0, 0): return nil
+        case (_, 0): return "+\(added)"
+        case (0, _): return "−\(removed)"
+        default: return "+\(added) −\(removed)"
+        }
+    }
+
+    /// The trimmed text of a value, or nil when it is not text or is empty.
+    private static func trimmed(_ value: JSONValue?) -> String? {
+        guard let text = string(value)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
     /// The first of `keys` that holds text in the arguments, trimmed and not empty.
     private static func argument(_ arguments: JSONValue?, _ keys: [String]) -> String? {
         for key in keys {
@@ -169,7 +235,7 @@ public struct TranscriptEntry: Equatable, Sendable {
 
     /// Whether a tool call has details, so the Rust view puts a chevron on its row. A call has details when it has a command,
     /// a working directory, or the files a read names; when its arguments are not an empty object (for a tool that shows
-    /// them compactly); when it has a result, an error, or a duration. The files an edit changes are not read yet.
+    /// them compactly); when it has a result, an error, or a duration.
     static func toolExpandable(name: String?, rawArguments: String?, arguments: JSONValue?, call: JSONValue) -> Bool {
         func hasText(_ value: JSONValue?) -> Bool {
             string(value)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -221,7 +287,8 @@ public struct TranscriptEntry: Equatable, Sendable {
             let rawArguments = string(call["arguments"])
             let arguments = toolArguments(rawArguments)
             let title = toolTitle(name: name, label: string(call["label"]))
-            let summary = toolSummary(name: name, arguments: arguments, detail: string(call["detail"]))
+            let summary = toolSummary(
+                name: name, arguments: arguments, result: string(call["result"]), detail: string(call["detail"]))
             return TranscriptEntry(
                 .tool, summary.map { "\(title) · \($0)" } ?? title,
                 status: toolStatus(string(call["status"])), icon: toolIcon(name: name),
