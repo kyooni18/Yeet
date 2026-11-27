@@ -41,6 +41,10 @@ public struct SessionScreen: Equatable, Sendable {
     private var scrollY: Int?
     /// The tool row that Up and Down selected, as an index into the transcript's tool rows. Nil when none is selected.
     private var selectedWork: Int?
+    /// The expansion each tool row was toggled to, by its row key. A row without its own choice follows `expandAll`.
+    private var expandedRows: [String: Bool] = [:]
+    /// Whether `e` opened every tool row. It is set by `e` when no row is selected.
+    private var expandAll = false
     public private(set) var focus = SessionFocus.transcript
     /// The composer's text, which the caller sends as the next turn of this session.
     public private(set) var draft = ComposerDraft()
@@ -214,6 +218,13 @@ public struct SessionScreen: Equatable, Sendable {
         case .character("i"), .tab: focus = .composer
         case .up, .character("k"): moveWork(-1, width: width, height: height)
         case .down, .character("j"): moveWork(1, width: width, height: height)
+        case .enter, .character(" "), .character("e"):
+            // With a tool row selected, these keys open or close its details. Without one, `e` opens or closes every row.
+            if let selected = selectedWork {
+                toggleWork(selected, width: width)
+            } else if key == .character("e") {
+                expandAll.toggle()
+            }
         case .pageUp: scroll(by: -Self.pageLines, width: width, height: height)
         case .pageDown: scroll(by: Self.pageLines, width: width, height: height)
         case .home: scrollY = 0
@@ -255,6 +266,18 @@ public struct SessionScreen: Equatable, Sendable {
             newTop = min(row - (capacity - 1), lastTop)
         }
         scrollY = newTop
+    }
+
+    /// Flips the details of the tool row at `index` among the transcript's tool rows, as the Rust view flips a row's disclosure.
+    private mutating func toggleWork(_ index: Int, width: Int) {
+        let transcript = transcriptRows(width: max(0, width - 4))
+        guard transcript.ids.indices.contains(index), let id = transcript.ids[index] else { return }
+        expandedRows[id] = !isExpanded(id)
+    }
+
+    /// Whether a tool row shows its details: its own choice when it has one, and otherwise the setting of `e`.
+    private func isExpanded(_ id: String?) -> Bool {
+        expandAll || (id.flatMap { expandedRows[$0] } ?? false)
     }
 
     /// The view's window over `total` rows in a `capacity`-row area. Scrolled back, the view keeps a row for the task row and
@@ -306,13 +329,14 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries. Consecutive
     /// tool calls stack without one, as the Rust view groups them into one activity block.
-    /// The rows, and the row each tool entry starts at, in order.
-    private func transcriptRows(width: Int) -> (rows: [Row], work: [Int]) {
+    /// The rows, the row each tool entry starts at, and each tool entry's row key, in order.
+    private func transcriptRows(width: Int) -> (rows: [Row], work: [Int], ids: [String?]) {
         if let loadError {
-            return ([.text("Failed: \(loadError)")], [])
+            return ([.text("Failed: \(loadError)")], [], [])
         }
         var rows: [Row] = []
         var work: [Int] = []
+        var ids: [String?] = []
         var previous: TranscriptEntry.Kind?
         for entry in entries {
             if !rows.isEmpty && !(entry.kind == .tool && previous == .tool) {
@@ -321,7 +345,9 @@ public struct SessionScreen: Equatable, Sendable {
             previous = entry.kind
             if entry.kind == .tool {
                 work.append(rows.count)
-                rows += Self.entryRows(entry, width: width, selected: selectedWork == work.count - 1)
+                ids.append(entry.id)
+                rows += Self.entryRows(
+                    entry, width: width, selected: selectedWork == work.count - 1, expanded: isExpanded(entry.id))
             } else {
                 rows += Self.entryRows(entry, width: width)
             }
@@ -332,13 +358,13 @@ public struct SessionScreen: Equatable, Sendable {
             }
             rows += Self.entryRows(TranscriptEntry(.assistant, streamingText), width: width)
         }
-        return (rows, work)
+        return (rows, work, ids)
     }
 
     /// The rows of one entry. A user message is a bubble shrink-wrapped to its longest line, at the right of the transcript.
     /// The assistant's text fills the width. A tool call is a Rust activity row: the tool icon at the transcript's left edge,
     /// its label, and its status after a dot. The other entries keep a leading marker.
-    private static func entryRows(_ entry: TranscriptEntry, width: Int, selected: Bool = false) -> [Row] {
+    private static func entryRows(_ entry: TranscriptEntry, width: Int, selected: Bool = false, expanded: Bool = false) -> [Row] {
         switch entry.kind {
         case .user:
             return bubbleRows(entry.text, width: width)
@@ -347,9 +373,11 @@ public struct SessionScreen: Equatable, Sendable {
         case .tool:
             let icon = entry.icon ?? Self.toolIcon
             let style: ScreenLine.Style = selected ? .selected : .plain
+            let open = expanded && entry.expandable
             let line = Self.workRow(
-                title: "\(icon) \(entry.text)", status: entry.status, expandable: entry.expandable, width: width)
-            return [Row.text(line, style)]
+                title: "\(icon) \(entry.text)", status: entry.status, expandable: entry.expandable, expanded: open,
+                width: width)
+            return open ? [Row.text(line, style)] + detailRows(entry, width: width) : [Row.text(line, style)]
         case .system:
             let lead = "· "
             let indent = String(repeating: " ", count: lead.count)
@@ -362,15 +390,62 @@ public struct SessionScreen: Equatable, Sendable {
     /// The Nerd Font gear that Rust draws for a tool call whose kind it does not map to an icon.
     private static let toolIcon = "\u{f013}"
 
-    /// The chevron a row with details shows while it is collapsed.
+    /// The chevron a row with details shows while it is collapsed, and while it is expanded.
     private static let chevron = "\u{f054}"
+    private static let expandedChevron = "\u{f078}"
+
+    /// The rows an expanded tool row adds, as the Rust view draws them: a blank row, the duration, then each section's title
+    /// and its body, all behind a two-column rail, and a blank row after. A monospaced body keeps its text literal, and the
+    /// other bodies are wrapped as prose.
+    private static func detailRows(_ entry: TranscriptEntry, width: Int) -> [Row] {
+        let railWidth = min(width, 2)
+        let inner = max(0, width - railWidth)
+        var lines: [String] = []
+        func indented(_ text: String) {
+            lines += ScreenText.wrap(text, width: max(1, inner - 1)).map { " " + $0 }
+        }
+        if let duration = entry.duration {
+            indented("Duration: \(duration)")
+        }
+        for detail in entry.details {
+            indented("\(detail.title):")
+            if detail.monospaced {
+                for line in detail.content.split(separator: "\n", omittingEmptySubsequences: false) {
+                    lines += hardWrap(String(line), width: max(1, inner - 1)).map { " " + $0 }
+                }
+            } else {
+                indented(detail.content)
+            }
+        }
+        let rail = ScreenText.fit("│ ", railWidth)
+        return [Row.text("")] + lines.map { Row.text(rail + $0) } + [Row.text("")]
+    }
+
+    /// A line cut into rows of `width` columns at any character, with no word breaks, so its spaces stay as they are.
+    private static func hardWrap(_ line: String, width: Int) -> [String] {
+        var rows: [String] = []
+        var row = ""
+        var used = 0
+        for character in line {
+            let cells = ScreenText.columns(of: String(character))
+            if used + cells > width && !row.isEmpty {
+                rows.append(row)
+                row = ""
+                used = 0
+            }
+            row.append(character)
+            used += cells
+        }
+        rows.append(row)
+        return rows
+    }
 
     /// A tool row on one line, as the Rust work row draws it: the action, then the target after a dot that loses its space,
     /// then the status and the chevron. The action keeps its room first, and the target and suffix cut with an ellipsis.
-    static func workRow(title: String, status: String?, expandable: Bool, width: Int) -> String {
+    static func workRow(title: String, status: String?, expandable: Bool, expanded: Bool = false, width: Int) -> String {
         var suffix = ""
         if let status { suffix += " · \(status)" }
-        if expandable { suffix += " \(chevron)" }
+        if expandable { suffix += " \(expanded ? expandedChevron : chevron)" }
         let drawnSuffix = suffix.isEmpty || width <= 0 ? "" : " " + fit(suffix, width: width - 1)
         let budget = max(0, width - ScreenText.columns(of: drawnSuffix))
         let action: String

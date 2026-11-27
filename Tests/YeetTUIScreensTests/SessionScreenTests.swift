@@ -21,7 +21,7 @@ import Testing
         }
         #expect(TranscriptEntry.entries(from: items) == [
             TranscriptEntry(.user, "Fix the bug"),
-            TranscriptEntry(.tool, "Read Foo.swift", icon: "\u{f013}"),
+            TranscriptEntry(.tool, "Read Foo.swift", icon: "\u{f013}", id: "tool:t"),
             TranscriptEntry(.assistant, "Done."),
         ])
     }
@@ -149,14 +149,11 @@ import Testing
             Issue.record("the conversation is not an array")
             return
         }
-        #expect(TranscriptEntry.entries(from: items) == [
-            TranscriptEntry(.tool, "Command · swift test", status: "Failed", icon: "\u{f120}", expandable: true),
-            TranscriptEntry(
-                .tool, "Read file · YeetCore/Parser.swift · +1 files", status: "Completed", icon: "\u{f15c}", expandable: true),
-            TranscriptEntry(.tool, "MCP · tab stops", status: "Completed", icon: "\u{f013}", expandable: true),
-            TranscriptEntry(
-                .tool, "Edit files · YeetCore/Parser.swift +2 −1 · +1 files", status: "Completed", icon: "\u{f040}",
-                expandable: true),
+        #expect(TranscriptEntry.entries(from: items).map { "\($0.icon ?? "") \($0.text) · \($0.status ?? "") · \($0.expandable)" } == [
+            "\u{f120} Command · swift test · Failed · true",
+            "\u{f15c} Read file · YeetCore/Parser.swift · +1 files · Completed · true",
+            "\u{f013} MCP · tab stops · Completed · true",
+            "\u{f040} Edit files · YeetCore/Parser.swift +2 −1 · +1 files · Completed · true",
         ])
     }
 
@@ -196,5 +193,29 @@ import Testing
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect(canvas.text(row: 2).hasPrefix("  \u{f013} Read Parser.swift · Completed"))
         #expect(canvas.text(row: 27).hasPrefix("12 lines below · Ctrl+End latest"))
+    }
+
+    /// Enter on the selected tool row opens its duration and details under it, with the expanded chevron, and Enter again
+    /// closes them.
+    @Test func enterTogglesTheSelectedToolRowDetails() {
+        var screen = SessionScreen(
+            sessionID: "s", title: "Tools", model: "",
+            entries: [
+                TranscriptEntry(
+                    .tool, "Read file", status: "Completed", icon: "\u{f15c}", id: "tool:1",
+                    details: [ToolDetail(title: "Result", content: "Parser.swift")], duration: "12 ms"),
+            ])
+        func rows(_ screen: SessionScreen) -> [String] {
+            let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+            return (0..<28).map { canvas.text(row: $0) }
+        }
+        screen.handle(.up, width: 100, height: 28)
+        screen.handle(.enter, width: 100, height: 28)
+        let opened = rows(screen)
+        #expect(opened.contains { $0.contains("Duration: 12 ms") })
+        #expect(opened.contains { $0.contains("Result:") })
+        #expect(opened.contains { $0.contains("\u{f078}") })
+        screen.handle(.enter, width: 100, height: 28)
+        #expect(!rows(screen).contains { $0.contains("Duration: 12 ms") })
     }
 }

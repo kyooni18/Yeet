@@ -1,6 +1,22 @@
 import Foundation
 import YeetCore
 
+/// One titled section of a tool call's details, as the Rust view builds them. A monospaced section is literal text, and the
+/// others are read as Markdown.
+public struct ToolDetail: Equatable, Sendable {
+    public let title: String
+    public let content: String
+    public let monospaced: Bool
+    public let isError: Bool
+
+    public init(title: String, content: String, monospaced: Bool = false, isError: Bool = false) {
+        self.title = title
+        self.content = content
+        self.monospaced = monospaced
+        self.isError = isError
+    }
+}
+
 /// One conversation entry as the session view reads it: who spoke or what ran, and the text to show. Reasoning and activity
 /// entries are left out of the view.
 public struct TranscriptEntry: Equatable, Sendable {
@@ -18,15 +34,25 @@ public struct TranscriptEntry: Equatable, Sendable {
     public let status: String?
     /// The Nerd Font glyph of a tool call's kind, as the Rust view draws it. Nil for other entries.
     public let icon: String?
-    /// Whether a tool call has details the Rust view would show behind a chevron. Nil or false for other entries.
-    public let expandable: Bool
+    /// A tool call's row key, `tool:<id>`, which the Rust view keys its expansion by. Nil for other entries.
+    public let id: String?
+    /// The sections a tool call shows when its row is expanded, in order. Empty for other entries.
+    public let details: [ToolDetail]
+    /// A tool call's duration as the Rust view words it, such as "120 ms" or "1.2 s". Nil when the call has none.
+    public let duration: String?
 
-    public init(_ kind: Kind, _ text: String, status: String? = nil, icon: String? = nil, expandable: Bool = false) {
+    /// Whether a tool row has details behind its chevron: detail sections or a duration, as the Rust view decides.
+    public var expandable: Bool { !details.isEmpty || duration != nil }
+
+    public init(_ kind: Kind, _ text: String, status: String? = nil, icon: String? = nil, id: String? = nil,
+                details: [ToolDetail] = [], duration: String? = nil) {
         self.kind = kind
         self.text = text
         self.status = status
         self.icon = icon
-        self.expandable = expandable
+        self.id = id
+        self.details = details
+        self.duration = duration
     }
 
     /// The glyph for a tool name, as the Rust `icon_for_tool` picks it: a terminal for shell tools, a file for reads, and so
@@ -233,34 +259,202 @@ public struct TranscriptEntry: Equatable, Sendable {
         (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
     }
 
-    /// Whether a tool call has details, so the Rust view puts a chevron on its row. A call has details when it has a command,
-    /// a working directory, or the files a read names; when its arguments are not an empty object (for a tool that shows
-    /// them compactly); when it has a result, an error, or a duration.
-    static func toolExpandable(name: String?, rawArguments: String?, arguments: JSONValue?, call: JSONValue) -> Bool {
-        func hasText(_ value: JSONValue?) -> Bool {
-            string(value)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-        }
+    /// The tools the Rust view projects as rich rows: a shell call, an edit, and a read. Their expanded body is a terminal, a
+    /// diff, or source, and their sections are the ones the Rust `details` builds.
+    private static let richTools: Set<String> = ["run_shell", "shell_job", "apply_file_edits", "read_file", "read_files"]
+
+    /// The sections a tool call shows when its row is expanded, as the Rust view builds them. A rich tool lists its command,
+    /// files, or output; any other tool lists its input, its output, and its error as readable sections.
+    static func toolDetails(name: String?, rawArguments: String?, arguments: JSONValue?, result: String?, rawResult: String?,
+                            error: String?) -> [ToolDetail] {
         let bare = bareToolName(name)
+        if richTools.contains(bare) {
+            return richDetails(bare, rawArguments: rawArguments, arguments: arguments, result: result, error: error)
+        }
+        var sections = readableSections("Input", rawArguments ?? "")
+        // The Rust view shows the structured result when it parses as JSON, and the compact text otherwise.
+        let output = rawResult.flatMap { isJSON($0) ? $0 : nil } ?? result
+        if let output {
+            sections += readableSections("Output", output)
+        }
+        if let error {
+            sections.append(ToolDetail(title: "Error", content: error, isError: true))
+        }
+        return sections
+    }
+
+    /// The sections of a rich tool, as the Rust `details` builds them: the command, working directory, and output of a shell
+    /// call, the changed files of an edit, or the paths of a read. Then the input, the output, and the error, when no
+    /// section above already holds them.
+    private static func richDetails(_ bare: String, rawArguments: String?, arguments: JSONValue?, result: String?,
+                                    error: String?) -> [ToolDetail] {
         let raw = (rawArguments ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let compact = bare == "run_shell" || bare == "apply_file_edits"
-            || ["read_file", "read_files", "read_artifact", "read_document"].contains(bare)
-        let specific: Bool
+        let input = arguments.map { String(decoding: $0.prettyData(), as: UTF8.self) } ?? raw
+        var sections: [ToolDetail] = []
         switch bare {
         case "run_shell":
-            specific = argument(arguments, ["command"]) != nil
-                || argument(arguments, ["workingDirectory", "working_directory", "cwd"]) != nil
-        case "read_file", "read_files", "read_artifact", "read_document":
-            specific = !readPaths(arguments).isEmpty
+            if let command = argument(arguments, ["command"]) {
+                sections.append(ToolDetail(title: "Command", content: command, monospaced: true))
+            }
+            if let cwd = argument(arguments, ["workingDirectory", "working_directory", "cwd"]) {
+                sections.append(ToolDetail(title: "Working directory", content: cwd, monospaced: true))
+            }
+            if let output = trimmedText(result) {
+                sections.append(ToolDetail(title: "Output", content: output, monospaced: true))
+            }
+        case "apply_file_edits":
+            let files = editedFiles(arguments: arguments, result: result)
+            if !files.isEmpty {
+                let lines = files.map { file in delta(file).map { "\(file.path)  \($0)" } ?? file.path }
+                sections.append(ToolDetail(title: "Changed files", content: lines.joined(separator: "\n"), monospaced: true))
+            }
+        case "read_file", "read_files":
+            let paths = readPaths(arguments)
+            if !paths.isEmpty {
+                sections.append(ToolDetail(title: paths.count == 1 ? "File" : "Files", content: paths.joined(separator: "\n"),
+                                           monospaced: true))
+            }
         default:
-            specific = false
+            if !raw.isEmpty {
+                sections.append(ToolDetail(title: "Input", content: input, monospaced: true))
+            }
+            if let output = trimmedText(result) {
+                sections.append(ToolDetail(title: "Result", content: output, monospaced: bare == "shell_job"))
+            }
         }
-        let duration: Bool
-        switch call["durationMs"] {
-        case .integer?, .unsignedInteger?, .double?: duration = true
-        default: duration = false
+        if !raw.isEmpty, raw != "{}", !sections.contains(where: { $0.title == "Input" }) {
+            sections.append(ToolDetail(title: "Input", content: input, monospaced: true))
         }
-        return specific || (!raw.isEmpty && (!compact || raw != "{}"))
-            || hasText(call["result"]) || hasText(call["error"]) || duration
+        if let output = trimmedText(result), !sections.contains(where: { trimmedText($0.content) == output }) {
+            sections.append(ToolDetail(title: "Output", content: output, monospaced: true))
+        }
+        if let error = trimmedText(error) {
+            sections.append(ToolDetail(title: "Error", content: error, monospaced: bare == "run_shell", isError: true))
+        }
+        return sections
+    }
+
+    /// The readable sections of a JSON text, as the Rust readable view walks it: each object's scalar fields form one section,
+    /// and its nested objects and arrays form sections of their own. Text that is not JSON is one section.
+    private static func readableSections(_ title: String, _ content: String) -> [ToolDetail] {
+        var out: [ToolDetail] = []
+        if let value = try? JSONValue(parsing: Data(content.utf8)) {
+            walkReadable(value, title: title, depth: 0, into: &out)
+        } else {
+            pushReadable(&out, title, content.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return out
+    }
+
+    private static func walkReadable(_ value: JSONValue, title: String, depth: Int, into out: inout [ToolDetail]) {
+        if out.count >= 79 || depth >= 8 {
+            pushReadable(&out, "Preview limit", "More structured content is available in raw input and output.")
+            return
+        }
+        if let decoded = encodedObject(value) {
+            walkReadable(decoded, title: title, depth: depth + 1, into: &out)
+            return
+        }
+        switch value {
+        case .object(let members):
+            let body = members.compactMap { member in
+                readableScalar(member.value).map { "\(readableLabel(member.key)): \($0)" }
+            }.joined(separator: "\n")
+            pushReadable(&out, title, body)
+            for member in members where isContainer(member.value) || encodedObject(member.value) != nil {
+                walkReadable(member.value, title: "\(title) · \(readableLabel(member.key))", depth: depth + 1, into: &out)
+                if out.count >= 80 { break }
+            }
+        case .array(let items):
+            if items.isEmpty {
+                pushReadable(&out, title, "No items")
+            }
+            for (index, item) in items.enumerated() {
+                walkReadable(item, title: "\(title) · \(index + 1)", depth: depth + 1, into: &out)
+                if out.count >= 80 { break }
+            }
+        default:
+            pushReadable(&out, title, readableScalar(value) ?? "")
+        }
+    }
+
+    private static func pushReadable(_ out: inout [ToolDetail], _ title: String, _ content: String) {
+        guard !content.isEmpty, out.count < 80 else { return }
+        out.append(ToolDetail(title: title, content: content))
+    }
+
+    private static func isContainer(_ value: JSONValue) -> Bool {
+        switch value {
+        case .object, .array: return true
+        default: return false
+        }
+    }
+
+    /// A string that holds a JSON object or array, decoded. Nil for any other value.
+    private static func encodedObject(_ value: JSONValue) -> JSONValue? {
+        guard case .string(let text) = value else { return nil }
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard body.hasPrefix("{") || body.hasPrefix("[") else { return nil }
+        guard let decoded = try? JSONValue(parsing: Data(body.utf8)), isContainer(decoded) else { return nil }
+        return decoded
+    }
+
+    /// The text a readable field shows: a string as it is, a flag as Yes or No, a number as written, and null as "Not
+    /// reported". Nil for an object, an array, or a string that holds one.
+    private static func readableScalar(_ value: JSONValue) -> String? {
+        if encodedObject(value) != nil { return nil }
+        switch value {
+        case .string(let text): return text
+        case .bool(let flag): return flag ? "Yes" : "No"
+        case .integer(let number): return String(number)
+        case .unsignedInteger(let number): return String(number)
+        case .double(let number): return String(number)
+        case .null: return "Not reported"
+        case .array, .object: return nil
+        }
+    }
+
+    /// A JSON key as a label: underscores and hyphens become spaces, a capital starts a new word, and the first letter is
+    /// capital.
+    static func readableLabel(_ key: String) -> String {
+        var out = ""
+        for (index, character) in key.enumerated() {
+            if character == "_" || character == "-" {
+                out += " "
+                continue
+            }
+            if character.isUppercase && index > 0 {
+                out += " "
+            }
+            out += index == 0 ? character.uppercased() : String(character)
+        }
+        return out
+    }
+
+    private static func isJSON(_ text: String) -> Bool {
+        (try? JSONValue(parsing: Data(text.utf8))) != nil
+    }
+
+    /// The trimmed text, or nil when it is missing or blank.
+    private static func trimmedText(_ value: String?) -> String? {
+        guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// A call's duration as the Rust view words it: milliseconds under a second, then seconds to one decimal place. Nil
+    /// when the call has no duration.
+    static func toolDuration(_ value: JSONValue?) -> String? {
+        let milliseconds: UInt64
+        switch value {
+        case .integer(let number)?:
+            guard number >= 0 else { return nil }
+            milliseconds = UInt64(number)
+        case .unsignedInteger(let number)?:
+            milliseconds = number
+        default:
+            return nil
+        }
+        return milliseconds < 1000 ? "\(milliseconds) ms" : String(format: "%.1f s", Double(milliseconds) / 1000)
     }
 
     /// The last two parts of a path, with backslashes read as slashes, as the Rust view shortens it. A short path stays whole.
@@ -287,12 +481,16 @@ public struct TranscriptEntry: Equatable, Sendable {
             let rawArguments = string(call["arguments"])
             let arguments = toolArguments(rawArguments)
             let title = toolTitle(name: name, label: string(call["label"]))
-            let summary = toolSummary(
-                name: name, arguments: arguments, result: string(call["result"]), detail: string(call["detail"]))
+            let result = string(call["result"])
+            let summary = toolSummary(name: name, arguments: arguments, result: result, detail: string(call["detail"]))
             return TranscriptEntry(
                 .tool, summary.map { "\(title) · \($0)" } ?? title,
                 status: toolStatus(string(call["status"])), icon: toolIcon(name: name),
-                expandable: toolExpandable(name: name, rawArguments: rawArguments, arguments: arguments, call: call))
+                id: string(call["id"]).map { "tool:\($0)" },
+                details: toolDetails(
+                    name: name, rawArguments: rawArguments, arguments: arguments, result: result,
+                    rawResult: string(call["rawResult"]), error: string(call["error"])),
+                duration: toolDuration(call["durationMs"]))
         case "skill":
             return TranscriptEntry(.tool, "skill \(string(kind["name"]) ?? "")")
         case "mcp":
