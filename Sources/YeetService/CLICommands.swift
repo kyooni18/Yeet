@@ -1,4 +1,5 @@
 import Foundation
+import YeetCore
 
 /// A failure `yeet` prints as `yeet: <message>`.
 public struct CLIError: Error, Equatable, CustomStringConvertible {

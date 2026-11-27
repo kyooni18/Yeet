@@ -1,6 +1,7 @@
 import Foundation
 import Testing
-@testable import YeetCore
+import YeetCore
+import YeetService
 
 @Suite struct CLICommandsTests {
     /// `theme` prints the lines of `src/cli.rs`, and a mode name cannot stand in for a theme name.
