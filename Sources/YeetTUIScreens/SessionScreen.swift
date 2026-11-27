@@ -49,6 +49,9 @@ public struct SessionScreen: Equatable, Sendable {
     public private(set) var items: [TranscriptItem]
     /// The stored entries in order. A narration counts as its text followed by its tool calls.
     public var entries: [TranscriptEntry] { items.flatMap(\.entries) }
+    /// The phase of the latest turn's last activity row, which the task row reads: "done", "failed" or "interrupted". Nil when the
+    /// turn has none.
+    public private(set) var turnPhase: String?
     /// Why the session could not be loaded. The transcript is replaced by this message.
     public let loadError: String?
     /// The reply a live run has streamed so far, drawn after the stored entries. Nil when no run is live for this session.
@@ -87,14 +90,15 @@ public struct SessionScreen: Equatable, Sendable {
             streamingText: streamingText, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     }
 
-    public init(sessionID: String, title: String, model: String, items: [TranscriptItem], loadError: String? = nil,
-                streamingText: String? = nil, storedMessageCount: Int = 0, updatedAt: SessionTimestamp? = nil,
-                sidebar: [SidebarSession] = []) {
+    public init(sessionID: String, title: String, model: String, items: [TranscriptItem], turnPhase: String? = nil,
+                loadError: String? = nil, streamingText: String? = nil, storedMessageCount: Int = 0,
+                updatedAt: SessionTimestamp? = nil, sidebar: [SidebarSession] = []) {
         self.sidebar = sidebar
         self.sessionID = sessionID
         self.title = title
         self.model = model
         self.items = items
+        self.turnPhase = turnPhase
         self.loadError = loadError
         self.streamingText = streamingText
         self.storedMessageCount = storedMessageCount
@@ -107,8 +111,9 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// Replaces the stored items after a run settles. The scroll position stays where it is.
-    public mutating func setTranscript(items: [TranscriptItem]) {
+    public mutating func setTranscript(items: [TranscriptItem], turnPhase: String? = nil) {
         self.items = items
+        self.turnPhase = turnPhase
     }
 
     /// Shows the reply a live run has streamed so far, or nil once the run is no longer live. The scroll position stays.
@@ -171,24 +176,25 @@ public struct SessionScreen: Equatable, Sendable {
             drawSidebar(into: &canvas, side: side, height: height, now: now)
         }
         let chipColumn = side + 2
-        // Scrolled back, the transcript gives up its last row to the task row under it, as the Rust view does.
+        // The task row takes rows under the transcript: while scrolled back, or for a failed or interrupted turn, as the Rust view does.
         let scrolled = scrollY != nil && emptyState == nil
+        let taskCount = taskRowCount(portrait: portrait)
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
         } else {
             let rows = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth).rows
-            view = window(total: rows.count, capacity: capacity, reservesTaskRow: !portrait)
+            view = window(total: rows.count, capacity: capacity, taskRows: taskCount)
             for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
                 draw(row, into: &canvas, top: top + index, left: left, width: placement.bubbleWidth)
             }
             drawScrollbar(into: &canvas, column: left + transcriptWidth, top: top, capacity: view.viewport,
                           total: rows.count, position: view.top)
         }
-        // The portrait shape draws no task row unless the turn is streaming, as the Rust view does.
-        if scrolled && !portrait {
-            Self.drawHistoryRow(into: &canvas, row: top + view.viewport + 1, left: left, width: width,
-                                maxScroll: view.maxTop, metrics: turnMetrics)
+        // The task row sits one blank row under the transcript, and the model chip's row follows it directly.
+        if taskCount > 0 {
+            Self.drawTask(taskBlock(scrolled: scrolled, maxScroll: view.maxTop), into: &canvas, row: top + view.viewport + 1,
+                          left: left, width: width)
         }
         if !model.isEmpty, width >= 100, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
@@ -286,38 +292,101 @@ public struct SessionScreen: Equatable, Sendable {
         return (1, 106)
     }
 
-    /// The task row under a scrolled transcript: the ready mark, and whether the view is reading history or is at its
-    /// oldest line already, as the Rust task row reads it.
-    private static func drawHistoryRow(
-        into canvas: inout ScreenCanvas, row: Int, left: Int, width: Int, maxScroll: Int, metrics: String
-    ) {
-        let headline = " ○ Ready"
-        let history = maxScroll > 0 ? "Reading history" : "History Ctrl+End latest"
-        let detail = metrics.isEmpty ? history : "\(metrics) · \(history)"
-        canvas.write(headline, row: row, column: left, style: .bold, maxWidth: max(0, width - left))
-        canvas.write("  · " + detail, row: row, column: left + ScreenText.columns(of: headline), style: .muted,
-                     maxWidth: max(0, width - left - ScreenText.columns(of: headline)))
+    /// The task row the Rust task module draws under the transcript: a marker and headline, then the turn's counts. A failed or
+    /// interrupted turn draws its detail on a line beneath. While the view is scrolled back, the detail is the history line.
+    private struct TaskBlock {
+        let marker: String
+        let headline: String
+        /// The counts, and any detail drawn inline, after the headline.
+        let tail: String
+        /// The detail line beneath the headline, which shows when the view follows the newest line.
+        let detailLine: String?
     }
 
-    /// The counts of the latest turn's tool calls the task row shows, as the Rust task row words them: running, done, and
-    /// failed. The turn starts at the latest user entry, or at the first entry when there is none.
-    private var turnMetrics: String {
+    /// The rows the task block takes under the transcript: one while scrolled back, two for a failed or interrupted turn, and
+    /// none otherwise. The portrait shape draws no task row, and an empty session draws none either.
+    private func taskRowCount(portrait: Bool) -> Int {
+        guard !portrait, emptyState == nil else { return 0 }
+        if scrollY != nil { return 1 }
+        return turnPhase == "failed" || turnPhase == "interrupted" ? 2 : 0
+    }
+
+    /// The task block for the turn's phase, as the Rust task module words it.
+    private func taskBlock(scrolled: Bool, maxScroll: Int) -> TaskBlock {
+        let counts = turnCounts
+        let history = maxScroll > 0 ? "Reading history" : "History Ctrl+End latest"
+        let (marker, headline, detail): (String, String, String) = switch turnPhase ?? "" {
+        case "failed":
+            (
+                "×", "Failed",
+                counts.failed > 0
+                    ? "\(counts.failed) tool step\(counts.failed == 1 ? "" : "s") failed in the current turn"
+                    : "Current turn failed"
+            )
+        case "interrupted": ("—", "Interrupted", "Current turn interrupted")
+        case "done": ("✓", "Complete", scrolled ? history : "")
+        default: ("○", "Ready", scrolled ? history : "")
+        }
+        let detailLine = !scrolled && (turnPhase == "failed" || turnPhase == "interrupted") ? detail : nil
+        let inline = detailLine == nil ? detail : ""
+        let tail = [Self.metricsText(counts), inline].filter { !$0.isEmpty }.joined(separator: " · ")
+        return TaskBlock(marker: marker, headline: headline, tail: tail, detailLine: detailLine)
+    }
+
+    private static func drawTask(_ block: TaskBlock, into canvas: inout ScreenCanvas, row: Int, left: Int, width: Int) {
+        let headline = " \(block.marker) \(block.headline)"
+        let headlineWidth = ScreenText.columns(of: headline)
+        canvas.write(headline, row: row, column: left, style: .bold, maxWidth: max(0, width - left))
+        if !block.tail.isEmpty {
+            canvas.write("  · " + block.tail, row: row, column: left + headlineWidth, style: .muted,
+                         maxWidth: max(0, width - left - headlineWidth))
+        }
+        if let detail = block.detailLine {
+            canvas.write("  ╰ " + detail, row: row + 1, column: left, style: .muted, maxWidth: max(0, width - left))
+        }
+    }
+
+    /// The latest turn's tool calls, counted as the Rust task row counts them: running, done and failed. The turn starts at the
+    /// latest user entry, or at the first entry when there is none.
+    private var turnCounts: (running: Int, done: Int, failed: Int) {
         let start = entries.lastIndex { $0.kind == .user } ?? 0
-        var done = 0
-        var failed = 0
-        var running = 0
+        var counts = (running: 0, done: 0, failed: 0)
         for entry in entries.dropFirst(start) where entry.kind == .tool {
             switch entry.status {
-            case "Completed": done += 1
-            case "Failed", "Cancelled", "Interrupted", "Timed out": failed += 1
-            case "Preparing", "Awaiting approval", "running": running += 1
+            case "Completed": counts.done += 1
+            case "Failed", "Cancelled", "Interrupted", "Timed out": counts.failed += 1
+            case "Preparing", "Awaiting approval", "running": counts.running += 1
             default: break
             }
         }
+        return counts
+    }
+
+    /// The status a narration header shows, as the Rust group labels it: approval first when a call awaits it, then each
+    /// attention-worthy status of its calls once, joined with a dot. Nil when no call needs attention.
+    static func narrationStatus(_ tools: [TranscriptEntry]) -> String? {
+        var labels: [String] = []
+        if tools.contains(where: { $0.status == "Awaiting approval" }) { labels.append("Awaiting approval") }
+        for tool in tools {
+            guard let status = tool.status, isAttention(status), !labels.contains(status) else { continue }
+            labels.append(status)
+        }
+        return labels.isEmpty ? nil : labels.joined(separator: " · ")
+    }
+
+    /// The Rust `attention_label` test: a status that names a permission, an approval, a failure, an error, a denial, a timeout,
+    /// a cancellation or an interruption.
+    private static func isAttention(_ status: String) -> Bool {
+        let label = status.lowercased()
+        return ["permission", "approv", "fail", "error", "denied", "timed", "cancel", "interrupt"].contains { label.contains($0) }
+    }
+
+    /// The counts the task row shows after its headline: running, then done, then failed.
+    private static func metricsText(_ counts: (running: Int, done: Int, failed: Int)) -> String {
         var parts: [String] = []
-        if running > 0 { parts.append("\(running) RUN") }
-        if done > 0 { parts.append("\(done) OK") }
-        if failed > 0 { parts.append("\(failed) ERR") }
+        if counts.running > 0 { parts.append("\(counts.running) RUN") }
+        if counts.done > 0 { parts.append("\(counts.done) OK") }
+        if counts.failed > 0 { parts.append("\(counts.failed) ERR") }
         return parts.joined(separator: " · ")
     }
 
@@ -464,7 +533,7 @@ public struct SessionScreen: Equatable, Sendable {
         }
         let capacity = placement.capacity
         let total = transcript.rows.count
-        let view = window(total: total, capacity: capacity, reservesTaskRow: !placement.portrait)
+        let view = window(total: total, capacity: capacity, taskRows: taskRowCount(portrait: placement.portrait))
         let index: Int
         if let current = selectedWork {
             index = min(max(current + direction, 0), transcript.stops.count - 1)
@@ -508,11 +577,10 @@ public struct SessionScreen: Equatable, Sendable {
         id.flatMap { rawRows[$0] } ?? false
     }
 
-    /// The view's window over `total` rows in a `capacity`-row area. Scrolled back, the view keeps a row for the task row and
-    /// starts at `scrollY`, clamped to the last full window. Otherwise it shows the newest rows.
-    private func window(total: Int, capacity: Int, reservesTaskRow: Bool = true) -> Window {
-        let scrolled = scrollY != nil && emptyState == nil
-        let viewport = scrolled && reservesTaskRow ? max(0, capacity - 1) : capacity
+    /// The view's window over `total` rows in a `capacity`-row area, less the `taskRows` the task block takes. Scrolled back, the
+    /// view starts at `scrollY`, clamped to the last full window. Otherwise it shows the newest rows.
+    private func window(total: Int, capacity: Int, taskRows: Int) -> Window {
+        let viewport = max(0, capacity - taskRows)
         let maxTop = max(0, total - viewport)
         return Window(top: min(scrollY ?? maxTop, maxTop), viewport: viewport, maxTop: maxTop)
     }
@@ -522,7 +590,7 @@ public struct SessionScreen: Equatable, Sendable {
         let placement = Self.transcriptLayout(width: width, height: height)
         let view = window(
             total: transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth).rows.count,
-            capacity: placement.capacity, reservesTaskRow: !placement.portrait)
+            capacity: placement.capacity, taskRows: taskRowCount(portrait: placement.portrait))
         let next = view.top + lines
         if lines < 0 {
             scrollY = max(0, next)
@@ -608,7 +676,8 @@ public struct SessionScreen: Equatable, Sendable {
                 let first = lines.first ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let open = isExpanded(id)
                 stops.append(Stop(row: rows.count, id: id, raw: false))
-                let header = Self.workRow(title: first, status: nil, expandable: true, expanded: open, width: width)
+                let header = Self.workRow(title: first, status: Self.narrationStatus(tools), expandable: true, expanded: open,
+                                          width: width)
                 rows.append(.text(header, selectedWork == stops.count - 1 ? .selected : .plain))
                 for extra in lines.dropFirst() {
                     rows += Self.prefixedWrap(extra, width: max(1, width - 2)).map { Row.text("  " + $0, .muted) }

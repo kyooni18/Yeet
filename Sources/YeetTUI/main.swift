@@ -95,7 +95,8 @@ func openSession(_ id: String, title: String, model: String, store: SessionStore
         let stored = try await store.load(id)
         return SessionScreen(
             sessionID: id, title: stored.title, model: stored.model,
-            items: TranscriptItem.items(from: stored.conversation), streamingText: streaming,
+            items: TranscriptItem.items(from: stored.conversation),
+            turnPhase: TranscriptItem.turnPhase(from: stored.conversation), streamingText: streaming,
             storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     } catch {
         return SessionScreen(
@@ -199,7 +200,8 @@ loop: while true {
             home.replaceGit(GitSnapshot.load(workspace: homeWorkspace))
             if session?.sessionID == outcome.sessionID {
                 if let stored = try? await store.load(outcome.sessionID) {
-                    session?.setTranscript(items: TranscriptItem.items(from: stored.conversation))
+                    session?.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                                           turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
                 }
                 session?.setStreaming(nil)
             }
@@ -304,7 +306,8 @@ loop: while true {
                         current.clearDraft()
                         current.notice = nil
                         if let stored = try? await store.load(id) {
-                            current.setTranscript(items: TranscriptItem.items(from: stored.conversation))
+                            current.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                                                  turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
                         }
                         current.setStreaming("")
                     } catch {

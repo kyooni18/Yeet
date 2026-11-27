@@ -120,6 +120,19 @@ public enum TranscriptItem: Equatable, Sendable {
         return items
     }
 
+    /// The phase the task row reads: the last activity row of the latest turn, which starts at the latest user message. Rows of
+    /// other phases are skipped, as the Rust `TaskStatus` skips them. Nil when the turn has no such row.
+    public static func turnPhase(from conversation: [JSONValue]) -> String? {
+        let start = conversation.lastIndex { TranscriptEntry.string($0["kind"]?["type"]) == "user" } ?? 0
+        for stored in conversation[start...].reversed() where TranscriptEntry.string(stored["kind"]?["type"]) == "activity" {
+            if let phase = TranscriptEntry.string(stored["kind"]?["activity"]?["phase"]),
+               ["done", "failed", "interrupted"].contains(phase) {
+                return phase
+            }
+        }
+        return nil
+    }
+
     /// The text the Rust `readable` shows for assistant text: trimmed, a run of four stars as a paragraph break, and bold
     /// markers removed.
     private static func readable(_ text: String) -> String {
