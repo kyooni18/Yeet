@@ -10,3 +10,10 @@ h.prepare  = { messages in messages }    // compaction / request-only guidance h
 for try await e in h.run("Weather in Paris?", model: "claude-api/claude-haiku-5-5") { … }  // .text .reasoning .toolCall .toolResult .turn .finished
 ```
 Models are `provider/model`: `anthropic|claude-api`, `gemini`, `openai`, `openrouter`, custom ids from `config.json` `providers`, or `register(provider, as:)`. Env keys (`ANTHROPIC_API_KEY`, …) are the last fallback. Cancel by cancelling the consuming task.
+
+## Engine features
+- **Usage**: `h.usage`, `h.usageByModel`, `h.estimatedCostUSD` (set `settings.pricing["provider/model"] = Pricing(input:output:cacheRead:cacheWrite:)`), `resetUsage()`. Includes compaction calls.
+- **Reasoning**: `settings.reasoning` or `run(..., reasoning: "low|medium|high|xhigh|max")`; `ReasoningPolicy` maps it per provider/model (adaptive effort, manual budgets, Gemini level/budget; xhigh/max only where supported).
+- **Prompt cache**: `settings.promptCache` (default on): Anthropic auto cache marker; OpenAI `prompt_cache_key` when `run(..., cacheKey:)` is given (Yeet-compatible `yeet-v2-…`).
+- **Compaction**: `settings.compactAtTokens` (+ `keepRecentTokens`, `compactModel`); automatic before a model call, or call `h.compact(messages)`. Emits `.compacted`. Simplified plain-text summary (not Yeet's JSON checkpoint).
+All of these are also readable from `config.json` (`promptCache`, `compactAtTokens`, `keepRecentTokens`, `compactModel`, `pricing`).

@@ -1,5 +1,6 @@
 import Foundation
 import GenericAI
+import CryptoKit
 
 /// Barebone agent execution engine: model routing + settings + the tool loop, in one class.
 /// Build richer harnesses (sessions, permissions, UI) by subclassing-free composition:
@@ -17,7 +18,17 @@ public final class Harness: @unchecked Sendable {
         public var maxTurns: Int = 50
         public var maxTokens: Int?
         public var temperature: Double?
-        public var reasoning: String?             // ReasoningEffort raw value
+        public var reasoning: String?             // low | medium | high | xhigh | max (see ReasoningPolicy)
+        /// Prompt caching: Anthropic auto cache marker, OpenAI `prompt_cache_key` (per `cacheKey`).
+        public var promptCache: Bool = true
+        /// Compact when the estimated (or last reported) input exceeds this many tokens. nil = off.
+        public var compactAtTokens: Int?
+        /// Tail kept verbatim when compacting.
+        public var keepRecentTokens: Int = 6_000
+        /// "provider/model" for summaries (default: the run's model).
+        public var compactModel: String?
+        /// USD per 1M tokens keyed by "provider/model", for `estimatedCostUSD`.
+        public var pricing: [String: Pricing] = [:]
         /// OpenAI-compatible endpoints, keyed by provider id (Yeet `config.json` "providers").
         public var providers: [String: CustomProvider] = [:]
         public init() {}
@@ -40,6 +51,7 @@ public final class Harness: @unchecked Sendable {
         case toolCall(ToolCall)
         case toolResult(ToolResult)
         case turn(Int, ChatResponse)
+        case compacted(beforeTokens: Int, afterTokens: Int)
         case finished(Result)
     }
 
@@ -88,6 +100,8 @@ public final class Harness: @unchecked Sendable {
     private var keys: [String: String] = [:]
     private var injected: [String: any Provider] = [:]
     private var directory: URL?
+    private var _usage = Usage.zero
+    private var _usageByModel: [String: Usage] = [:]
     private let session: URLSession
 
     /// - Parameters:
@@ -114,6 +128,12 @@ public final class Harness: @unchecked Sendable {
             if let v = o["maxTokens"] as? Int { s.maxTokens = v }
             if let v = o["temperature"] as? Double { s.temperature = v }
             if let v = o["reasoning"] as? String { s.reasoning = v }
+            if let v = o["promptCache"] as? Bool { s.promptCache = v }
+            if let v = o["compactAtTokens"] as? Int { s.compactAtTokens = v }
+            if let v = o["keepRecentTokens"] as? Int { s.keepRecentTokens = v }
+            if let v = o["compactModel"] as? String { s.compactModel = v }
+            if let p = o["pricing"], let d = try? JSONSerialization.data(withJSONObject: p),
+               let c = try? JSONDecoder().decode([String: Pricing].self, from: d) { s.pricing.merge(c) { $1 } }
             if let p = o["providers"], let d = try? JSONSerialization.data(withJSONObject: p),
                let c = try? JSONDecoder().decode([String: CustomProvider].self, from: d) { s.providers.merge(c) { $1 } }
         }
@@ -131,6 +151,22 @@ public final class Harness: @unchecked Sendable {
     public func setAPIKey(_ key: String?, for provider: String) { lock.withLock { keys[provider] = key } }
     /// Plug in any `GenericAI.Provider` under an id (wins over built-ins).
     public func register(_ provider: any Provider, as id: String) { lock.withLock { injected[id] = provider } }
+
+    // MARK: Usage
+
+    /// Cumulative usage of every model call made through this harness (including compaction calls).
+    public var usage: Usage { lock.withLock { _usage } }
+    public var usageByModel: [String: Usage] { lock.withLock { _usageByModel } }
+    /// Cost of `usageByModel` using `settings.pricing`; nil if nothing priced.
+    public var estimatedCostUSD: Double? {
+        let (by, price) = lock.withLock { (_usageByModel, _settings.pricing) }
+        let priced = by.compactMap { k, u in price[k].map { $0.cost(u) } }
+        return priced.isEmpty ? nil : priced.reduce(0, +)
+    }
+    public func resetUsage() { lock.withLock { _usage = .zero; _usageByModel = [:] } }
+    private func record(_ u: Usage, _ model: String) {
+        lock.withLock { _usage += u; _usageByModel[model, default: .zero] += u }
+    }
 
     // MARK: Provider routing
 
@@ -152,7 +188,7 @@ public final class Harness: @unchecked Sendable {
         switch id {
         case "anthropic", "claude-api":
             guard let k = key(id) ?? key("claude-api") ?? key("anthropic") else { throw HarnessError.missingKey(id) }
-            return (HTTPProvider(name: id, baseURL: try url("https://api.anthropic.com/v1"), format: .anthropic(),
+            return (HTTPProvider(name: id, baseURL: try url("https://api.anthropic.com/v1"), format: .anthropic(AnthropicOptions(autoCache: settings.promptCache)),
                                  auth: .header("x-api-key", k), session: session), name)
         case "gemini":
             guard let k = key(id) else { throw HarnessError.missingKey(id) }
@@ -182,10 +218,11 @@ public final class Harness: @unchecked Sendable {
     /// Runs the agent loop: model call → execute tool calls (concurrently) → repeat until the model
     /// answers without tools, `maxTurns` is hit, or the consuming task is cancelled.
     public func run(_ input: [Message], model: String? = nil, system: String? = nil, tools extra: [Tool] = [],
-                    toolChoice: ToolChoice? = nil, maxTurns: Int? = nil) -> AsyncThrowingStream<Event, Error> {
+                    toolChoice: ToolChoice? = nil, maxTurns: Int? = nil, reasoning: String? = nil,
+                    cacheKey: String? = nil) -> AsyncThrowingStream<Event, Error> {
         AsyncThrowingStream { continuation in
             let task = Task { [self] in
-                do { continuation.yield(.finished(try await loop(input, model, system, extra, toolChoice, maxTurns, continuation))); continuation.finish() }
+                do { continuation.yield(.finished(try await loop(input, model, system, extra, toolChoice, maxTurns, reasoning, cacheKey, continuation))); continuation.finish() }
                 catch { continuation.finish(throwing: error) }
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -207,8 +244,30 @@ public final class Harness: @unchecked Sendable {
         return (text, final!)
     }
 
+    /// Yeet's OpenAI cache key: "yeet-v2-" + first 48 hex of sha256(JSON{version,model,family}).
+    static func cacheKeyHash(model: String, family: String) -> String {
+        let json = "{\"version\":2,\"model\":\"\(model)\",\"family\":\"\(family)\"}"
+        return "yeet-v2-" + SHA256.hash(data: Data(json.utf8)).map { String(format: "%02x", $0) }.joined().prefix(48)
+    }
+
+    /// Summarizes everything before the kept tail. Returns nil when there is nothing safe to compact.
+    public func compact(_ messages: [Message], model: String? = nil) async throws -> (messages: [Message], before: Int, after: Int)? {
+        let s = settings
+        guard let target = s.compactModel ?? model ?? s.defaultModel else { throw HarnessError.noModel }
+        guard let k = Compaction.splitIndex(messages, keepRecent: s.keepRecentTokens) else { return nil }
+        let (provider, name) = try resolve(target)
+        var req = ChatRequest(model: name, messages: [.system(Compaction.prompt), .user(Compaction.transcript(Array(messages[..<k])))],
+                              maxTokens: 2_000)
+        ReasoningPolicy.apply(&req, provider: String(target[..<target.firstIndex(of: "/")!]), model: name, level: "low")
+        let r = try await provider.complete(req)
+        record(r.usage, target)
+        guard !r.text.isEmpty else { return nil }
+        let out = [Message.user(Compaction.header + r.text)] + Array(messages[k...])
+        return (out, Compaction.estimate(messages), Compaction.estimate(out))
+    }
+
     private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
-                      _ turns: Int?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
+                      _ turns: Int?, _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
         let s = settings
         guard let modelId = model ?? s.defaultModel else { throw HarnessError.noModel }
         let (provider, name) = try resolve(modelId)
@@ -219,16 +278,27 @@ public final class Harness: @unchecked Sendable {
         var messages = input.filter { $0.role != .system }
         var usage = Usage.zero
         var finish: FinishReason = .stop
+        var lastInput = 0
+        let providerId = String(modelId[..<modelId.firstIndex(of: "/")!])
         var turn = 0
         while turn < limit {
             try Task.checkCancellation()
             turn += 1
+            if let limit = s.compactAtTokens, max(Compaction.estimate(messages), lastInput) > limit {
+                if let c = try await compact(messages, model: modelId) {
+                    out.yield(.compacted(beforeTokens: c.before, afterTokens: c.after))
+                    messages = c.messages; lastInput = 0
+                }
+            }
             var wire = messages
             if let p = prepare { wire = await p(wire) }
             if let sys, !sys.isEmpty { wire.insert(.system(sys), at: 0) }
             var req = ChatRequest(model: name, messages: wire, tools: box.tools, toolChoice: box.tools.isEmpty ? nil : choice,
                                   maxTokens: s.maxTokens, temperature: s.temperature)
-            if let r = s.reasoning { req.reasoning = ReasoningEffort(r) }
+            ReasoningPolicy.apply(&req, provider: providerId, model: name, level: level ?? s.reasoning)
+            if s.promptCache, providerId == "openai", let key = cacheKey {
+                req.extra["prompt_cache_key"] = .string(Self.cacheKeyHash(model: name, family: key))
+            }
             var response: ChatResponse?
             for try await e in provider.stream(req) {
                 switch e {
@@ -239,7 +309,7 @@ public final class Harness: @unchecked Sendable {
                 }
             }
             guard let r = response else { throw GenericAIError.noResponse }
-            usage += r.usage
+            usage += r.usage; record(r.usage, modelId); lastInput = r.usage.inputTokens
             finish = r.finishReason
             messages.append(r.message)
             out.yield(.turn(turn, r))

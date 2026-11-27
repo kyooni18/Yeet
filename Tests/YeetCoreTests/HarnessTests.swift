@@ -50,7 +50,60 @@ struct Scripted: Provider {
         h.update { $0.maxTokens = 200 }
         h.tools = [Tool("get_weather", "Get weather", parameters: .object(["city": .string()])) { (_: JSON) in "sunny" }]
         let (text, r) = try await h.complete("Call get_weather for Paris, then reply in 3 words.", model: "claude-api/claude-haiku-5-5", system: "Be terse.")
-        print("LIVE turns=\(r.turns) text=\(text) usage=\(r.usage)")
+        #expect(h.usage.totalTokens == r.usage.totalTokens)
+        print("LIVE turns=\(r.turns) text=\(text) usage=\(r.usage) total=\(h.usage.totalTokens)")
         #expect(r.turns >= 2)
     }
+}
+
+@Suite struct EngineTests {
+    @Test func reasoningPolicy() {
+        func eff(_ p: String, _ m: String, _ l: String?) -> (String?, Int?) {
+            var r = ChatRequest(model: m, messages: [.user("x")]); ReasoningPolicy.apply(&r, provider: p, model: m, level: l)
+            return (r.reasoning?.rawValue, r.reasoningBudget)
+        }
+        #expect(eff("openai", "gpt-5.5", "max").0 == "high" && eff("openai", "gpt-5.6", "max").0 == "max")
+        #expect(eff("claude-api", "claude-sonnet-5-5", nil).0 == "high")
+        #expect(eff("claude-api", "claude-sonnet-4-5", "medium").1 == 8_192)
+        #expect(eff("claude-api", "claude-opus-4-6", "xhigh").0 == "high")
+        #expect(eff("gemini", "gemini-2.5-flash", "low").1 == 1_024 && eff("gemini", "gemini-3-pro-preview", "medium").0 == "high")
+        #expect(eff("local", "m", nil).0 == nil && eff("local", "m", "low").0 == "low")
+    }
+
+    @Test func cacheKeyAndCost() {
+        #expect(Harness.cacheKeyHash(model: "gpt-5.6", family: "s1").count == 8 + 48)
+        let p = Pricing(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75)
+        let u = Usage(inputTokens: 1000, outputTokens: 100, cachedInputTokens: 600, cacheWriteTokens: 100)
+        #expect(abs(p.cost(u) - (300 * 3 + 600 * 0.3 + 100 * 3.75 + 100 * 15) / 1e6) < 1e-12)
+    }
+
+    @Test func compactionAndUsage() async throws {
+        let h = Harness(settings: .init())
+        h.register(Summarizer(), as: "mock")
+        h.update { $0.compactAtTokens = 200; $0.keepRecentTokens = 100; $0.pricing["mock/m"] = Pricing(input: 1, output: 1) }
+        var history: [Message] = []
+        for i in 0..<6 { history += [.user("question \(i) " + String(repeating: "x", count: 300)), .assistant("answer \(i)")] }
+        history.append(.user("latest"))
+        var compacted = false
+        var result: Harness.Result?
+        for try await e in h.run(history, model: "mock/m") {
+            if case .compacted(let b, let a) = e { compacted = a < b }
+            if case .finished(let r) = e { result = r }
+        }
+        #expect(compacted && result!.messages.first!.text.hasPrefix(Compaction.header))
+        #expect(h.usage.requests == 2 && h.usageByModel["mock/m"]!.outputTokens == 2 && h.estimatedCostUSD! > 0)
+    }
+}
+
+struct Summarizer: Provider {
+    func stream(_ r: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { c in
+            let isSummary = r.messages.first?.text.hasPrefix("Compress") == true
+            c.yield(.done(ChatResponse(message: .assistant(isSummary ? "SUMMARY" : "ok"), finishReason: .stop,
+                                       usage: Usage(inputTokens: 10, outputTokens: 1, requests: 1))))
+            c.finish()
+        }
+    }
+    func models() async throws -> [ModelInfo] { [] }
+    func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
 }
