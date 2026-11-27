@@ -99,10 +99,10 @@ final class Env: @unchecked Sendable {
             #expect(throws: Workspace.Denied.self) { try sandboxed.jobs.start(ShellJobs.StartOptions(command: "echo hi", cwd: sandboxed.ws.root)) }
         }
         let open = try Env(sandbox: false)
-        #expect(open.tools["run_shell"] != nil)
+        #expect((open.tools["run_shell"] != nil) == Platform.hasPOSIXProcesses)
     }
 
-    @Test func cwdPersistsAndCdRewrite() async throws {
+    @Test(.enabled(if: Platform.hasPOSIXProcesses)) func cwdPersistsAndCdRewrite() async throws {
         let e = try Env(approve: true)
         _ = await e.sh("mkdir sub")
         let r = await e.sh("cd sub && pwd")
@@ -113,6 +113,8 @@ final class Env: @unchecked Sendable {
         #expect(x["stdout"]?.string?.hasSuffix("/sub\n") == false)                // explicit cwd, not persisted
     }
 
+    // Process-group semantics (kill(2), pid_t) exist only on POSIX.
+    #if !os(Windows)
     @Test func backgroundJobsAndPIDManagement() async throws {
         let e = try Env()
         let bg = await e.sh("echo start; sleep 30; echo never", ["background": true])
@@ -143,6 +145,8 @@ final class Env: @unchecked Sendable {
         #expect(kill(childPid, 0) != 0 && e.jobs.runningPIDs.isEmpty)
     }
 
+    #endif
+
     @Test func shellPolicy() async throws {
         let r = ShellPolicy.restrictedOperation
         #expect(r("rm -rf x") == "rm" && r("ls; rm a") == "rm" && r("echo $(rm a)") == "rm")
@@ -164,6 +168,9 @@ final class Env: @unchecked Sendable {
                 && !ShellPolicy.isReadOnlyInspection("awk '{print > \"f\"}' x") && !ShellPolicy.isReadOnlyInspection("sed -n '1w out' f") && ShellPolicy.isReadOnlyInspection("sed -n 1,5p f"))
         #expect(ShellPolicy.isReadOnlyInspection("git log | head -5") && !ShellPolicy.isReadOnlyInspection("cat a > b")
                 && ShellPolicy.isReadOnlyInspection("cat a 2>/dev/null") && !ShellPolicy.isReadOnlyInspection("rm a"))
+    }
+
+    @Test(.enabled(if: Platform.hasPOSIXProcesses)) func shellPolicyEnforcedByTool() async throws {
         let e = try Env()
         let denied = await e.call("run_shell", ["command": "rm -rf nothing"])
         #expect(denied.isError && denied.text.contains("requires approval (rm)"))

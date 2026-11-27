@@ -54,7 +54,7 @@ public final class ShellJobs: @unchecked Sendable {
         for j in all where j.running { j.lock.withLock { j.cancel = true }; kill(group: j.pid, escalate: false) }
         let deadline = Date().addingTimeInterval(2)
         while all.contains(where: \.running), Date() < deadline { usleep(20_000) }
-        for j in all where j.running { killpg(j.pid, SIGKILL) }
+        for j in all where j.running { forceKill(group: j.pid) }
     }
 
     // MARK: Start
@@ -63,6 +63,7 @@ public final class ShellJobs: @unchecked Sendable {
                           var cwd: URL; var timeout: Int = 0; var allowWrite = true; var trackCwd = true }
 
     func start(_ o: StartOptions) throws -> Job {
+        guard Platform.hasPOSIXProcesses else { throw Workspace.Denied(description: "Shell jobs are not supported on Windows yet") }
         guard ws.shellRunnable else {
             throw Workspace.Denied(description: "Shell commands need a sandbox, and none is available on this platform (Seatbelt is macOS-only). Set sandboxShell = false to run unsandboxed; this gives no isolation.")
         }
@@ -111,64 +112,6 @@ public final class ShellJobs: @unchecked Sendable {
             return ("/bin/sh", (o.login ? ["-l"] : []) + ["-c", script])
         default: throw Workspace.Denied(description: "Requested shell '\(o.shell)' is unavailable")
         }
-    }
-
-    func spawn(_ job: Job, _ exe: String, _ args: [String], _ env: [String: String], _ cwd: URL) throws {
-        var o = [Int32](repeating: 0, count: 2), e = [Int32](repeating: 0, count: 2)
-        guard pipe(&o) == 0, pipe(&e) == 0 else { throw Workspace.Denied(description: "pipe() failed") }
-        var fa: posix_spawn_file_actions_t? = nil, attr: posix_spawnattr_t? = nil
-        posix_spawn_file_actions_init(&fa); posix_spawnattr_init(&attr)
-        defer { posix_spawn_file_actions_destroy(&fa); posix_spawnattr_destroy(&attr) }
-        posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(&fa, o[1], 1); posix_spawn_file_actions_adddup2(&fa, e[1], 2)
-        for fd in [o[0], o[1], e[0], e[1]] { posix_spawn_file_actions_addclose(&fa, fd) }
-        posix_spawn_file_actions_addchdir_np(&fa, cwd.path)
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP))
-        posix_spawnattr_setpgroup(&attr, 0)
-        var argv: [UnsafeMutablePointer<CChar>?] = ([exe] + args).map { strdup($0) } + [nil]
-        var envp: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer { argv.forEach { free($0) }; envp.forEach { free($0) } }
-        var pid: pid_t = 0
-        let rc = posix_spawn(&pid, exe, &fa, &attr, argv, envp)
-        close(o[1]); close(e[1])
-        guard rc == 0 else { close(o[0]); close(e[0]); throw Workspace.Denied(description: "Failed to start \(exe): \(String(cString: strerror(rc)))") }
-        job.pid = pid
-        let readers = DispatchGroup()
-        for (fd, name) in [(o[0], "stdout"), (e[0], "stderr")] {
-            readers.enter()
-            Thread.detachNewThread {
-                var buf = [UInt8](repeating: 0, count: 8192)
-                while true {
-                    var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                    let r = poll(&p, 1, 100)
-                    if r > 0 { let n = read(fd, &buf, buf.count); if n <= 0 { break }; job.append(name, Data(buf.prefix(n))) }
-                    else if r == 0, !job.running { break }       // process gone; ignore descendants still holding the pipe
-                    else if r < 0, errno != EINTR { break }
-                }
-                close(fd); readers.leave()
-            }
-        }
-        Thread.detachNewThread { [weak self] in
-            var status: Int32 = 0
-            while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
-            let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
-            job.lock.withLock { job.exit = code; job.signaled = (status & 0x7f) != 0 }
-            readers.wait()
-            if let f = try? String(contentsOf: job.scratch.appendingPathComponent("cwd"), encoding: .utf8), !f.isEmpty {
-                job.lock.withLock { job.cwdEnd = URL(fileURLWithPath: f) }
-            }
-            try? FileManager.default.removeItem(at: job.scratch)
-            job.lock.withLock { job.finished = Date() }
-            killpg(pid, SIGKILL)                                   // reap stragglers left in the group
-            self?.prune()
-        }
-    }
-
-    /// SIGTERM the group; optionally escalate to SIGKILL after 3 s.
-    func kill(group pid: pid_t, escalate: Bool) {
-        killpg(pid, SIGTERM)
-        guard escalate else { return }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { killpg(pid, SIGKILL) }
     }
 
     func stop(_ job: Job) { job.lock.withLock { job.cancel = true }; if job.running { kill(group: job.pid, escalate: true) } }

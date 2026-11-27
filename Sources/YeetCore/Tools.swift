@@ -9,7 +9,7 @@ public struct Workspace: Sendable {
     /// Run shell commands under macOS Seatbelt: writes only inside the workspace (+tmp), `.git`/`.yeet` read-only, no network.
     public var sandboxShell = true
     /// Shell tools are offered only when a sandbox exists here, or the caller opted out with `sandboxShell = false`.
-    var shellRunnable: Bool { !sandboxShell || Platform.hasSeatbelt }
+    var shellRunnable: Bool { Platform.hasPOSIXProcesses && (!sandboxShell || Platform.hasSeatbelt) }
     public var shellTimeout: TimeInterval = 120
     /// Commands `ShellPolicy.restrictedOperation` flags (rm, git push, npm install, …) are not run unless this returns true.
     /// nil ⇒ restricted commands are refused. Set `enforceShellPolicy = false` to disable the classifier.
