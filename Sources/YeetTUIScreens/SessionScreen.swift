@@ -43,6 +43,8 @@ public struct SessionScreen: Equatable, Sendable {
     private var selectedWork: Int?
     /// The expansion each tool row was toggled to, by its row key. A row without its own choice follows `expandAll`.
     private var expandedRows: [String: Bool] = [:]
+    /// The raw-inspection disclosure each rich tool row was toggled to, by its row key.
+    private var rawRows: [String: Bool] = [:]
     /// Whether `e` opened every tool row. It is set by `e` when no row is selected.
     private var expandAll = false
     public private(set) var focus = SessionFocus.transcript
@@ -134,7 +136,8 @@ public struct SessionScreen: Equatable, Sendable {
                           total: rows.count, position: view.top)
         }
         if scrolled {
-            Self.drawHistoryRow(into: &canvas, row: Self.transcriptTop + view.viewport + 1, width: width, maxScroll: view.maxTop)
+            Self.drawHistoryRow(into: &canvas, row: Self.transcriptTop + view.viewport + 1, width: width, maxScroll: view.maxTop,
+                                metrics: turnMetrics)
         }
         if !model.isEmpty, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
@@ -155,12 +158,35 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// The task row under a scrolled transcript: the ready mark, and whether the view is reading history or is at its
     /// oldest line already, as the Rust task row reads it.
-    private static func drawHistoryRow(into canvas: inout ScreenCanvas, row: Int, width: Int, maxScroll: Int) {
+    private static func drawHistoryRow(into canvas: inout ScreenCanvas, row: Int, width: Int, maxScroll: Int, metrics: String) {
         let headline = " ○ Ready"
-        let detail = maxScroll > 0 ? "Reading history" : "History Ctrl+End latest"
+        let history = maxScroll > 0 ? "Reading history" : "History Ctrl+End latest"
+        let detail = metrics.isEmpty ? history : "\(metrics) · \(history)"
         canvas.write(headline, row: row, column: 2, style: .bold, maxWidth: max(0, width - 2))
         canvas.write("  · " + detail, row: row, column: 2 + ScreenText.columns(of: headline), style: .muted,
                      maxWidth: max(0, width - 2 - ScreenText.columns(of: headline)))
+    }
+
+    /// The counts of the latest turn's tool calls the task row shows, as the Rust task row words them: running, done, and
+    /// failed. The turn starts at the latest user entry, or at the first entry when there is none.
+    private var turnMetrics: String {
+        let start = entries.lastIndex { $0.kind == .user } ?? 0
+        var done = 0
+        var failed = 0
+        var running = 0
+        for entry in entries.dropFirst(start) where entry.kind == .tool {
+            switch entry.status {
+            case "Completed": done += 1
+            case "Failed", "Cancelled", "Interrupted", "Timed out": failed += 1
+            case "Preparing", "Awaiting approval", "running": running += 1
+            default: break
+            }
+        }
+        var parts: [String] = []
+        if running > 0 { parts.append("\(running) RUN") }
+        if done > 0 { parts.append("\(done) OK") }
+        if failed > 0 { parts.append("\(failed) ERR") }
+        return parts.joined(separator: " · ")
     }
 
     /// The status row while the view is scrolled back: how many lines lie below, with Ctrl+End, shortened to fit the width.
@@ -240,7 +266,7 @@ public struct SessionScreen: Equatable, Sendable {
     /// the selected row is out of view. With no tool rows, they scroll by `scrollLines`.
     private mutating func moveWork(_ direction: Int, width: Int, height: Int) {
         let transcript = transcriptRows(width: max(0, width - 4))
-        guard !transcript.work.isEmpty else {
+        guard !transcript.stops.isEmpty else {
             scroll(by: direction * Self.scrollLines, width: width, height: height)
             return
         }
@@ -249,14 +275,14 @@ public struct SessionScreen: Equatable, Sendable {
         let view = window(total: total, capacity: capacity)
         let index: Int
         if let current = selectedWork {
-            index = min(max(current + direction, 0), transcript.work.count - 1)
+            index = min(max(current + direction, 0), transcript.stops.count - 1)
         } else if direction > 0 {
-            index = transcript.work.firstIndex { $0 >= view.top } ?? transcript.work.count - 1
+            index = transcript.stops.firstIndex { $0.row >= view.top } ?? transcript.stops.count - 1
         } else {
-            index = transcript.work.lastIndex { $0 < view.top + capacity } ?? 0
+            index = transcript.stops.lastIndex { $0.row < view.top + capacity } ?? 0
         }
         selectedWork = index
-        let row = transcript.work[index]
+        let row = transcript.stops[index].row
         // The view is scrolled, so its last row is the task row and the viewport is one row shorter.
         let lastTop = max(0, total - (capacity - 1))
         var newTop = view.top
@@ -268,16 +294,25 @@ public struct SessionScreen: Equatable, Sendable {
         scrollY = newTop
     }
 
-    /// Flips the details of the tool row at `index` among the transcript's tool rows, as the Rust view flips a row's disclosure.
+    /// Flips the selected stop: a tool row's details, or a rich tool row's raw disclosure, as the Rust view flips them.
     private mutating func toggleWork(_ index: Int, width: Int) {
         let transcript = transcriptRows(width: max(0, width - 4))
-        guard transcript.ids.indices.contains(index), let id = transcript.ids[index] else { return }
-        expandedRows[id] = !isExpanded(id)
+        guard transcript.stops.indices.contains(index), let id = transcript.stops[index].id else { return }
+        if transcript.stops[index].raw {
+            rawRows[id] = !isRawExpanded(id)
+        } else {
+            expandedRows[id] = !isExpanded(id)
+        }
     }
 
     /// Whether a tool row shows its details: its own choice when it has one, and otherwise the setting of `e`.
     private func isExpanded(_ id: String?) -> Bool {
         expandAll || (id.flatMap { expandedRows[$0] } ?? false)
+    }
+
+    /// Whether a rich tool row shows its raw input and output. Only its own choice opens it; `e` does not.
+    private func isRawExpanded(_ id: String?) -> Bool {
+        id.flatMap { rawRows[$0] } ?? false
     }
 
     /// The view's window over `total` rows in a `capacity`-row area. Scrolled back, the view keeps a row for the task row and
@@ -330,13 +365,12 @@ public struct SessionScreen: Equatable, Sendable {
     /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries. Consecutive
     /// tool calls stack without one, as the Rust view groups them into one activity block.
     /// The rows, the row each tool entry starts at, and each tool entry's row key, in order.
-    private func transcriptRows(width: Int) -> (rows: [Row], work: [Int], ids: [String?]) {
+    private func transcriptRows(width: Int) -> (rows: [Row], stops: [Stop]) {
         if let loadError {
-            return ([.text("Failed: \(loadError)")], [], [])
+            return ([.text("Failed: \(loadError)")], [])
         }
         var rows: [Row] = []
-        var work: [Int] = []
-        var ids: [String?] = []
+        var stops: [Stop] = []
         var previous: TranscriptEntry.Kind?
         for entry in entries {
             if !rows.isEmpty && !(entry.kind == .tool && previous == .tool) {
@@ -344,10 +378,15 @@ public struct SessionScreen: Equatable, Sendable {
             }
             previous = entry.kind
             if entry.kind == .tool {
-                work.append(rows.count)
-                ids.append(entry.id)
-                rows += Self.entryRows(
-                    entry, width: width, selected: selectedWork == work.count - 1, expanded: isExpanded(entry.id))
+                // The tool row is the stop before its raw disclosure, which Up and Down reach as the next stop.
+                let tool = Self.toolRows(
+                    entry, width: width, selected: selectedWork == stops.count, expanded: isExpanded(entry.id),
+                    rawSelected: selectedWork == stops.count + 1, rawExpanded: isRawExpanded(entry.id))
+                stops.append(Stop(row: rows.count, id: entry.id, raw: false))
+                if let raw = tool.raw {
+                    stops.append(Stop(row: rows.count + raw, id: entry.id, raw: true))
+                }
+                rows += tool.rows
             } else {
                 rows += Self.entryRows(entry, width: width)
             }
@@ -358,7 +397,14 @@ public struct SessionScreen: Equatable, Sendable {
             }
             rows += Self.entryRows(TranscriptEntry(.assistant, streamingText), width: width)
         }
-        return (rows, work, ids)
+        return (rows, stops)
+    }
+
+    /// A row Up and Down can select: a tool row, or a rich tool row's raw disclosure. `row` is the row it starts at.
+    private struct Stop: Equatable {
+        let row: Int
+        let id: String?
+        let raw: Bool
     }
 
     /// The rows of one entry. A user message is a bubble shrink-wrapped to its longest line, at the right of the transcript.
@@ -371,13 +417,7 @@ public struct SessionScreen: Equatable, Sendable {
         case .assistant:
             return ScreenText.wrap(entry.text, width: max(1, width)).map { Row.text($0) }
         case .tool:
-            let icon = entry.icon ?? Self.toolIcon
-            let style: ScreenLine.Style = selected ? .selected : .plain
-            let open = expanded && entry.expandable
-            let line = Self.workRow(
-                title: "\(icon) \(entry.text)", status: entry.status, expandable: entry.expandable, expanded: open,
-                width: width)
-            return open ? [Row.text(line, style)] + detailRows(entry, width: width) : [Row.text(line, style)]
+            return toolRows(entry, width: width, selected: selected, expanded: expanded, rawSelected: false, rawExpanded: false).rows
         case .system:
             let lead = "· "
             let indent = String(repeating: " ", count: lead.count)
@@ -394,31 +434,252 @@ public struct SessionScreen: Equatable, Sendable {
     private static let chevron = "\u{f054}"
     private static let expandedChevron = "\u{f078}"
 
-    /// The rows an expanded tool row adds, as the Rust view draws them: a blank row, the duration, then each section's title
-    /// and its body, all behind a two-column rail, and a blank row after. A monospaced body keeps its text literal, and the
-    /// other bodies are wrapped as prose.
-    private static func detailRows(_ entry: TranscriptEntry, width: Int) -> [Row] {
+    /// The rows an expanded tool row adds, as the Rust view draws them: a blank row, the duration, then the body, all behind a
+    /// two-column rail, and a blank row after. A rich body is drawn as its blocks; a read's raw sections sit behind a
+    /// disclosure row, and the other tools' sections are drawn directly. A monospaced section keeps its text literal, and the
+    /// other sections are wrapped as prose.
+    /// The rows of a tool call, and the offset of its raw disclosure row in them when the row is expanded and has one.
+    private static func toolRows(
+        _ entry: TranscriptEntry, width: Int, selected: Bool, expanded: Bool, rawSelected: Bool, rawExpanded: Bool
+    ) -> (rows: [Row], raw: Int?) {
+        let icon = entry.icon ?? Self.toolIcon
+        let style: ScreenLine.Style = selected ? .selected : .plain
+        let open = expanded && entry.expandable
+        let line = Self.workRow(
+            title: "\(icon) \(entry.text)", status: entry.status, expandable: entry.expandable, expanded: open,
+            width: width)
+        guard open else { return ([Row.text(line, style)], nil) }
+        let detail = detailRows(entry, width: width, rawExpanded: rawExpanded, rawSelected: rawSelected)
+        return ([Row.text(line, style)] + detail.rows, detail.raw.map { $0 + 1 })
+    }
+
+    /// The detail rows, and the offset of the raw disclosure row among them, when the entry has one.
+    private static func detailRows(
+        _ entry: TranscriptEntry, width: Int, rawExpanded: Bool, rawSelected: Bool
+    ) -> (rows: [Row], raw: Int?) {
         let railWidth = min(width, 2)
         let inner = max(0, width - railWidth)
         var lines: [String] = []
         func indented(_ text: String) {
-            lines += ScreenText.wrap(text, width: max(1, inner - 1)).map { " " + $0 }
+            lines += prefixedWrap(text, width: max(1, inner - 1)).map { " " + $0 }
+        }
+        func section(_ detail: ToolDetail) {
+            indented("\(detail.title):")
+            indented(detail.content)
         }
         if let duration = entry.duration {
             indented("Duration: \(duration)")
         }
-        for detail in entry.details {
-            indented("\(detail.title):")
-            if detail.monospaced {
-                for line in detail.content.split(separator: "\n", omittingEmptySubsequences: false) {
-                    lines += hardWrap(String(line), width: max(1, inner - 1)).map { " " + $0 }
+        var rawLine: Int?
+        if entry.rich.isEmpty {
+            entry.details.forEach(section)
+        } else {
+            lines += richLines(entry.rich, inner: inner)
+            if !entry.details.isEmpty {
+                // The disclosure row keeps its chevron at the column the rail leaves, as the Rust work row does.
+                rawLine = lines.count
+                lines.append(" \(rawExpanded ? expandedChevron : chevron) Raw input and output")
+                if rawExpanded {
+                    entry.details.forEach(section)
                 }
-            } else {
-                indented(detail.content)
             }
         }
         let rail = ScreenText.fit("│ ", railWidth)
-        return [Row.text("")] + lines.map { Row.text(rail + $0) } + [Row.text("")]
+        let rows = lines.enumerated().map { index, line in
+            Row.text(rail + line, rawSelected && index == rawLine ? .selected : .plain)
+        }
+        return ([Row.text("")] + rows + [Row.text("")], rawLine.map { $0 + 1 })
+    }
+
+    /// The rich blocks of a tool row, as the Rust `rich_lines` draws them. A block follows the one before it after a blank row,
+    /// except a notice, which follows directly.
+    private static func richLines(_ blocks: [RichDetail], inner: Int) -> [String] {
+        var lines: [String] = []
+        for block in blocks {
+            var isNotice = false
+            if case .notice = block { isNotice = true }
+            if !lines.isEmpty, !isNotice {
+                lines.append("")
+            }
+            switch block {
+            case .source(let files):
+                lines += sourceLines(files, inner: inner)
+            case .notice(let message, let isError):
+                lines.append(" " + (isError ? "Error:" : "Note:"))
+                for line in message.split(separator: "\n", omittingEmptySubsequences: false) {
+                    lines += ScreenText.wrap(sourceText(String(line)), width: max(1, inner - 1)).map { " " + $0 }
+                }
+            }
+        }
+        return lines
+    }
+
+    /// The source of a read, as the Rust `source_lines` draws it: each file's path and range, its error, its numbered lines
+    /// up to the row limit, and the notes on what was left out.
+    private static func sourceLines(_ files: [SourceFile], inner: Int) -> [String] {
+        // The source gutter takes the indent, the line number, and its rule, as the Rust view counts them.
+        let maxRows = 400
+        var lines: [String] = []
+        func indented(_ text: String) {
+            lines += ScreenText.wrap(text, width: max(1, inner - 1)).map { " " + $0 }
+        }
+        for (index, file) in files.enumerated() {
+            if index > 0 {
+                lines.append("")
+            }
+            var header = file.path
+            if let range = sourceRange(file) {
+                header += " · " + range
+            }
+            indented(header)
+            if let error = file.error {
+                indented(error)
+            }
+            let last = file.lines.last?.number ?? 0
+            let digitWidth = max(String(max(last, 1)).count, 2)
+            let textWidth = max(1, inner - (digitWidth + 5))
+            let take = min(file.lines.count, maxRows)
+            for line in file.lines.prefix(take) {
+                let body = sourceText(line.text)
+                for (row, segment) in hardWrap(body, width: textWidth).enumerated() {
+                    let number = row == 0 ? String(repeating: " ", count: max(0, digitWidth - String(line.number).count)) + String(line.number)
+                        : String(repeating: " ", count: digitWidth)
+                    lines.append(" " + number + " │ " + segment)
+                }
+            }
+            if take < file.lines.count {
+                indented("⋯ \(file.lines.count - take) more lines; see the raw output")
+            }
+            switch file.availability {
+            case .preview:
+                let note = "preview of an externalized read; remaining lines are not included"
+                indented(file.artifactId.map { "\(note) · artifact \($0)" } ?? note)
+            case .pending:
+                indented("no source lines recorded")
+            case .lines, .failed:
+                break
+            }
+            if let next = file.nextStartLine {
+                indented("more from line \(next)")
+            }
+        }
+        return lines
+    }
+
+    /// A line of tool text as the Rust view shows it: tabs run to the next multiple of four columns, and control characters
+    /// are dropped, so no text can move the cursor. The text stops at its first newline.
+    private static func sourceText(_ text: String) -> String {
+        var out = ""
+        var column = 0
+        for scalar in text.unicodeScalars {
+            if scalar == "\n" {
+                break
+            } else if scalar == "\t" {
+                let fill = 4 - column % 4
+                out += String(repeating: " ", count: fill)
+                column += fill
+            } else if scalar.value >= 0x20, scalar.value != 0x7f {
+                out.unicodeScalars.append(scalar)
+                column += ScreenText.columns(of: String(scalar))
+            }
+        }
+        return out
+    }
+
+    /// The range a file's source covers, as the Rust view words it: the lines shown, or the recorded range, and the total.
+    private static func sourceRange(_ file: SourceFile) -> String? {
+        let shown: (Int, Int)? = file.lines.first.flatMap { first in file.lines.last.map { (first.number, $0.number) } }
+            ?? file.startLine.flatMap { start in file.endLine.map { (start, $0) } }
+        switch (shown, file.totalLines) {
+        case let ((start, end)?, total?) where start <= 1 && end >= total:
+            return "\(total) lines"
+        case let ((start, end)?, total?):
+            return "lines \(start)–\(end) of \(total)"
+        case let ((start, end)?, nil):
+            return "lines \(start)–\(end)"
+        case let (nil, total?):
+            return "\(total) lines"
+        case (nil, nil):
+            return nil
+        }
+    }
+
+    /// Each line of `text` wrapped as the Rust `prefixed_wrapped_line` wraps it: words are kept whole where they fit, a
+    /// continuation row drops the spaces it starts with, and a word wider than the row is cut at its characters.
+    private static func prefixedWrap(_ text: String, width: Int) -> [String] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).flatMap { wrapLine(String($0), width: width) }
+    }
+
+    private static func wrapLine(_ line: String, width: Int) -> [String] {
+        var rows = [""]
+        var used = 0
+        var hasContent = false
+        func newRow() {
+            rows.append("")
+            used = 0
+            hasContent = false
+        }
+        for run in textRuns(line) {
+            let whitespace = run.allSatisfy(\.isWhitespace)
+            let runWidth = ScreenText.columns(of: run)
+            if whitespace {
+                if !hasContent && rows.count > 1 { continue }
+                if used + runWidth <= width {
+                    rows[rows.count - 1] += run
+                    used += runWidth
+                    hasContent = true
+                } else {
+                    newRow()
+                }
+                continue
+            }
+            if hasContent && used + runWidth > width {
+                newRow()
+            }
+            if used + runWidth <= width {
+                rows[rows.count - 1] += run
+                used += runWidth
+                hasContent = true
+                continue
+            }
+            for character in run {
+                let value = String(character)
+                let cells = ScreenText.columns(of: value)
+                if used + cells > width {
+                    if hasContent {
+                        newRow()
+                    }
+                    if used + cells > width {
+                        rows[rows.count - 1] += "…"
+                        break
+                    }
+                }
+                rows[rows.count - 1] += value
+                used += cells
+                hasContent = true
+            }
+        }
+        return rows
+    }
+
+    /// The maximal runs of whitespace and of non-whitespace in a line, as the Rust `text_runs` splits them.
+    private static func textRuns(_ line: String) -> [String] {
+        var runs: [String] = []
+        var current = ""
+        var currentIsSpace: Bool?
+        for character in line {
+            let isSpace = character.isWhitespace
+            if let previous = currentIsSpace, previous != isSpace {
+                runs.append(current)
+                current = ""
+            }
+            current.append(character)
+            currentIsSpace = isSpace
+        }
+        if !current.isEmpty {
+            runs.append(current)
+        }
+        return runs
     }
 
     /// A line cut into rows of `width` columns at any character, with no word breaks, so its spaces stay as they are.

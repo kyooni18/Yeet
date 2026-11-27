@@ -17,6 +17,39 @@ public struct ToolDetail: Equatable, Sendable {
     }
 }
 
+/// How much of a read file's source was recorded, as the Rust `SourceAvailability` names it.
+public enum SourceAvailability: Equatable, Sendable {
+    case lines
+    case preview
+    case pending
+    case failed
+}
+
+/// One numbered line of a read file's source.
+public struct SourceLine: Equatable, Sendable {
+    public let number: Int
+    public let text: String
+}
+
+/// One file of a read, with the lines it recorded and the range they cover.
+public struct SourceFile: Equatable, Sendable {
+    public let path: String
+    public let startLine: Int?
+    public let endLine: Int?
+    public let totalLines: Int?
+    public let nextStartLine: Int?
+    public let availability: SourceAvailability
+    public let lines: [SourceLine]
+    public let artifactId: String?
+    public let error: String?
+}
+
+/// A rich body of a tool row, as the Rust `RichDetail` has it: a read's source, or a note such as the tool's error.
+public enum RichDetail: Equatable, Sendable {
+    case source([SourceFile])
+    case notice(String, isError: Bool)
+}
+
 /// One conversation entry as the session view reads it: who spoke or what ran, and the text to show. Reasoning and activity
 /// entries are left out of the view.
 public struct TranscriptEntry: Equatable, Sendable {
@@ -36,21 +69,25 @@ public struct TranscriptEntry: Equatable, Sendable {
     public let icon: String?
     /// A tool call's row key, `tool:<id>`, which the Rust view keys its expansion by. Nil for other entries.
     public let id: String?
-    /// The sections a tool call shows when its row is expanded, in order. Empty for other entries.
+    /// The rich body of a tool call's expanded row, such as a read's source. Empty for other entries and tools.
+    public let rich: [RichDetail]
+    /// The sections a tool call shows when its row is expanded, in order. A rich body shows these behind its raw disclosure
+    /// row. Empty for other entries.
     public let details: [ToolDetail]
     /// A tool call's duration as the Rust view words it, such as "120 ms" or "1.2 s". Nil when the call has none.
     public let duration: String?
 
-    /// Whether a tool row has details behind its chevron: detail sections or a duration, as the Rust view decides.
-    public var expandable: Bool { !details.isEmpty || duration != nil }
+    /// Whether a tool row has details behind its chevron: detail sections, a rich body, or a duration, as the Rust view decides.
+    public var expandable: Bool { !details.isEmpty || duration != nil || !rich.isEmpty }
 
     public init(_ kind: Kind, _ text: String, status: String? = nil, icon: String? = nil, id: String? = nil,
-                details: [ToolDetail] = [], duration: String? = nil) {
+                rich: [RichDetail] = [], details: [ToolDetail] = [], duration: String? = nil) {
         self.kind = kind
         self.text = text
         self.status = status
         self.icon = icon
         self.id = id
+        self.rich = rich
         self.details = details
         self.duration = duration
     }
@@ -259,9 +296,178 @@ public struct TranscriptEntry: Equatable, Sendable {
         (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
     }
 
-    /// The tools the Rust view projects as rich rows: a shell call, an edit, and a read. Their expanded body is a terminal, a
-    /// diff, or source, and their sections are the ones the Rust `details` builds.
-    private static let richTools: Set<String> = ["run_shell", "shell_job", "apply_file_edits", "read_file", "read_files"]
+    /// The tools the Rust view projects as rich rows that this port still draws as generic sections: a shell call and an edit.
+    /// A read's rich body is `toolBody`'s source.
+    private static let richTools: Set<String> = ["run_shell", "shell_job", "apply_file_edits"]
+
+    /// The rich body and the detail sections of a tool call, as the Rust `project` splits them. A read's rich body is its
+    /// source, and its sections are the raw input, output, and result. Any other tool has no rich body here.
+    static func toolBody(name: String?, rawArguments: String?, arguments: JSONValue?, result: String?, rawResult: String?,
+                         error: String?) -> (rich: [RichDetail], details: [ToolDetail]) {
+        let bare = bareToolName(name)
+        guard bare == "read_file" || bare == "read_files" else {
+            return ([], toolDetails(name: name, rawArguments: rawArguments, arguments: arguments, result: result,
+                                    rawResult: rawResult, error: error))
+        }
+        var rich = readSource(arguments: arguments, result: result, rawResult: rawResult)
+        if !rich.isEmpty, let message = trimmedText(error) {
+            rich.append(.notice(message, isError: true))
+        }
+        return (rich, rawSections(rawArguments: rawArguments, arguments: arguments, result: result, rawResult: rawResult))
+    }
+
+    /// The raw sections of a read, as the Rust `raw_sections` lists them: the input, the output, and the raw result.
+    private static func rawSections(rawArguments: String?, arguments: JSONValue?, result: String?,
+                                    rawResult: String?) -> [ToolDetail] {
+        var sections: [ToolDetail] = []
+        let input = (rawArguments ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !input.isEmpty, input != "{}" {
+            let pretty = arguments.map { String(decoding: $0.prettyData(), as: UTF8.self) }
+            sections.append(ToolDetail(title: "Input", content: pretty ?? input, monospaced: true))
+        }
+        if let output = trimmedText(result) {
+            sections.append(ToolDetail(title: "Output", content: output, monospaced: true))
+        }
+        if let rawResult {
+            sections.append(ToolDetail(title: "Raw result", content: prettyJSON(rawResult), monospaced: true))
+        }
+        return sections
+    }
+
+    /// The source of a read, as the Rust `source` projects it: each file of the structured result, else the files the call
+    /// asked for when no result was recorded. A compact text result has no structure, so it projects nothing.
+    private static func readSource(arguments: JSONValue?, result: String?, rawResult: String?) -> [RichDetail] {
+        let structured = structuredPayload(rawResult: rawResult, result: result)
+        if structured == nil, trimmedText(result) != nil {
+            return []
+        }
+        var files: [SourceFile] = []
+        switch structured {
+        case .array(let items)?:
+            files = items.compactMap(sourceFile)
+        case let value?:
+            files = sourceFile(value).map { [$0] } ?? []
+        case nil:
+            break
+        }
+        if files.isEmpty {
+            // Requested files with no recorded result: say what was asked, and show no lines.
+            var requests: [JSONValue] = arguments.map { [$0] } ?? []
+            if case .array(let items)? = arguments?["requests"] {
+                requests += items
+            }
+            files = requests.compactMap { item -> SourceFile? in
+                guard let path = nonEmpty(item["path"]) else { return nil }
+                return SourceFile(path: path, startLine: index(item["startLine"]), endLine: index(item["endLine"]),
+                                  totalLines: nil, nextStartLine: nil, availability: .pending, lines: [], artifactId: nil,
+                                  error: nil)
+            }
+        }
+        return files.isEmpty ? [] : [.source(files)]
+    }
+
+    /// The structured result: the first of the raw result and the visible result that parses, when it is an object or array.
+    private static func structuredPayload(rawResult: String?, result: String?) -> JSONValue? {
+        for text in [rawResult, result].compactMap({ $0 }) {
+            guard let value = try? JSONValue(parsing: Data(text.utf8)) else { continue }
+            switch value {
+            case .object, .array: return value
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    /// One file of a read's result, as the Rust `source_file` reads it. A file with no path and no error has no row.
+    private static func sourceFile(_ item: JSONValue) -> SourceFile? {
+        let path = nonEmpty(item["path"])
+        if let error = nonEmpty(item["error"]) {
+            return SourceFile(path: path ?? "", startLine: nil, endLine: nil, totalLines: nil, nextStartLine: nil,
+                              availability: .failed, lines: [], artifactId: nil, error: error)
+        }
+        let startLine = index(item["startLine"])
+        let content: String?
+        var availability: SourceAvailability
+        if let lines = nonEmpty(item["lines"]) {
+            content = lines
+            availability = .lines
+        } else if flag(item["externalized"]) {
+            content = nonEmpty(item["preview"])
+            availability = .preview
+        } else {
+            content = nil
+            availability = .pending
+        }
+        var lines = content.map { anchoredLines($0, start: startLine) } ?? []
+        // A bounded preview may end mid-line, so only its complete lines are kept.
+        if availability == .preview, lines.count > 1, content?.hasSuffix("\n") != true {
+            lines.removeLast()
+        }
+        if lines.isEmpty, availability != .pending {
+            availability = .pending
+        }
+        guard let path else { return nil }
+        return SourceFile(path: path, startLine: startLine, endLine: index(item["endLine"]),
+                          totalLines: index(item["totalLines"]), nextStartLine: index(item["nextStartLine"]),
+                          availability: availability, lines: lines, artifactId: nonEmpty(item["artifactId"]), error: nil)
+    }
+
+    /// The numbered lines of a source text. A line with an edit anchor, `N:hash|text` or `N|text`, takes its number from the
+    /// anchor, and any other line takes the next number. The hash is metadata and never part of the source.
+    private static func anchoredLines(_ content: String, start: Int?) -> [SourceLine] {
+        var next = start ?? 1
+        return content.split(separator: "\n", omittingEmptySubsequences: false).map { piece in
+            let line = String(piece)
+            let (number, text) = parseAnchor(line) ?? (next, line)
+            next = number + 1
+            return SourceLine(number: number, text: text)
+        }
+    }
+
+    /// The line number and text of an anchored line, or nil when the line has no anchor.
+    private static func parseAnchor(_ line: String) -> (Int, String)? {
+        guard let bar = line.firstIndex(of: "|") else { return nil }
+        let head = line[..<bar]
+        let text = String(line[line.index(after: bar)...])
+        let number: Substring
+        let hash: Substring
+        if let colon = head.firstIndex(of: ":") {
+            number = head[..<colon]
+            hash = head[head.index(after: colon)...]
+        } else {
+            number = head
+            hash = ""
+        }
+        guard !number.isEmpty, number.allSatisfy({ $0.isASCII && $0.isNumber }), hash.allSatisfy(\.isHexDigit),
+              let value = Int(number) else { return nil }
+        return (value, text)
+    }
+
+    /// The JSON text pretty-printed, or the text itself when it is not JSON.
+    private static func prettyJSON(_ text: String) -> String {
+        guard let value = try? JSONValue(parsing: Data(text.utf8)) else { return text }
+        return String(decoding: value.prettyData(), as: UTF8.self)
+    }
+
+    /// A JSON number as a non-negative index, or nil.
+    private static func index(_ value: JSONValue?) -> Int? {
+        switch value {
+        case .integer(let number)?: return number >= 0 ? Int(exactly: number) : nil
+        case .unsignedInteger(let number)?: return Int(exactly: number)
+        default: return nil
+        }
+    }
+
+    private static func flag(_ value: JSONValue?) -> Bool {
+        if case .bool(true)? = value { return true }
+        return false
+    }
+
+    /// A JSON string that is not empty, or nil.
+    private static func nonEmpty(_ value: JSONValue?) -> String? {
+        guard case .string(let text)? = value, !text.isEmpty else { return nil }
+        return text
+    }
 
     /// The sections a tool call shows when its row is expanded, as the Rust view builds them. A rich tool lists its command,
     /// files, or output; any other tool lists its input, its output, and its error as readable sections.
@@ -307,12 +513,6 @@ public struct TranscriptEntry: Equatable, Sendable {
             if !files.isEmpty {
                 let lines = files.map { file in delta(file).map { "\(file.path)  \($0)" } ?? file.path }
                 sections.append(ToolDetail(title: "Changed files", content: lines.joined(separator: "\n"), monospaced: true))
-            }
-        case "read_file", "read_files":
-            let paths = readPaths(arguments)
-            if !paths.isEmpty {
-                sections.append(ToolDetail(title: paths.count == 1 ? "File" : "Files", content: paths.joined(separator: "\n"),
-                                           monospaced: true))
             }
         default:
             if !raw.isEmpty {
@@ -483,13 +683,14 @@ public struct TranscriptEntry: Equatable, Sendable {
             let title = toolTitle(name: name, label: string(call["label"]))
             let result = string(call["result"])
             let summary = toolSummary(name: name, arguments: arguments, result: result, detail: string(call["detail"]))
+            let body = toolBody(
+                name: name, rawArguments: rawArguments, arguments: arguments, result: result,
+                rawResult: string(call["rawResult"]), error: string(call["error"]))
             return TranscriptEntry(
                 .tool, summary.map { "\(title) · \($0)" } ?? title,
                 status: toolStatus(string(call["status"])), icon: toolIcon(name: name),
                 id: string(call["id"]).map { "tool:\($0)" },
-                details: toolDetails(
-                    name: name, rawArguments: rawArguments, arguments: arguments, result: result,
-                    rawResult: string(call["rawResult"]), error: string(call["error"])),
+                rich: body.rich, details: body.details,
                 duration: toolDuration(call["durationMs"]))
         case "skill":
             return TranscriptEntry(.tool, "skill \(string(kind["name"]) ?? "")")
