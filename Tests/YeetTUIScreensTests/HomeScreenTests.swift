@@ -94,4 +94,20 @@ import Testing
         screen.handle(.escape)
         #expect(screen.caret(width: 9, height: 8) == nil)
     }
+
+    /// Enter and Right request the highlighted session once. The caller takes the request, and taking it clears it.
+    @Test func enterAndRightRequestTheHighlightedSession() {
+        var screen = HomeScreen(
+            workspace: Self.workspace, sessions: [Self.session("a", "First"), Self.session("b", "Second")])
+        screen.move(by: 1)
+        screen.handle(.enter)
+        let opened = screen.takeOpenRequest()
+        #expect(opened?.id == "b")
+        let repeated = screen.takeOpenRequest()
+        #expect(repeated == nil)
+
+        screen.handle(.right)
+        let viaRight = screen.takeOpenRequest()
+        #expect(viaRight?.id == "b")
+    }
 }

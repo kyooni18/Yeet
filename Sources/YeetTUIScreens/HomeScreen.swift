@@ -19,12 +19,12 @@ public struct ScreenLine: Equatable, Sendable {
     }
 }
 
-/// A key the Home screen reads. Printable keys arrive as characters.
+/// A key the screens read. Printable keys arrive as characters.
 public enum HomeKey: Equatable, Sendable {
     case character(Character)
     case up, down, left, right
     case pageUp, pageDown, home, end
-    case tab, escape, backspace
+    case enter, tab, escape, backspace
 }
 
 /// Where the keys go. The rail moves the highlight, and the composer takes the text.
@@ -57,6 +57,8 @@ public struct HomeScreen: Equatable, Sendable {
     public private(set) var selection: Int?
     public private(set) var focus = HomeFocus.rail
     public private(set) var draft = ComposerDraft()
+    /// The session the user asked to open. The caller takes it with `takeOpenRequest`, which clears it.
+    public private(set) var openRequest: SessionSummary?
 
     public init(workspace: URL, sessions: [SessionSummary], loadError: String? = nil) {
         let name = workspace.lastPathComponent
@@ -70,10 +72,16 @@ public struct HomeScreen: Equatable, Sendable {
         selection.map { sessions[$0] }
     }
 
+    /// The request to open the highlighted session, once. Nil when no request is pending.
+    public mutating func takeOpenRequest() -> SessionSummary? {
+        defer { openRequest = nil }
+        return openRequest
+    }
+
     /// The hint line under the body, for the current focus.
     public var footer: String {
         switch focus {
-        case .rail: "↑↓/jk select  i write  q quit"
+        case .rail: "↑↓/jk select  Enter open  i write  q quit"
         case .composer: "Esc browse"
         }
     }
@@ -107,7 +115,7 @@ public struct HomeScreen: Equatable, Sendable {
             ScreenLine(""),
         ]
         if let loadError {
-            lines.append(ScreenLine(Self.fit("Failed: \(loadError)", width)))
+            lines.append(ScreenLine(ScreenText.fit("Failed: \(loadError)", width)))
         } else if sessions.isEmpty {
             lines.append(ScreenLine("No recent objects"))
         } else {
@@ -153,9 +161,13 @@ public struct HomeScreen: Equatable, Sendable {
             select(0)
         case .end:
             select(sessions.count - 1)
+        case .enter, .right:
+            if let selection {
+                openRequest = sessions[selection]
+            }
         case .character("q"), .character("Q"):
             return true
-        // Open, new session and refresh are not wired yet: they need the session view and the run manager.
+        // New session and refresh are not wired yet: they need the run manager.
         default:
             break
         }
@@ -208,9 +220,9 @@ public struct HomeScreen: Equatable, Sendable {
         let session = sessions[index]
         let marker = " · "
         let age = RelativeAge.label(for: session.updatedAt, now: now)
-        let title = Self.fit(session.title, max(0, width - marker.count - age.count - 1))
+        let title = ScreenText.fit(session.title, max(0, width - marker.count - age.count - 1))
         let gap = max(1, width - marker.count - title.count - age.count)
-        let text = Self.fit(marker + title + String(repeating: " ", count: gap) + age, width)
+        let text = ScreenText.fit(marker + title + String(repeating: " ", count: gap) + age, width)
         return ScreenLine(text, index == selection ? .selected : .plain)
     }
 
@@ -229,12 +241,5 @@ public struct HomeScreen: Equatable, Sendable {
         let room = max(1, width - Self.composerMarker.count)
         let start = draft.cursor >= room ? draft.cursor - room + 1 : 0
         return (start, room)
-    }
-
-    /// `text` clipped to `width` characters. A clipped text ends with an ellipsis.
-    private static func fit(_ text: String, _ width: Int) -> String {
-        guard width > 0 else { return "" }
-        guard text.count > width else { return text }
-        return String(text.prefix(width - 1)) + "…"
     }
 }
