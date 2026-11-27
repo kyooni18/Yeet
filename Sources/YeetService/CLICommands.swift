@@ -12,22 +12,22 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
     public var description: String { message }
 }
 
-/// The subcommands of `src/cli.rs` that work on config and files: `theme`, `model` and `extension`. Each returns the
-/// lines `yeet` prints, so the executable and the tests share one path. Other subcommands depend on modules that are
-/// not ported yet, so they are refused by name rather than guessed at.
+/// The subcommands of `src/cli.rs` that work on config, files and sessions: `theme`, `model`, `extension` and `cache`.
+/// Each returns the lines `yeet` prints, so the executable and the tests share one path. Other subcommands depend on
+/// modules that are not ported yet, so they are refused by name rather than guessed at.
 public struct CLICommands {
     /// The crate version from Yeet's Cargo.toml, printed by `help` and `version`.
     public static let version = "0.1.15"
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "doctor", "install", "uninstall", "update", "cache", "memory", "memories", "run", "agent", "auth",
+        "doctor", "install", "uninstall", "update", "memory", "memories", "run", "agent", "auth",
         "usage", "provider", "providers", "endpoint", "endpoints", "skill", "skills",
         "mcp", "mcpserver", "search", "sandbox",
     ]
 
     public let config: ConfigStore
-    /// The directory `yeet` was started in. Project extensions and `.yeet` settings are read from here.
+    /// The directory `yeet` was started in. Project extensions, `.yeet` settings and sessions are read from here.
     public let workspace: URL
 
     public init(
@@ -39,7 +39,7 @@ public struct CLICommands {
     }
 
     /// Runs one subcommand. `arguments` are the words after the program name, as `cli::run` receives them.
-    public func run(_ arguments: [String]) throws -> [String] {
+    public func run(_ arguments: [String]) async throws -> [String] {
         let rest = Array(arguments.dropFirst())
         switch arguments.first ?? "help" {
         case "-h", "--help", "help":
@@ -50,11 +50,65 @@ public struct CLICommands {
         case "model": return try model(rest)
         case "extension", "extensions":
             return try ExtensionCLI(config: config, workspace: workspace).run(rest)
+        case "cache":
+            return try await cache(rest)
         case let command where Self.unportedCommands.contains(command):
             throw CLIError("'\(command)' is not ported to the Swift harness yet")
         case let command:
             throw CLIError("Unknown command: \(command)")
         }
+    }
+
+    /// `yeet cache [latest|SESSION_ID]`: the prompt-cache report of one session of this workspace. The tasks log is
+    /// summarized first, and the debates log is used only when the tasks log holds no attempts, as `cache_report.rs` does.
+    private func cache(_ args: [String]) async throws -> [String] {
+        guard args.count <= 1 else { throw CLIError("Usage: yeet cache [latest|SESSION_ID]") }
+        let store = SessionStore(configDirectory: config.directory)
+        let sessions = try await store.list(workspace: workspace)
+        let requested = args.first ?? "latest"
+        let match = requested == "latest" ? sessions.first : sessions.first(where: { $0.id == requested })
+        guard let session = match else {
+            throw CLIError("No matching Yeet session for this workspace")
+        }
+
+        var report = CacheTelemetry.summarizeAgentEvents(
+            try await store.readEventLog(sessionId: session.id, stream: .tasks))
+        if Self.attemptCount(report) == 0 {
+            let debate = CacheTelemetry.summarizeDebateEvents(
+                try await store.readEventLog(sessionId: session.id, stream: .debates))
+            if Self.attemptCount(debate) > 0 {
+                report = debate
+            }
+        }
+        report = Self.withSessionFields(report, session)
+        return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
+    }
+
+    /// The `attempts` count of a cache report, or zero when the report has none.
+    private static func attemptCount(_ report: JSONValue) -> UInt64 {
+        switch report["attempts"] {
+        case .unsignedInteger(let value)?: return value
+        case .integer(let value)?: return UInt64(max(0, value))
+        default: return 0
+        }
+    }
+
+    /// Adds `sessionId`, `title` and `model` after the report's own members, replacing a member of the same name in place.
+    private static func withSessionFields(_ report: JSONValue, _ session: SessionSummary) -> JSONValue {
+        guard case .object(var members) = report else { return report }
+        let fields = [
+            JSONMember("sessionId", .string(session.id)),
+            JSONMember("title", .string(session.title)),
+            JSONMember("model", .string(session.model)),
+        ]
+        for field in fields {
+            if let index = members.firstIndex(where: { $0.key == field.key }) {
+                members[index] = field
+            } else {
+                members.append(field)
+            }
+        }
+        return .object(members)
     }
 
     private func theme(_ args: [String]) throws -> [String] {

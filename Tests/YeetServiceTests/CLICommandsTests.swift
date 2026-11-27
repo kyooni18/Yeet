@@ -5,37 +5,68 @@ import YeetService
 
 @Suite struct CLICommandsTests {
     /// `theme` prints the lines of `src/cli.rs`, and a mode name cannot stand in for a theme name.
-    @Test func themeCommandsFollowRustOutput() throws {
+    @Test func themeCommandsFollowRustOutput() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cli = CLICommands(config: ConfigStore(directory: directory))
 
-        #expect(try cli.run(["theme", "get"]) == ["appearance: auto", "dark: yeet", "light: adwaita"])
-        #expect(try cli.run(["theme", "set", "dark", "nord"]) == ["dark: nord"])
-        #expect(try cli.run(["theme", "get"]) == ["appearance: auto", "dark: nord", "light: adwaita"])
-        #expect(try cli.run(["theme", "list"]).first == "dark\tquiet-night\tQuiet Night")
-        #expect(throws: CLIError.self) { _ = try cli.run(["theme", "set", "dark", "light"]) }
+        #expect(try await cli.run(["theme", "get"]) == ["appearance: auto", "dark: yeet", "light: adwaita"])
+        #expect(try await cli.run(["theme", "set", "dark", "nord"]) == ["dark: nord"])
+        #expect(try await cli.run(["theme", "get"]) == ["appearance: auto", "dark: nord", "light: adwaita"])
+        #expect(try await cli.run(["theme", "list"]).first == "dark\tquiet-night\tQuiet Night")
+        await #expect(throws: CLIError.self) { _ = try await cli.run(["theme", "set", "dark", "light"]) }
     }
 
     /// `model context` reads, sets, and clears overrides, and reading a context with no model configured is refused.
-    @Test func modelContextFollowsRustOutput() throws {
+    @Test func modelContextFollowsRustOutput() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cli = CLICommands(config: ConfigStore(directory: directory))
 
-        #expect(throws: CLIError.self) { _ = try cli.run(["model", "context", "get"]) }
-        #expect(try cli.run(["model", "set", "openai/gpt-x"]) == ["openai/gpt-x"])
-        #expect(try cli.run(["model", "context", "get"]) == ["openai/gpt-x\tunknown\tauto"])
-        #expect(try cli.run(["model", "context", "set", "128k"]) == ["openai/gpt-x\t128000\tmanual"])
-        #expect(try cli.run(["model", "context", "auto"]) == ["openai/gpt-x\tauto"])
+        await #expect(throws: CLIError.self) { _ = try await cli.run(["model", "context", "get"]) }
+        #expect(try await cli.run(["model", "set", "openai/gpt-x"]) == ["openai/gpt-x"])
+        #expect(try await cli.run(["model", "context", "get"]) == ["openai/gpt-x\tunknown\tauto"])
+        #expect(try await cli.run(["model", "context", "set", "128k"]) == ["openai/gpt-x\t128000\tmanual"])
+        #expect(try await cli.run(["model", "context", "auto"]) == ["openai/gpt-x\tauto"])
     }
 
     /// Empty input prints help, `version` prints the crate version, and unported or unknown names are refused.
-    @Test func dispatchRoutesHelpAndRefusesOthers() throws {
+    @Test func dispatchRoutesHelpAndRefusesOthers() async throws {
         let cli = CLICommands(config: ConfigStore(directory: FileManager.default.temporaryDirectory))
-        #expect(try cli.run([]).first == "yeet \(CLICommands.version)")
-        #expect(try cli.run(["version"]) == [CLICommands.version])
-        #expect(throws: CLIError.self) { _ = try cli.run(["doctor"]) }
-        #expect(throws: CLIError.self) { _ = try cli.run(["nope"]) }
+        #expect(try await cli.run([]).first == "yeet \(CLICommands.version)")
+        #expect(try await cli.run(["version"]) == [CLICommands.version])
+        await #expect(throws: CLIError.self) { _ = try await cli.run(["doctor"]) }
+        await #expect(throws: CLIError.self) { _ = try await cli.run(["nope"]) }
     }
+
+    #if !os(Windows)
+    /// `cache` reports the attempts of the newest session in this workspace and names that session. Session locking is
+    /// not implemented on Windows yet, so the test is skipped there.
+    @Test func cacheReportsNewestWorkspaceSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let store = SessionStore(configDirectory: root)
+        let stamp = SessionTimestamp.now()
+        try await store.save(StoredSession(
+            id: "cache-1", title: "Cached", createdAt: stamp, updatedAt: stamp, workspaceRoot: "/", model: "openai/gpt-x"))
+        try await store.moveToWorkspace("cache-1", to: workspace)
+        _ = try await store.appendEvent(sessionId: "cache-1", runId: "run-1", event: .object([
+            JSONMember("type", .string("agent-model-attempt-finished")),
+            JSONMember("cacheDiagnostics", .object([
+                JSONMember("inputTokens", .integer(100)),
+                JSONMember("cachedInputTokens", .integer(80)),
+                JSONMember("cacheStatus", .string("hit")),
+                JSONMember("toolRound", .integer(0)),
+            ])),
+        ]))
+
+        let cli = CLICommands(config: ConfigStore(directory: root), workspace: workspace)
+        let output = try await cli.run(["cache", "latest"])
+        let report = try JSONValue(parsing: Data(output.joined(separator: "\n").utf8))
+        #expect(report["sessionId"] == .string("cache-1"))
+        #expect(report["attempts"] == .integer(1))
+    }
+    #endif
 }

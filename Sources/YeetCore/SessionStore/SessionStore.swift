@@ -168,7 +168,7 @@ public actor SessionStore {
 
     /// Reads an object by its manifest digest. Content whose hash differs from the digest is rejected, even if it
     /// parses, so a modified view cannot pass as committed state.
-    private static func readObject(_ digest: String, named name: String, in objects: URL) throws -> JSONValue {
+    static func readObject(_ digest: String, named name: String, in objects: URL) throws -> JSONValue {
         guard isDigest(digest) else { throw SessionStoreError.invalidObjectDigest(name) }
         guard let data = try readIfPresent(objects.appendingPathComponent(digest)) else {
             throw SessionStoreError.missingObject(name)

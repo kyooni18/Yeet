@@ -1,5 +1,18 @@
 import Foundation
 
+/// The two append-only logs of a session, one per folder.
+public enum SessionEventLog: Sendable {
+    case tasks
+    case debates
+
+    var folder: String {
+        switch self {
+        case .tasks: return "tasks"
+        case .debates: return "debates"
+        }
+    }
+}
+
 /// The append-only event log (spec §12.3). Task events go to `tasks/events.jsonl`, debate events to
 /// `debates/events.jsonl`. Both logs share one sequence, kept in `.event-seq`.
 extension SessionStore {
@@ -57,6 +70,21 @@ extension SessionStore {
             }
             entries.sort { ($0.sequence, $0.position) < ($1.sequence, $1.position) }
             return entries.map(\.record)
+        }
+    }
+
+    /// The text of one event log, or empty when the session has not written to it. The text is not parsed, so a caller
+    /// can summarize one stream on its own, as `yeet cache` does. Invalid UTF-8 is an error.
+    public func readEventLog(sessionId: String, stream: SessionEventLog) throws -> String {
+        try withSessionLock(sessionId, exclusive: false) {
+            let log = directory.appendingPathComponent(sessionId, isDirectory: true)
+                .appendingPathComponent(stream.folder, isDirectory: true)
+                .appendingPathComponent("events.jsonl")
+            guard let data = try Self.readIfPresent(log) else { return "" }
+            guard let text = String(data: data, encoding: .utf8) else {
+                throw SessionStoreError.invalidEventLog(log.path)
+            }
+            return text
         }
     }
 
