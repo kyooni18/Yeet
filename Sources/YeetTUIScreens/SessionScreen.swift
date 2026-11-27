@@ -196,13 +196,39 @@ public struct SessionScreen: Equatable, Sendable {
         let top = portrait ? portraitTranscriptTop : transcriptTop
         // The portrait composer carries one more chrome row above the status row, as the Rust portrait composer does.
         let foot = footRows + (portrait ? 1 : 0)
+        // The Rust view centers a content column between the shape's margins, and the transcript sits one column in from it.
+        let column = contentColumn(width: width, height: height)
+        let transcriptWidth = max(0, column.width - 2)
         return TranscriptLayout(
             portrait: portrait,
             top: top,
-            left: portrait ? 1 : 2,
-            textWidth: max(0, width - 4),
-            bubbleWidth: portrait ? max(0, width - 2) : max(0, width - 4),
+            left: column.x + 1,
+            textWidth: portrait ? max(0, width - 4) : transcriptWidth,
+            bubbleWidth: transcriptWidth,
             capacity: max(0, height - foot - top))
+    }
+
+    /// The content column of the Rust responsive shape as `(x, width)`: its horizontal margin on each side, centered within
+    /// the shape's widest content width.
+    static func contentColumn(width: Int, height: Int) -> (x: Int, width: Int) {
+        let rules = columnRules(width: width, height: height)
+        let margin = min(rules.margin, width / 2)
+        let available = width - 2 * margin
+        let contentWidth = min(available, rules.maxWidth)
+        return (margin + (available - contentWidth) / 2, contentWidth)
+    }
+
+    /// The horizontal margin and the widest content column of the Rust shape, as `(margin, maxWidth)`, in the order the Rust
+    /// shape is chosen: tiny, short-wide, portrait, compact, ultra-wide, wide, then standard.
+    private static func columnRules(width: Int, height: Int) -> (margin: Int, maxWidth: Int) {
+        if width < 34 || height < 9 { return (0, width) }
+        if height <= 14 && width >= 58 { return (width >= 64 ? 1 : 0, min(width, 132)) }
+        if isPortrait(width: width, height: height) { return (0, width) }
+        if width < 92 || height < 18 { return (width >= 48 ? 1 : 0, width) }
+        let aspect = width * 100 / max(1, height * 2)
+        if width >= 176 && aspect >= 230 { return (6, 160) }
+        if width >= 132 && aspect >= 150 { return (4, 136) }
+        return (1, 106)
     }
 
     /// The task row under a scrolled transcript: the ready mark, and whether the view is reading history or is at its
