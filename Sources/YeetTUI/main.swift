@@ -316,6 +316,11 @@ loop: while true {
             if home.takeRefreshRequest() {
                 home.replaceGit(GitSnapshot.load(workspace: homeWorkspace))
             }
+            // `n` on the rail starts a new conversation: the welcome shows under a new session tab, as Rust does.
+            if home.takeNewSessionRequest() {
+                home.sessionTabID = nil
+                welcomeTab = true
+            }
             if let prompt = home.takeSubmitRequest() {
                 let sink = mailbox
                 do {

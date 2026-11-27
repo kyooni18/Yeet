@@ -78,6 +78,8 @@ public struct HomeScreen: Equatable, Sendable {
     public private(set) var git: GitSnapshot?
     /// Whether `r` asked for a fresh git read. The caller takes it with `takeRefreshRequest`, which clears it.
     public private(set) var refreshRequested = false
+    /// Whether `n` or `+` on the rail asked for a new conversation. The caller takes it with `takeNewSessionRequest`.
+    public private(set) var newSessionRequested = false
 
     public init(workspace: URL, sessions: [SessionSummary], loadError: String? = nil, git: GitSnapshot? = nil) {
         let name = workspace.lastPathComponent
@@ -185,6 +187,12 @@ public struct HomeScreen: Equatable, Sendable {
     public mutating func takeRefreshRequest() -> Bool {
         defer { refreshRequested = false }
         return refreshRequested
+    }
+
+    /// Whether a new conversation was asked for, once. The caller shows the welcome in a new session tab when it is true.
+    public mutating func takeNewSessionRequest() -> Bool {
+        defer { newSessionRequested = false }
+        return newSessionRequested
     }
 
     /// Swaps in a fresh git read. The highlight stays on the same file when it is still listed. The draft and focus stay.
@@ -319,7 +327,11 @@ public struct HomeScreen: Equatable, Sendable {
 
     private mutating func handleRailKey(_ key: HomeKey) -> Bool {
         switch key {
-        case .character("i"), .character("n"), .character("N"), .character("+"), .escape, .tab:
+        case .character("i"), .escape, .tab:
+            focus = .composer
+        case .character("n"), .character("+"):
+            // As Rust does, `n` starts a new conversation with the composer focused; the rail keeps its focus otherwise.
+            newSessionRequested = true
             focus = .composer
         case .character("j"), .down:
             move(by: 1)
