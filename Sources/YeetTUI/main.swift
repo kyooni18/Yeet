@@ -15,6 +15,10 @@ let configDirectory = ConfigStore().directory
 let store = SessionStore(configDirectory: configDirectory)
 let runner = SessionRunner(harness: Harness(settingsDirectory: configDirectory), store: store, workspace: workspace)
 let mailbox = RunMailbox()
+// The harness creates the workspace's project settings when it starts, as the Rust service does, so the Home lists it the same way.
+if let projectSettings = try? ProjectSettingsStore(workspaceRoot: workspace) {
+    try? projectSettings.ensure()
+}
 var sessions: [SessionSummary] = []
 var loadError: String?
 do {
