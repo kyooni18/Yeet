@@ -56,7 +56,9 @@ let package = Package(
                 .unsafeFlags(["-fno-modules"], .when(platforms: [.macOS, .iOS])),
             ]
         ),
-        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI"]),
+        // The screens' state and lines, free of terminal calls so they can be tested.
+        .target(name: "YeetTUIScreens", dependencies: ["YeetCore"]),
+        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore"]),
         .target(name: "YeetCore", dependencies: [
             .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
@@ -66,5 +68,6 @@ let package = Package(
         .target(name: "YeetService", dependencies: ["YeetCore"]),
         .testTarget(name: "YeetCoreTests", dependencies: ["YeetCore"]),
         .testTarget(name: "YeetServiceTests", dependencies: ["YeetService", "YeetCore"]),
+        .testTarget(name: "YeetTUIScreensTests", dependencies: ["YeetTUIScreens", "YeetCore"]),
     ]
 )

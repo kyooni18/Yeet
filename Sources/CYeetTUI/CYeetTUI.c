@@ -2,7 +2,31 @@
 
 #include <pdcurses.h>
 
+#ifndef _WIN32
+#include <sys/ioctl.h>
+#include <unistd.h>
+#endif
+
+/* PDCurses takes the screen size from the terminal on stdout, or on stderr, and waits until a size arrives. A terminal
+ * with no size never sends one, so the wait would hang. Check first, so the caller gets an error instead. */
+static int yeet_tui_has_terminal(void) {
+#ifdef _WIN32
+    return 1;
+#else
+    int fd = isatty(STDOUT_FILENO) ? STDOUT_FILENO : STDERR_FILENO;
+    struct winsize size;
+    if (!isatty(fd) || ioctl(fd, TIOCGWINSZ, &size) == -1) {
+        return 0;
+    }
+    return size.ws_row >= 2 && size.ws_col >= 2;
+#endif
+}
+
+/* 0 when the screen is up, 1 when curses cannot start, and 2 when there is no terminal to draw on. */
 int yeet_tui_start(void) {
+    if (!yeet_tui_has_terminal()) {
+        return 2;
+    }
     if (initscr() == NULL) {
         return 1;
     }
@@ -35,8 +59,17 @@ void yeet_tui_box(void) {
     box(stdscr, 0, 0);
 }
 
-void yeet_tui_put(int row, int col, const char *text) {
+void yeet_tui_put(int row, int col, const char *text, int style) {
+    chtype attrs = A_NORMAL;
+    if (style & YEET_TUI_STYLE_REVERSE) {
+        attrs |= A_REVERSE;
+    }
+    if (style & YEET_TUI_STYLE_BOLD) {
+        attrs |= A_BOLD;
+    }
+    attrset(attrs);
     mvaddstr(row, col, text);
+    attrset(A_NORMAL);
 }
 
 void yeet_tui_refresh(void) {
@@ -49,4 +82,12 @@ int yeet_tui_read_key(void) {
 
 int yeet_tui_key_resize(void) {
     return KEY_RESIZE;
+}
+
+int yeet_tui_key_up(void) {
+    return KEY_UP;
+}
+
+int yeet_tui_key_down(void) {
+    return KEY_DOWN;
 }

@@ -21,8 +21,13 @@ void yeet_tui_clear(void);
 /* Draws a border around the whole screen. */
 void yeet_tui_box(void);
 
-/* Writes `text` at `row`, `col` of the back buffer. */
-void yeet_tui_put(int row, int col, const char *text);
+/* Style bits for `yeet_tui_put`. */
+#define YEET_TUI_STYLE_PLAIN 0
+#define YEET_TUI_STYLE_REVERSE 1
+#define YEET_TUI_STYLE_BOLD 2
+
+/* Writes `text` at `row`, `col` of the back buffer, drawn with the style bits above. */
+void yeet_tui_put(int row, int col, const char *text, int style);
 
 void yeet_tui_refresh(void);
 
@@ -31,5 +36,9 @@ int yeet_tui_read_key(void);
 
 /* The key code that PDCurses reports when the terminal is resized. */
 int yeet_tui_key_resize(void);
+
+/* The key codes that PDCurses reports for the arrow keys. */
+int yeet_tui_key_up(void);
+int yeet_tui_key_down(void);
 
 #endif
