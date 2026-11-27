@@ -8,6 +8,20 @@ enum PathRules {
     /// The style of real paths on this build target.
     static var native: Style { Platform.isWindows ? .windows : .posix }
 
+    /// Last component of `path`. Windows also splits on `\`; POSIX keeps `\` as an ordinary filename byte.
+    static func leaf(_ path: String, style: Style) -> String {
+        let separators: Set<Character> = style == .windows ? ["/", "\\"] : ["/"]
+        return path.split(whereSeparator: { separators.contains($0) }).last.map(String.init) ?? String(path.prefix(1))   // bare root keeps its separator, as NSString does
+    }
+
+    /// Extension of the last component, without the dot. "" when there is none, or when the name before its last dot is
+    /// all dots (`.bashrc`, `..swift`). Matches `NSString.pathExtension` on POSIX.
+    static func fileExtension(_ path: String, style: Style) -> String {
+        let name = leaf(path, style: style)
+        guard let dot = name.lastIndex(of: "."), name[..<dot].contains(where: { $0 != "." }) else { return "" }
+        return String(name[name.index(after: dot)...])
+    }
+
     /// Absolute in `style`: `/…` on POSIX; on Windows also `\…`, `//server/…` and drive prefixes such as `C:`.
     static func isAbsolute(_ path: String, style: Style) -> Bool {
         switch style {

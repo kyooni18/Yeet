@@ -22,4 +22,15 @@ import Testing
         #expect(throws: Workspace.Denied.self) { try ws.resolve("sub/../../escape.txt", forWrite: true) }
         #expect(throws: Workspace.Denied.self) { try ws.resolve(".git/config", forWrite: true) }
     }
+
+    /// Language and command lookups read the leaf and extension with the path's own style; POSIX results match NSString.
+    @Test func leafAndExtensionFollowThePathStyle() {
+        #expect(PathRules.leaf("src/Main.swift", style: .posix) == "Main.swift")
+        #expect(PathRules.leaf("src\\Main.swift", style: .posix) == "src\\Main.swift")
+        #expect(PathRules.leaf("src\\Main.SWIFT", style: .windows) == "Main.SWIFT")
+        #expect(PathRules.fileExtension("src\\main.PY", style: .windows) == "PY")
+        #expect(PathRules.fileExtension(".bashrc", style: .posix) == "")
+        #expect(PathRules.fileExtension("dir.d/file", style: .posix) == "")
+        #expect(PathRules.fileExtension("a.tar.gz", style: .posix) == "gz")
+    }
 }

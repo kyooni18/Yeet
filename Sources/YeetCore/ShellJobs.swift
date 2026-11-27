@@ -96,8 +96,10 @@ public final class ShellJobs: @unchecked Sendable {
     /// Shell selection (spec Ch06 §2.6) plus the cwd-report wrapper.
     func launch(_ o: StartOptions, cwdFile: URL?) throws -> (String, [String]) {
         if let (e, a) = o.direct {
-            let path = e.hasPrefix("/") ? e : (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":")
-                .map { "\($0)/\(e)" }.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/env"
+            let suffix = e.hasSuffix(Platform.executableSuffix) ? "" : Platform.executableSuffix   // "" on POSIX
+            let path = e.hasPrefix("/") ? e : (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")
+                .split(separator: Character(Platform.pathListSeparator))
+                .map { "\($0)/\(e)\(suffix)" }.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/env"
             return path == "/usr/bin/env" ? (path, [e] + a) : (path, a)
         }
         var script = o.command

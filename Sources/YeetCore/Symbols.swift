@@ -64,8 +64,8 @@ public enum Symbols {
         return t
     }()
 
-    public static func supports(_ path: String) -> Bool { langs[(path as NSString).pathExtension.lowercased()] != nil }
-    static func lang(_ path: String) -> Lang? { langs[(path as NSString).pathExtension.lowercased()] }
+    public static func supports(_ path: String) -> Bool { langs[PathRules.fileExtension(path, style: PathRules.native).lowercased()] != nil }
+    static func lang(_ path: String) -> Lang? { langs[PathRules.fileExtension(path, style: PathRules.native).lowercased()] }
 
     /// Blanks comments and string/char literals (keeps line structure and columns).
     static func mask(_ source: String, _ l: Lang) -> [String] {
@@ -131,7 +131,7 @@ public enum Symbols {
                     if kind == "impl" { name = nameRaw.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
                     let sig = signature(original[idx].trimmingCharacters(in: .whitespaces))
                     let pub = trimmed.hasPrefix("pub") || trimmed.hasPrefix("export") || (d == 1 && !trimmed.hasPrefix("private") && !trimmed.hasPrefix("fileprivate") && !trimmed.hasPrefix("protected"))
-                        || (d == 0 && !trimmed.hasPrefix("private") && !trimmed.hasPrefix("fileprivate") && ["go", "py", "rb", "swift", "java", "kt", "cs", "php", "c", "cpp", "h"].contains((path as NSString).pathExtension.lowercased()) && l.style == .indent)
+                        || (d == 0 && !trimmed.hasPrefix("private") && !trimmed.hasPrefix("fileprivate") && ["go", "py", "rb", "swift", "java", "kt", "cs", "php", "c", "cpp", "h"].contains(PathRules.fileExtension(path, style: PathRules.native).lowercased()) && l.style == .indent)
                     out.append(Symbol(kind: kind, name: name, signature: sig, line: idx + 1, depth: d, isPublic: pub))
                     if d == 0 && l.containers.contains(kind) {
                         if l.style == .indent { indentContainers.append(indent) }

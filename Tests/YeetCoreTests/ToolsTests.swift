@@ -150,6 +150,9 @@ final class Env: @unchecked Sendable {
     @Test func shellPolicy() async throws {
         let r = ShellPolicy.restrictedOperation
         #expect(r("rm -rf x") == "rm" && r("ls; rm a") == "rm" && r("echo $(rm a)") == "rm")
+        // Command names are the leaf of the word; `.exe` is dropped only for Windows-style paths, so macOS lookups are unchanged.
+        #expect(ShellPolicy.base("/bin/RM") == "rm" && ShellPolicy.base("C:\\tools\\RM.EXE", style: .windows) == "rm"
+                && ShellPolicy.base("C:\\tools\\rm.exe") == "c:\\tools\\rm.exe")
         #expect(r("git status") == nil && r("git push origin main") == "git push" && r("git -C /x commit -m m") == "git commit")
         #expect(r("npm install left-pad") == "npm install" && r("cargo build") == nil)
         #expect(r("sed -i s/a/b/ f") == "sed -i" && r("sed -n 1p f") == nil)

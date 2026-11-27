@@ -65,7 +65,12 @@ public enum ShellPolicy {
         return name.first.map { $0.isLetter || $0 == "_" } == true && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
     }
 
-    static func base(_ s: String) -> String { (s as NSString).lastPathComponent.lowercased() }
+    /// Command name for policy lookup: the last path component, lowercased. Windows also drops a `.exe` suffix.
+    static func base(_ s: String, style: PathRules.Style = PathRules.native) -> String {
+        var name = PathRules.leaf(s, style: style).lowercased()
+        if style == .windows, name.hasSuffix(".exe") { name.removeLast(4) }
+        return name
+    }
 
     static func executableIndex(_ words: [Word]) -> Int? {
         var i = 0

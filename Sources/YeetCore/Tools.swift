@@ -198,7 +198,7 @@ public enum BuiltinTools {
             if r.hasSuffix("bin") || r.hasSuffix("sbin") { path.append(r) }
             else if r == "/opt/homebrew" || r == "/usr/local" { path += [r + "/bin", r + "/sbin"] }
         }
-        var e = ["HOME": scratch.path, "TMPDIR": scratch.path + "/", "PATH": path.joined(separator: ":"), "LANG": "en_US.UTF-8",
+        var e = ["HOME": scratch.path, "TMPDIR": scratch.path + "/", "PATH": path.joined(separator: Platform.pathListSeparator), "LANG": "en_US.UTF-8",
                  "TERM": "dumb", "YEET_SANDBOX": "1", "PWD": (cwd ?? ws.root).path]
         for (k, d) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] where FileManager.default.fileExists(atPath: NSHomeDirectory() + "/" + d) {
             e[k] = NSHomeDirectory() + "/" + d
