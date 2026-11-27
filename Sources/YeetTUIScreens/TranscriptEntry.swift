@@ -41,6 +41,43 @@ public struct TranscriptEntry: Equatable, Sendable {
         }
     }
 
+    /// The row title the Rust view gives a tool call: the noun of its kind, such as "Read file" or "Command". A tool outside
+    /// the built-in table, and not an MCP, skill, or worker call, keeps the provider's label, or its name read as words.
+    static func toolTitle(name: String?, label: String?) -> String {
+        let bare = (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
+        switch bare {
+        case "read_file", "read_files": return "Read file"
+        case "search_workspace": return "Code search"
+        case "apply_file_edits": return "Edit files"
+        case "run_shell", "shell_job": return "Command"
+        case "read_artifact": return "Read output"
+        case "web_search": return "Web search"
+        case "web_read": return "Web page"
+        case "ask_user": return "Question"
+        case "search_tools": return "Tool search"
+        case "find_capabilities": return "Capability search"
+        case "activate_capability": return "Capability"
+        case "outline": return "Outline"
+        case "find_symbol": return "Symbol search"
+        case "read_document": return "Read document"
+        case "analyze_data": return "Data analysis"
+        case "artifact_info": return "Output info"
+        case "search_artifact": return "Output search"
+        case "request_shell_permission": return "Shell permission"
+        case "memory_save", "memory_search", "memory_get", "memory_forget": return "Memory"
+        case "computer_use", "computer_use_reset", "desktop_control": return "Screen control"
+        case "context_status", "new_context": return "Context"
+        case "context_history": return "Context history"
+        case "list_files": return "File list"
+        default:
+            if bare.hasPrefix("mcp_") { return "MCP" }
+            if bare.hasPrefix("skill_") { return "Skill" }
+            if bare.hasPrefix("worker_") { return "Worker" }
+            if let label = label?.trimmingCharacters(in: .whitespaces), !label.isEmpty { return label }
+            return bare.isEmpty ? "Tool call" : bare.replacingOccurrences(of: "_", with: " ")
+        }
+    }
+
     /// The label the Rust view shows for a stored tool call status. A status it does not know has no label.
     static func toolStatus(_ raw: String?) -> String? {
         switch raw {
@@ -70,7 +107,7 @@ public struct TranscriptEntry: Equatable, Sendable {
         case "toolCall":
             guard let call = kind["toolCall"] else { return nil }
             return TranscriptEntry(
-                .tool, string(call["label"]) ?? string(call["name"]) ?? "tool call",
+                .tool, toolTitle(name: string(call["name"]), label: string(call["label"])),
                 status: toolStatus(string(call["status"])), icon: toolIcon(name: string(call["name"])))
         case "skill":
             return TranscriptEntry(.tool, "skill \(string(kind["name"]) ?? "")")

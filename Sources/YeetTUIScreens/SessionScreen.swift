@@ -304,7 +304,8 @@ public struct SessionScreen: Equatable, Sendable {
         return (startRow, max(endRow - startRow, 1))
     }
 
-    /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries.
+    /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries. Consecutive
+    /// tool calls stack without one, as the Rust view groups them into one activity block.
     /// The rows, and the row each tool entry starts at, in order.
     private func transcriptRows(width: Int) -> (rows: [Row], work: [Int]) {
         if let loadError {
@@ -312,10 +313,12 @@ public struct SessionScreen: Equatable, Sendable {
         }
         var rows: [Row] = []
         var work: [Int] = []
+        var previous: TranscriptEntry.Kind?
         for entry in entries {
-            if !rows.isEmpty {
+            if !rows.isEmpty && !(entry.kind == .tool && previous == .tool) {
                 rows.append(.text(""))
             }
+            previous = entry.kind
             if entry.kind == .tool {
                 work.append(rows.count)
                 rows += Self.entryRows(entry, width: width, selected: selectedWork == work.count - 1)

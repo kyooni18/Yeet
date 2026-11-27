@@ -134,6 +134,22 @@ import Testing
         #expect(TranscriptEntry.toolIcon(name: "mcp_docs_search") == "\u{f013}")
     }
 
+    /// A tool row is titled by its kind, as the Rust view titles it, and consecutive tool calls stack with no blank row between.
+    @Test func consecutiveToolCallsStackUnderTheirKindTitles() {
+        let screen = SessionScreen(
+            sessionID: "s", title: "Tools", model: "",
+            entries: [
+                TranscriptEntry(.tool, "Command", status: "Failed", icon: "\u{f120}"),
+                TranscriptEntry(.tool, "MCP", status: "Completed", icon: "\u{f013}"),
+                TranscriptEntry(.assistant, "Done."),
+            ])
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 2).hasPrefix("  \u{f120} Command · Failed"))
+        #expect(canvas.text(row: 3).hasPrefix("  \u{f013} MCP · Completed"))
+        #expect(canvas.text(row: 4).trimmingCharacters(in: .whitespaces).isEmpty)
+        #expect(canvas.text(row: 5).hasPrefix("  Done."))
+    }
+
     /// A stored session that has messages but no transcript says the conversation is unavailable, as the Rust view does.
     @Test func storedSessionWithoutATranscriptIsUnavailable() {
         let screen = SessionScreen(sessionID: "s", title: "Restored", model: "", entries: [], storedMessageCount: 3)
