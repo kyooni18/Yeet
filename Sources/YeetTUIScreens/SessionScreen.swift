@@ -332,7 +332,7 @@ public struct SessionScreen: Equatable, Sendable {
         case .assistant:
             return ScreenText.wrap(entry.text, width: max(1, width)).map { Row.text($0) }
         case .tool:
-            let lead = "\(toolIcon) "
+            let lead = "\(entry.icon ?? Self.toolIcon) "
             let indent = String(repeating: " ", count: ScreenText.columns(of: lead))
             let text = entry.status.map { "\(entry.text) · \($0)" } ?? entry.text
             let style: ScreenLine.Style = selected ? .selected : .plain

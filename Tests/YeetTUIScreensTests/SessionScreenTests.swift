@@ -21,7 +21,7 @@ import Testing
         }
         #expect(TranscriptEntry.entries(from: items) == [
             TranscriptEntry(.user, "Fix the bug"),
-            TranscriptEntry(.tool, "Read Foo.swift"),
+            TranscriptEntry(.tool, "Read Foo.swift", icon: "\u{f013}"),
             TranscriptEntry(.assistant, "Done."),
         ])
     }
@@ -125,6 +125,13 @@ import Testing
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect(canvas.text(row: 22).hasPrefix("   ○ Ready  · Reading history"))
         #expect(canvas.text(row: 27).hasPrefix("7 lines below · Ctrl+End latest"))
+    }
+
+    /// A tool call's glyph follows its kind: a shell tool draws the terminal, a read draws the file, and an MCP call draws the gear.
+    @Test func toolRowsDrawTheGlyphOfTheirKind() {
+        #expect(TranscriptEntry.toolIcon(name: "functions.run_shell") == "\u{f120}")
+        #expect(TranscriptEntry.toolIcon(name: "read_file") == "\u{f15c}")
+        #expect(TranscriptEntry.toolIcon(name: "mcp_docs_search") == "\u{f013}")
     }
 
     /// Up selects the last tool row above the view and brings it to the top, with its status after a dot. The status row then
