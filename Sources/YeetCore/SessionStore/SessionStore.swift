@@ -13,10 +13,12 @@ public actor SessionStore {
         directory = configDirectory.appendingPathComponent("sessions", isDirectory: true)
     }
 
-    public func save(_ session: StoredSession) throws {
+    public func save(_ session: StoredSession) async throws {
         try withSessionLock(session.id, exclusive: true) {
             try saveUnlocked(session)
         }
+        // The transcript has committed and its locks are released, so memory capture runs now. It is best effort.
+        await captureMemory(session)
     }
 
     public func load(_ id: String) throws -> StoredSession {

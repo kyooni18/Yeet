@@ -17,7 +17,7 @@ public struct MemoryTarget: Equatable, Sendable {
 /// Records live in two attached rollback-journal databases: `shared.sqlite3` (schema `main`) and `local-only.sqlite3`
 /// (schema `protected`). Rollback journals rather than WAL are what let a privacy move commit atomically across both.
 public actor MemoryStore {
-    private let database: MemoryDatabase
+    let database: MemoryDatabase
 
     /// Opens the stores in an application-owned directory. Opening never starts a model, provider process, download, or
     /// network request.
@@ -271,7 +271,7 @@ public actor MemoryStore {
 // MARK: - Schema
 
 extension MemoryStore {
-    fileprivate static func schemaSQL(_ schema: String) -> String {
+    static func schemaSQL(_ schema: String) -> String {
         """
         CREATE TABLE IF NOT EXISTS \(schema).records (
             id TEXT PRIMARY KEY, revision INTEGER NOT NULL, workspace TEXT NOT NULL,
@@ -292,7 +292,7 @@ extension MemoryStore {
         """
     }
 
-    fileprivate static let sharedTablesSQL = """
+    static let sharedTablesSQL = """
         CREATE TABLE IF NOT EXISTS settings(workspace TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS capture_epochs(workspace TEXT PRIMARY KEY, since TEXT NOT NULL);
@@ -304,19 +304,19 @@ extension MemoryStore {
 // MARK: - Helpers
 
 extension MemoryStore {
-    fileprivate static func readSettings(_ database: MemoryDatabase, workspaceId: String) throws -> MemorySettings {
+    static func readSettings(_ database: MemoryDatabase, workspaceId: String) throws -> MemorySettings {
         let rows = try database.rows("SELECT body FROM settings WHERE workspace=?", [.text(workspaceId)])
         guard let body = sqlText(rows.first?.first) else { return MemorySettings() }
         return try MemorySettings(json: memoryJSON(parsing: body))
     }
 
-    fileprivate static func authorizeKind(_ database: MemoryDatabase, _ access: MemoryAccess, _ kind: MemoryKind) throws {
+    static func authorizeKind(_ database: MemoryDatabase, _ access: MemoryAccess, _ kind: MemoryKind) throws {
         guard !access.management else { return }
         let settings = try readSettings(database, workspaceId: access.workspaceId)
         guard settings.kind(kind).enabled else { throw MemoryError.disabled }
     }
 
-    fileprivate static func findRecord(_ database: MemoryDatabase, id: String) throws -> MemoryRecord? {
+    static func findRecord(_ database: MemoryDatabase, id: String) throws -> MemoryRecord? {
         for privacy in [Privacy.shared, .localOnly] {
             let rows = try database.rows("SELECT body FROM \(privacy.schema).records WHERE id=?", [.text(id)])
             if let body = sqlText(rows.first?.first) {
@@ -326,7 +326,7 @@ extension MemoryStore {
         return nil
     }
 
-    fileprivate static func managedRecord(
+    static func managedRecord(
         _ database: MemoryDatabase, _ access: MemoryAccess, id: String, revision: UInt64
     ) throws -> MemoryRecord {
         guard let record = try findRecord(database, id: id) else { throw MemoryError.notFound }
@@ -336,13 +336,13 @@ extension MemoryStore {
     }
 
     /// The dedup key: SHA-256 over the compact JSON `[scope, kind, source]`, the same bytes serde writes in Rust.
-    fileprivate static func sourceKey(scope: MemoryScope, kind: MemoryKind, source: MemorySource) -> String {
+    static func sourceKey(scope: MemoryScope, kind: MemoryKind, source: MemorySource) -> String {
         let bytes = JSONValue.array([.string(scope.key), .string(kind.rawValue), source.json]).compactData()
         return SessionFiles.digest(bytes)
     }
 
     /// Whether a source range is covered by a suppression in either database. A suppressed range never comes back.
-    fileprivate static func suppressed(_ database: MemoryDatabase, scope: MemoryScope, source: MemorySource) throws -> Bool {
+    static func suppressed(_ database: MemoryDatabase, scope: MemoryScope, source: MemorySource) throws -> Bool {
         let values: [SQLValue] = [
             .text(scope.key), .text(source.sessionId), .text(source.windowId),
             try sqlInteger(source.start), try sqlInteger(source.end),
@@ -359,7 +359,7 @@ extension MemoryStore {
 
     /// Suppresses every copy of the source range and clears the indexed chunks that overlap it. Keeps only the record named
     /// by `keepId`, which is how an edit's override survives its own suppression.
-    fileprivate static func suppressSource(_ database: MemoryDatabase, _ record: MemoryRecord, keep keepId: String?) throws {
+    static func suppressSource(_ database: MemoryDatabase, _ record: MemoryRecord, keep keepId: String?) throws {
         guard let source = record.source else { return }
         let startValue = try sqlInteger(source.start)
         let endValue = try sqlInteger(source.end)
@@ -382,7 +382,7 @@ extension MemoryStore {
         }
     }
 
-    fileprivate static func insertRecord(_ database: MemoryDatabase, _ record: MemoryRecord, sourceKey: String?) throws {
+    static func insertRecord(_ database: MemoryDatabase, _ record: MemoryRecord, sourceKey: String?) throws {
         try database.run("INSERT INTO \(record.privacy.schema).records VALUES (?,?,?,?,?,?)", [
             .text(record.id),
             try sqlInteger(record.revision),
@@ -394,7 +394,7 @@ extension MemoryStore {
         try insertDerived(database, record)
     }
 
-    fileprivate static func replaceRecord(_ database: MemoryDatabase, _ record: MemoryRecord) throws {
+    static func replaceRecord(_ database: MemoryDatabase, _ record: MemoryRecord) throws {
         try clearDerived(database, record.privacy, record.id)
         try database.run("UPDATE \(record.privacy.schema).records SET body=?,revision=? WHERE id=?", [
             .text(compactText(record.json)),
@@ -404,21 +404,21 @@ extension MemoryStore {
         try insertDerived(database, record)
     }
 
-    fileprivate static func insertDerived(_ database: MemoryDatabase, _ record: MemoryRecord) throws {
+    static func insertDerived(_ database: MemoryDatabase, _ record: MemoryRecord) throws {
         try database.run("INSERT INTO \(record.privacy.schema).search VALUES (?,?)",
                          [.text(record.id), .text(record.text)])
         try database.run("INSERT INTO \(record.privacy.schema).jobs VALUES (?,?,'pending')",
                          [.text(record.id), try sqlInteger(record.revision)])
     }
 
-    fileprivate static func clearDerived(_ database: MemoryDatabase, _ privacy: Privacy, _ id: String) throws {
+    static func clearDerived(_ database: MemoryDatabase, _ privacy: Privacy, _ id: String) throws {
         for table in ["search", "vectors", "jobs"] {
             try database.run("DELETE FROM \(privacy.schema).\(table) WHERE id=?", [.text(id)])
         }
     }
 
     /// Each word becomes a quoted FTS term, joined with AND. At most 32 words are used.
-    fileprivate static func ftsQuery(_ query: String) throws -> String {
+    static func ftsQuery(_ query: String) throws -> String {
         let terms = query.split(whereSeparator: \.isWhitespace).prefix(32).map {
             "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }
@@ -426,12 +426,12 @@ extension MemoryStore {
         return terms.joined(separator: " AND ")
     }
 
-    fileprivate static func sqlInteger(_ value: UInt64) throws -> SQLValue {
+    static func sqlInteger(_ value: UInt64) throws -> SQLValue {
         guard let number = Int64(exactly: value) else { throw MemoryError.invalid("memory offset is out of range") }
         return .integer(number)
     }
 
-    fileprivate static func sqlText(_ value: SQLValue?) -> String? {
+    static func sqlText(_ value: SQLValue?) -> String? {
         guard case .text(let text)? = value else { return nil }
         return text
     }
