@@ -17,3 +17,9 @@ Models are `provider/model`: `anthropic|claude-api`, `gemini`, `openai`, `openro
 - **Prompt cache**: `settings.promptCache` (default on): Anthropic auto cache marker; OpenAI `prompt_cache_key` when `run(..., cacheKey:)` is given (Yeet-compatible `yeet-v2-…`).
 - **Compaction**: `settings.compactAtTokens` (+ `keepRecentTokens`, `compactModel`); automatic before a model call, or call `h.compact(messages)`. Emits `.compacted`. Simplified plain-text summary (not Yeet's JSON checkpoint).
 All of these are also readable from `config.json` (`promptCache`, `compactAtTokens`, `keepRecentTokens`, `compactModel`, `pricing`).
+
+## Built-in tools
+`h.useBuiltinTools(Workspace(path: "/project"))` adds `read_file`, `list_dir`, `grep`, `shell`, and (unless `allowWrites = false`) `write_file`, `edit_file`.
+- Paths are confined to the workspace root (symlinks resolved via `realpath`); writes under `.git`/`.yeet` are refused.
+- `shell` runs `/bin/zsh -c` in the root under macOS Seatbelt by default (`sandboxShell`): writes only inside the workspace and tmp, `.git`/`.yeet` read-only, no network. Timeout (default 120 s, max 600), output capped at 64 KiB, cancelled with the consuming task. Combine with `toolGate` for approval policy.
+- Not included (Yeet has them): shell command-policy classifier, semantic/tree-sitter edits, apply_file_edits batching, web search, MCP, sub-agents.

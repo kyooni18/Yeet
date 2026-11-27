@@ -107,3 +107,18 @@ struct Summarizer: Provider {
     func models() async throws -> [ModelInfo] { [] }
     func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
 }
+
+@Suite struct LiveToolsTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["YEETCORE_LIVE"] != nil))
+    func liveBuiltinTools() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yc-live-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let h = Harness(settings: .init(), settingsDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".yeet"))
+        h.update { $0.maxTokens = 400 }
+        h.useBuiltinTools(Workspace(root: dir))
+        let (text, r) = try await h.complete("Write hello.txt containing 'hi', then run `wc -c hello.txt` with the shell and report the count.",
+                                             model: "claude-api/claude-haiku-5-5", system: "Be terse.")
+        print("LIVETOOLS turns=\(r.turns) text=\(text) file=\((try? String(contentsOf: dir.appendingPathComponent("hello.txt"))) ?? "nil")")
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("hello.txt").path))
+    }
+}
