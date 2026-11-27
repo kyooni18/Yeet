@@ -21,13 +21,13 @@ enum WorkspacePaths {
     /// Nil when `root` has no readable HEAD. Only the modification time is approximate on Windows; see `entryInfo`.
     static func revision(root: URL) -> String? {
         let repo = Workspace.canonical(root).path
-        guard let headOutput = Git.run(["rev-parse", "HEAD"], in: repo), headOutput.status == 0,
+        guard let headOutput = GitProcess.run(["rev-parse", "HEAD"], in: repo), headOutput.status == 0,
               let headText = String(data: headOutput.stdout, encoding: .utf8) else { return nil }
         let head = headText.trimmingCharacters(in: .whitespacesAndNewlines)
         if head.isEmpty { return nil }
 
-        guard let diff = Git.run(["diff", "--binary", "HEAD", "--", "."], in: repo),
-              let status = Git.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: repo) else { return nil }
+        guard let diff = GitProcess.run(["diff", "--binary", "HEAD", "--", "."], in: repo),
+              let status = GitProcess.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: repo) else { return nil }
         if diff.status != 0 || status.status != 0 { return head }
         if diff.stdout.isEmpty && status.stdout.isEmpty { return head }
 
@@ -136,42 +136,5 @@ enum WorkspacePaths {
             : nil
         return EntryInfo(isRegular: isRegular, size: UInt64(max(info.st_size, 0)), modifiedNanos: modifiedNanos)
         #endif
-    }
-
-    /// Runs `git` for fingerprints. Nil when no `git` executable is found on `PATH` or it cannot start.
-    private enum Git {
-        struct Output {
-            let status: Int32
-            let stdout: Data
-        }
-
-        static func run(_ arguments: [String], in directory: String) -> Output? {
-            guard let executable = locate() else { return nil }
-            let process = Process()
-            let pipe = Pipe()
-            process.executableURL = executable
-            process.arguments = ["-C", directory] + arguments
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-            do {
-                try process.run()
-            } catch {
-                return nil
-            }
-            // Read stdout before waiting, so a large diff cannot fill the pipe and stall git.
-            let stdout = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return Output(status: process.terminationStatus, stdout: stdout)
-        }
-
-        private static func locate() -> URL? {
-            let name = "git" + Platform.executableSuffix
-            let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
-            return path.components(separatedBy: Platform.pathListSeparator)
-                .filter { !$0.isEmpty }
-                .map { URL(fileURLWithPath: $0).appendingPathComponent(name) }
-                .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-        }
     }
 }

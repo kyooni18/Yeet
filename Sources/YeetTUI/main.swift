@@ -132,8 +132,10 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
 }
 
 // The Home shows the directory as the shell reports it, as the Rust Home does, while the store keys sessions by the resolved path.
+let homeWorkspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 var home = HomeScreen(
-    workspace: URL(fileURLWithPath: FileManager.default.currentDirectoryPath), sessions: sessions, loadError: loadError)
+    workspace: homeWorkspace, sessions: sessions, loadError: loadError,
+    git: GitSnapshot.load(workspace: homeWorkspace))
 var session: SessionScreen?
 var live: LiveRun?
 draw(home: home, session: session)
@@ -153,6 +155,8 @@ loop: while true {
             if let refreshed = try? await store.list(workspace: workspace) {
                 home.replaceSessions(refreshed)
             }
+            // A finished run may have edited files, so the Home's changed files are read again.
+            home.replaceGit(GitSnapshot.load(workspace: homeWorkspace))
             if session?.sessionID == outcome.sessionID {
                 if let stored = try? await store.load(outcome.sessionID) {
                     session?.setTranscript(TranscriptEntry.entries(from: stored.conversation))
@@ -211,6 +215,10 @@ loop: while true {
             if home.handle(key) {
                 await stopLiveRun(runner)
                 break loop
+            }
+            // `r` in the rail reads the git state again.
+            if home.takeRefreshRequest() {
+                home.replaceGit(GitSnapshot.load(workspace: homeWorkspace))
             }
             if let prompt = home.takeSubmitRequest() {
                 let sink = mailbox

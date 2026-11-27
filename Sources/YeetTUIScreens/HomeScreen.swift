@@ -50,11 +50,11 @@ public struct Caret: Equatable, Sendable {
 /// row under them, laid out as the Rust Home view lays them out below 110 columns. The screen holds no terminal state. A key
 /// changes it, and the caller redraws the canvas it returns.
 public struct HomeScreen: Equatable, Sendable {
-    /// The repository line of the overview. The screen does not read git yet, so it reports the workspace as not a repository.
-    static let repositoryLine = "local · Git status unavailable"
-    /// The Nerd Font glyphs the Rust Home draws: the home tab's icon, and the chat icon that marks each session.
+    /// The Nerd Font glyphs the Rust Home draws: the home tab's icon, the chat icon that marks each session, and the diff icon
+    /// that marks each changed file.
     static let homeIcon = "\u{f015}"
     static let sessionIcon = "\u{f27a}"
+    static let diffIcon = "\u{f407}"
     /// Below this width the tab bar leaves out the session tab, as the Rust tab bar does.
     private static let narrowWidth = 70
 
@@ -77,14 +77,19 @@ public struct HomeScreen: Equatable, Sendable {
     public var notice: String?
     /// The session the session tab shows. The tab shows its saved title, or "New conversation" when it has none.
     public var sessionTabID: String?
+    /// The git state of the workspace, or nil before it has been read. A read that failed carries git's own message.
+    public private(set) var git: GitSnapshot?
+    /// Whether `r` asked for a fresh git read. The caller takes it with `takeRefreshRequest`, which clears it.
+    public private(set) var refreshRequested = false
 
-    public init(workspace: URL, sessions: [SessionSummary], loadError: String? = nil) {
+    public init(workspace: URL, sessions: [SessionSummary], loadError: String? = nil, git: GitSnapshot? = nil) {
         let name = workspace.lastPathComponent
         self.workspaceName = name.isEmpty ? workspace.path : name
         self.location = Self.displayPath(workspace.path)
         self.sessions = sessions
         self.loadError = loadError
         self.selection = sessions.isEmpty ? nil : 0
+        self.git = git
     }
 
     public var selectedSession: SessionSummary? {
@@ -101,6 +106,17 @@ public struct HomeScreen: Equatable, Sendable {
     public mutating func takeSubmitRequest() -> String? {
         defer { submitRequest = nil }
         return submitRequest
+    }
+
+    /// Whether a fresh git read was asked for, once. The caller reads git again when it is true.
+    public mutating func takeRefreshRequest() -> Bool {
+        defer { refreshRequested = false }
+        return refreshRequested
+    }
+
+    /// Swaps in a fresh git read. The highlight, the draft and focus stay.
+    public mutating func replaceGit(_ git: GitSnapshot) {
+        self.git = git
     }
 
     /// Empties the composer. The caller clears it once a send has started, so a refused send keeps its text.
@@ -184,7 +200,9 @@ public struct HomeScreen: Equatable, Sendable {
             }
         case .character("q"), .character("Q"):
             return true
-        // Refresh (r) and the tab bar are not wired yet.
+        case .character("r"):
+            refreshRequested = true
+        // The tab bar is not wired yet.
         default:
             break
         }
@@ -211,6 +229,7 @@ public struct HomeScreen: Equatable, Sendable {
         case heading(String)
         case message(String)
         case session(Int)
+        case change(Int)
         case gap
     }
 
@@ -225,10 +244,34 @@ public struct HomeScreen: Equatable, Sendable {
         }
         rows += [
             .gap, .heading("Recent views"), .message("No views opened yet"), .gap,
-            .heading("Agent tasks"), .message("No agent tasks"), .gap,
-            .heading("Changed files"), .message("Git status unavailable"),
+            .heading("Agent tasks"), .message("No agent tasks"), .gap, .heading("Changed files"),
         ]
+        // The changed files come last. Git's own message replaces them when the read failed, and an empty tree says so.
+        switch git {
+        case nil:
+            rows.append(.message("Git status unavailable"))
+        case let git? where git.message != nil:
+            rows.append(.message(git.message ?? ""))
+        case let git? where git.changes.isEmpty:
+            rows.append(.message("Working tree clean"))
+        case let git?:
+            rows += git.changes.indices.map { ActivityRow.change($0) }
+        }
         return rows
+    }
+
+    /// The changed files, or none before the workspace has been read.
+    private var changes: [GitSnapshot.Change] {
+        git?.changes ?? []
+    }
+
+    /// The repository part of the overview: the branch, or "local" when there is none, then the working tree's state. A read
+    /// that failed, or no read at all, reports the status as unavailable.
+    private var repositoryLine: String {
+        let branch = git.flatMap { $0.branch.isEmpty ? nil : $0.branch } ?? "local"
+        guard let git, git.message == nil else { return "\(branch) · Git status unavailable" }
+        let status = git.changes.isEmpty ? "working tree clean" : "\(git.changes.count) changed"
+        return "\(branch) · \(status)"
     }
 
     /// The title on the session tab: the saved title of the session it shows, or "New conversation" when there is none.
@@ -265,7 +308,7 @@ public struct HomeScreen: Equatable, Sendable {
         guard height >= 3, width >= 8 else { return }
         let inner = width - 4
         put("Overview", row: top, column: 2, width: inner, into: &canvas, style: .bold)
-        put("\(workspaceName) · \(Self.repositoryLine)", row: top + 1, column: 2, width: inner, into: &canvas, style: .muted)
+        put("\(workspaceName) · \(repositoryLine)", row: top + 1, column: 2, width: inner, into: &canvas, style: .muted)
 
         let usage = height >= 16 ? 4 : 0
         let capacity = max(0, height - usage - 3)
@@ -281,6 +324,8 @@ public struct HomeScreen: Equatable, Sendable {
                 put(message, row: line, column: 2, width: inner, into: &canvas, style: .muted)
             case .session(let session):
                 drawSessionRow(session, row: line, width: inner, into: &canvas, now: now)
+            case .change(let change):
+                drawChangeRow(change, row: line, width: inner, into: &canvas)
             case .gap:
                 break
             }
@@ -307,6 +352,21 @@ public struct HomeScreen: Equatable, Sendable {
         let titleWidth = max(0, width - ageWidth - 5)
         canvas.write(ScreenText.fit(session.title, titleWidth), row: row, column: 5, style: style)
         canvas.write(ScreenText.fit(age, ageWidth), row: row, column: 2 + width - ageWidth, style: selected ? style : .muted)
+    }
+
+    /// One changed file: the diff icon at column 2 and the path at column 5. The right edge shows the added and removed lines,
+    /// or the porcelain status when the counts are unavailable, and the path is clipped before it. The Rust Home colors the
+    /// counts green and red, which a terminal without color draws plain.
+    private func drawChangeRow(_ index: Int, row: Int, width: Int, into canvas: inout ScreenCanvas) {
+        let change = changes[index]
+        canvas.write(Self.diffIcon, row: row, column: 2)
+        let right = change.stats.map { "+\($0.added) \u{2212}\($0.removed)" } ?? change.status
+        let rightWidth = min(ScreenText.columns(of: right), width / 2)
+        let titleWidth = max(0, width - rightWidth - 5)
+        canvas.write(ScreenText.fit(change.path, titleWidth), row: row, column: 5)
+        canvas.write(
+            String(ScreenText.head(Substring(right), columns: rightWidth)), row: row, column: 2 + width - rightWidth,
+            style: .muted)
     }
 
     /// The inspector of the highlighted session: its title, its age, its details, and the button that opens it. With no

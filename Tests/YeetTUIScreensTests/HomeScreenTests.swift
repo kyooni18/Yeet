@@ -154,7 +154,10 @@ import Testing
                 id: "c", title: "Empty session", model: "m",
                 updatedAt: SessionTimestamp(unixSeconds: updated - 169_200, nanoseconds: 0), messageCount: 0),
         ]
-        let screen = HomeScreen(workspace: URL(fileURLWithPath: "/work/workspace"), sessions: sessions)
+        let git = GitSnapshot(
+            workspace: "/work/workspace", root: "/work/workspace", branch: "",
+            changes: [], message: "fatal: not a git repository (or any of the parent directories): .git")
+        let screen = HomeScreen(workspace: URL(fileURLWithPath: "/work/workspace"), sessions: sessions, git: git)
         let canvas = screen.canvas(width: 100, height: 29, now: now)
         func text(_ row: Int) -> String { canvas.text(row: row) }
         // The activity pane is the first 55 columns and the inspector starts at column 57.
@@ -169,6 +172,7 @@ import Testing
         #expect(trimmed(2) == "workspace · local · Git status unavailable")
         #expect(trimmed(8) == "Recent views")
         #expect(trimmed(14) == "Changed files")
+        #expect(trimmed(15) == "fatal: not a git repository (or any of the parent …")
         #expect(trimmed(23) == "Provider usage not reported")
         #expect(trimmed(25) == "Usage details →")
         #expect(inspector(3) == "Fix the parser")
@@ -182,5 +186,26 @@ import Testing
         #expect(trimmed(27) == "+  Ask Yeet...")
         #expect(String(text(27).dropFirst(95).prefix(1)) == "→")
         #expect(text(28).hasPrefix(" /work/workspace"))
+    }
+
+    /// A changed file shows the diff icon and its path, with the added and removed lines at the right edge. A file without
+    /// line counts shows its status there, and the overview counts the changes.
+    @Test func changedFilesShowTheirLineCounts() {
+        let git = GitSnapshot(
+            workspace: "/work/demo", root: "/work/demo", branch: "main",
+            changes: [
+                .init(path: "Sources/App.swift", previousPath: nil, status: " M", stats: .init(added: 27, removed: 8)),
+                .init(path: "logo.png", previousPath: nil, status: "??", stats: nil),
+            ],
+            message: nil)
+        let screen = HomeScreen(workspace: Self.workspace, sessions: [], git: git)
+        let canvas = screen.canvas(width: 100, height: 29)
+        func left(_ row: Int) -> String { String(canvas.text(row: row).prefix(55)).trimmingCharacters(in: .whitespaces) }
+
+        #expect(left(2) == "demo · main · 2 changed")
+        #expect(canvas.text(row: 13).hasPrefix("  \u{f407}  Sources/App.swift"))
+        #expect(left(13).hasSuffix("+27 \u{2212}8"))
+        #expect(left(14).hasPrefix("\u{f407}  logo.png"))
+        #expect(left(14).hasSuffix("??"))
     }
 }
