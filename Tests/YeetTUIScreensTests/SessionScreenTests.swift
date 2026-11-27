@@ -26,10 +26,11 @@ import Testing
         ])
     }
 
-    /// The transcript rows of a 40 by 12 terminal, trimmed: four rows between the top margin and the chip.
+    /// The transcript rows of a 40 by 12 terminal, trimmed: four rows between the top margin and the chip. The scrollbar's
+    /// column, the last two columns of the text's margin, is left out.
     private func visible(_ screen: SessionScreen) -> [String] {
         let canvas = screen.canvas(width: 40, height: 12, location: "", diffTitles: [])
-        return (2..<6).map { canvas.text(row: $0).trimmingCharacters(in: .whitespaces) }
+        return (2..<6).map { String(canvas.text(row: $0).prefix(38)).trimmingCharacters(in: .whitespaces) }
     }
 
     /// The view follows the newest line, scrolls back by line, page and top, and returns to the newest line at the end.
@@ -103,5 +104,14 @@ import Testing
         #expect(canvas.text(row: 25).hasPrefix("  +"))
         #expect(canvas.text(row: 25).trimmingCharacters(in: .whitespaces).hasSuffix("→"))
         #expect(canvas.text(row: 0).hasPrefix(" "))
+    }
+
+    /// A transcript longer than the view shows a scrollbar past the text: a `│` track, and the `┃` thumb at the newest end.
+    @Test func longTranscriptShowsTheScrollbarAtTheNewestEnd() {
+        let screen = SessionScreen(
+            sessionID: "s", title: "Long", model: "", entries: (1...21).map { TranscriptEntry(.assistant, "line \($0)") })
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect((2...11).allSatisfy { Array(canvas.text(row: $0))[98] == "│" })
+        #expect((12...21).allSatisfy { Array(canvas.text(row: $0))[98] == "┃" })
     }
 }

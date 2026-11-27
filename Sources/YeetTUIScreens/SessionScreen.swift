@@ -109,9 +109,11 @@ public struct SessionScreen: Equatable, Sendable {
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
         } else {
-            for (index, row) in visibleRows(width: transcriptWidth, capacity: capacity).enumerated() {
+            let rows = transcriptRows(width: transcriptWidth)
+            for (index, row) in visibleRows(rows, capacity: capacity).enumerated() {
                 draw(row, into: &canvas, top: Self.transcriptTop + index, left: 2, width: transcriptWidth)
             }
+            drawScrollbar(into: &canvas, column: width - 2, top: Self.transcriptTop, capacity: capacity, total: rows.count)
         }
         if !model.isEmpty, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
@@ -179,11 +181,37 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// The rows the transcript shows: the window of `capacity` rows that ends `scrollBack` rows above the newest, and never
     /// above the first row.
-    private func visibleRows(width: Int, capacity: Int) -> [Row] {
-        let rows = transcriptRows(width: width)
+    private func visibleRows(_ rows: [Row], capacity: Int) -> ArraySlice<Row> {
         let end = rows.count - min(scrollBack, max(0, rows.count - capacity))
         let start = max(0, end - capacity)
-        return Array(rows[start..<end])
+        return rows[start..<end]
+    }
+
+    /// The transcript's scrollbar, in the column past the text: a `│` track with a `┃` thumb, drawn only when the transcript
+    /// runs past the view. The thumb is placed as the Rust view's ratatui scrollbar places it.
+    private func drawScrollbar(into canvas: inout ScreenCanvas, column: Int, top: Int, capacity: Int, total: Int) {
+        let maxScroll = max(0, total - capacity)
+        guard maxScroll > 0, capacity > 0, column >= 0 else { return }
+        let position = maxScroll - min(scrollBack, maxScroll)
+        let thumb = Self.thumb(track: capacity, contentLength: maxScroll + 1, position: position, viewport: capacity)
+        for index in 0..<capacity {
+            let inThumb = index >= thumb.start && index < thumb.start + thumb.length
+            canvas.write(inThumb ? "┃" : "│", row: top + index, column: column, maxWidth: 1)
+        }
+    }
+
+    /// The thumb of a scrollbar `track` rows long, as ratatui computes it: its size is the viewport's share of the content,
+    /// and it spans at least one row, with its start on the track.
+    private static func thumb(track: Int, contentLength: Int, position: Int, viewport: Int) -> (start: Int, length: Int) {
+        let trackLength = Double(track)
+        let maxPosition = Double(max(0, contentLength - 1))
+        let start = min(max(Double(position), 0), maxPosition)
+        let maxViewportPosition = maxPosition + Double(viewport)
+        let thumbStart = (start * trackLength / maxViewportPosition).rounded()
+        let thumbEnd = ((start + Double(viewport)) * trackLength / maxViewportPosition).rounded()
+        let startRow = Int(min(max(thumbStart, 0), trackLength - 1))
+        let endRow = Int(min(max(thumbEnd, 0), trackLength))
+        return (startRow, max(endRow - startRow, 1))
     }
 
     /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries.
