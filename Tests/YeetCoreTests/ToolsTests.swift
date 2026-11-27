@@ -68,6 +68,11 @@ final class Env: @unchecked Sendable {
         #expect(await edit(["patch": "*** Begin Patch\n*** Update File: f.swift\n@@\n-nonexistent line\n+x\n*** End Patch"]).text.contains("did not match the file"))
         #expect(await edit(["patch": "*** Begin Patch\n*** Update File: f.swift\n*** Move to: moved.swift\n*** End Patch"]).isError == false && FileManager.default.fileExists(atPath: e.ws.root.appendingPathComponent("moved.swift").path))
         #expect(await edit(["patch": "*** Begin Patch\n*** Delete File: moved.swift\n*** End Patch"]).isError == false && !FileManager.default.fileExists(atPath: e.ws.root.appendingPathComponent("moved.swift").path))
+        try FileManager.default.createDirectory(at: e.ws.root.appendingPathComponent("dir"), withIntermediateDirectories: true)
+        let delDir = await edit(["changes": [["path": "dir", "fileOp": ["kind": "delete"]]]])
+        let delRoot = await edit(["changes": [["path": ".", "fileOp": ["kind": "delete"]]]])
+        #expect(delDir.text.contains("regular files") && delRoot.isError && FileManager.default.fileExists(atPath: e.ws.root.path))
+        #expect(!ShellPolicy.isReadOnlyInspection("git grep -Oless foo") && !ShellPolicy.isReadOnlyInspection("git grep --open-files-in-pager=x foo"))
         #expect(await edit(["changes": [["path": ".git/x", "fileOp": ["kind": "create", "text": "z"]]]]).text.contains("read-only"))
         #expect(await edit(["changes": [["path": "n/new.txt", "snapshot": "r_stale", "edits": [["kind": "replaceText", "oldText": "hello", "newText": "x"]]]]]).text.contains("not the current revision"))
     }

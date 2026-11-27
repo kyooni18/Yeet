@@ -339,6 +339,11 @@ extension BuiltinTools {
                 guard FileManager.default.fileExists(atPath: url.path) else {
                     throw FileKit.Err("\(rel) does not exist. Relative paths resolve from the workspace root; to make a new file use fileOp:{kind:\"create\",text:\"...\"}.")
                 }
+                var isDirectory: ObjCBool = false
+                if url.path == ws.root.path || (FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue && (op == "delete" || op == "move")) {
+                    throw FileKit.Err("\(rel) is a directory (or the workspace root); delete and move only apply to regular files.")
+                }
+                if FileKit.isLink(url) && (op == "delete" || op == "move") { throw FileKit.Err("\(rel) is a symbolic link; delete and move only apply to regular files.") }
                 if op == "delete" { pending.append(.init(remove: url, info: ["path": rel, "operation": "delete"])); continue }
                 var dest = url
                 if op == "move" {

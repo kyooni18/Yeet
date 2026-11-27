@@ -177,7 +177,7 @@ public enum ShellPolicy {
         case "rg": return !args.contains { $0.hasPrefix("--pre") || $0 == "-z" || $0.hasPrefix("--search-zip") || $0.hasPrefix("--hostname-bin") }
         case "find": return !args.contains { ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"].contains($0) }
         case "git":
-            if args.contains(where: { $0 == "-c" || $0.hasPrefix("--config-env") || $0.hasPrefix("--output") || $0 == "--ext-diff" || $0.hasPrefix("--exec-path") || $0.hasPrefix("--upload-pack") }) { return false }
+            if args.contains(where: { $0 == "-c" || $0.hasPrefix("--config-env") || $0.hasPrefix("--output") || $0 == "--ext-diff" || $0.hasPrefix("--exec-path") || $0.hasPrefix("--upload-pack") || $0.hasPrefix("-O") || $0.hasPrefix("--open-files-in-pager") || $0 == "--textconv" || $0.hasPrefix("--paginate") || $0 == "-p" && false }) { return false }
             return ["status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "grep"].contains(args.first ?? "")
         case "command": return args.first == "-v"
         default: return false
