@@ -13,6 +13,12 @@ public struct Workspace: Sendable {
     /// nil ⇒ restricted commands are refused. Set `enforceShellPolicy = false` to disable the classifier.
     public var approveRestricted: (@Sendable (_ command: String, _ operation: String) async -> Bool)?
     public var enforceShellPolicy = true
+    /// `.allowlist` ⇒ approval for anything not recognised as read-only inspection (stricter than Yeet's denylist).
+    public var shellPolicyMode: ShellPolicy.Mode = .denylist
+    func requiresApproval(_ command: String) -> String? {
+        if let op = ShellPolicy.restrictedOperation(command) { return op }
+        return shellPolicyMode == .allowlist && !ShellPolicy.isReadOnlyInspection(command) ? "command not recognised as read-only" : nil
+    }
     public var maxOutputBytes = 64 * 1024
     public var maxReadBytes = 256 * 1024
     public init(root: URL) { self.root = Self.canonical(root) }
@@ -46,9 +52,11 @@ public struct Workspace: Sendable {
 }
 
 public enum BuiltinTools {
-    /// read_file, list_dir, grep, shell — plus write_file and edit_file when `allowWrites`.
-    public static func all(_ ws: Workspace) -> [Tool] {
-        [readFile(ws), listDir(ws), grep(ws), shell(ws)] + (ws.allowWrites ? [writeFile(ws), editFile(ws)] : [])
+    /// read_file, list_dir, grep, run_shell, shell_job — plus write_file and edit_file when `allowWrites`.
+    /// Pass the same `jobs` registry you keep (e.g. `Harness.shellJobs`) so background jobs are tracked and cleaned up.
+    public static func all(_ ws: Workspace, jobs: ShellJobs? = nil) -> [Tool] {
+        let j = jobs ?? ShellJobs(workspace: ws)
+        return [readFile(ws), listDir(ws), grep(ws), runShell(ws, j), shellJob(j)] + (ws.allowWrites ? [writeFile(ws), editFile(ws)] : [])
     }
 
     static func str(_ a: JSON, _ k: String) -> String? { a[k]?.string }
@@ -137,37 +145,6 @@ public enum BuiltinTools {
         }
     }
 
-    public static func shell(_ ws: Workspace) -> Tool {
-        Tool("shell", "Run one command (bash syntax) in the workspace root. Output is combined stdout/stderr, head+tail truncated; the exit code is appended. "
-             + "The shell starts clean and non-interactive; only the working directory (always the workspace root) is fixed, so never prefix `cd <dir> &&`. "
-             + "Commands run without pagers or prompts (PAGER=cat, GIT_EDITOR=true, GIT_TERMINAL_PROMPT=0)."
-             + (ws.sandboxShell ? " Runs sandboxed: writes only inside the workspace (never .git/.yeet), no network." : ""),
-             parameters: .object(["command": .string("Command line"), "timeout_seconds": .optional(.integer("Hard timeout, default \(Int(ws.shellTimeout)), max 600"))])) { (a: JSON) in
-            let cmd = str(a, "command") ?? ""
-            if ws.enforceShellPolicy, let op = ShellPolicy.restrictedOperation(cmd) {
-                guard let approve = ws.approveRestricted, await approve(cmd, op) else {
-                    throw Workspace.Denied(description: "Command requires approval (\(op)) and was not run.")
-                }
-            }
-            let timeout = min(Double(a["timeout_seconds"]?.int ?? Int(ws.shellTimeout)), 600)
-            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("yeet-scratch-" + UUID().uuidString)
-            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: scratch) }
-            let sandboxScratch = Workspace.canonical(scratch)
-            var exe = "/bin/bash", args = ["--noprofile", "--norc", "-c", cmd]
-            var env = nonInteractiveEnv(pty: false)
-            if ws.sandboxShell {
-                exe = "/usr/bin/sandbox-exec"; args = ["-p", seatbelt(ws, scratch: sandboxScratch), "/bin/bash", "--noprofile", "--norc", "-c", cmd]
-                env = sandboxEnv(ws, scratch: sandboxScratch).merging(env) { $1 }
-            } else { env = ProcessInfo.processInfo.environment.merging(env) { $1 } }
-            let r = await Proc.run(exe, args, cwd: ws.root, env: env, timeout: timeout, maxBytes: ws.maxOutputBytes)
-            if r.timedOut {
-                return "Shell command timed out after \(Int(timeout)) seconds. Partial output (tail; \(r.total) bytes):\n\(r.output)\nFor long-running work, run it in the background with output redirected to a file."
-            }
-            return r.output + "\n[exit \(r.status)]"
-        }
-    }
-
     // MARK: Sandbox (spec Ch06 §2.3, §2.7, §2.9)
 
     static func trustedRoots() -> [String] {
@@ -180,7 +157,7 @@ public enum BuiltinTools {
 
     /// Yeet's macOS profile: deny default + system.sb; read-only trusted tool roots; writable scratch;
     /// workspace read, and write except any `.git`/`.yeet` path component.
-    static func seatbelt(_ ws: Workspace, scratch: URL) -> String {
+    static func seatbelt(_ ws: Workspace, scratch: URL, allowWrite: Bool? = nil) -> String {
         func e(_ s: String) -> String { s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
         var p = ["(version 1)", "(deny default)", "(import \"system.sb\")", "(allow process-exec)", "(allow process-fork)",
                  "(allow signal (target self))", "(allow file-read-metadata file-test-existence)"]
@@ -191,7 +168,7 @@ public enum BuiltinTools {
         let root = e(ws.root.path)
         p.append("(allow file-read-metadata file-test-existence (path-ancestors \"\(root)\"))")
         p.append("(allow file-read* file-test-existence file-map-executable (subpath \"\(root)\"))")
-        if ws.allowWrites {
+        if allowWrite ?? ws.allowWrites {
             p.append("(allow file-write* (require-all (subpath \"\(root)\") (require-not (regex #\"/\\.(git|yeet)(/|$)\"))))")
         }
         return p.joined(separator: "\n")
@@ -204,14 +181,14 @@ public enum BuiltinTools {
     }
 
     /// Sandboxed runs get ONLY this environment (HOME is the scratch dir).
-    static func sandboxEnv(_ ws: Workspace, scratch: URL) -> [String: String] {
+    static func sandboxEnv(_ ws: Workspace, scratch: URL, cwd: URL? = nil) -> [String: String] {
         var path: [String] = []
         for r in trustedRoots() {
             if r.hasSuffix("bin") || r.hasSuffix("sbin") { path.append(r) }
             else if r == "/opt/homebrew" || r == "/usr/local" { path += [r + "/bin", r + "/sbin"] }
         }
         var e = ["HOME": scratch.path, "TMPDIR": scratch.path + "/", "PATH": path.joined(separator: ":"), "LANG": "en_US.UTF-8",
-                 "TERM": "dumb", "YEET_SANDBOX": "1", "PWD": ws.root.path]
+                 "TERM": "dumb", "YEET_SANDBOX": "1", "PWD": (cwd ?? ws.root).path]
         for (k, d) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] where FileManager.default.fileExists(atPath: NSHomeDirectory() + "/" + d) {
             e[k] = NSHomeDirectory() + "/" + d
         }
@@ -276,9 +253,15 @@ enum Proc {
 }
 
 extension Harness {
-    /// Adds the built-in tools (`read_file`, `list_dir`, `grep`, `shell`, `write_file`, `edit_file`) for `workspace`.
+    /// Adds the built-in tools for `workspace`. Background shell jobs are tracked in `shellJobs` and killed
+    /// (whole process groups) when the harness is deallocated or `shutdownShellJobs()` is called.
     public func useBuiltinTools(_ workspace: Workspace) {
-        let names = Set(BuiltinTools.all(workspace).map(\.name))
-        tools = tools.filter { !names.contains($0.name) } + BuiltinTools.all(workspace)
+        shellJobs?.shutdown()
+        let jobs = ShellJobs(workspace: workspace)
+        shellJobs = jobs
+        let built = BuiltinTools.all(workspace, jobs: jobs)
+        let names = Set(built.map(\.name))
+        tools = tools.filter { !names.contains($0.name) } + built
     }
+    public func shutdownShellJobs() { shellJobs?.shutdown() }
 }

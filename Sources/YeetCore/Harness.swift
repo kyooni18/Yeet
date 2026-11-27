@@ -100,6 +100,8 @@ public final class Harness: @unchecked Sendable {
     private var keys: [String: String] = [:]
     private var injected: [String: any Provider] = [:]
     private var directory: URL?
+    /// Registry of shell jobs started by the built-in `run_shell` tool (set by `useBuiltinTools`).
+    public internal(set) var shellJobs: ShellJobs?
     private var _usage = Usage.zero
     private var _usageByModel: [String: Usage] = [:]
     private let session: URLSession
@@ -113,6 +115,8 @@ public final class Harness: @unchecked Sendable {
         if settingsDirectory != nil { try? reload() }
         for (k, v) in apiKeys { keys[k] = v }
     }
+
+    deinit { shellJobs?.shutdown() }
 
     /// Re-reads the settings directory. File values overlay `Settings`; hand-set keys are kept.
     public func reload() throws {

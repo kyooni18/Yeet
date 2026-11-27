@@ -15,7 +15,7 @@ public enum ShellPolicy {
     static let dependencyTools: Set<String> = ["npm", "pnpm", "yarn", "bun", "cargo", "pip", "pip3", "gem", "brew"]
     static let dependencyMutating: Set<String> = ["add", "install", "uninstall", "remove", "rm", "update", "upgrade", "link", "unlink", "publish", "pack", "prune", "dedupe"]
     static let wrappers: [String: Set<String>] = [
-        "command": [], "exec": [], "nohup": [], "time": [], "builtin": [],
+        "command": [], "exec": ["-a"], "nohup": [], "time": [], "builtin": [],
         "env": ["-u", "-C", "--unset", "--chdir"], "nice": ["-n"],
         "sudo": ["-u", "-g", "-C", "-D", "-h", "-p", "-U"], "doas": ["-u", "-g", "-C", "-D", "-h", "-p", "-U"],
         "timeout": ["-s", "-k", "--signal", "--kill-after"], "xargs": ["-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"],
@@ -24,6 +24,10 @@ public enum ShellPolicy {
     static let keywords: Set<String> = ["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "in", "function", "select", "{", "}", "!", "time"]
 
     // MARK: Public API
+
+    /// Approval rule used by `run_shell`: `.denylist` (Yeet-compatible) flags known-mutating operations;
+    /// `.allowlist` additionally requires approval for anything that is not a recognised read-only inspection.
+    public enum Mode: Sendable { case denylist, allowlist }
 
     /// First operation needing approval (e.g. `rm`, `git push`, `npm install`, `sed -i`), or nil.
     public static func restrictedOperation(_ command: String) -> String? { restricted(command, 0) }
@@ -47,6 +51,12 @@ public enum ShellPolicy {
             }
         }
         return nil
+    }
+
+    static func isSearchCommand(_ c: String) -> Bool {
+        let w = commandWords(c)
+        guard let f = w.first else { return false }
+        return ["grep", "egrep", "fgrep", "rg"].contains(f) || (f == "git" && w.dropFirst().first == "grep")
     }
 
     static func isAssignment(_ w: String) -> Bool {
@@ -79,7 +89,12 @@ public enum ShellPolicy {
     }
 
     static func classify(_ words: [Word], _ stdin: String?, _ depth: Int) -> String? {
+        // `env -S` / `--split-string` re-parses a string as a command line: not analysable here.
+        if let e = words.firstIndex(where: { base($0.text) == "env" }),
+           words[(e + 1)...].contains(where: { $0.text == "-S" || $0.text.hasPrefix("--split-string") || ($0.text.hasPrefix("-") && !$0.text.hasPrefix("--") && $0.text.contains("S")) }) { return "env -S" }
         guard let idx = executableIndex(words) else { return nil }
+        // Fail closed on executables decided at run time (`$cmd`, `$'…'`, `` `x` ``, `{rm,x}`, globs).
+        if !words[idx].literal || words[idx].text.contains(where: { "{*?[".contains($0) }) { return "dynamic command" }
         let exe = base(words[idx].text)
         let args = Array(words[(idx + 1)...]).map(\.text)
         if writeExecutables.contains(exe) { return exe }
@@ -88,6 +103,8 @@ public enum ShellPolicy {
             if args.contains(where: { $0 == "--in-place" || $0.hasPrefix("--in-place=") || ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("i")) }) { return "sed -i" }
         case "git":
             if args == ["branch", "--show-current"] { return nil }
+            // `-c`/`--config-env` can define aliases or core.pager/core.sshCommand that run arbitrary programs.
+            if args.contains(where: { $0 == "-c" || $0.hasPrefix("--config-env") || ($0.hasPrefix("-c") && $0.count > 2 && !$0.hasPrefix("--")) }) { return "git -c" }
             var i = 0
             while i < args.count {
                 let a = args[i]
@@ -113,7 +130,15 @@ public enum ShellPolicy {
             for i in 0..<args.count where args[i].hasPrefix("-") && !args[i].hasPrefix("--") && args[i].contains("c") && i + 1 < args.count {
                 return restricted(args[i + 1], depth + 1)
             }
-            if args.allSatisfy({ $0.hasPrefix("-") }), let stdin { return restricted(stdin, depth + 1) }
+            if args.allSatisfy({ $0.hasPrefix("-") }) {
+                if let stdin { return restricted(stdin, depth + 1) }
+                return "\(exe) reading commands from stdin"      // e.g. `curl … | sh`
+            }
+            return "\(exe) running a script file"
+        case "python", "python3", "node", "ruby", "perl", "php", "lua", "deno", "bun":
+            if args.isEmpty || args.contains(where: { ["-c", "-e", "-p", "-E", "--eval", "--print", "-"].contains($0) || $0.hasPrefix("-c") }) { return "\(exe) running inline or stdin code" }
+        case "awk", "gawk", "mawk":
+            if args.contains(where: { $0.contains("system(") || $0.contains("|") || $0.contains("getline") }) { return "awk running commands" }
         case "cmd", "cmd.exe":
             for i in 0..<args.count where ["/c", "/k"].contains(args[i].lowercased()) && i + 1 < args.count { return restricted(args[i + 1], depth + 1) }
         case "powershell", "pwsh", "powershell.exe", "pwsh.exe":
