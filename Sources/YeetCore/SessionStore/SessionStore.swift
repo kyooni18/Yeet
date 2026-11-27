@@ -1,0 +1,196 @@
+import Foundation
+
+/// The session store: one directory per session, committed by a manifest and guarded by file locks (spec §12.3).
+///
+/// Every operation takes the store lock shared, then the session lock: exclusive for writes, shared for reads. The
+/// actor serializes calls within one process; the file locks serialize processes. Locks are always taken in that order,
+/// so two operations cannot deadlock.
+public actor SessionStore {
+    /// `<config>/sessions`, the directory holding one subdirectory per session plus the lock files.
+    public nonisolated let directory: URL
+
+    public init(configDirectory: URL) {
+        directory = configDirectory.appendingPathComponent("sessions", isDirectory: true)
+    }
+
+    public func save(_ session: StoredSession) throws {
+        try withSessionLock(session.id, exclusive: true) {
+            try saveUnlocked(session)
+        }
+    }
+
+    public func load(_ id: String) throws -> StoredSession {
+        try withSessionLock(id, exclusive: false) {
+            try loadUnlocked(id)
+        }
+    }
+
+    /// Renames a session. The title is trimmed and must be a single line.
+    public func rename(_ id: String, title: String) throws {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw SessionStoreError.sessionNameEmpty }
+        guard !trimmed.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            throw SessionStoreError.sessionNameMultiline
+        }
+        try withSessionLock(id, exclusive: true) {
+            var session = try loadUnlocked(id)
+            session.title = trimmed
+            session.updatedAt = .now()
+            try saveUnlocked(session)
+        }
+    }
+
+    /// Attaches a session to the workspace at `workspace`, creating the workspace marker there if needed. Paths and
+    /// context roots from the old workspace are dropped.
+    public func moveToWorkspace(_ id: String, to workspace: URL) throws {
+        try SessionLayout.validateId(id)
+        guard FileManager.default.fileExists(atPath: workspace.path) else {
+            throw SessionStoreError.workspaceMissing
+        }
+        guard (try? workspace.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+            throw SessionStoreError.workspaceNotDirectory
+        }
+        let root = try SessionFiles.canonicalPath(workspace)
+        try withSessionLock(id, exclusive: true) {
+            var session = try loadUnlocked(id)
+            let workspaceId = try SessionWorkspace.ensureId(at: URL(fileURLWithPath: root, isDirectory: true))
+            guard session.workspaceId != workspaceId else { throw SessionStoreError.alreadyInWorkspace }
+            session.workspaceRoot = root
+            session.workspaceId = workspaceId
+            session.workingDirectory = nil
+            session.contextRoots = []
+            session.updatedAt = .now()
+            try saveUnlocked(session)
+        }
+    }
+
+    // MARK: - Locking
+
+    /// Runs `body` while holding the store lock (shared) and the session lock. Both are released when `body` returns
+    /// or throws, because the lock objects live until `withExtendedLifetime` ends.
+    func withSessionLock<Output>(_ id: String, exclusive: Bool, _ body: () throws -> Output) throws -> Output {
+        try SessionLayout.validateId(id)
+        try PrivateFiles.prepareDirectory(directory)
+        let storeLock = try SessionFileLock(
+            directory.appendingPathComponent(SessionLayout.storeLockFile), exclusive: false)
+        let sessionLock = try SessionFileLock(
+            directory.appendingPathComponent(SessionLayout.sessionLockFile(id)), exclusive: exclusive)
+        return try withExtendedLifetime((storeLock, sessionLock)) {
+            try body()
+        }
+    }
+
+    // MARK: - Commit
+
+    /// Writes every component as a content-addressed object, points each component's view at it, and then commits
+    /// by replacing the manifest. Only the manifest rename changes what a reader sees.
+    func saveUnlocked(_ session: StoredSession) throws {
+        let root = directory.appendingPathComponent(session.id, isDirectory: true)
+        try PrivateFiles.prepareDirectory(root)
+        for name in ["tasks", "debates", "runs", SessionLayout.objectsDirectory] {
+            try PrivateFiles.prepareDirectory(root.appendingPathComponent(name, isDirectory: true))
+        }
+        let objects = root.appendingPathComponent(SessionLayout.objectsDirectory, isDirectory: true)
+
+        var digests: [SessionComponent: String] = [:]
+        for (component, value) in session.componentValues() {
+            let data = value.prettyData()
+            let digest = SessionFiles.digest(data)
+            let object = objects.appendingPathComponent(digest)
+            if !FileManager.default.fileExists(atPath: object.path) {
+                try SessionFiles.writePrivate(data, to: object)
+            }
+            try PrivateFiles.setMode(object, 0o400)
+            try SessionFiles.materialize(object, at: root.appendingPathComponent(component.rawValue))
+            digests[component] = digest
+        }
+        // A component absent from this generation must not keep a view from an older one.
+        for component in SessionComponent.allCases where digests[component] == nil {
+            try SessionFiles.removeIfExists(root.appendingPathComponent(component.rawValue))
+        }
+        try SessionFiles.writePrivate(
+            SessionManifest(digests: digests).encoded(),
+            to: root.appendingPathComponent(SessionLayout.manifestFile))
+        Self.collectUnreferencedObjects(in: objects, keeping: Set(digests.values))
+    }
+
+    /// Deletes objects that no committed generation references. Best effort: a leftover object is harmless, and a
+    /// failed cleanup must not turn a committed save into an error.
+    private static func collectUnreferencedObjects(in objects: URL, keeping referenced: Set<String>) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: objects.path) else { return }
+        for name in names where !referenced.contains(name) {
+            try? FileManager.default.removeItem(at: objects.appendingPathComponent(name))
+        }
+    }
+
+    // MARK: - Reading
+
+    func loadUnlocked(_ id: String) throws -> StoredSession {
+        let root = directory.appendingPathComponent(id, isDirectory: true)
+        guard let manifestData = try Self.readIfPresent(root.appendingPathComponent(SessionLayout.manifestFile)) else {
+            throw missingManifestError(id, root: root)
+        }
+        let manifest = try SessionManifest(data: manifestData)
+        let objects = root.appendingPathComponent(SessionLayout.objectsDirectory, isDirectory: true)
+
+        var values: [SessionComponent: JSONValue] = [:]
+        for component in SessionComponent.allCases {
+            guard let digest = manifest.digests[component] else {
+                if component.isRequired {
+                    throw SessionStoreError.manifestMissingComponent(component.rawValue)
+                }
+                continue
+            }
+            values[component] = try Self.readObject(digest, named: component.rawValue, in: objects)
+        }
+        return try StoredSession(
+            metadata: values[.metadata] ?? .null,
+            conversation: values[.conversation] ?? .null,
+            modelHistory: values[.modelHistory] ?? .null,
+            runs: values[.runs],
+            retainedDebateKnowledge: values[.retainedKnowledge],
+            debate: values[.debateState])
+    }
+
+    /// A session without a manifest is either absent or stored in a layout this build cannot read yet. Such a layout
+    /// is reported rather than guessed at.
+    private func missingManifestError(_ id: String, root: URL) -> SessionStoreError {
+        let legacyPaths = [
+            root.appendingPathComponent("metadata.json"),
+            root.appendingPathComponent("current"),
+            directory.appendingPathComponent("\(id).json"),
+        ]
+        if legacyPaths.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+            return .legacyLayoutUnsupported(id)
+        }
+        return .sessionNotFound(id)
+    }
+
+    /// Reads an object by its manifest digest. Content whose hash differs from the digest is rejected, even if it
+    /// parses, so a modified view cannot pass as committed state.
+    private static func readObject(_ digest: String, named name: String, in objects: URL) throws -> JSONValue {
+        guard isDigest(digest) else { throw SessionStoreError.invalidObjectDigest(name) }
+        guard let data = try readIfPresent(objects.appendingPathComponent(digest)) else {
+            throw SessionStoreError.missingObject(name)
+        }
+        guard SessionFiles.digest(data) == digest else {
+            throw SessionStoreError.objectChecksumMismatch(name)
+        }
+        do {
+            return try JSONValue(parsing: data)
+        } catch {
+            throw SessionStoreError.invalidField(name)
+        }
+    }
+
+    /// Reads `url` if it exists. Any other failure is thrown, so a damaged file is never mistaken for a missing one.
+    static func readIfPresent(_ url: URL) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try Data(contentsOf: url)
+    }
+
+    /// Lowercase hex SHA-256: exactly 64 characters, so a digest can never name a path outside `.objects`.
+    private static func isDigest(_ text: String) -> Bool {
+        text.utf8.count == 64 && text.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
+}

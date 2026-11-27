@@ -51,6 +51,37 @@ extension JSONValue {
         return Data(out.utf8)
     }
 
+    /// Output matches `serde_json::to_vec`: no whitespace between tokens. Used by append-only logs, one record per line.
+    public func compactData() -> Data {
+        var out = ""
+        writeCompact(to: &out)
+        return Data(out.utf8)
+    }
+
+    fileprivate func writeCompact(to out: inout String) {
+        switch self {
+        case .array(let items):
+            out += "["
+            for (offset, item) in items.enumerated() {
+                if offset > 0 { out += "," }
+                item.writeCompact(to: &out)
+            }
+            out += "]"
+        case .object(let members):
+            out += "{"
+            for (offset, member) in members.enumerated() {
+                if offset > 0 { out += "," }
+                JSONValue.appendQuoted(member.key, to: &out)
+                out += ":"
+                member.value.writeCompact(to: &out)
+            }
+            out += "}"
+        default:
+            // Scalars have no separators, so the pretty writer's scalar output is already compact.
+            write(to: &out, depth: 0)
+        }
+    }
+
     fileprivate func write(to out: inout String, depth: Int) {
         switch self {
         case .null: out += "null"
