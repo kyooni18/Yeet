@@ -11,9 +11,9 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
     public var description: String { message }
 }
 
-/// The config-backed subcommands of `src/cli.rs`: `theme` and `model`. Each returns the lines `yeet` prints,
-/// so the executable and the tests share one path. Other subcommands depend on modules that are not ported
-/// yet, so they are refused by name rather than guessed at.
+/// The subcommands of `src/cli.rs` that work on config and files: `theme`, `model` and `extension`. Each returns the
+/// lines `yeet` prints, so the executable and the tests share one path. Other subcommands depend on modules that are
+/// not ported yet, so they are refused by name rather than guessed at.
 public struct CLICommands {
     /// The crate version from Yeet's Cargo.toml, printed by `help` and `version`.
     public static let version = "0.1.15"
@@ -21,14 +21,20 @@ public struct CLICommands {
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
         "doctor", "install", "uninstall", "update", "cache", "memory", "memories", "run", "agent", "auth",
-        "usage", "provider", "providers", "endpoint", "endpoints", "extension", "extensions", "skill", "skills",
+        "usage", "provider", "providers", "endpoint", "endpoints", "skill", "skills",
         "mcp", "mcpserver", "search", "sandbox",
     ]
 
     public let config: ConfigStore
+    /// The directory `yeet` was started in. Project extensions and `.yeet` settings are read from here.
+    public let workspace: URL
 
-    public init(config: ConfigStore) {
+    public init(
+        config: ConfigStore,
+        workspace: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    ) {
         self.config = config
+        self.workspace = workspace.resolvingSymlinksInPath()
     }
 
     /// Runs one subcommand. `arguments` are the words after the program name, as `cli::run` receives them.
@@ -41,6 +47,8 @@ public struct CLICommands {
             return [Self.version]
         case "theme": return try theme(rest)
         case "model": return try model(rest)
+        case "extension", "extensions":
+            return try ExtensionCLI(config: config, workspace: workspace).run(rest)
         case let command where Self.unportedCommands.contains(command):
             throw CLIError("'\(command)' is not ported to the Swift harness yet")
         case let command:
