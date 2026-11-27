@@ -24,7 +24,7 @@ import Testing
         var empty = HomeScreen(workspace: Self.workspace, sessions: [])
         empty.move(by: 1)
         #expect(empty.selection == nil)
-        #expect(empty.lines(width: 40, height: 10).last?.text == "No recent objects")
+        #expect(empty.lines(width: 40, height: 10).contains { $0.text == "No recent objects" })
     }
 
     /// The ages match the Rust home labels: minutes, hours and days with "ago", then the UTC date.
@@ -40,20 +40,58 @@ import Testing
         #expect(age(1_000_010) == "1970-01-12")
     }
 
-    /// The rail fits the sessions under the header and scrolls to keep the highlight in view. The age sits at the right edge.
+    /// The rail fits the sessions above the composer and scrolls to keep the highlight in view. The age sits at the right edge.
     @Test func railScrollsToTheHighlight() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         var screen = HomeScreen(
             workspace: Self.workspace, sessions: (1...5).map { Self.session("s\($0)", "Session \($0)") })
-        let top = screen.lines(width: 40, height: 7, now: now)
-        #expect(top.count == 7)
+        let top = screen.lines(width: 40, height: 9, now: now)
+        #expect(top.count == 9)
         #expect(top[5].style == .selected)
         #expect(top[5].text.hasPrefix(" · Session 1") && top[5].text.hasSuffix("1970-01-01"))
         #expect(top[6].style == .plain && top[6].text.hasPrefix(" · Session 2"))
 
         screen.move(by: 3)
-        let scrolled = screen.lines(width: 40, height: 7, now: now)
+        let scrolled = screen.lines(width: 40, height: 9, now: now)
         #expect(scrolled[5].style == .plain && scrolled[5].text.hasPrefix(" · Session 3"))
         #expect(scrolled[6].style == .selected && scrolled[6].text.hasPrefix(" · Session 4"))
+    }
+
+    /// Typing reaches the draft only while the composer has focus. `q` quits only from the rail.
+    @Test func typingGoesToTheDraftOnlyWhileTheComposerHasFocus() {
+        var screen = HomeScreen(
+            workspace: Self.workspace, sessions: [Self.session("a", "First"), Self.session("b", "Second")])
+        let quitFromRail = screen.handle(.character("q"))
+        #expect(quitFromRail)
+        screen.handle(.character("i"))
+        #expect(screen.focus == .composer)
+
+        screen.handle(.character("j"))
+        let quitFromComposer = screen.handle(.character("q"))
+        #expect(!quitFromComposer)
+        #expect(screen.draft.text == "jq")
+        #expect(screen.selection == 0)
+
+        screen.handle(.backspace)
+        #expect(screen.draft.text == "j")
+        screen.handle(.escape)
+        #expect(screen.focus == .rail)
+        screen.handle(.character("j"))
+        #expect(screen.selection == 1)
+    }
+
+    /// The caret sits after the last typed character. A draft too long for the row scrolls to keep the caret on screen.
+    @Test func draftScrollsToKeepTheCaretInView() {
+        var screen = HomeScreen(workspace: Self.workspace, sessions: [])
+        screen.handle(.character("i"))
+        for character in "abcdefghij" {
+            screen.handle(.character(character))
+        }
+        // Width 9 leaves six columns after the marker: five characters and the caret.
+        #expect(screen.lines(width: 9, height: 8).last?.text == "+  fghij")
+        #expect(screen.caret(width: 9, height: 8) == Caret(row: 7, column: 8))
+
+        screen.handle(.escape)
+        #expect(screen.caret(width: 9, height: 8) == nil)
     }
 }

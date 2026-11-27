@@ -76,18 +76,31 @@ void yeet_tui_refresh(void) {
     wrefresh(stdscr);
 }
 
+void yeet_tui_show_cursor(int row, int col) {
+    move(row, col);
+    curs_set(1);
+}
+
+void yeet_tui_hide_cursor(void) {
+    curs_set(0);
+}
+
 int yeet_tui_read_key(void) {
     return getch();
 }
 
-int yeet_tui_key_resize(void) {
-    return KEY_RESIZE;
-}
-
-int yeet_tui_key_up(void) {
-    return KEY_UP;
-}
-
-int yeet_tui_key_down(void) {
-    return KEY_DOWN;
+int yeet_tui_named_key(int name) {
+    switch (name) {
+    case YEET_TUI_KEY_UP: return KEY_UP;
+    case YEET_TUI_KEY_DOWN: return KEY_DOWN;
+    case YEET_TUI_KEY_LEFT: return KEY_LEFT;
+    case YEET_TUI_KEY_RIGHT: return KEY_RIGHT;
+    case YEET_TUI_KEY_PAGE_UP: return KEY_PPAGE;
+    case YEET_TUI_KEY_PAGE_DOWN: return KEY_NPAGE;
+    case YEET_TUI_KEY_HOME: return KEY_HOME;
+    case YEET_TUI_KEY_END: return KEY_END;
+    case YEET_TUI_KEY_BACKSPACE: return KEY_BACKSPACE;
+    case YEET_TUI_KEY_RESIZE: return KEY_RESIZE;
+    default: return -2;
+    }
 }

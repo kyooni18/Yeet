@@ -19,11 +19,34 @@ public struct ScreenLine: Equatable, Sendable {
     }
 }
 
-/// The Home screen: the workspace overview over the rail of recent sessions, as the Rust Home view shows them. The screen
-/// holds no terminal state. A key changes it, and the caller redraws the lines it returns.
+/// A key the Home screen reads. Printable keys arrive as characters.
+public enum HomeKey: Equatable, Sendable {
+    case character(Character)
+    case up, down, left, right
+    case pageUp, pageDown, home, end
+    case tab, escape, backspace
+}
+
+/// Where the keys go. The rail moves the highlight, and the composer takes the text.
+public enum HomeFocus: Equatable, Sendable {
+    case rail
+    case composer
+}
+
+/// Where the terminal caret goes, counted from the top-left of the body.
+public struct Caret: Equatable, Sendable {
+    public let row: Int
+    public let column: Int
+}
+
+/// The Home screen: the workspace overview over the rail of recent sessions, with the composer under it, as the Rust Home
+/// view shows them. The screen holds no terminal state. A key changes it, and the caller redraws the lines it returns.
 public struct HomeScreen: Equatable, Sendable {
-    /// The hint line under the body.
-    public static let footer = "↑↓/jk select  q quit"
+    /// The marker in front of the composer text. Its width is the column the draft starts at.
+    private static let composerMarker = "+  "
+    private static let composerPlaceholder = "Ask Yeet..."
+    /// The rows at the bottom of the body: a blank row, then the composer.
+    private static let composerRows = 2
 
     public let workspaceName: String
     /// The sessions of this workspace, newest first, as `SessionStore.list` returns them.
@@ -32,6 +55,8 @@ public struct HomeScreen: Equatable, Sendable {
     public let loadError: String?
     /// The index of the highlighted session, or `nil` when there is none.
     public private(set) var selection: Int?
+    public private(set) var focus = HomeFocus.rail
+    public private(set) var draft = ComposerDraft()
 
     public init(workspace: URL, sessions: [SessionSummary], loadError: String? = nil) {
         let name = workspace.lastPathComponent
@@ -45,14 +70,33 @@ public struct HomeScreen: Equatable, Sendable {
         selection.map { sessions[$0] }
     }
 
+    /// The hint line under the body, for the current focus.
+    public var footer: String {
+        switch focus {
+        case .rail: "↑↓/jk select  i write  q quit"
+        case .composer: "Esc browse"
+        }
+    }
+
+    /// Reads one key. Returns `true` when the app should quit, which the rail does on `q` or `Q`. In the composer, `q` is text.
+    @discardableResult
+    public mutating func handle(_ key: HomeKey) -> Bool {
+        switch focus {
+        case .rail: return handleRailKey(key)
+        case .composer:
+            handleComposerKey(key)
+            return false
+        }
+    }
+
     /// Moves the highlight by `delta` rows and stops at the first and the last session.
     public mutating func move(by delta: Int) {
         guard let selection else { return }
-        self.selection = min(max(selection + delta, 0), sessions.count - 1)
+        select(selection + delta)
     }
 
     /// The body lines for a body `width` columns wide and `height` rows tall. The rail scrolls to keep the highlight in
-    /// view. `now` dates the relative ages.
+    /// view, and the composer is always the last row. `now` dates the relative ages.
     public func lines(width: Int, height: Int, now: Date = Date()) -> [ScreenLine] {
         let rows = max(0, height)
         var lines = [
@@ -67,14 +111,82 @@ public struct HomeScreen: Equatable, Sendable {
         } else if sessions.isEmpty {
             lines.append(ScreenLine("No recent objects"))
         } else {
-            let capacity = max(0, rows - lines.count)
+            let capacity = max(0, rows - lines.count - Self.composerRows)
             let start = visibleStart(capacity: capacity)
             let end = min(sessions.count, start + capacity)
             for index in start..<end {
                 lines.append(sessionLine(index, width: width, now: now))
             }
         }
+        // The composer takes the last rows. Blank rows fill the gap above it, and the top gives way when the body is short.
+        let above = max(0, rows - Self.composerRows)
+        lines = Array(lines.prefix(above))
+        lines += Array(repeating: ScreenLine(""), count: above - lines.count)
+        lines.append(ScreenLine(""))
+        lines.append(composerLine(width: width))
         return Array(lines.prefix(rows))
+    }
+
+    /// Where the terminal caret goes: on the composer row, at the draft's caret. Nil unless the composer has focus and the
+    /// body is tall enough to show it.
+    public func caret(width: Int, height: Int) -> Caret? {
+        let rows = max(0, height)
+        guard focus == .composer, rows >= Self.composerRows else { return nil }
+        let view = composerView(width: width)
+        let column = Self.composerMarker.count + draft.cursor - view.start
+        return Caret(row: rows - 1, column: min(column, max(0, width - 1)))
+    }
+
+    private mutating func handleRailKey(_ key: HomeKey) -> Bool {
+        switch key {
+        case .character("i"), .escape, .tab:
+            focus = .composer
+        case .character("j"), .down:
+            move(by: 1)
+        case .character("k"), .up:
+            move(by: -1)
+        case .pageDown:
+            move(by: 8)
+        case .pageUp:
+            move(by: -8)
+        case .home:
+            select(0)
+        case .end:
+            select(sessions.count - 1)
+        case .character("q"), .character("Q"):
+            return true
+        // Open, new session and refresh are not wired yet: they need the session view and the run manager.
+        default:
+            break
+        }
+        return false
+    }
+
+    private mutating func handleComposerKey(_ key: HomeKey) {
+        switch key {
+        case .escape:
+            focus = .rail
+        case .character(let character):
+            draft.insert(character)
+        case .backspace:
+            draft.deleteBackward()
+        case .left:
+            draft.moveLeft()
+        case .right:
+            draft.moveRight()
+        case .home:
+            draft.moveToStart()
+        case .end:
+            draft.moveToEnd()
+        // Sending waits for the run manager, so Enter, the arrows up and down, and the tab keep the draft as it is.
+        default:
+            break
+        }
+    }
+
+    private mutating func select(_ index: Int) {
+        guard !sessions.isEmpty else { return }
+        selection = min(max(index, 0), sessions.count - 1)
     }
 
     private var countLabel: String {
@@ -100,6 +212,23 @@ public struct HomeScreen: Equatable, Sendable {
         let gap = max(1, width - marker.count - title.count - age.count)
         let text = Self.fit(marker + title + String(repeating: " ", count: gap) + age, width)
         return ScreenLine(text, index == selection ? .selected : .plain)
+    }
+
+    /// The composer row: the marker, then the draft scrolled so the caret stays in view. An empty draft shows the placeholder.
+    private func composerLine(width: Int) -> ScreenLine {
+        guard !draft.isEmpty else {
+            return ScreenLine(Self.composerMarker + Self.composerPlaceholder)
+        }
+        let view = composerView(width: width)
+        return ScreenLine(Self.composerMarker + String(draft.text.dropFirst(view.start).prefix(view.room)))
+    }
+
+    /// The draft's visible window: `room` characters from `start`. The window slides right only when the caret would
+    /// otherwise fall off its last column.
+    private func composerView(width: Int) -> (start: Int, room: Int) {
+        let room = max(1, width - Self.composerMarker.count)
+        let start = draft.cursor >= room ? draft.cursor - room + 1 : 0
+        return (start, room)
     }
 
     /// `text` clipped to `width` characters. A clipped text ends with an ellipsis.

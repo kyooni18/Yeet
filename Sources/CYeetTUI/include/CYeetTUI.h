@@ -31,14 +31,25 @@ void yeet_tui_put(int row, int col, const char *text, int style);
 
 void yeet_tui_refresh(void);
 
+/* Puts the caret at `row`, `col` of the screen and shows it, or hides it. Both take effect at the next refresh. */
+void yeet_tui_show_cursor(int row, int col);
+void yeet_tui_hide_cursor(void);
+
 /* Blocks until a key arrives. Returns the key code, or -1 on error. */
 int yeet_tui_read_key(void);
 
-/* The key code that PDCurses reports when the terminal is resized. */
-int yeet_tui_key_resize(void);
+/* Keys without a printable character. `yeet_tui_named_key` returns the code PDCurses reports for one of them. */
+#define YEET_TUI_KEY_UP 1
+#define YEET_TUI_KEY_DOWN 2
+#define YEET_TUI_KEY_LEFT 3
+#define YEET_TUI_KEY_RIGHT 4
+#define YEET_TUI_KEY_PAGE_UP 5
+#define YEET_TUI_KEY_PAGE_DOWN 6
+#define YEET_TUI_KEY_HOME 7
+#define YEET_TUI_KEY_END 8
+#define YEET_TUI_KEY_BACKSPACE 9
+#define YEET_TUI_KEY_RESIZE 10
 
-/* The key codes that PDCurses reports for the arrow keys. */
-int yeet_tui_key_up(void);
-int yeet_tui_key_down(void);
+int yeet_tui_named_key(int name);
 
 #endif
