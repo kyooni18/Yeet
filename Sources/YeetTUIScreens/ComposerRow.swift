@@ -6,18 +6,25 @@ enum ComposerRow {
     static let marker = "+  "
     static let placeholder = "Ask Yeet..."
 
-    /// Where the composer's text starts and how many columns it may take: after the marker's inset, and clear of the arrow.
-    static func layout(width: Int) -> (textColumn: Int, room: Int) {
-        let inset = max(width * 30 / 1208, 2)
-        let textColumn = inset + marker.count
-        return (textColumn, max(0, width - textColumn - 6))
+    /// The text anchor Home passes the composer: the marker's inset from the left edge, plus the marker's width.
+    static func homeAnchor(width: Int) -> Int {
+        max(width * 30 / 1208, 2) + marker.count
     }
 
-    /// Draws the marker and the draft on `row`, and the arrow at the right edge. An empty draft shows `placeholder`.
+    /// Where the composer's text starts and how many columns it may take, as the Rust composer lays them out. The anchor is
+    /// the column the caller would start the text at; the text starts no further right than a third of the row and no
+    /// further left than column 5, and the marker sits three columns before it. The text stops two columns before the arrow.
+    static func layout(width: Int, anchor: Int) -> (textColumn: Int, room: Int) {
+        let textColumn = max(min(anchor, width / 3), 5)
+        return (textColumn, max(0, width - textColumn - 7))
+    }
+
+    /// Draws the marker and the draft on `row`, and the arrow at the right edge. An empty draft shows `placeholder`. The
+    /// `anchor` is the text anchor `layout(width:anchor:)` takes.
     static func drawInput(
-        into canvas: inout ScreenCanvas, row: Int, width: Int, draft: ComposerDraft, placeholder: String?
+        into canvas: inout ScreenCanvas, row: Int, width: Int, anchor: Int, draft: ComposerDraft, placeholder: String?
     ) {
-        let layout = layout(width: width)
+        let layout = layout(width: width, anchor: anchor)
         let markerColumn = layout.textColumn - marker.count
         let room = layout.room + marker.count
         if draft.isEmpty {

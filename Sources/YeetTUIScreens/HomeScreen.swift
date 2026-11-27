@@ -292,7 +292,7 @@ public struct HomeScreen: Equatable, Sendable {
     /// Where the terminal caret goes on the welcome canvas: on its input row, when the composer has focus.
     public func welcomeCaret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 3 else { return nil }
-        let layout = ComposerRow.layout(width: width)
+        let layout = ComposerRow.layout(width: width, anchor: ComposerRow.homeAnchor(width: width))
         let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
         return Caret(row: height - 3, column: min(layout.textColumn + field.caret, max(0, width - 1)))
     }
@@ -320,7 +320,7 @@ public struct HomeScreen: Equatable, Sendable {
     /// Where the terminal caret goes: on the composer's input row, at the draft's caret. Nil unless the composer has focus.
     public func caret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 2 else { return nil }
-        let layout = ComposerRow.layout(width: width)
+        let layout = ComposerRow.layout(width: width, anchor: ComposerRow.homeAnchor(width: width))
         let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
         return Caret(row: height - 2, column: min(layout.textColumn + field.caret, max(0, width - 1)))
     }
@@ -662,11 +662,11 @@ public struct HomeScreen: Equatable, Sendable {
     /// The composer on `row` and the input row under it. The session composer has no model line and shows no placeholder.
     private func drawComposer(into canvas: inout ScreenCanvas, row: Int, width: Int, session: Bool = false) {
         if !session {
-            let layout = ComposerRow.layout(width: width)
+            let layout = ComposerRow.layout(width: width, anchor: ComposerRow.homeAnchor(width: width))
             canvas.write("model: auto  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, width - layout.textColumn))
         }
         ComposerRow.drawInput(
-            into: &canvas, row: session ? row : row + 1, width: width, draft: draft,
+            into: &canvas, row: session ? row : row + 1, width: width, anchor: ComposerRow.homeAnchor(width: width), draft: draft,
             placeholder: session ? nil : ComposerRow.placeholder)
     }
 

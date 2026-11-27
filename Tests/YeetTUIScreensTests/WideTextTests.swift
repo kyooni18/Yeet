@@ -16,11 +16,11 @@ import Testing
         for character in "안녕" {
             draft.insert(character)
         }
-        let layout = ComposerRow.layout(width: 40)
+        let layout = ComposerRow.layout(width: 40, anchor: ComposerRow.homeAnchor(width: 40))
         let caret = layout.textColumn + ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count).caret
         #expect(caret == 9)
         var canvas = ScreenCanvas(width: 40, height: 1)
-        ComposerRow.drawInput(into: &canvas, row: 0, width: 40, draft: draft, placeholder: nil)
+        ComposerRow.drawInput(into: &canvas, row: 0, width: 40, anchor: ComposerRow.homeAnchor(width: 40), draft: draft, placeholder: nil)
         #expect(canvas.text(row: 0).hasPrefix("  +  안녕"))
     }
 }

@@ -134,7 +134,8 @@ public struct SessionScreen: Equatable, Sendable {
         let left = placement.left
         let transcriptWidth = placement.textWidth
         let capacity = placement.capacity
-        let inset = ComposerRow.layout(width: width).textColumn - ComposerRow.marker.count
+        // The model chip sits two columns in from the pane's left edge, as the Rust usage line does.
+        let chipColumn = 2
         // Scrolled back, the transcript gives up its last row to the task row under it, as the Rust view does.
         let scrolled = scrollY != nil && emptyState == nil
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
@@ -156,10 +157,11 @@ public struct SessionScreen: Equatable, Sendable {
         }
         if !model.isEmpty, width >= 100, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
-            canvas.write("│" + body + "│", row: height - 5 - (portrait ? 1 : 0), column: inset, maxWidth: max(0, transcriptWidth))
+            canvas.write("│" + body + "│", row: height - 5 - (portrait ? 1 : 0), column: chipColumn, maxWidth: max(0, transcriptWidth))
         }
         if height >= 3 {
-            ComposerRow.drawInput(into: &canvas, row: height - 3 - (portrait ? 1 : 0), width: width, draft: draft, placeholder: nil)
+            ComposerRow.drawInput(into: &canvas, row: height - 3 - (portrait ? 1 : 0), width: width,
+                                  anchor: Self.composerAnchor(width: width, height: height), draft: draft, placeholder: nil)
         }
         if height >= 1 {
             if scrolled, view.maxTop > view.top {
@@ -206,6 +208,11 @@ public struct SessionScreen: Equatable, Sendable {
             textWidth: portrait ? max(0, width - 4) : transcriptWidth,
             bubbleWidth: transcriptWidth,
             capacity: max(0, height - foot - top))
+    }
+
+    /// The column the session composer's text anchors at: one column in from the content column, as the Rust render passes it.
+    static func composerAnchor(width: Int, height: Int) -> Int {
+        contentColumn(width: width, height: height).x + 1
     }
 
     /// The content column of the Rust responsive shape as `(x, width)`: its horizontal margin on each side, centered within
@@ -276,7 +283,7 @@ public struct SessionScreen: Equatable, Sendable {
     /// composer has focus.
     public func caret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 3 else { return nil }
-        let layout = ComposerRow.layout(width: width)
+        let layout = ComposerRow.layout(width: width, anchor: Self.composerAnchor(width: width, height: height))
         let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
         let row = height - 3 - (Self.isPortrait(width: width, height: height) ? 1 : 0)
         return Caret(row: row, column: min(layout.textColumn + field.caret, max(0, width - 1)))
