@@ -240,7 +240,7 @@ public final class ShellJobs: @unchecked Sendable {
         guard !applied, let end else { return nil }
         j.lock.withLock { j.cwdApplied = true }
         let c = Workspace.canonical(end)
-        let inside = c.path == ws.root.path || c.path.hasPrefix(ws.root.path + "/")
+        let inside = PathRules.isInside(c.path, root: ws.root.path, style: PathRules.native)
         if inside { lock.withLock { shellCwd = c } }          // also covers a rewritten leading `cd` (cwdStart is already the target)
         if c.path == j.cwdStart.path { return nil }
         if inside { return c.path }

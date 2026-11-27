@@ -25,9 +25,14 @@ public struct Workspace: Sendable {
 
     /// `realpath(3)` (Foundation's `resolvingSymlinksInPath` maps `/private/var` back to `/var`, which Seatbelt rejects).
     static func canonical(_ url: URL) -> URL {
+        #if os(Windows)
+        // No realpath(3) on Windows: symlinks and junctions are not resolved, so escapes via reparse points are not caught.
+        return url.standardizedFileURL
+        #else
         guard let p = realpath(url.path, nil) else { return url.standardizedFileURL }
         defer { free(p) }
         return URL(fileURLWithPath: String(cString: p))
+        #endif
     }
     public init(path: String) { self.init(root: URL(fileURLWithPath: path)) }
 
@@ -35,17 +40,17 @@ public struct Workspace: Sendable {
 
     /// Resolves a model-supplied path (absolute or workspace-relative); symlinks are resolved so they cannot escape.
     func resolve(_ path: String, forWrite: Bool = false) throws -> URL {
-        let raw = path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
+        let raw = PathRules.isAbsolute(path, style: PathRules.native) ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
         var existing = raw.standardizedFileURL
         var tail: [String] = []
         while !FileManager.default.fileExists(atPath: existing.path), existing.path != "/" {
             tail.insert(existing.lastPathComponent, at: 0); existing = existing.deletingLastPathComponent()
         }
         let url = tail.reduce(Self.canonical(existing)) { $0.appendingPathComponent($1) }
-        guard url.path == root.path || url.path.hasPrefix(root.path + "/") else { throw Denied(description: "Path escapes workspace root: \(path)") }
-        if forWrite {
-            let rel = url.path.dropFirst(root.path.count).split(separator: "/")
-            if rel.contains(".git") || rel.contains(".yeet") { throw Denied(description: "Path is read-only (.git/.yeet): \(path)") }
+        guard PathRules.isInside(url.path, root: root.path, style: PathRules.native) else { throw Denied(description: "Path escapes workspace root: \(path)") }
+        if forWrite, let rel = PathRules.components(below: root.path, url.path, style: PathRules.native),
+           rel.contains(".git") || rel.contains(".yeet") {
+            throw Denied(description: "Path is read-only (.git/.yeet): \(path)")
         }
         return url
     }
