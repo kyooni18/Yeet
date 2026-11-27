@@ -42,6 +42,20 @@ final class Env: @unchecked Sendable {
         #expect(await e.json("list_files", ["maxDepth": 2])["entries"]?.array?.contains { $0["path"]?.string == "src/a.txt" } == true)
     }
 
+    /// BOM and CRLF are normalized on read, so matching and output see LF text, and an edit keeps CRLF line endings.
+    /// The BOM is not restored on write (existing behaviour; see FileKit.normalize), so the test does not assert it.
+    @Test func bomAndCRLFRoundTrip() async throws {
+        let e = try Env()
+        let url = e.ws.root.appendingPathComponent("win.txt")
+        try Data("\u{FEFF}alpha\r\nbeta\r\ngamma\r\n".utf8).write(to: url)
+        let r = await e.json("read_file", ["path": "win.txt"])
+        #expect(r["lines"]?.string?.hasPrefix("1\(FileKit.mark("alpha"))|alpha") == true)
+        let edit = await e.call("apply_file_edits", ["changes": [["path": "win.txt", "edits": [["kind": "replaceText", "oldText": "beta", "newText": "BETA"]]]]])
+        #expect(!edit.isError)
+        let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        #expect(text.contains("BETA") && !text.replacingOccurrences(of: "\r\n", with: "").contains("\n"))
+    }
+
     @Test func applyFileEdits() async throws {
         let e = try Env()
         let url = e.ws.root.appendingPathComponent("f.swift")
