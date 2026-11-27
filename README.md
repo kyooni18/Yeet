@@ -1,4 +1,4 @@
-# YeetKit
+# YeetCore
 One class, `Harness`: provider routing + settings + the agent tool loop, on top of GenericAI. Meant as the execution engine under richer harnesses.
 
 ```swift

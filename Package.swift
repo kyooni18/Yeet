@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "YeetKit",
+    name: "YeetCore",
     platforms: [.macOS(.v13), .iOS(.v16)],
-    products: [.library(name: "YeetKit", targets: ["YeetKit"])],
+    products: [.library(name: "YeetCore", targets: ["YeetCore"])],
     dependencies: [.package(path: "../GenericAI")],
     targets: [
-        .target(name: "YeetKit", dependencies: [.product(name: "GenericAI", package: "GenericAI")]),
-        .testTarget(name: "YeetKitTests", dependencies: ["YeetKit"]),
+        .target(name: "YeetCore", dependencies: [.product(name: "GenericAI", package: "GenericAI")]),
+        .testTarget(name: "YeetCoreTests", dependencies: ["YeetCore"]),
     ]
 )

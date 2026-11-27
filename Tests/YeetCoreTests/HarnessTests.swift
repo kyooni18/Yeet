@@ -1,7 +1,7 @@
 import Testing
 import Foundation
 import GenericAI
-@testable import YeetKit
+@testable import YeetCore
 
 /// Scripted provider: first turn calls `echo`, second answers.
 struct Scripted: Provider {
@@ -43,8 +43,8 @@ struct Scripted: Provider {
 }
 
 @Suite struct LiveTests {
-    /// Opt-in: `YEETKIT_LIVE=1 swift test` uses keys in ~/.yeet (one tiny call).
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["YEETKIT_LIVE"] != nil))
+    /// Opt-in: `YEETCORE_LIVE=1 swift test` uses keys in ~/.yeet (one tiny call).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["YEETCORE_LIVE"] != nil))
     func liveToolLoop() async throws {
         let h = Harness(settings: .init(), settingsDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".yeet"))
         h.update { $0.maxTokens = 200 }
