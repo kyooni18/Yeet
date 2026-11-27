@@ -77,6 +77,38 @@ struct SessionStoreTests {
         }
     }
 
+    /// A workspace keeps its sessions when its folder moves. While the folder is away, its sessions are not listed under
+    /// the new location. Opening the folder from its new place brings them back under the same identity.
+    @Test func catalogFollowsMovedWorkspaceByIdentity() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = root.appendingPathComponent("project", isDirectory: true)
+        let moved = root.appendingPathComponent("moved", isDirectory: true)
+        let current = root.appendingPathComponent("current", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: current, withIntermediateDirectories: true)
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config"))
+        try await store.save(Self.session(id: "epsilon"))
+        try await store.moveToWorkspace("epsilon", to: project)
+
+        let projectPath = try SessionFiles.canonicalPath(project)
+        let before = try await store.listWorkspaceCatalog(current: current)
+        let found = try #require(before.workspaces.first(where: { $0.path == projectPath }))
+        #expect(found.sessionCount == 1)
+
+        try FileManager.default.moveItem(at: project, to: moved)
+        let away = try await store.listWorkspaceCatalog(current: current)
+        #expect(!away.workspaces.contains(where: { $0.id == found.id }))
+        #expect(try await store.load("epsilon").title == "Original")
+
+        let movedPath = try SessionFiles.canonicalPath(moved)
+        let returned = try await store.listWorkspaceCatalog(current: moved)
+        let reopened = try #require(returned.workspaces.first(where: { $0.id == found.id }))
+        #expect(reopened.isCurrent)
+        #expect(reopened.path == movedPath)
+        #expect(try await store.list(workspace: moved).map(\.id) == ["epsilon"])
+    }
+
     private static func session(id: String) -> StoredSession {
         let stamp = SessionTimestamp(unixSeconds: 1_700_000_000, nanoseconds: 0)
         return StoredSession(

@@ -10,6 +10,8 @@ enum SessionLayout {
     static let storeLockFile = ".store.lock"
     /// Goal mode's on/off flag. It sits beside the committed view, not inside it, as in Rust.
     static let goalStateFile = ".goal.json"
+    /// The workspace registry. It sits in the config directory beside the sessions directory, not inside it.
+    static let workspaceRegistryFile = "workspaces.json"
 
     static func sessionLockFile(_ id: String) -> String {
         ".session-\(id).lock"
