@@ -248,12 +248,12 @@ Frontends append `\n\n<yeet_remote_files>{json}</yeet_remote_files>` to the subm
 
 ### 9b.4 Titles (`titles.rs`)
 Constants: `TITLE_MAX_WORDS=4`, `TITLE_MAX_CHARS=32`, `TITLE_INPUT_HEAD_CHARS=1600`, `TITLE_INPUT_TAIL_CHARS=800`.
-- `compact_title(s)`: take first 4 whitespace-separated words; the first word truncated to 32 chars; later words appended with a space only while total chars ≤ 32 (else stop).
+- `compact_title(s)`: fallback labels only. Take first 4 whitespace-separated words; the first word truncated to 32 chars; later words appended with a space only while total chars ≤ 32 (else stop).
 - `fallback_title(conversation)`: first User entry trimmed (or `New chat`) → `compact_title`; empty → `New chat`.
 - `prepare_title_request(state)`: None if `title_generation_attempted`; needs a session id and a first User entry (trimmed text); sets `title_generation_attempted=true` (even if later None); None if user text empty or active model blank; else `TitleRequest{session_id, original_title: meta.title, model, user_text}`.
 - `generate_session_title(bridge, req)`: `CallRequest::simple(model, [system, user "User request:\n{excerpt}"])` with `context_key="session-title-{session_id}"`, `prompt_cache=false`, `max_tokens=1024`, `timeout_ms=15000`, `metadata{purpose:"session-title"}`, `attached_capabilities=[]`; calls `bridge.client().complete`. System prompt VERBATIM: `Generate a short label for a coding session. The label must be a noun or noun phrase that names the core subject, product, feature, or problem of the request. Do not write a verb phrase, a clause, or a full sentence. Return exactly one plain-text title and nothing else. Omit filler, request phrasing, explanations, and secondary details. Preserve a project or symbol name when it is the subject. Use the same language as the request when natural. English examples: 'LLVM compiler usage scope', 'Mün animation bug', 'Rust TUI migration'. Korean examples: 'LLVM 컴파일러의 사용 범위', 'Mün 애니메이션 버그', '세션 제목 생성'. Never start with narration such as 'The user wants a', 'The user asks', or 'I need to'. Do not use quotes, Markdown, a trailing period, or a 'Title:' prefix.` Unusable → error `title generator returned an unusable title`.
 - `title_prompt_excerpt(s)`: ≤2400 chars → unchanged; else first 1600 chars + `\n[... title input omitted ...]\n` + last 800 chars.
-- `normalize_generated_title(s)`: first line, trim, strip surrounding `"`/`'`/`` ` ``, strip a `Title:`/`title:` prefix, strip trailing `.`s; lowercase, drop leading `the `, reject (None) if equal to or followed by whitespace after one of `user wants, user needs, user asks, user requested, user is asking, user would like, i need to, we need to`; then `compact_title`; empty → None.
+- `normalize_generated_title(s)`: first non-empty line, trim, strip surrounding `"`/`'`/`` ` ``; strip a `Title:` prefix, then a `title:` prefix if one remains (each followed by the same quote and whitespace trim); strip trailing `.`s; remove control characters per word and collapse whitespace to single spaces; empty → None. No case change, no narration rejection, no word or character truncation. Any non-empty model output is kept; deterministic fallback titles are retained only when the provider call itself fails or returns empty text (doc comment on `normalize_generated_title`).
 
 ### 9b.5 Scheduled tasks (`tasks.rs`; the task store itself is Ch01 `harness::tasks`)
 `manage_tasks(action: Option<TaskAction>, request_id)`: opens `TaskStore`; for `Save{draft}` with `Schedule::QuotaReset`: validate the draft's model id, provider = text before `/`, `reset = five_hour_reset(bridge.provider_usage(provider)?, now)`; `store.apply(action, reset, now)`; always `store.list()`. State: `tasks_response_id = request_id` (only for mutations), `tasks_scheduler_running = scheduler_running()`, on Ok `scheduled_tasks = tasks` and (mutation) `tasks_notice = "Task updated"`; on Err `tasks_notice = "Tasks: {error:#}"`. Publish.
@@ -7906,52 +7906,44 @@ pub(super) fn title_prompt_excerpt(value: &str) -> String {
 }
 
 /// Sanitizes provider title output into the persisted title contract.
+///
+/// Any non-empty model output is kept; deterministic fallback titles are only
+/// retained when the provider call itself fails or returns empty text.
 pub(super) fn normalize_generated_title(value: &str) -> Option<String> {
     let mut title = value
         .lines()
-        .next()?
-        .trim()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?
         .trim_matches(|ch| matches!(ch, '"' | '\'' | '`'))
         .trim()
         .to_owned();
     for prefix in ["Title:", "title:"] {
         if let Some(rest) = title.strip_prefix(prefix) {
-            title = rest.trim().to_owned();
+            title = rest
+                .trim()
+                .trim_matches(|ch| matches!(ch, '"' | '\'' | '`'))
+                .trim()
+                .to_owned();
         }
     }
     while title.ends_with('.') {
         title.pop();
         title = title.trim_end().to_owned();
     }
-    // Reject request narration before truncation: otherwise its filler alone
-    // can fill the four-word budget (e.g. "The user wants a"). Returning None
-    // leaves the deterministic user-message fallback in place.
-    let lowercase = title.to_ascii_lowercase();
-    let narration = lowercase.strip_prefix("the ").unwrap_or(&lowercase);
-    if [
-        "user wants",
-        "user needs",
-        "user asks",
-        "user requested",
-        "user is asking",
-        "user would like",
-        "i need to",
-        "we need to",
-    ]
-    .iter()
-    .any(|prefix| {
-        narration == *prefix
-            || narration
-                .strip_prefix(prefix)
-                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-    }) {
-        return None;
-    }
-    let title = compact_title(&title);
+    let title = title
+        .split_whitespace()
+        .map(|word| {
+            word.chars()
+                .filter(|ch| !ch.is_control())
+                .collect::<String>()
+        })
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     (!title.is_empty()).then_some(title)
 }
 
-/// Enforces the same bounds for generated and fallback labels, keeping whole
+/// Bounds deterministic fallback labels from raw user prompts, keeping whole
 /// words unless a single token exceeds the character budget (e.g. CJK or a path).
 fn compact_title(value: &str) -> String {
     let mut title = String::new();
