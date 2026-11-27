@@ -1020,7 +1020,7 @@ def main():
 
     w("## 3. Decisions needing sign-off")
     w("")
-    w("Each decision lists the context (computed from the inventory and the repository) and a recommendation. Nothing below is approved. Phase 1 starts only after the scope is approved.")
+    w("Each decision lists the context (computed from the inventory and the repository) and a recommendation. Approval status is recorded under each decision. Phase 1 starts only after the scope is approved.")
     w("")
     d11_lines = []
     d11_lines.append("Production lines (tests excluded, as source_layout counts): over 1,700: " +
@@ -1055,7 +1055,7 @@ def main():
         ("D5", "tree-sitter: where it is used and whether it returns",
          "tree-sitter grammars in Cargo.toml: " + str(n_grammars) + " (" + grammar_short + "). Importers: tree_sitter " +
          uses("tree_sitter") + "; tree_sitter_bash " + uses("tree_sitter_bash") + ". `ShellPolicy.swift`'s header says it replaces tree-sitter-bash with a hand-written tokenizer. `Symbols.swift`'s header says Yeet uses tree-sitter for Rust, TypeScript and JavaScript only; YeetCore uses a language-table lexer. Those are not equivalent.",
-         "Vendor the tree-sitter C runtime and C grammars in a SwiftPM C target. Exclude tree-sitter-cpp unless the locked version stays C-only (section 6). Keep the hand shell tokenizer only if fixtures show identical allow and deny results on the Rust corpus. Two sub-decisions from the file-tools assessment still need sign-off. F6: keep the five tree-sitter declaration edit kinds in the always-on tool schema (recommended for Phase 3 parity, with schema tokens measured in Phase 7), or move them behind a capability. F11: share one language table between semantic edits and outline/find_symbol (recommended; it adds py, c, cpp and swift to symbol lookup as a Phase 7 fixture delta), or keep semantic edits limited to Rust, TypeScript and JavaScript."),
+         "Vendor the tree-sitter C runtime and C grammars in a SwiftPM C target. Exclude tree-sitter-cpp unless the locked version stays C-only (section 6). Keep the hand shell tokenizer only if fixtures show identical allow and deny results on the Rust corpus. Signed off on 2026-11-27 with the recommended defaults for the two file-tools sub-decisions. F6: keep the five tree-sitter declaration edit kinds in the always-on tool schema (adopted for Phase 3 parity, with schema tokens measured in Phase 7); the alternative was to move them behind a capability. F11: share one language table between semantic edits and outline/find_symbol (adopted; it adds py, c, cpp and swift to symbol lookup as a Phase 7 fixture delta); the alternative was to keep semantic edits limited to Rust, TypeScript and JavaScript."),
         ("D6", "Per-OS sandbox enforcement",
          "Seatbelt (`sandbox-exec`) call sites in Rust: " + fl(sandbox_rust, 8) + ". In YeetCore: " + fl(ycore_sandbox_hits, 8) +
          ". Linux nono: " + uses("nono") + ". Windows io_harness: " + uses("io_harness") +
@@ -1114,7 +1114,7 @@ def main():
          "Keep debate in Phase 6 as a PORT. Treat the web search installer and setup as DECIDE until you confirm they are wanted."),
         ("D19", "File edit engine: replace the TypeScript edit daemon with in-process Swift",
          "`src/edit.rs` (REPLACE, not PORT) and `RuntimeSource/src/edit-backend/` (14 TypeScript files, 2,111 lines) run the edit daemon over NDJSON on stdio. A self-anchored replaceText today costs 3 full-file reads and 4 IPC round trips (FILE_TOOLS_ASSESSMENT.md F1). The daemon's `s_` snapshot handles are internal and are not part of the public contract. Its `57:a1b2|code` anchors (F2) use a different mark format from the 2-letter `57qk|code` form that the Rust front end uses.",
-         "Adopt an in-process Swift `EditTransaction` (Sources/YeetCore/Tools/Files/). Keep the snapshot store limits, journal format and recovery in spec section 5.13. Keep the model-facing contracts: public `r_` handles, 2-letter line marks, and the existing error texts. Phase 7 fixtures must record the intentional deltas listed in spec section 12.8. Status: adopted from the file-tools assessment; formal sign-off is still needed before Phase 3 codegen."),
+         "Adopt an in-process Swift `EditTransaction` (Sources/YeetCore/Tools/Files/). Keep the snapshot store limits, journal format and recovery in spec section 5.13. Keep the model-facing contracts: public `r_` handles, 2-letter line marks, and the existing error texts. Phase 7 fixtures must record the intentional deltas listed in spec section 12.8. Status: signed off on 2026-11-27 (scope F1–F11, spec section 12.8)."),
     ]
     for did, title, ctx, rec in decisions:
         w("### " + did + ". " + title)

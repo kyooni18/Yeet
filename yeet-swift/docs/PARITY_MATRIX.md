@@ -3,7 +3,7 @@
 - Status: Phase 0 (inventory) complete. Stop point: awaiting scope approval. No Phase 1 work has started.
 - Column rules (computed by the generator from each file): lines = lines in the file; pub_items = lines starting with a `pub` visibility modifier at any indent (includes `pub use`, fields and variants); tests = `#[test]` and `#[tokio::test]`; crates = a textual `name::` match, `extern crate name`, or (serde only) `#[serde(`. The crate rule can miss macro-only uses and can match a local module with the same name, so crate counts are approximate.
 - Date: 2026-11-27
-- Rust source: branch `yeet-swift-rewrite` at `6d256937`. Rust tree changed since HEAD: yes (7 paths).
+- Rust source: branch `yeet-swift-rewrite` at `3b02402a`. Rust tree changed since HEAD: yes (7 paths).
 - Generator: `yeet-swift/tools/gen_parity_matrix.py`. Inputs: `yeet-swift/docs/parity/inventory.tsv` and `files.txt`. Every count below is computed by the generator. Re-run after the Rust tree or the inventory changes.
 
 ## 1. Legend
@@ -77,7 +77,7 @@ Files classed DECIDE or DROP are not counted in a phase. Phase P7 is fixture wor
 
 ## 3. Decisions needing sign-off
 
-Each decision lists the context (computed from the inventory and the repository) and a recommendation. Nothing below is approved. Phase 1 starts only after the scope is approved.
+Each decision lists the context (computed from the inventory and the repository) and a recommendation. Approval status is recorded under each decision. Phase 1 starts only after the scope is approved.
 
 ### D1. Provider layer: keep the Node sidecar or port providers to Swift
 
@@ -102,7 +102,7 @@ Each decision lists the context (computed from the inventory and the repository)
 ### D5. tree-sitter: where it is used and whether it returns
 
 - Context: tree-sitter grammars in Cargo.toml: 8 (bash, c, cpp, javascript, python, rust, swift, typescript). Importers: tree_sitter `Harness/tools/symbols.rs`, `Harness/tools/syntax_edit.rs`, `src/shell/parse.rs`; tree_sitter_bash `src/shell/parse.rs`. `ShellPolicy.swift`'s header says it replaces tree-sitter-bash with a hand-written tokenizer. `Symbols.swift`'s header says Yeet uses tree-sitter for Rust, TypeScript and JavaScript only; YeetCore uses a language-table lexer. Those are not equivalent.
-- Recommendation: Vendor the tree-sitter C runtime and C grammars in a SwiftPM C target. Exclude tree-sitter-cpp unless the locked version stays C-only (section 6). Keep the hand shell tokenizer only if fixtures show identical allow and deny results on the Rust corpus. Two sub-decisions from the file-tools assessment still need sign-off. F6: keep the five tree-sitter declaration edit kinds in the always-on tool schema (recommended for Phase 3 parity, with schema tokens measured in Phase 7), or move them behind a capability. F11: share one language table between semantic edits and outline/find_symbol (recommended; it adds py, c, cpp and swift to symbol lookup as a Phase 7 fixture delta), or keep semantic edits limited to Rust, TypeScript and JavaScript.
+- Recommendation: Vendor the tree-sitter C runtime and C grammars in a SwiftPM C target. Exclude tree-sitter-cpp unless the locked version stays C-only (section 6). Keep the hand shell tokenizer only if fixtures show identical allow and deny results on the Rust corpus. Signed off on 2026-11-27 with the recommended defaults for the two file-tools sub-decisions. F6: keep the five tree-sitter declaration edit kinds in the always-on tool schema (adopted for Phase 3 parity, with schema tokens measured in Phase 7); the alternative was to move them behind a capability. F11: share one language table between semantic edits and outline/find_symbol (adopted; it adds py, c, cpp and swift to symbol lookup as a Phase 7 fixture delta); the alternative was to keep semantic edits limited to Rust, TypeScript and JavaScript.
 
 ### D6. Per-OS sandbox enforcement
 
@@ -172,7 +172,7 @@ Each decision lists the context (computed from the inventory and the repository)
 ### D19. File edit engine: replace the TypeScript edit daemon with in-process Swift
 
 - Context: `src/edit.rs` (REPLACE, not PORT) and `RuntimeSource/src/edit-backend/` (14 TypeScript files, 2,111 lines) run the edit daemon over NDJSON on stdio. A self-anchored replaceText today costs 3 full-file reads and 4 IPC round trips (FILE_TOOLS_ASSESSMENT.md F1). The daemon's `s_` snapshot handles are internal and are not part of the public contract. Its `57:a1b2|code` anchors (F2) use a different mark format from the 2-letter `57qk|code` form that the Rust front end uses.
-- Recommendation: Adopt an in-process Swift `EditTransaction` (Sources/YeetCore/Tools/Files/). Keep the snapshot store limits, journal format and recovery in spec section 5.13. Keep the model-facing contracts: public `r_` handles, 2-letter line marks, and the existing error texts. Phase 7 fixtures must record the intentional deltas listed in spec section 12.8. Status: adopted from the file-tools assessment; formal sign-off is still needed before Phase 3 codegen.
+- Recommendation: Adopt an in-process Swift `EditTransaction` (Sources/YeetCore/Tools/Files/). Keep the snapshot store limits, journal format and recovery in spec section 5.13. Keep the model-facing contracts: public `r_` handles, 2-letter line marks, and the existing error texts. Phase 7 fixtures must record the intentional deltas listed in spec section 12.8. Status: signed off on 2026-11-27 (scope F1–F11, spec section 12.8).
 
 Also needing a decision but not a numbered item: the canonical JSON writer. Swift `Encodable` does not preserve field order and Rust `serde_json` does. Byte-level compatibility of session files and remote frames needs an ordered writer in Phase 1. See section 8.
 
