@@ -861,14 +861,6 @@ public struct HomeScreen: Equatable, Sendable {
         return ISO8601DateFormatter().string(from: date).replacingOccurrences(of: "Z", with: "+00:00")
     }
 
-    /// The clock on the status row, in the local time zone, as `Sat 28 Nov  03:08`.
-    private static func clock(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE dd MMM  HH:mm"
-        return formatter.string(from: date)
-    }
-
     private static func displayPath(_ path: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         if path == home { return "~" }
