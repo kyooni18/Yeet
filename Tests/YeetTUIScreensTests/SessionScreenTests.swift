@@ -42,7 +42,7 @@ import Testing
 
         screen.handle(.up)
         screen.handle(.up)
-        #expect(visible(screen) == ["", "line 4", "", "line 5"])
+        #expect(visible(screen) == ["line 4", "", "line 5", ""])
 
         screen.handle(.home)
         #expect(visible(screen) == ["line 1", "", "line 2", ""])
@@ -113,5 +113,17 @@ import Testing
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect((2...11).allSatisfy { Array(canvas.text(row: $0))[98] == "│" })
         #expect((12...21).allSatisfy { Array(canvas.text(row: $0))[98] == "┃" })
+    }
+
+    /// Scrolled back, the transcript gives up its last row to a task row that reads the history, and the status row counts
+    /// the lines below the view in place of the location.
+    @Test func scrolledSessionShowsHistoryAndTheLinesBelow() {
+        var screen = SessionScreen(
+            sessionID: "s", title: "Long", model: "", entries: (1...21).map { TranscriptEntry(.assistant, "line \($0)") })
+        screen.handle(.up)
+        screen.handle(.up)
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 22).hasPrefix("   ○ Ready  · Reading history"))
+        #expect(canvas.text(row: 27).hasPrefix("2 lines below · Ctrl+End latest"))
     }
 }

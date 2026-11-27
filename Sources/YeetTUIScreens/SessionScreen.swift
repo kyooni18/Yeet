@@ -106,14 +106,22 @@ public struct SessionScreen: Equatable, Sendable {
         let transcriptWidth = max(0, width - 4)
         let capacity = max(0, height - Self.footRows - Self.transcriptTop)
         let inset = ComposerRow.layout(width: width).textColumn - ComposerRow.marker.count
+        // Scrolled back, the transcript gives up its last row to the task row under it, as the Rust view does.
+        let scrolled = scrollBack > 0 && emptyState == nil
+        let viewport = scrolled ? max(0, capacity - 1) : capacity
+        var maxScroll = 0
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
         } else {
             let rows = transcriptRows(width: transcriptWidth)
-            for (index, row) in visibleRows(rows, capacity: capacity).enumerated() {
+            maxScroll = max(0, rows.count - viewport)
+            for (index, row) in visibleRows(rows, capacity: viewport).enumerated() {
                 draw(row, into: &canvas, top: Self.transcriptTop + index, left: 2, width: transcriptWidth)
             }
-            drawScrollbar(into: &canvas, column: width - 2, top: Self.transcriptTop, capacity: capacity, total: rows.count)
+            drawScrollbar(into: &canvas, column: width - 2, top: Self.transcriptTop, capacity: viewport, total: rows.count)
+        }
+        if scrolled {
+            Self.drawHistoryRow(into: &canvas, row: Self.transcriptTop + viewport + 1, width: width, maxScroll: maxScroll)
         }
         if !model.isEmpty, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
@@ -123,9 +131,31 @@ public struct SessionScreen: Equatable, Sendable {
             ComposerRow.drawInput(into: &canvas, row: height - 3, width: width, draft: draft, placeholder: nil)
         }
         if height >= 1 {
-            WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
+            if scrolled, maxScroll > 0 {
+                Self.drawLinesBelow(into: &canvas, row: height - 1, width: width, remaining: min(scrollBack, maxScroll))
+            } else {
+                WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
+            }
         }
         return canvas
+    }
+
+    /// The task row under a scrolled transcript: the ready mark, and whether the view is reading history or is at its
+    /// oldest line already, as the Rust task row reads it.
+    private static func drawHistoryRow(into canvas: inout ScreenCanvas, row: Int, width: Int, maxScroll: Int) {
+        let headline = " ○ Ready"
+        let detail = maxScroll > 0 ? "Reading history" : "History Ctrl+End latest"
+        canvas.write(headline, row: row, column: 2, style: .bold, maxWidth: max(0, width - 2))
+        canvas.write("  · " + detail, row: row, column: 2 + ScreenText.columns(of: headline), style: .muted,
+                     maxWidth: max(0, width - 2 - ScreenText.columns(of: headline)))
+    }
+
+    /// The status row while the view is scrolled back: how many lines lie below, with Ctrl+End, shortened to fit the width.
+    /// It replaces the location and the clock, as the Rust status line does.
+    private static func drawLinesBelow(into canvas: inout ScreenCanvas, row: Int, width: Int, remaining: Int) {
+        let candidates = ["\(remaining) lines below · Ctrl+End latest", "\(remaining) below · Ctrl+End", "Ctrl+End"]
+        let text = candidates.first { ScreenText.columns(of: " \($0) ") <= width } ?? candidates[2]
+        canvas.write(text, row: row, column: 0, style: .bold, maxWidth: width)
     }
 
     /// Where the terminal caret goes on the session canvas: on the composer's input row, at the draft's caret. Nil unless the
