@@ -283,8 +283,26 @@ public struct ThemeFile: Equatable, Sendable {
     private static let quoteCharacters = CharacterSet(charactersIn: "\"'")
 }
 
+/// One built-in theme as `yeet theme list` shows it. Palette colors belong to the UI port, not here.
+public struct ThemeCatalogItem: Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let appearance: String
+}
+
 /// Theme names and color parsing, plus `validate_reference` for `set_theme`.
 public enum ThemeResources {
+    /// Built-in themes in the order of Rust's `UI/theme.rs` `catalog()`.
+    public static let catalog: [ThemeCatalogItem] = [
+        ThemeCatalogItem(id: "quiet-night", label: "Quiet Night", appearance: "dark"),
+        ThemeCatalogItem(id: "yeet", label: "Yeet", appearance: "dark"),
+        ThemeCatalogItem(id: "nord", label: "Nord", appearance: "dark"),
+        ThemeCatalogItem(id: "catppuccin-mocha", label: "Catppuccin Mocha", appearance: "dark"),
+        ThemeCatalogItem(id: "rose-pine", label: "Rosé Pine", appearance: "dark"),
+        ThemeCatalogItem(id: "adwaita", label: "Adwaita", appearance: "light"),
+        ThemeCatalogItem(id: "solarized-light", label: "Solarized Light", appearance: "light"),
+    ]
+
     /// The canonical name of a built-in theme, or nil for anything else. Case and surrounding space are ignored.
     public static func builtinID(_ value: String) -> String? {
         switch asciiLowercased(value.trimmingCharacters(in: .whitespacesAndNewlines)) {
