@@ -231,8 +231,10 @@ public struct SessionScreen: Equatable, Sendable {
     static func transcriptLayout(width: Int, height: Int) -> TranscriptLayout {
         let portrait = isPortrait(width: width, height: height)
         let top = portrait ? portraitTranscriptTop : transcriptTop
-        // The portrait composer carries one more chrome row above the status row, as the Rust portrait composer does.
-        let foot = footRows + (portrait ? 1 : 0)
+        // The portrait composer carries one more chrome row above the status row, as the Rust portrait composer does. The model
+        // chip row exists only where the chip is drawn: the Rust usage line needs a 100-column status area.
+        let chip = width >= 100 && height >= 5
+        let foot = footRows + (portrait ? 1 : 0) - (chip ? 0 : 1)
         // The Rust view centers a content column between the shape's margins, and the transcript sits one column in from it.
         let column = contentColumn(width: width, height: height)
         let transcriptWidth = max(0, column.width - 2)
@@ -576,20 +578,28 @@ public struct SessionScreen: Equatable, Sendable {
             rows += tool.rows.map { railed ? Self.railed($0) : $0 }
         }
         var previousWasEntry = false
+        var previousWasReasoning: Bool?
         for item in items {
             let isEntry: Bool
             if case .entry = item { isEntry = true } else { isEntry = false }
-            // As the Rust shared transcript: an item gets a blank row before it when it or the item before it is an entry.
-            if !rows.isEmpty && (isEntry || previousWasEntry) {
+            let isReasoning: Bool
+            if case .reasoning = item { isReasoning = true } else { isReasoning = false }
+            // As the Rust shared transcript: an item gets a blank row before it when it or the item before it is an entry,
+            // or when reasoning and work change places.
+            if !rows.isEmpty && (isEntry || previousWasEntry || (previousWasReasoning.map { $0 != isReasoning } ?? false)) {
                 rows.append(.text(""))
             }
             previousWasEntry = isEntry
+            previousWasReasoning = isReasoning
             switch item {
             case .entry(let entry):
                 rows += Self.entryRows(entry, width: width, bubbleWidth: bubbleWidth ?? width)
             case .tools(let tools):
                 for tool in tools { appendTool(tool, width: width, railed: false) }
-            case .narration(let id, let text, let tools):
+            case .reasoning(_, let summary):
+                // The summary's lines follow the Rust reasoning rows: indented two columns and muted.
+                rows += Self.prefixedWrap(summary, width: max(1, width - 2)).map { Row.text("  " + $0, .muted) }
+            case .narration(let id, let text, let thinking, let tools):
                 // The header is the first line of the assistant text, drawn raw. Its other lines follow muted, and the
                 // calls sit behind its disclosure, railed.
                 let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
@@ -604,6 +614,12 @@ public struct SessionScreen: Equatable, Sendable {
                     rows += Self.prefixedWrap(extra, width: max(1, width - 2)).map { Row.text("  " + $0, .muted) }
                 }
                 if open {
+                    // The thinking behind the calls reads first, muted, behind the rail.
+                    for paragraph in (thinking ?? "").split(separator: "\n")
+                        .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+                        .filter({ !$0.isEmpty }) {
+                        rows += Self.prefixedWrap(paragraph, width: max(1, width - 1)).map { Row.text("│" + $0, .muted) }
+                    }
                     for tool in tools { appendTool(tool, width: max(0, width - min(width, 2)), railed: true) }
                 }
             }

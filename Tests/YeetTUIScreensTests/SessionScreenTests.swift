@@ -26,11 +26,12 @@ import Testing
         ])
     }
 
-    /// The transcript rows of a 40 by 12 terminal, trimmed: four rows between the top margin and the chip. The scrollbar's
-    /// column, the last two columns of the text's margin, is left out.
+    /// The transcript rows of a 40 by 12 terminal, trimmed: five rows between the top margin and the composer, since a
+    /// terminal under 100 columns draws no model chip. The scrollbar's column, the last two columns of the text's margin, is
+    /// left out.
     private func visible(_ screen: SessionScreen) -> [String] {
         let canvas = screen.canvas(width: 40, height: 12, location: "", diffTitles: [])
-        return (2..<6).map { String(canvas.text(row: $0).prefix(38)).trimmingCharacters(in: .whitespaces) }
+        return (2..<7).map { String(canvas.text(row: $0).prefix(38)).trimmingCharacters(in: .whitespaces) }
     }
 
     /// With no tool rows, Up and Down scroll three lines, Home jumps to the oldest line and End returns to the newest. Esc
@@ -38,17 +39,16 @@ import Testing
     @Test func sessionFollowsTheNewestLineAndReturnsHome() {
         var screen = SessionScreen(
             sessionID: "s", title: "Demo", model: "", entries: (1...6).map { TranscriptEntry(.assistant, "line \($0)") })
-        #expect(visible(screen) == ["", "line 5", "", "line 6"])
+        #expect(visible(screen) == ["line 4", "", "line 5", "", "line 6"])
 
         screen.handle(.up, width: 40, height: 12)
-        screen.handle(.up, width: 40, height: 12)
-        #expect(visible(screen) == ["", "line 2", "", ""])
+        #expect(visible(screen) == ["", "line 3", "", "line 4", ""])
 
         screen.handle(.home, width: 40, height: 12)
-        #expect(visible(screen) == ["line 1", "", "line 2", ""])
+        #expect(visible(screen) == ["line 1", "", "line 2", "", ""])
 
         screen.handle(.end, width: 40, height: 12)
-        #expect(visible(screen) == ["", "line 5", "", "line 6"])
+        #expect(visible(screen) == ["line 4", "", "line 5", "", "line 6"])
 
         #expect(screen.handle(.escape, width: 40, height: 12) == .back)
         #expect(screen.handle(.character("q"), width: 40, height: 12) == .quit)
@@ -59,7 +59,7 @@ import Testing
     @Test func liveReplyDrawsAndTheComposerTakesText() {
         var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [TranscriptEntry(.user, "hi")])
         screen.setStreaming("partial")
-        #expect(visible(screen) == ["hi", "", "partial", ""])
+        #expect(visible(screen) == ["hi", "", "partial", "", ""])
 
         screen.handle(.character("i"), width: 40, height: 12)
         for character in "hiq" {
@@ -172,7 +172,7 @@ import Testing
         }
         let items = TranscriptItem.items(from: conversation)
         #expect(items.count == 3)
-        guard case .narration(let id, let text, let tools) = items[1] else {
+        guard case .narration(let id, let text, _, let tools) = items[1] else {
             Issue.record("the second item is not a narration group")
             return
         }
