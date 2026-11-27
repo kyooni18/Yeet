@@ -8,6 +8,8 @@ enum SessionLayout {
     static let objectsDirectory = ".objects"
     static let eventSequenceFile = ".event-seq"
     static let storeLockFile = ".store.lock"
+    /// Goal mode's on/off flag. It sits beside the committed view, not inside it, as in Rust.
+    static let goalStateFile = ".goal.json"
 
     static func sessionLockFile(_ id: String) -> String {
         ".session-\(id).lock"
