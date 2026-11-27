@@ -12,7 +12,7 @@ import Testing
             updatedAt: SessionTimestamp(unixSeconds: 0, nanoseconds: 0), messageCount: 0)
     }
 
-    /// The highlight stops at both ends of the rail, and an empty rail has no highlight to move.
+    /// The highlight stops at both ends of the activity list, and an empty list has no highlight to move.
     @Test func highlightStopsAtTheEndsOfTheRail() {
         var screen = HomeScreen(workspace: Self.workspace, sessions: [Self.session("a", "First"), Self.session("b", "Second")])
         #expect(screen.selectedSession?.id == "a")
@@ -24,7 +24,8 @@ import Testing
         var empty = HomeScreen(workspace: Self.workspace, sessions: [])
         empty.move(by: 1)
         #expect(empty.selection == nil)
-        #expect(empty.lines(width: 40, height: 10).contains { $0.text == "No recent objects" })
+        let canvas = empty.canvas(width: 40, height: 10)
+        #expect((0..<10).contains { canvas.text(row: $0).contains("No saved sessions") })
     }
 
     /// The ages match the Rust home labels: minutes, hours and days with "ago", then the UTC date.
@@ -40,21 +41,21 @@ import Testing
         #expect(age(1_000_010) == "1970-01-12")
     }
 
-    /// The rail fits the sessions above the composer and scrolls to keep the highlight in view. The age sits at the right edge.
-    @Test func railScrollsToTheHighlight() {
+    /// The activity list scrolls to keep the highlight in view, and the highlighted row is drawn in reverse video.
+    @Test func activityScrollsToTheHighlight() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         var screen = HomeScreen(
             workspace: Self.workspace, sessions: (1...5).map { Self.session("s\($0)", "Session \($0)") })
-        let top = screen.lines(width: 40, height: 9, now: now)
-        #expect(top.count == 9)
-        #expect(top[5].style == .selected)
-        #expect(top[5].text.hasPrefix(" · Session 1") && top[5].text.hasSuffix("1970-01-01"))
-        #expect(top[6].style == .plain && top[6].text.hasPrefix(" · Session 2"))
+        // At height 9 the body has room for one session row above the overflow hint.
+        let top = screen.canvas(width: 40, height: 9, now: now)
+        #expect(top.text(row: 4).contains("Session 1"))
+        #expect(top.spans(row: 4).contains { $0.style == .selected })
 
         screen.move(by: 3)
-        let scrolled = screen.lines(width: 40, height: 9, now: now)
-        #expect(scrolled[5].style == .plain && scrolled[5].text.hasPrefix(" · Session 3"))
-        #expect(scrolled[6].style == .selected && scrolled[6].text.hasPrefix(" · Session 4"))
+        let scrolled = screen.canvas(width: 40, height: 9, now: now)
+        #expect(scrolled.text(row: 4).contains("Session 4"))
+        #expect(scrolled.spans(row: 4).contains { $0.style == .selected })
+        #expect(!(0..<9).contains { scrolled.text(row: $0).contains("Session 1") })
     }
 
     /// Typing reaches the draft only while the composer has focus. `q` quits only from the rail.
@@ -87,12 +88,13 @@ import Testing
         for character in "abcdefghij" {
             screen.handle(.character(character))
         }
-        // Width 9 leaves six columns after the marker: five characters and the caret.
-        #expect(screen.lines(width: 9, height: 8).last?.text == "+  fghij")
-        #expect(screen.caret(width: 9, height: 8) == Caret(row: 7, column: 8))
+        // Width 20 leaves nine columns for the draft after the marker and the margin: eight characters and the caret.
+        let canvas = screen.canvas(width: 20, height: 8)
+        #expect(canvas.text(row: 6).hasPrefix("  +  cdefghij"))
+        #expect(screen.caret(width: 20, height: 8) == Caret(row: 6, column: 13))
 
         screen.handle(.escape)
-        #expect(screen.caret(width: 9, height: 8) == nil)
+        #expect(screen.caret(width: 20, height: 8) == nil)
     }
 
     /// Enter and Right request the highlighted session once. The caller takes the request, and taking it clears it.
@@ -134,5 +136,49 @@ import Testing
         screen.move(by: 1)
         screen.replaceSessions([Self.session("c", "New"), Self.session("a", "First"), Self.session("b", "Second")])
         #expect(screen.selectedSession?.id == "b")
+    }
+
+    /// At 100 by 29 the Home matches the Rust Home capture: the overview, the sessions beside the highlighted session's inspector,
+    /// the empty panes, the composer and the status row.
+    @Test func compactLayoutMatchesTheRustHome() {
+        let updated: Int64 = 1_795_799_030 // 2026-11-27T17:03:50Z
+        let now = Date(timeIntervalSince1970: TimeInterval(updated + 3600))
+        let sessions = [
+            SessionSummary(
+                id: "seed-long", title: "Fix the parser", model: "claude-opus-5-5",
+                updatedAt: SessionTimestamp(unixSeconds: updated, nanoseconds: 0), messageCount: 18),
+            SessionSummary(
+                id: "b", title: "Refresh the index", model: "m",
+                updatedAt: SessionTimestamp(unixSeconds: updated - 3600, nanoseconds: 0), messageCount: 0),
+            SessionSummary(
+                id: "c", title: "Empty session", model: "m",
+                updatedAt: SessionTimestamp(unixSeconds: updated - 169_200, nanoseconds: 0), messageCount: 0),
+        ]
+        let screen = HomeScreen(workspace: URL(fileURLWithPath: "/work/workspace"), sessions: sessions)
+        let canvas = screen.canvas(width: 100, height: 29, now: now)
+        func text(_ row: Int) -> String { canvas.text(row: row) }
+        // The activity pane is the first 55 columns and the inspector starts at column 57.
+        func trimmed(_ row: Int) -> String { String(text(row).prefix(55)).trimmingCharacters(in: .whitespaces) }
+        func inspector(_ row: Int) -> String { String(text(row).dropFirst(57)).trimmingCharacters(in: .whitespaces) }
+
+        // The home icon sits at column 1 and the label at column 3, as the Rust tab draws them.
+        #expect(String(text(0).dropFirst(3).prefix(4)) == "Home")
+        #expect(trimmed(1) == "Overview")
+        #expect(trimmed(2) == "workspace · local · Git status unavailable")
+        #expect(trimmed(8) == "Recent views")
+        #expect(trimmed(14) == "Changed files")
+        #expect(trimmed(23) == "Provider usage not reported")
+        #expect(trimmed(25) == "Usage details →")
+        #expect(inspector(3) == "Fix the parser")
+        #expect(inspector(4) == "1h ago")
+        #expect(inspector(7) == "18 messages")
+        #expect(inspector(9) == "Updated: 2026-11-27T17:03:50+00:00")
+        #expect(inspector(10) == "Session: seed-long")
+        #expect(inspector(13) == "Open session →")
+        #expect(inspector(24) == "Esc  Browse   j/k  Select   Enter  Open")
+        #expect(trimmed(26) == "model: auto  ·  reasoning: auto")
+        #expect(trimmed(27) == "+  Ask Yeet...")
+        #expect(String(text(27).dropFirst(95).prefix(1)) == "→")
+        #expect(text(28).hasPrefix(" /work/workspace"))
     }
 }

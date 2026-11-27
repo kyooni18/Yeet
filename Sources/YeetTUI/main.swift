@@ -88,44 +88,52 @@ func draw(home: HomeScreen, session: SessionScreen?) {
     let rows = Int(yeet_tui_rows())
     let cols = Int(yeet_tui_cols())
     yeet_tui_clear()
-    yeet_tui_box()
     var caret: Caret?
-    // The body sits between the border and the footer, with one blank row above the footer.
-    if rows >= 6 && cols >= 24 {
-        let width = cols - 4
-        let height = rows - 4
-        let body: [ScreenLine]
-        let footer: String
-        if let session {
-            body = session.body(width: width, height: height)
-            footer = session.footer
-            caret = session.caret(width: width, height: height)
-        } else {
-            body = home.lines(width: width, height: height)
-            footer = home.footer
-            caret = home.caret(width: width, height: height)
-        }
-        for (index, line) in body.enumerated() {
-            let style: Int32
-            switch line.style {
-            case .plain: style = YEET_TUI_STYLE_PLAIN
-            case .bold: style = YEET_TUI_STYLE_BOLD
-            case .selected: style = YEET_TUI_STYLE_REVERSE
+    if let session {
+        yeet_tui_box()
+        // The body sits between the border and the footer, with one blank row above the footer.
+        if rows >= 6 && cols >= 24 {
+            let width = cols - 4
+            let height = rows - 4
+            for (index, line) in session.body(width: width, height: height).enumerated() {
+                yeet_tui_put(Int32(index + 1), 2, line.text, terminalStyle(line.style))
             }
-            yeet_tui_put(Int32(index + 1), 2, line.text, style)
+            yeet_tui_put(Int32(rows - 2), 2, ScreenText.fit(session.footer, width), YEET_TUI_STYLE_PLAIN)
         }
-        yeet_tui_put(Int32(rows - 2), 2, ScreenText.fit(footer, width), YEET_TUI_STYLE_PLAIN)
+        // The body starts one row down and two columns in, inside the border.
+        if rows >= 6 && cols >= 24 {
+            caret = session.caret(width: cols - 4, height: rows - 4).map { Caret(row: $0.row + 1, column: $0.column + 2) }
+        }
+    } else {
+        // Home fills the terminal, as the Rust Home does: the canvas holds the tabs, the panes, the composer and the status.
+        let canvas = home.canvas(width: cols, height: rows)
+        for row in 0..<rows {
+            for span in canvas.spans(row: row) {
+                yeet_tui_put(Int32(row), Int32(span.column), span.text, terminalStyle(span.style))
+            }
+        }
+        caret = home.caret(width: cols, height: rows)
     }
-    // The body starts one row down and two columns in, inside the border.
     if let caret {
-        yeet_tui_show_cursor(Int32(caret.row + 1), Int32(caret.column + 2))
+        yeet_tui_show_cursor(Int32(caret.row), Int32(caret.column))
     } else {
         yeet_tui_hide_cursor()
     }
     yeet_tui_refresh()
 }
 
-var home = HomeScreen(workspace: workspace, sessions: sessions, loadError: loadError)
+/// The terminal attribute for a screen style. A terminal without color draws muted text plain.
+func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
+    switch style {
+    case .plain, .muted: YEET_TUI_STYLE_PLAIN
+    case .bold: YEET_TUI_STYLE_BOLD
+    case .selected: YEET_TUI_STYLE_REVERSE
+    }
+}
+
+// The Home shows the directory as the shell reports it, as the Rust Home does, while the store keys sessions by the resolved path.
+var home = HomeScreen(
+    workspace: URL(fileURLWithPath: FileManager.default.currentDirectoryPath), sessions: sessions, loadError: loadError)
 var session: SessionScreen?
 var live: LiveRun?
 draw(home: home, session: session)

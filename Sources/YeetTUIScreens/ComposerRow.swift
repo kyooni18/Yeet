@@ -16,18 +16,23 @@ enum ComposerRow {
         if draft.isEmpty {
             composerLine = ScreenLine(marker + placeholder)
         } else {
-            let view = window(draft: draft, width: width)
-            let visible = ScreenText.head(draft.text.dropFirst(view.start), columns: view.room)
-            composerLine = ScreenLine(marker + String(visible))
+            composerLine = ScreenLine(marker + field(draft: draft, columns: width).text)
         }
         return [noticeLine, composerLine]
     }
 
     /// The caret's column on the composer row: after the marker and the draft's text before the caret, in the window.
     static func caretColumn(draft: ComposerDraft, width: Int) -> Int {
-        let view = window(draft: draft, width: width)
+        min(marker.count + field(draft: draft, columns: width).caret, max(0, width - 1))
+    }
+
+    /// The draft's visible text in a row `columns` wide, marker included, and the caret's column counted from the text's start.
+    /// The text starts after the marker, so a caller that draws the marker itself passes the text room plus the marker.
+    static func field(draft: ComposerDraft, columns: Int) -> (text: String, caret: Int) {
+        let view = window(draft: draft, width: columns)
         let before = draft.text.dropFirst(view.start).prefix(draft.cursor - view.start)
-        return min(marker.count + ScreenText.columns(of: before), max(0, width - 1))
+        let visible = ScreenText.head(draft.text.dropFirst(view.start), columns: view.room)
+        return (String(visible), ScreenText.columns(of: before))
     }
 
     /// Applies a key that edits the draft. Returns the trimmed prompt when Enter sends a non-empty draft, and nil otherwise.

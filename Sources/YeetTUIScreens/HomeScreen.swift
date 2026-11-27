@@ -6,6 +6,8 @@ public struct ScreenLine: Equatable, Sendable {
     public enum Style: Equatable, Sendable {
         case plain
         case bold
+        /// Secondary text. A terminal without color draws it plain.
+        case muted
         /// The highlighted row. It is drawn in reverse video across the whole width.
         case selected
     }
@@ -33,19 +35,33 @@ public enum HomeFocus: Equatable, Sendable {
     case composer
 }
 
-/// Where the terminal caret goes, counted from the top-left of the body.
+/// Where the terminal caret goes, as a row and a column on the screen.
 public struct Caret: Equatable, Sendable {
     public let row: Int
     public let column: Int
+
+    public init(row: Int, column: Int) {
+        self.row = row
+        self.column = column
+    }
 }
 
-/// The Home screen: the workspace overview over the rail of recent sessions, with the composer under it, as the Rust Home
-/// view shows them. The screen holds no terminal state. A key changes it, and the caller redraws the lines it returns.
+/// The Home screen: the workspace overview beside the inspector of the highlighted session, with the composer and a status
+/// row under them, laid out as the Rust Home view lays them out below 110 columns. The screen holds no terminal state. A key
+/// changes it, and the caller redraws the canvas it returns.
 public struct HomeScreen: Equatable, Sendable {
+    /// The repository line of the overview. The screen does not read git yet, so it reports the workspace as not a repository.
+    static let repositoryLine = "local · Git status unavailable"
+    /// The Nerd Font glyphs the Rust Home draws: the home tab's icon, and the chat icon that marks each session.
+    static let homeIcon = "\u{f015}"
+    static let sessionIcon = "\u{f27a}"
+
     public let workspaceName: String
+    /// The workspace path with the home folder written as `~`, as the status row shows it.
+    private let location: String
     /// The sessions of this workspace, newest first, as `SessionStore.list` returns them.
     public private(set) var sessions: [SessionSummary]
-    /// Why the sessions could not be listed. The rail is replaced by this message.
+    /// Why the sessions could not be listed. The activity list shows this message in place of the sessions.
     public private(set) var loadError: String?
     /// The index of the highlighted session, or `nil` when there is none.
     public private(set) var selection: Int?
@@ -55,12 +71,13 @@ public struct HomeScreen: Equatable, Sendable {
     public private(set) var openRequest: SessionSummary?
     /// The prompt the user asked to send as a new session. The caller takes it with `takeSubmitRequest`, which clears it.
     public private(set) var submitRequest: String?
-    /// A one-line message the caller shows above the composer, such as why a send did not start. Nil shows nothing.
+    /// A one-line message the caller shows on the status row, such as why a send did not start. Nil shows the status.
     public var notice: String?
 
     public init(workspace: URL, sessions: [SessionSummary], loadError: String? = nil) {
         let name = workspace.lastPathComponent
         self.workspaceName = name.isEmpty ? workspace.path : name
+        self.location = Self.displayPath(workspace.path)
         self.sessions = sessions
         self.loadError = loadError
         self.selection = sessions.isEmpty ? nil : 0
@@ -99,14 +116,6 @@ public struct HomeScreen: Equatable, Sendable {
         }
     }
 
-    /// The hint line under the body, for the current focus.
-    public var footer: String {
-        switch focus {
-        case .rail: "↑↓/jk select  Enter open  i write  q quit"
-        case .composer: "Enter send  Esc browse"
-        }
-    }
-
     /// Reads one key. Returns `true` when the app should quit, which the rail does on `q` or `Q`. In the composer, `q` is text.
     @discardableResult
     public mutating func handle(_ key: HomeKey) -> Bool {
@@ -124,44 +133,29 @@ public struct HomeScreen: Equatable, Sendable {
         select(selection + delta)
     }
 
-    /// The body lines for a body `width` columns wide and `height` rows tall. The rail scrolls to keep the highlight in
-    /// view, and the composer is always the last row. `now` dates the relative ages.
-    public func lines(width: Int, height: Int, now: Date = Date()) -> [ScreenLine] {
-        let rows = max(0, height)
-        var lines = [
-            ScreenLine("Overview  \(workspaceName)", .bold),
-            ScreenLine(countLabel),
-            ScreenLine(""),
-            ScreenLine("+  New session"),
-            ScreenLine(""),
-        ]
-        if let loadError {
-            lines.append(ScreenLine(ScreenText.fit("Failed: \(loadError)", width)))
-        } else if sessions.isEmpty {
-            lines.append(ScreenLine("No recent objects"))
-        } else {
-            let capacity = max(0, rows - lines.count - ComposerRow.rows)
-            let start = visibleStart(capacity: capacity)
-            let end = min(sessions.count, start + capacity)
-            for index in start..<end {
-                lines.append(sessionLine(index, width: width, now: now))
-            }
+    /// The Home view on a `width` by `height` canvas: the tab row, the activity list and the inspector, the composer on the
+    /// two rows above the status row, and the status row. `now` dates the relative ages.
+    public func canvas(width: Int, height: Int, now: Date = Date()) -> ScreenCanvas {
+        var canvas = ScreenCanvas(width: width, height: height)
+        drawTabs(into: &canvas, width: width)
+        let bodyHeight = max(0, height - 4)
+        // The activity list takes 55 percent of the width. Narrow screens give the whole width to it.
+        let split = width >= 75 ? width * 55 / 100 : width
+        drawActivity(into: &canvas, top: 1, height: bodyHeight, width: split, now: now)
+        if width >= 75 {
+            drawInspector(into: &canvas, top: 1, height: bodyHeight, column: split + 2, width: width - split - 4, now: now)
         }
-        // The composer takes the last rows, with the notice on the row above it. Blank rows fill the gap, and the top gives
-        // way when the body is short.
-        let above = max(0, rows - ComposerRow.rows)
-        lines = Array(lines.prefix(above))
-        lines += Array(repeating: ScreenLine(""), count: above - lines.count)
-        lines += ComposerRow.lines(draft: draft, notice: notice, width: width)
-        return Array(lines.prefix(rows))
+        drawComposer(into: &canvas, row: height - 3, width: width)
+        drawStatus(into: &canvas, row: height - 1, width: width, now: now)
+        return canvas
     }
 
-    /// Where the terminal caret goes: on the composer row, at the draft's caret. Nil unless the composer has focus and the
-    /// body is tall enough to show it.
+    /// Where the terminal caret goes: on the composer's input row, at the draft's caret. Nil unless the composer has focus.
     public func caret(width: Int, height: Int) -> Caret? {
-        let rows = max(0, height)
-        guard focus == .composer, rows >= ComposerRow.rows else { return nil }
-        return Caret(row: rows - 1, column: ComposerRow.caretColumn(draft: draft, width: width))
+        guard focus == .composer, height >= 2 else { return nil }
+        let layout = composerLayout(width: width)
+        let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
+        return Caret(row: height - 2, column: min(layout.textColumn + field.caret, max(0, width - 1)))
     }
 
     private mutating func handleRailKey(_ key: HomeKey) -> Bool {
@@ -206,28 +200,195 @@ public struct HomeScreen: Equatable, Sendable {
         selection = min(max(index, 0), sessions.count - 1)
     }
 
-    private var countLabel: String {
-        switch sessions.count {
-        case 0: "No saved sessions"
-        case 1: "1 saved session"
-        default: "\(sessions.count) saved sessions"
+    // MARK: - Layout
+
+    /// One row of the activity list. Headings and messages are plain text, and a session is a row of the list.
+    private enum ActivityRow: Equatable {
+        case heading(String)
+        case message(String)
+        case session(Int)
+        case gap
+    }
+
+    private var activityRows: [ActivityRow] {
+        var rows: [ActivityRow] = [.heading("Sessions")]
+        if let loadError {
+            rows.append(.message("Failed: \(loadError)"))
+        } else if sessions.isEmpty {
+            rows.append(.message("No saved sessions"))
+        } else {
+            rows += sessions.indices.map { ActivityRow.session($0) }
+        }
+        rows += [
+            .gap, .heading("Recent views"), .message("No views opened yet"), .gap,
+            .heading("Agent tasks"), .message("No agent tasks"), .gap,
+            .heading("Changed files"), .message("Git status unavailable"),
+        ]
+        return rows
+    }
+
+    /// The tab row: the Home tab, then the launcher that starts a new conversation. The tab is as wide as the Rust tab bar.
+    private func drawTabs(into canvas: inout ScreenCanvas, width: Int) {
+        let label = " \(Self.homeIcon) Home"
+        let tab = max(ScreenText.columns(of: label), width * 160 / 1440)
+        canvas.fill(row: 0, column: 0, width: tab, style: .selected)
+        canvas.write(label, row: 0, column: 0, style: .selected, maxWidth: tab)
+        canvas.write("  +", row: 0, column: tab)
+    }
+
+    /// The overview, then the activity list from the third row, with the provider usage at the foot when the body is tall enough.
+    private func drawActivity(into canvas: inout ScreenCanvas, top: Int, height: Int, width: Int, now: Date) {
+        guard height >= 3, width >= 8 else { return }
+        let inner = width - 4
+        put("Overview", row: top, column: 2, width: inner, into: &canvas, style: .bold)
+        put("\(workspaceName) · \(Self.repositoryLine)", row: top + 1, column: 2, width: inner, into: &canvas, style: .muted)
+
+        let usage = height >= 16 ? 4 : 0
+        let capacity = max(0, height - usage - 3)
+        let rows = activityRows
+        let selectedRow = rows.firstIndex { $0 == .session(selection ?? -1) }
+        let offset = selectedRow.map { $0 >= capacity ? $0 - capacity + 1 : 0 } ?? 0
+        for (index, row) in rows.dropFirst(offset).prefix(capacity).enumerated() {
+            let line = top + 2 + index
+            switch row {
+            case .heading(let title):
+                put(title, row: line, column: 2, width: inner, into: &canvas, style: .muted)
+            case .message(let message):
+                put(message, row: line, column: 2, width: inner, into: &canvas, style: .muted)
+            case .session(let session):
+                drawSessionRow(session, row: line, width: inner, into: &canvas, now: now)
+            case .gap:
+                break
+            }
+        }
+        if offset + capacity < rows.count {
+            put("↓ more  ·  Esc then j/k", row: top + height - usage - 1, column: 2, width: inner, into: &canvas, style: .muted)
+        }
+        if usage > 0 {
+            put("Provider usage not reported", row: top + height - usage + 1, column: 2, width: inner, into: &canvas, style: .muted)
+            put("Usage details →", row: top + height - 1, column: 2, width: inner, into: &canvas, style: .muted)
         }
     }
 
-    private func visibleStart(capacity: Int) -> Int {
-        guard let selection, capacity > 0, selection >= capacity else { return 0 }
-        return selection - capacity + 1
+    /// One session in the activity list: the title, and the age at the right edge without its " ago". The highlight covers the row.
+    private func drawSessionRow(_ index: Int, row: Int, width: Int, into canvas: inout ScreenCanvas, now: Date) {
+        let session = sessions[index]
+        let selected = index == selection
+        let style = selected ? ScreenLine.Style.selected : .plain
+        canvas.fill(row: row, column: 2, width: width, style: style)
+        let age = RelativeAge.label(for: session.updatedAt, now: now).replacingOccurrences(of: " ago", with: "")
+        let ageWidth = min(ScreenText.columns(of: age), width / 2)
+        // The Rust Home draws the session's chat icon at column 2 and the title at column 5, two columns clear of the age.
+        canvas.write(Self.sessionIcon, row: row, column: 2, style: style)
+        let titleWidth = max(0, width - ageWidth - 5)
+        canvas.write(ScreenText.fit(session.title, titleWidth), row: row, column: 5, style: style)
+        canvas.write(ScreenText.fit(age, ageWidth), row: row, column: 2 + width - ageWidth, style: selected ? style : .muted)
     }
 
-    /// One rail row: a marker, the title, and the age at the right edge. The row is exactly `width` wide when it fits, so
-    /// the highlight covers the whole row.
-    private func sessionLine(_ index: Int, width: Int, now: Date) -> ScreenLine {
-        let session = sessions[index]
-        let marker = " · "
-        let age = RelativeAge.label(for: session.updatedAt, now: now)
-        let title = ScreenText.fit(session.title, max(0, width - ScreenText.columns(of: marker + age) - 1))
-        let gap = max(1, width - ScreenText.columns(of: marker + title + age))
-        let text = ScreenText.fit(marker + title + String(repeating: " ", count: gap) + age, width)
-        return ScreenLine(text, index == selection ? .selected : .plain)
+    /// The inspector of the highlighted session: its title, its age, its details, and the button that opens it. With no
+    /// highlight, it shows the workspace and the keys that move between the panes.
+    private func drawInspector(into canvas: inout ScreenCanvas, top: Int, height: Int, column: Int, width: Int, now: Date) {
+        guard width > 0, height >= 5 else { return }
+        let bottom = top + height
+        guard let session = selectedSession else {
+            let text = [
+                workspaceName, "", "Select a session, recent view, task or changed file.", "", "Esc  Browse Home",
+                "i    Write a prompt",
+            ].joined(separator: "\n")
+            for (offset, line) in Self.wrapped(text, width: width).enumerated() {
+                canvas.write(line, row: top + 2 + offset, column: column, maxWidth: width)
+            }
+            return
+        }
+        let titleLines = Array(Self.wrapped(session.title, width: width).prefix(3))
+        for (offset, line) in titleLines.enumerated() {
+            canvas.write(line, row: top + 2 + offset, column: column, style: .bold, maxWidth: width)
+        }
+        let contextRow = top + 2 + titleLines.count
+        canvas.write(RelativeAge.label(for: session.updatedAt, now: now), row: contextRow, column: column, style: .muted, maxWidth: width)
+
+        let detail = [
+            "\(session.messageCount) messages",
+            "Model: \(session.model)",
+            "Updated: \(Self.timestamp(session.updatedAt))",
+            "Session: \(session.id)",
+        ].joined(separator: "\n")
+        let detailLines = Self.wrapped(detail, width: width)
+        let detailRow = contextRow + 3
+        for (offset, line) in detailLines.enumerated() {
+            canvas.write(line, row: detailRow + offset, column: column, maxWidth: width)
+        }
+        let buttonRow = min(detailRow + detailLines.count + 2, bottom - 3)
+        canvas.write("Open session →", row: buttonRow, column: column, maxWidth: width)
+        canvas.write("Esc  Browse   j/k  Select   Enter  Open", row: bottom - 2, column: column, style: .muted, maxWidth: width)
+    }
+
+    /// The composer on `row`, with the model line above the input row: the marker, the draft or the placeholder, and the arrow.
+    private func drawComposer(into canvas: inout ScreenCanvas, row: Int, width: Int) {
+        let layout = composerLayout(width: width)
+        canvas.write("model: auto  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, width - layout.textColumn))
+        let input = row + 1
+        let markerColumn = layout.textColumn - ComposerRow.marker.count
+        if draft.isEmpty {
+            canvas.write(ComposerRow.marker + ComposerRow.placeholder, row: input, column: markerColumn, maxWidth: layout.room + ComposerRow.marker.count)
+        } else {
+            let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
+            canvas.write(ComposerRow.marker + field.text, row: input, column: markerColumn, maxWidth: layout.room + ComposerRow.marker.count)
+        }
+        canvas.write("→", row: input, column: width - 5)
+    }
+
+    /// The last row: the notice when there is one, and otherwise the workspace on the left and the clock on the right.
+    private func drawStatus(into canvas: inout ScreenCanvas, row: Int, width: Int, now: Date) {
+        canvas.fill(row: row, column: 0, width: width, style: .plain)
+        if let notice {
+            put(notice, row: row, column: 1, width: max(0, width - 1), into: &canvas)
+            return
+        }
+        let clock = Self.clock(now)
+        let clockWidth = ScreenText.columns(of: clock)
+        canvas.write(" " + ScreenText.fit(location, max(0, width - clockWidth - 3)), row: row, column: 0)
+        canvas.write(clock, row: row, column: max(0, width - clockWidth - 1), style: .muted)
+    }
+
+    /// Where the composer's text starts and how many columns it may take: after the marker's inset, and clear of the arrow.
+    private func composerLayout(width: Int) -> (textColumn: Int, room: Int) {
+        let inset = max(width * 30 / 1208, 2)
+        let textColumn = inset + ComposerRow.marker.count
+        return (textColumn, max(0, width - textColumn - 6))
+    }
+
+    private func put(
+        _ text: String, row: Int, column: Int, width: Int, into canvas: inout ScreenCanvas, style: ScreenLine.Style = .plain
+    ) {
+        canvas.write(ScreenText.fit(text, width), row: row, column: column, style: style, maxWidth: width)
+    }
+
+    private static func wrapped(_ text: String, width: Int) -> [String] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).flatMap { line -> [String] in
+            let parts = ScreenText.wrap(String(line), width: width)
+            return parts.isEmpty ? [""] : parts
+        }
+    }
+
+    /// The session's last update as the stored RFC 3339 text in UTC, such as `2026-11-27T17:03:50+00:00`.
+    private static func timestamp(_ value: SessionTimestamp) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(value.unixSeconds))
+        return ISO8601DateFormatter().string(from: date).replacingOccurrences(of: "Z", with: "+00:00")
+    }
+
+    /// The clock on the status row, in the local time zone, as `Sat 28 Nov  03:08`.
+    private static func clock(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE dd MMM  HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private static func displayPath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+        return path
     }
 }
