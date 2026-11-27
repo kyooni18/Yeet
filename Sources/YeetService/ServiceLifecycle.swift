@@ -2,8 +2,9 @@ import Foundation
 import YeetCore
 
 /// The part of Rust `HarnessService::spawn` that is ported so far: the session store is prepared, and the restart-time
-/// memory reconcile of the workspace runs on a background task. The rest of the service (runs, agent groups, workers,
-/// and the orphaned-run reconcile) is not ported yet.
+/// memory reconcile of the workspace runs on a background task. A stored session is restored on request through
+/// `restoreSession`, which applies the orphaned-run reconcile. The rest of the service (runs, agent groups, workers, and
+/// the runtime that a restored session is rebound to) is not ported yet.
 public actor ServiceLifecycle {
     private let sessions: SessionStore
     private let workspace: URL
@@ -32,5 +33,10 @@ public actor ServiceLifecycle {
     public func waitForReconcile() async {
         guard let reconcile else { return }
         await reconcile.value
+    }
+
+    /// Restores a stored session into this workspace. See `SessionStore.restore`. Startup restores no session.
+    public func restoreSession(_ id: String) async throws -> RestoredSession {
+        try await sessions.restore(id, workspace: workspace)
     }
 }

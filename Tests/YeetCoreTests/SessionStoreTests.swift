@@ -172,6 +172,33 @@ struct SessionStoreTests {
         #expect(!again)
     }
 
+    /// A restore of a Goal session whose last run never finished resumes the Goal, reads that run as stored, and saves it
+    /// as interrupted. Stored paths are rebased to the workspace the session opens in.
+    @Test func restoreResumesInterruptedGoalAndRebasesPaths() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionStore(configDirectory: root)
+        var stored = Self.session(id: "eta")
+        stored.workingDirectory = "/workspace/yeet/src"
+        stored.contextRoots = ["docs"]
+        stored.runs = [.object([JSONMember("id", .string("run-1")), JSONMember("status", .string("running"))])]
+        stored.conversation.append(.object([JSONMember("kind", .object([
+            JSONMember("type", .string("user")),
+            JSONMember("content", .string("ship it")),
+        ]))]))
+        try await store.save(stored)
+        try await store.setGoalMode("eta", enabled: true)
+
+        let restored = try await store.restore("eta", workspace: URL(fileURLWithPath: "/new/root", isDirectory: true))
+        #expect(restored.goalMode)
+        #expect(restored.resumeGoal)
+        #expect(restored.autonomyMode == .goal)
+        #expect(restored.workingDirectory == "/new/root/src")
+        #expect(restored.contextRoots == ["/new/root/docs"])
+        #expect(restored.runs.first?["status"] == .string("interrupted"))
+        #expect(try await store.load("eta").runs.first?["status"] == .string("interrupted"))
+    }
+
     private static func session(id: String) -> StoredSession {
         let stamp = SessionTimestamp(unixSeconds: 1_700_000_000, nanoseconds: 0)
         return StoredSession(

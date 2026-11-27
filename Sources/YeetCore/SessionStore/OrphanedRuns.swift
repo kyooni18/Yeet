@@ -12,9 +12,9 @@ extension StoredSession {
         let stamp = JSONValue.string(now.rfc3339Text)
         var orphaned = Set<String>()
         runs = runs.map { run in
-            guard reconcileText(run["status"]) == "running", let id = reconcileText(run["id"]) else { return run }
+            guard storedText(run["status"]) == "running", let id = storedText(run["id"]) else { return run }
             orphaned.insert(id)
-            return reconcileSetting(run, [
+            return storedSetting(run, [
                 ("status", .string("interrupted")),
                 ("finishedAt", stamp),
                 ("error", .string(reason)),
@@ -24,19 +24,19 @@ extension StoredSession {
 
         conversation = conversation.map { entry in
             // `ModelActivity` serializes its run id as `run_id`, unlike the camelCase run records.
-            guard let kind = entry["kind"], reconcileText(kind["type"]) == "activity",
-                  let activity = kind["activity"], let runId = reconcileText(activity["run_id"]),
+            guard let kind = entry["kind"], storedText(kind["type"]) == "activity",
+                  let activity = kind["activity"], let runId = storedText(activity["run_id"]),
                   orphaned.contains(runId)
             else { return entry }
-            if let phase = reconcileText(activity["phase"]), ["done", "failed", "interrupted"].contains(phase) {
+            if let phase = storedText(activity["phase"]), ["done", "failed", "interrupted"].contains(phase) {
                 return entry
             }
-            let updated = reconcileSetting(activity, [
+            let updated = storedSetting(activity, [
                 ("phase", .string("interrupted")),
                 ("title", .string("Interrupted")),
                 ("detail", .string(reason)),
             ])
-            return reconcileSetting(entry, [("kind", reconcileSetting(kind, [("activity", updated)]))])
+            return storedSetting(entry, [("kind", storedSetting(kind, [("activity", updated)]))])
         }
         updatedAt = now
         return true
@@ -61,13 +61,13 @@ extension SessionStore {
     }
 }
 
-private func reconcileText(_ value: JSONValue?) -> String? {
+func storedText(_ value: JSONValue?) -> String? {
     guard case .string(let text)? = value else { return nil }
     return text
 }
 
 /// `value` with each `(key, new)` replaced in place, or appended when the key is absent. A non-object is returned as is.
-private func reconcileSetting(_ value: JSONValue, _ updates: [(String, JSONValue)]) -> JSONValue {
+func storedSetting(_ value: JSONValue, _ updates: [(String, JSONValue)]) -> JSONValue {
     guard case .object(var members) = value else { return value }
     for (key, update) in updates {
         if let index = members.firstIndex(where: { $0.key == key }) {

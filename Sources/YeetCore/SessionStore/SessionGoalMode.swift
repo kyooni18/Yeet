@@ -15,13 +15,18 @@ extension SessionStore {
     /// `false` when the session has never set Goal mode, or when the flag holds no boolean `enabled`.
     public func goalMode(_ id: String) throws -> Bool {
         try withSessionLock(id, exclusive: false) {
-            let file = directory.appendingPathComponent(id, isDirectory: true)
-                .appendingPathComponent(SessionLayout.goalStateFile)
-            guard let data = try Self.readIfPresent(file) else { return false }
-            if case .bool(let enabled)? = try JSONValue(parsing: data)["enabled"] {
-                return enabled
-            }
-            return false
+            try goalModeUnlocked(id)
         }
+    }
+
+    /// The flag read under a session lock the caller already holds. It takes no lock of its own.
+    func goalModeUnlocked(_ id: String) throws -> Bool {
+        let file = directory.appendingPathComponent(id, isDirectory: true)
+            .appendingPathComponent(SessionLayout.goalStateFile)
+        guard let data = try Self.readIfPresent(file) else { return false }
+        if case .bool(let enabled)? = try JSONValue(parsing: data)["enabled"] {
+            return enabled
+        }
+        return false
     }
 }
