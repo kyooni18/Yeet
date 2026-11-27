@@ -319,8 +319,9 @@ public struct HomeScreen: Equatable, Sendable {
             into: &canvas, top: 1, height: rows.body, column: inspectorColumn + inspectorInset,
             width: max(0, width - inspectorColumn - inspectorInset * 2), now: now)
 
-        drawComposer(into: &canvas, row: 1 + rows.body, origin: railWidth, width: width - railWidth)
-        drawStatus(into: &canvas, row: height - 1, width: width, now: now)
+        drawComposer(into: &canvas, row: 1 + rows.body, origin: railWidth, width: width - railWidth, height: rows.composer)
+        // The Rust status row fills its whole area and draws its line on the top row of that area.
+        drawStatus(into: &canvas, row: height - rows.status, width: width, now: now)
     }
 
     /// The rail beside the composer: the new-session button, then the recent items, each with its marker, title and age.
@@ -784,14 +785,16 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// The composer on `row`, with the model line above the input row: the marker, the draft or the placeholder, and the arrow.
     /// The composer on `row` and the input row under it. The session composer has no model line and shows no placeholder.
-    private func drawComposer(into canvas: inout ScreenCanvas, row: Int, origin: Int = 0, width: Int, session: Bool = false) {
+    private func drawComposer(into canvas: inout ScreenCanvas, row: Int, origin: Int = 0, width: Int, height: Int = 2, session: Bool = false) {
         let anchor = origin + ComposerRow.homeAnchor(width: width)
         if !session {
             let layout = ComposerRow.layout(origin: origin, width: width, anchor: anchor)
             canvas.write("model: auto  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, origin + width - layout.textColumn))
         }
+        // The Rust composer draws its prompt one row under the model line, and a third row beneath it once it is three rows tall.
+        let promptRow = session ? row : row + (height >= 3 ? 2 : 1)
         ComposerRow.drawInput(
-            into: &canvas, row: session ? row : row + 1, origin: origin, width: width, anchor: anchor, draft: draft,
+            into: &canvas, row: promptRow, origin: origin, width: width, anchor: anchor, draft: draft,
             placeholder: session ? nil : ComposerRow.placeholder)
     }
 
