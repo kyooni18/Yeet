@@ -24,7 +24,6 @@ public struct ThemeSettings: Equatable, Sendable {
 /// Deliberate differences from Rust:
 /// - A malformed file throws and is left untouched. Rust replaces it with defaults on the next write.
 /// - `agentGroup` and its legacy `swarm` key are kept as opaque JSON. Normalizing them needs `model.rs`.
-/// - Theme writes are not ported. They need `theme_resources` validation.
 /// - Reasoning levels exclude Rust's `auto`, per the user's decision.
 /// - `sandboxShell` is a new key. Absent or `true` keeps the shell sandbox on; `false` is an explicit opt-out.
 ///   Rust refuses unsandboxed model shell execution instead (`shell.rs:687`).
@@ -105,6 +104,35 @@ public struct ConfigStore: Sendable {
         var document = try read()
         document.version = 1
         document.appearance = appearance == "auto" ? nil : appearance
+        try write(document)
+    }
+
+    /// Port of `set_theme`. `mode` is `dark`, `light` or `both`. The value is validated before the mode is checked,
+    /// as in Rust, so a bad value is reported even when the mode is also wrong.
+    public func setTheme(mode: String, value: String) throws {
+        let reference = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reference.isEmpty else {
+            throw ConfigError("Theme name or path cannot be empty")
+        }
+        do {
+            try ThemeResources.validateReference(reference)
+        } catch let error as ThemeError {
+            throw ConfigError(error.message)
+        }
+        var document = try read()
+        document.version = 1
+        switch mode {
+        case "dark":
+            document.themeDark = reference
+        case "light":
+            document.themeLight = reference
+        case "both":
+            document.theme = reference
+            document.themeDark = nil
+            document.themeLight = nil
+        default:
+            throw ConfigError("Theme mode must be dark, light, or both")
+        }
         try write(document)
     }
 
