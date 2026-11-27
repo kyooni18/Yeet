@@ -35,11 +35,15 @@ void yeet_tui_refresh(void);
 void yeet_tui_show_cursor(int row, int col);
 void yeet_tui_hide_cursor(void);
 
-/* Waits up to `timeout_ms` milliseconds for a key and returns its code. Returns -1 when no key arrived in time or the read
- * failed, so the caller can redraw on its own clock. */
+/* Waits up to `timeout_ms` milliseconds for a key. Returns the character's Unicode code point, or for a key with no
+ * character, `YEET_TUI_KEY_CODE_BASE` plus its code. Returns -1 when no key arrived in time or the read failed, so the
+ * caller can redraw on its own clock. */
 int yeet_tui_read_key(int timeout_ms);
 
-/* Keys without a printable character. `yeet_tui_named_key` returns the code PDCurses reports for one of them. */
+/* Added to the code of a key with no character, so the result lies above every Unicode code point. */
+#define YEET_TUI_KEY_CODE_BASE 0x110000
+
+/* Keys without a printable character. `yeet_tui_named_key` returns the value `yeet_tui_read_key` gives one of them. */
 #define YEET_TUI_KEY_UP 1
 #define YEET_TUI_KEY_DOWN 2
 #define YEET_TUI_KEY_LEFT 3

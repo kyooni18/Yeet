@@ -1,5 +1,6 @@
 #include "CYeetTUI.h"
 
+#include <locale.h>
 #include <pdcurses.h>
 
 #ifndef _WIN32
@@ -27,6 +28,8 @@ int yeet_tui_start(void) {
     if (!yeet_tui_has_terminal()) {
         return 2;
     }
+    /* The locale lets PDCurses read and write text outside ASCII. */
+    setlocale(LC_ALL, "");
     if (initscr() == NULL) {
         return 1;
     }
@@ -85,23 +88,33 @@ void yeet_tui_hide_cursor(void) {
     curs_set(0);
 }
 
+/* A character comes back as its code point. A key with no character comes back as its PDCurses code, shifted by
+ * YEET_TUI_KEY_CODE_BASE so the two cannot be confused. */
 int yeet_tui_read_key(int timeout_ms) {
+    wint_t ch = 0;
     timeout(timeout_ms);
-    return getch();
+    int result = get_wch(&ch);
+    if (result == ERR) {
+        return -1;
+    }
+    if (result == KEY_CODE_YES) {
+        return YEET_TUI_KEY_CODE_BASE + (int)ch;
+    }
+    return (int)ch;
 }
 
 int yeet_tui_named_key(int name) {
     switch (name) {
-    case YEET_TUI_KEY_UP: return KEY_UP;
-    case YEET_TUI_KEY_DOWN: return KEY_DOWN;
-    case YEET_TUI_KEY_LEFT: return KEY_LEFT;
-    case YEET_TUI_KEY_RIGHT: return KEY_RIGHT;
-    case YEET_TUI_KEY_PAGE_UP: return KEY_PPAGE;
-    case YEET_TUI_KEY_PAGE_DOWN: return KEY_NPAGE;
-    case YEET_TUI_KEY_HOME: return KEY_HOME;
-    case YEET_TUI_KEY_END: return KEY_END;
-    case YEET_TUI_KEY_BACKSPACE: return KEY_BACKSPACE;
-    case YEET_TUI_KEY_RESIZE: return KEY_RESIZE;
+    case YEET_TUI_KEY_UP: return YEET_TUI_KEY_CODE_BASE + KEY_UP;
+    case YEET_TUI_KEY_DOWN: return YEET_TUI_KEY_CODE_BASE + KEY_DOWN;
+    case YEET_TUI_KEY_LEFT: return YEET_TUI_KEY_CODE_BASE + KEY_LEFT;
+    case YEET_TUI_KEY_RIGHT: return YEET_TUI_KEY_CODE_BASE + KEY_RIGHT;
+    case YEET_TUI_KEY_PAGE_UP: return YEET_TUI_KEY_CODE_BASE + KEY_PPAGE;
+    case YEET_TUI_KEY_PAGE_DOWN: return YEET_TUI_KEY_CODE_BASE + KEY_NPAGE;
+    case YEET_TUI_KEY_HOME: return YEET_TUI_KEY_CODE_BASE + KEY_HOME;
+    case YEET_TUI_KEY_END: return YEET_TUI_KEY_CODE_BASE + KEY_END;
+    case YEET_TUI_KEY_BACKSPACE: return YEET_TUI_KEY_CODE_BASE + KEY_BACKSPACE;
+    case YEET_TUI_KEY_RESIZE: return YEET_TUI_KEY_CODE_BASE + KEY_RESIZE;
     default: return -2;
     }
 }

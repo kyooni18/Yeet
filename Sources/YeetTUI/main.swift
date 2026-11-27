@@ -35,7 +35,7 @@ struct LiveRun {
     var text: String
 }
 
-/// The key for a curses key code, or nil for a key the screens do not read.
+/// The key for a value from `yeet_tui_read_key`, or nil for a key the screens do not read.
 func homeKey(_ code: Int32) -> HomeKey? {
     switch code {
     case yeet_tui_named_key(YEET_TUI_KEY_UP): return .up
@@ -51,7 +51,10 @@ func homeKey(_ code: Int32) -> HomeKey? {
     case 10, 13: return .enter
     case 27: return .escape
     case 32...126: return .character(Character(Unicode.Scalar(UInt8(code))))
-    default: return nil
+    default:
+        // Text outside ASCII arrives as its code point. Keys with no character sit above the code-point range.
+        guard code >= 160, code < YEET_TUI_KEY_CODE_BASE, let scalar = Unicode.Scalar(UInt32(code)) else { return nil }
+        return .character(Character(scalar))
     }
 }
 
