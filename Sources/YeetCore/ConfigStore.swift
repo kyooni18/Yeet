@@ -51,7 +51,7 @@ public struct ConfigStore: Sendable {
     public func ensure() throws {
         try prepareDirectory()
         if FileManager.default.fileExists(atPath: configURL.path) {
-            try setPermissions(configURL, mode: 0o600)
+            try PrivateFiles.setMode(configURL, 0o600)
         } else {
             try write(ConfigDocument())
         }
@@ -248,32 +248,19 @@ public struct ConfigStore: Sendable {
         try prepareDirectory()
         var data = document.json().prettyData()
         data.append(UInt8(ascii: "\n"))
-        let temporary = directory.appendingPathComponent(".config.json.\(ProcessInfo.processInfo.processIdentifier).tmp")
-        // Created private from the start, so the contents are never readable by others.
-        guard FileManager.default.createFile(
-            atPath: temporary.path,
-            contents: data,
-            attributes: [.posixPermissions: NSNumber(value: 0o600)]
-        ) else {
-            throw ConfigError("Could not write \(temporary.path)")
+        do {
+            try PrivateFiles.replace(
+                data,
+                at: configURL,
+                tempName: ".config.json.\(ProcessInfo.processInfo.processIdentifier).tmp"
+            )
+        } catch let error as FileWriteError {
+            throw ConfigError(error.description)
         }
-        if FileManager.default.fileExists(atPath: configURL.path) {
-            _ = try FileManager.default.replaceItemAt(configURL, withItemAt: temporary)
-        } else {
-            try FileManager.default.moveItem(at: temporary, to: configURL)
-        }
-        try setPermissions(configURL, mode: 0o600)
     }
 
     private func prepareDirectory() throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try setPermissions(directory, mode: 0o700)
-    }
-
-    private func setPermissions(_ url: URL, mode: Int) throws {
-        #if !os(Windows)
-        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: mode)], ofItemAtPath: url.path)
-        #endif
+        try PrivateFiles.prepareDirectory(directory)
     }
 }
 
@@ -344,7 +331,7 @@ private struct ConfigDocument {
             members.append(JSONMember("contextLengthOverrides", Self.lengthsJSON(contextLengthOverrides)))
         }
         if let agentGroup { members.append(JSONMember("agentGroup", agentGroup)) }
-        for (key, value) in extra.sorted(by: { Self.byteOrder($0.key, $1.key) }) {
+        for (key, value) in extra.sorted(by: { utf8Precedes($0.key, $1.key) }) {
             members.append(JSONMember(key, value))
         }
         return .object(members)
@@ -383,23 +370,6 @@ private struct ConfigDocument {
     }
 
     private static func lengthsJSON(_ lengths: [String: UInt64]) -> JSONValue {
-        .object(lengths.sorted { byteOrder($0.key, $1.key) }.map { JSONMember($0.key, .unsignedInteger($0.value)) })
+        .object(lengths.sorted { utf8Precedes($0.key, $1.key) }.map { JSONMember($0.key, .unsignedInteger($0.value)) })
     }
-
-    private static func byteOrder(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
-    }
-}
-
-/// ASCII-only lowercasing, like Rust `to_ascii_lowercase`. Non-ASCII letters, such as the Kelvin sign, stay as they are.
-private func asciiLowercased(_ value: String) -> String {
-    var out = ""
-    for scalar in value.unicodeScalars {
-        if (0x41...0x5A).contains(scalar.value), let lower = Unicode.Scalar(scalar.value + 0x20) {
-            out.unicodeScalars.append(lower)
-        } else {
-            out.unicodeScalars.append(scalar)
-        }
-    }
-    return out
 }
