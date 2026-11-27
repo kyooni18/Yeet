@@ -33,25 +33,25 @@ import Testing
         return (2..<6).map { String(canvas.text(row: $0).prefix(38)).trimmingCharacters(in: .whitespaces) }
     }
 
-    /// The view follows the newest line, scrolls back by line, page and top, and returns to the newest line at the end.
-    /// Esc returns to Home, and `q` quits.
+    /// With no tool rows, Up and Down scroll three lines, Home jumps to the oldest line and End returns to the newest. Esc
+    /// returns to Home, and `q` quits.
     @Test func sessionFollowsTheNewestLineAndReturnsHome() {
         var screen = SessionScreen(
             sessionID: "s", title: "Demo", model: "", entries: (1...6).map { TranscriptEntry(.assistant, "line \($0)") })
         #expect(visible(screen) == ["", "line 5", "", "line 6"])
 
-        screen.handle(.up)
-        screen.handle(.up)
-        #expect(visible(screen) == ["line 4", "", "line 5", ""])
+        screen.handle(.up, width: 40, height: 12)
+        screen.handle(.up, width: 40, height: 12)
+        #expect(visible(screen) == ["", "line 2", "", ""])
 
-        screen.handle(.home)
+        screen.handle(.home, width: 40, height: 12)
         #expect(visible(screen) == ["line 1", "", "line 2", ""])
 
-        screen.handle(.end)
+        screen.handle(.end, width: 40, height: 12)
         #expect(visible(screen) == ["", "line 5", "", "line 6"])
 
-        #expect(screen.handle(.escape) == .back)
-        #expect(screen.handle(.character("q")) == .quit)
+        #expect(screen.handle(.escape, width: 40, height: 12) == .back)
+        #expect(screen.handle(.character("q"), width: 40, height: 12) == .quit)
     }
 
     /// A live reply draws after the stored entries. The composer takes text while it has focus, so `q` is typed rather than
@@ -61,21 +61,21 @@ import Testing
         screen.setStreaming("partial")
         #expect(visible(screen) == ["hi", "", "partial", ""])
 
-        screen.handle(.character("i"))
+        screen.handle(.character("i"), width: 40, height: 12)
         for character in "hiq" {
-            screen.handle(.character(character))
+            screen.handle(.character(character), width: 40, height: 12)
         }
         #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 9).hasPrefix("  +  hiq"))
 
-        screen.handle(.enter)
+        screen.handle(.enter, width: 40, height: 12)
         #expect(screen.takeSubmitRequest() == "hiq")
         #expect(screen.takeSubmitRequest() == nil)
         screen.clearDraft()
         #expect(screen.draft.isEmpty)
 
-        screen.handle(.escape)
+        screen.handle(.escape, width: 40, height: 12)
         #expect(screen.focus == .transcript)
-        #expect(screen.handle(.escape) == .back)
+        #expect(screen.handle(.escape, width: 40, height: 12) == .back)
     }
 
     /// A session with no messages shows its invitation a third of the way down, and a live run with no text yet waits.
@@ -120,10 +120,24 @@ import Testing
     @Test func scrolledSessionShowsHistoryAndTheLinesBelow() {
         var screen = SessionScreen(
             sessionID: "s", title: "Long", model: "", entries: (1...21).map { TranscriptEntry(.assistant, "line \($0)") })
-        screen.handle(.up)
-        screen.handle(.up)
+        screen.handle(.up, width: 100, height: 28)
+        screen.handle(.up, width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect(canvas.text(row: 22).hasPrefix("   ○ Ready  · Reading history"))
-        #expect(canvas.text(row: 27).hasPrefix("2 lines below · Ctrl+End latest"))
+        #expect(canvas.text(row: 27).hasPrefix("7 lines below · Ctrl+End latest"))
+    }
+
+    /// Up selects the last tool row above the view and brings it to the top, with its status after a dot. The status row then
+    /// counts the lines below it, as the Rust view does.
+    @Test func upSelectsTheToolRowAndScrollsItToTheTop() {
+        let assistant = (1...10).map { TranscriptEntry(.assistant, "line \($0)") }
+        let later = (1...15).map { TranscriptEntry(.assistant, "later \($0)") }
+        var screen = SessionScreen(
+            sessionID: "s", title: "Long", model: "",
+            entries: assistant + [TranscriptEntry(.tool, "Read Parser.swift", status: "Completed")] + later)
+        screen.handle(.up, width: 100, height: 28)
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 2).hasPrefix("  \u{f013} Read Parser.swift · Completed"))
+        #expect(canvas.text(row: 27).hasPrefix("12 lines below · Ctrl+End latest"))
     }
 }

@@ -13,10 +13,28 @@ public struct TranscriptEntry: Equatable, Sendable {
 
     public let kind: Kind
     public let text: String
+    /// A tool call's status as the Rust view words it, such as "Completed" or "Failed". Nil for other entries.
+    public let status: String?
 
-    public init(_ kind: Kind, _ text: String) {
+    public init(_ kind: Kind, _ text: String, status: String? = nil) {
         self.kind = kind
         self.text = text
+        self.status = status
+    }
+
+    /// The label the Rust view shows for a stored tool call status. A status it does not know has no label.
+    static func toolStatus(_ raw: String?) -> String? {
+        switch raw {
+        case "preparing": return "Preparing"
+        case "awaiting_permission": return "Awaiting approval"
+        case "running": return "running"
+        case "completed": return "Completed"
+        case "failed": return "Failed"
+        case "cancelled": return "Cancelled"
+        case "interrupted": return "Interrupted"
+        case "timed_out": return "Timed out"
+        default: return nil
+        }
     }
 
     /// The entries a stored conversation shows, in order. An entry the view does not know is skipped.
@@ -32,7 +50,9 @@ public struct TranscriptEntry: Equatable, Sendable {
         case "system": return message(.system, kind)
         case "toolCall":
             guard let call = kind["toolCall"] else { return nil }
-            return TranscriptEntry(.tool, string(call["label"]) ?? string(call["name"]) ?? "tool call")
+            return TranscriptEntry(
+                .tool, string(call["label"]) ?? string(call["name"]) ?? "tool call",
+                status: toolStatus(string(call["status"])))
         case "skill":
             return TranscriptEntry(.tool, "skill \(string(kind["name"]) ?? "")")
         case "mcp":

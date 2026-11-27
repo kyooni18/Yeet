@@ -278,7 +278,7 @@ loop: while true {
         guard let key = homeKey(code) else { break }
         dirty = true
         if var current = session {
-            let action = current.handle(key)
+            let action = current.handle(key, width: Int(yeet_tui_cols()), height: Int(yeet_tui_rows()))
             if action == .quit {
                 await stopLiveRun(runner)
                 break loop

@@ -18,9 +18,9 @@ public enum SessionFocus: Equatable, Sendable {
 /// `takeSubmitRequest` and starts it, streams the reply in through `setStreaming`, and replaces the transcript through
 /// `setTranscript` once the run settles.
 public struct SessionScreen: Equatable, Sendable {
-    /// Scrolling stops this many lines back. Home jumps here, and the view clamps the offset to the transcript.
-    private static let topOffset = 1 << 32
-    private static let pageLines = 8
+    private static let pageLines = 10
+    /// Up and Down move this many lines when the transcript has no tool rows to select, as the Rust view does.
+    private static let scrollLines = 3
     /// The transcript's first row: the body's top margin is the row above it.
     private static let transcriptTop = 2
     /// The rows at the foot that the transcript does not use: a blank row, the model chip, a blank row, the composer's input,
@@ -37,8 +37,10 @@ public struct SessionScreen: Equatable, Sendable {
     public let loadError: String?
     /// The reply a live run has streamed so far, drawn after the stored entries. Nil when no run is live for this session.
     public private(set) var streamingText: String?
-    /// Lines between the newest line and the bottom of the view. Zero follows the newest line.
-    public private(set) var scrollBack = 0
+    /// The transcript row the view starts at while it is scrolled back, as the Rust view keeps it. Nil follows the newest line.
+    private var scrollY: Int?
+    /// The tool row that Up and Down selected, as an index into the transcript's tool rows. Nil when none is selected.
+    private var selectedWork: Int?
     public private(set) var focus = SessionFocus.transcript
     /// The composer's text, which the caller sends as the next turn of this session.
     public private(set) var draft = ComposerDraft()
@@ -81,11 +83,13 @@ public struct SessionScreen: Equatable, Sendable {
     /// Reads one key. In the transcript, Esc, Left and Backspace return to Home, `q` quits, `i` and Tab open the composer,
     /// and the other keys scroll. In the composer, Esc returns to the transcript, and the other keys edit the draft, so `q`
     /// is text there.
+    /// `width` and `height` are the terminal's size, which the transcript's layout depends on for the rows that Up and Down move
+    /// through.
     @discardableResult
-    public mutating func handle(_ key: HomeKey) -> SessionAction {
+    public mutating func handle(_ key: HomeKey, width: Int, height: Int) -> SessionAction {
         switch focus {
         case .transcript:
-            return handleTranscriptKey(key)
+            return handleTranscriptKey(key, width: width, height: height)
         case .composer:
             if key == .escape {
                 focus = .transcript
@@ -107,21 +111,21 @@ public struct SessionScreen: Equatable, Sendable {
         let capacity = max(0, height - Self.footRows - Self.transcriptTop)
         let inset = ComposerRow.layout(width: width).textColumn - ComposerRow.marker.count
         // Scrolled back, the transcript gives up its last row to the task row under it, as the Rust view does.
-        let scrolled = scrollBack > 0 && emptyState == nil
-        let viewport = scrolled ? max(0, capacity - 1) : capacity
-        var maxScroll = 0
+        let scrolled = scrollY != nil && emptyState == nil
+        var view = Window(top: 0, viewport: capacity, maxTop: 0)
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
         } else {
-            let rows = transcriptRows(width: transcriptWidth)
-            maxScroll = max(0, rows.count - viewport)
-            for (index, row) in visibleRows(rows, capacity: viewport).enumerated() {
+            let rows = transcriptRows(width: transcriptWidth).rows
+            view = window(total: rows.count, capacity: capacity)
+            for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
                 draw(row, into: &canvas, top: Self.transcriptTop + index, left: 2, width: transcriptWidth)
             }
-            drawScrollbar(into: &canvas, column: width - 2, top: Self.transcriptTop, capacity: viewport, total: rows.count)
+            drawScrollbar(into: &canvas, column: width - 2, top: Self.transcriptTop, capacity: view.viewport,
+                          total: rows.count, position: view.top)
         }
         if scrolled {
-            Self.drawHistoryRow(into: &canvas, row: Self.transcriptTop + viewport + 1, width: width, maxScroll: maxScroll)
+            Self.drawHistoryRow(into: &canvas, row: Self.transcriptTop + view.viewport + 1, width: width, maxScroll: view.maxTop)
         }
         if !model.isEmpty, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
@@ -131,8 +135,8 @@ public struct SessionScreen: Equatable, Sendable {
             ComposerRow.drawInput(into: &canvas, row: height - 3, width: width, draft: draft, placeholder: nil)
         }
         if height >= 1 {
-            if scrolled, maxScroll > 0 {
-                Self.drawLinesBelow(into: &canvas, row: height - 1, width: width, remaining: min(scrollBack, maxScroll))
+            if scrolled, view.maxTop > view.top {
+                Self.drawLinesBelow(into: &canvas, row: height - 1, width: width, remaining: view.maxTop - view.top)
             } else {
                 WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
             }
@@ -193,36 +197,82 @@ public struct SessionScreen: Equatable, Sendable {
         canvas.write(state.detail, row: row + 2, column: column, style: .muted, maxWidth: textWidth)
     }
 
-    private mutating func handleTranscriptKey(_ key: HomeKey) -> SessionAction {
+    private mutating func handleTranscriptKey(_ key: HomeKey, width: Int, height: Int) -> SessionAction {
         switch key {
         case .escape, .left, .backspace: return .back
         case .character("q"), .character("Q"): return .quit
         case .character("i"), .tab: focus = .composer
-        case .up, .character("k"): scrollBack = min(scrollBack + 1, Self.topOffset)
-        case .down, .character("j"): scrollBack = max(scrollBack - 1, 0)
-        case .pageUp: scrollBack = min(scrollBack + Self.pageLines, Self.topOffset)
-        case .pageDown: scrollBack = max(scrollBack - Self.pageLines, 0)
-        case .home: scrollBack = Self.topOffset
-        case .end: scrollBack = 0
+        case .up, .character("k"): moveWork(-1, width: width, height: height)
+        case .down, .character("j"): moveWork(1, width: width, height: height)
+        case .pageUp: scroll(by: -Self.pageLines, width: width, height: height)
+        case .pageDown: scroll(by: Self.pageLines, width: width, height: height)
+        case .home: scrollY = 0
+        case .end:
+            scrollY = nil
+            selectedWork = nil
         default: break
         }
         return .stay
     }
 
-    /// The rows the transcript shows: the window of `capacity` rows that ends `scrollBack` rows above the newest, and never
-    /// above the first row.
-    private func visibleRows(_ rows: [Row], capacity: Int) -> ArraySlice<Row> {
-        let end = rows.count - min(scrollBack, max(0, rows.count - capacity))
-        let start = max(0, end - capacity)
-        return rows[start..<end]
+    /// Up and Down move the selection through the transcript's tool rows, as the Rust view does, and the view moves only when
+    /// the selected row is out of view. With no tool rows, they scroll by `scrollLines`.
+    private mutating func moveWork(_ direction: Int, width: Int, height: Int) {
+        let transcript = transcriptRows(width: max(0, width - 4))
+        guard !transcript.work.isEmpty else {
+            scroll(by: direction * Self.scrollLines, width: width, height: height)
+            return
+        }
+        let capacity = max(0, height - Self.footRows - Self.transcriptTop)
+        let total = transcript.rows.count
+        let view = window(total: total, capacity: capacity)
+        let index: Int
+        if let current = selectedWork {
+            index = min(max(current + direction, 0), transcript.work.count - 1)
+        } else if direction > 0 {
+            index = transcript.work.firstIndex { $0 >= view.top } ?? transcript.work.count - 1
+        } else {
+            index = transcript.work.lastIndex { $0 < view.top + capacity } ?? 0
+        }
+        selectedWork = index
+        let row = transcript.work[index]
+        // The view is scrolled, so its last row is the task row and the viewport is one row shorter.
+        let lastTop = max(0, total - (capacity - 1))
+        var newTop = view.top
+        if row < view.top {
+            newTop = row
+        } else if row >= view.top + capacity {
+            newTop = min(row - (capacity - 1), lastTop)
+        }
+        scrollY = newTop
+    }
+
+    /// The view's window over `total` rows in a `capacity`-row area. Scrolled back, the view keeps a row for the task row and
+    /// starts at `scrollY`, clamped to the last full window. Otherwise it shows the newest rows.
+    private func window(total: Int, capacity: Int) -> Window {
+        let scrolled = scrollY != nil && emptyState == nil
+        let viewport = scrolled ? max(0, capacity - 1) : capacity
+        let maxTop = max(0, total - viewport)
+        return Window(top: min(scrollY ?? maxTop, maxTop), viewport: viewport, maxTop: maxTop)
+    }
+
+    /// Moves the view `lines` rows: negative up, positive down. Reaching the newest window returns the view to following it.
+    private mutating func scroll(by lines: Int, width: Int, height: Int) {
+        let capacity = max(0, height - Self.footRows - Self.transcriptTop)
+        let view = window(total: transcriptRows(width: max(0, width - 4)).rows.count, capacity: capacity)
+        let next = view.top + lines
+        if lines < 0 {
+            scrollY = max(0, next)
+        } else {
+            scrollY = next >= view.maxTop ? nil : next
+        }
     }
 
     /// The transcript's scrollbar, in the column past the text: a `│` track with a `┃` thumb, drawn only when the transcript
     /// runs past the view. The thumb is placed as the Rust view's ratatui scrollbar places it.
-    private func drawScrollbar(into canvas: inout ScreenCanvas, column: Int, top: Int, capacity: Int, total: Int) {
+    private func drawScrollbar(into canvas: inout ScreenCanvas, column: Int, top: Int, capacity: Int, total: Int, position: Int) {
         let maxScroll = max(0, total - capacity)
         guard maxScroll > 0, capacity > 0, column >= 0 else { return }
-        let position = maxScroll - min(scrollBack, maxScroll)
         let thumb = Self.thumb(track: capacity, contentLength: maxScroll + 1, position: position, viewport: capacity)
         for index in 0..<capacity {
             let inThumb = index >= thumb.start && index < thumb.start + thumb.length
@@ -245,42 +295,61 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries.
-    private func transcriptRows(width: Int) -> [Row] {
+    /// The rows, and the row each tool entry starts at, in order.
+    private func transcriptRows(width: Int) -> (rows: [Row], work: [Int]) {
         if let loadError {
-            return [.text("Failed: \(loadError)")]
+            return ([.text("Failed: \(loadError)")], [])
         }
         var rows: [Row] = []
+        var work: [Int] = []
         for entry in entries {
             if !rows.isEmpty {
                 rows.append(.text(""))
             }
-            rows += Self.entryRows(kind: entry.kind, text: entry.text, width: width)
+            if entry.kind == .tool {
+                work.append(rows.count)
+                rows += Self.entryRows(entry, width: width, selected: selectedWork == work.count - 1)
+            } else {
+                rows += Self.entryRows(entry, width: width)
+            }
         }
         if let streamingText, !streamingText.isEmpty {
             if !rows.isEmpty {
                 rows.append(.text(""))
             }
-            rows += Self.entryRows(kind: .assistant, text: streamingText, width: width)
+            rows += Self.entryRows(TranscriptEntry(.assistant, streamingText), width: width)
         }
-        return rows
+        return (rows, work)
     }
 
     /// The rows of one entry. A user message is a bubble shrink-wrapped to its longest line, at the right of the transcript.
-    /// The assistant's text fills the width, and the other entries keep a leading marker.
-    private static func entryRows(kind: TranscriptEntry.Kind, text: String, width: Int) -> [Row] {
-        switch kind {
+    /// The assistant's text fills the width. A tool call is a Rust activity row: the tool icon at the transcript's left edge,
+    /// its label, and its status after a dot. The other entries keep a leading marker.
+    private static func entryRows(_ entry: TranscriptEntry, width: Int, selected: Bool = false) -> [Row] {
+        switch entry.kind {
         case .user:
-            return bubbleRows(text, width: width)
+            return bubbleRows(entry.text, width: width)
         case .assistant:
-            return ScreenText.wrap(text, width: max(1, width)).map { Row.text($0) }
-        case .system, .tool:
+            return ScreenText.wrap(entry.text, width: max(1, width)).map { Row.text($0) }
+        case .tool:
+            let lead = "\(toolIcon) "
+            let indent = String(repeating: " ", count: ScreenText.columns(of: lead))
+            let text = entry.status.map { "\(entry.text) · \($0)" } ?? entry.text
+            let style: ScreenLine.Style = selected ? .selected : .plain
+            return ScreenText.wrap(text, width: max(1, width - indent.count)).enumerated().map { index, row in
+                Row.text((index == 0 ? lead : indent) + row, style)
+            }
+        case .system:
             let lead = "· "
             let indent = String(repeating: " ", count: lead.count)
-            return ScreenText.wrap(text, width: max(1, width - lead.count)).enumerated().map { index, row in
+            return ScreenText.wrap(entry.text, width: max(1, width - lead.count)).enumerated().map { index, row in
                 Row.text((index == 0 ? lead : indent) + row)
             }
         }
     }
+
+    /// The Nerd Font gear that Rust draws for a tool call whose kind it does not map to an icon.
+    private static let toolIcon = "\u{f013}"
 
     /// The rows of a user message bubble. The bubble is as wide as its longest line plus four columns, and no wider than 55
     /// per cent of the width (80 when the transcript is narrow). From 90 columns it has a blank row above and below.
@@ -324,5 +393,13 @@ public struct SessionScreen: Equatable, Sendable {
         case text(String, ScreenLine.Style = .plain)
         case bubble(String, indent: Int)
         case blank(indent: Int, width: Int)
+    }
+
+    /// The rows the view shows: the first transcript row, how many rows fit, and the last first row. The view is scrolled
+    /// when `top` is not the last window's first row.
+    private struct Window: Equatable {
+        let top: Int
+        let viewport: Int
+        let maxTop: Int
     }
 }
