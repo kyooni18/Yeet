@@ -20,7 +20,7 @@ public enum ShellPolicy {
         "sudo": ["-u", "-g", "-C", "-D", "-h", "-p", "-U"], "doas": ["-u", "-g", "-C", "-D", "-h", "-p", "-U"],
         "timeout": ["-s", "-k", "--signal", "--kill-after"], "xargs": ["-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"],
         "stdbuf": ["-i", "-o", "-e"]]
-    static let readers: Set<String> = ["cat", "head", "tail", "grep", "rg", "ls", "tree", "pwd", "stat", "wc", "file", "ps", "pgrep", "lsof", "shasum", "sha256sum", "md5", "which", "test", "[", "uname", "sw_vers", "echo", "printf", "true", "type"]
+    static let readers: Set<String> = ["cat", "head", "tail", "grep", "ls", "tree", "pwd", "stat", "wc", "file", "ps", "pgrep", "lsof", "shasum", "sha256sum", "md5", "which", "test", "[", "uname", "sw_vers", "echo", "printf", "true", "type"]
     static let keywords: Set<String> = ["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "in", "function", "select", "{", "}", "!", "time"]
 
     // MARK: Public API
@@ -92,6 +92,8 @@ public enum ShellPolicy {
         // `env -S` / `--split-string` re-parses a string as a command line: not analysable here.
         if let e = words.firstIndex(where: { base($0.text) == "env" }),
            words[(e + 1)...].contains(where: { $0.text == "-S" || $0.text.hasPrefix("--split-string") || ($0.text.hasPrefix("-") && !$0.text.hasPrefix("--") && $0.text.contains("S")) }) { return "env -S" }
+        // Environment overrides that make git/pagers/linkers run programs (also via `env VAR=…`).
+        if words.contains(where: { isAssignment($0.text) && dangerousEnv($0.text) }) { return "environment override" }
         guard let idx = executableIndex(words) else { return nil }
         // Fail closed on executables decided at run time (`$cmd`, `$'…'`, `` `x` ``, `{rm,x}`, globs).
         if !words[idx].literal || words[idx].text.contains(where: { "{*?[".contains($0) }) { return "dynamic command" }
@@ -101,6 +103,7 @@ public enum ShellPolicy {
         switch exe {
         case "sed":
             if args.contains(where: { $0 == "--in-place" || $0.hasPrefix("--in-place=") || ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("i")) }) { return "sed -i" }
+            if sedUnsafe(args) { return "sed with file-writing or command script" }
         case "git":
             if args == ["branch", "--show-current"] { return nil }
             // `-c`/`--config-env` can define aliases or core.pager/core.sshCommand that run arbitrary programs.
@@ -135,35 +138,47 @@ public enum ShellPolicy {
                 return "\(exe) reading commands from stdin"      // e.g. `curl … | sh`
             }
             return "\(exe) running a script file"
-        case "python", "python3", "node", "ruby", "perl", "php", "lua", "deno", "bun":
-            if args.isEmpty || args.contains(where: { ["-c", "-e", "-p", "-E", "--eval", "--print", "-"].contains($0) || $0.hasPrefix("-c") }) { return "\(exe) running inline or stdin code" }
+        case "python", "python3", "node", "ruby", "perl", "php", "lua", "deno", "bun", "osascript":
+            // Interpreters run arbitrary code however they are invoked (-c/-e clusters, `--eval=`, script files, stdin).
+            if !args.allSatisfy({ ["--version", "-v", "-V", "--help", "-h"].contains($0) }) || args.isEmpty { return "\(exe) interpreter" }
         case "awk", "gawk", "mawk":
-            if args.contains(where: { $0.contains("system(") || $0.contains("|") || $0.contains("getline") }) { return "awk running commands" }
-        case "cmd", "cmd.exe":
-            for i in 0..<args.count where ["/c", "/k"].contains(args[i].lowercased()) && i + 1 < args.count { return restricted(args[i + 1], depth + 1) }
-        case "powershell", "pwsh", "powershell.exe", "pwsh.exe":
-            for i in 0..<args.count where i + 1 < args.count {
-                let f = args[i].lowercased()
-                if f == "-c" || f == "-command" { return restricted(args[i + 1], depth + 1) }
-                if ["-e", "-ec", "-encodedcommand"].contains(f), let d = Data(base64Encoded: args[i + 1]),
-                   let s = String(data: d, encoding: .utf16LittleEndian) { return restricted(s, depth + 1) }
-            }
+            if awkUnsafe(args) { return "awk running commands" }
         default: break
         }
         if dependencyTools.contains(exe), let sub = args.first(where: { !$0.hasPrefix("-") }), dependencyMutating.contains(sub) { return "\(exe) \(sub)" }
         return nil
     }
 
+    static func dangerousEnv(_ assignment: String) -> Bool {
+        let name = assignment.prefix(while: { $0 != "=" }).uppercased()
+        return name.hasPrefix("GIT_") || name.hasPrefix("LD_") || name.hasPrefix("DYLD_") || ["PAGER", "MANPAGER", "EDITOR", "VISUAL", "PATH", "BASH_ENV", "ENV", "PROMPT_COMMAND", "IFS", "SHELLOPTS", "BASHOPTS", "RIPGREP_CONFIG_PATH", "LESSOPEN", "NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH"].contains(name)
+    }
+
+    static func awkUnsafe(_ args: [String]) -> Bool {
+        args.contains { $0 == "-f" || $0.hasPrefix("--file") || $0.hasPrefix("-f") && $0.count > 2 && !$0.hasPrefix("--")
+            || $0.contains(">") || $0.contains("|") || $0.contains("getline")
+            || $0.range(of: #"system\s*\("#, options: .regularExpression) != nil }
+    }
+
+    static func sedUnsafe(_ args: [String]) -> Bool {
+        args.contains { $0.hasPrefix("--in-place") || $0.hasPrefix("--file") || ($0.hasPrefix("-") && !$0.hasPrefix("--") && ($0.contains("i") || $0.contains("f")))
+            || (!$0.hasPrefix("-") && $0.range(of: #"(^|[;{}\n\s0-9$,/!])[weWrR]\b|/[a-zA-Z]*[we][a-zA-Z]*($|[;}\s])"#, options: .regularExpression) != nil) }
+    }
+
     static func isReader(_ words: [Word]) -> Bool {
-        let w = words.drop(while: { isAssignment($0.text) }).map(\.text)
+        if words.contains(where: { isAssignment($0.text) }) { return false }       // env overrides are never "read-only"
+        let w = words.map(\.text)
         guard let first = w.first else { return true }
         let exe = base(first), args = Array(w.dropFirst())
         if readers.contains(exe) { return true }
         switch exe {
-        case "sed": return !args.contains { $0.hasPrefix("--in-place") || ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("i")) }
-        case "awk": return !args.contains { $0.contains("system(") }
+        case "sed": return !sedUnsafe(args)
+        case "awk", "gawk", "mawk": return !awkUnsafe(args)
+        case "rg": return !args.contains { $0.hasPrefix("--pre") || $0 == "-z" || $0.hasPrefix("--search-zip") || $0.hasPrefix("--hostname-bin") }
         case "find": return !args.contains { ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"].contains($0) }
-        case "git": return ["status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "grep"].contains(args.first ?? "")
+        case "git":
+            if args.contains(where: { $0 == "-c" || $0.hasPrefix("--config-env") || $0.hasPrefix("--output") || $0 == "--ext-diff" || $0.hasPrefix("--exec-path") || $0.hasPrefix("--upload-pack") }) { return false }
+            return ["status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "grep"].contains(args.first ?? "")
         case "command": return args.first == "-v"
         default: return false
         }
@@ -234,9 +249,8 @@ public enum ShellPolicy {
         func endCommand() {
             endWord()
             var w = words
-            while let f = w.first, isAssignment(f.text) { w.removeFirst(); assignments += 1 }
             while let f = w.first, keywords.contains(f.text) { w.removeFirst() }
-            if !w.isEmpty || stdin != nil { if !w.isEmpty { script.commands.append(Command(words: w, stdin: stdin)) } }
+            if !w.isEmpty { script.commands.append(Command(words: w, stdin: stdin)) }
             words = []; assignments = 0; stdin = nil
         }
         func sub(_ inner: [Character]) { parseInto(&script, inner) }

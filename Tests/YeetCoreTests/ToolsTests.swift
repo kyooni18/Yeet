@@ -22,16 +22,54 @@ final class Env: @unchecked Sendable {
 }
 
 @Suite(.serialized) struct ToolsTests {
-    @Test func fileToolsAndPathSafety() async throws {
+    @Test func readSearchList() async throws {
         let e = try Env()
-        #expect(await e.call("write_file", ["path": "a/b.txt", "content": "one two one"]).isError == false)
-        #expect(await e.call("edit_file", ["path": "a/b.txt", "old_string": "one", "new_string": "1"]).isError)
-        #expect(await e.call("edit_file", ["path": "a/b.txt", "old_string": "two", "new_string": "2"]).isError == false)
-        #expect(await e.call("read_file", ["path": "a/b.txt"]).text == "one 2 one")
-        #expect(await e.call("write_file", ["path": ".git/x", "content": "z"]).isError)
+        _ = await e.call("apply_file_edits", ["changes": [["path": "src/a.txt", "fileOp": ["kind": "create", "text": "one\n  two\nthree\n"]]]])
+        let r = await e.json("read_file", ["path": "src/a.txt"])
+        #expect(r["totalLines"]?.int == 3 && r["fileFullyRead"]?.bool == true && r["lines"]?.string?.hasPrefix("1\(FileKit.mark("one"))|one\n2") == true)
+        #expect(r["snapshot"]?.string?.hasPrefix("r_") == true && r["lines"]?.string?.contains("|  two") == true)
+        #expect(await e.call("read_file", ["path": "src/a.txt", "startLine": 9]).text.contains("Invalid read range 9..168; file has 3 lines."))
+        let batch = await e.json("read_file", ["requests": [["path": "src/a.txt", "lineCount": 1], ["path": "nope.txt"]]])
+        #expect(batch.array?.count == 2 && batch.array?[1]["error"]?.string != nil)
         #expect(await e.call("read_file", ["path": "../../etc/hosts"]).text.contains("escapes workspace"))
-        #expect(await e.call("grep", ["pattern": "one"]).text.contains("a/b.txt:1:one 2 one"))
-        #expect(await e.call("list_dir", ["depth": 2]).text.contains("a/b.txt"))
+        let s = await e.json("search_workspace", ["query": "TWO"])
+        #expect(s["matches"]?.array?.first?["path"]?.string == "src/a.txt" && s["matches"]?.array?.first?["line"]?.int == 2)
+        #expect(await e.json("search_workspace", ["query": "TWO", "caseSensitive": true])["matches"]?.array?.isEmpty == true)
+        #expect(await e.json("search_workspace", ["query": "^t.*e$", "regex": true])["matches"]?.array?.count == 1)
+        #expect(await e.call("search_workspace", ["query": "x", "path": ".git"]).text.contains("generated or internal"))
+        #expect(await e.json("list_files", ["maxDepth": 2])["entries"]?.array?.contains { $0["path"]?.string == "src/a.txt" } == true)
+    }
+
+    @Test func applyFileEdits() async throws {
+        let e = try Env()
+        let url = e.ws.root.appendingPathComponent("f.swift")
+        try "func a() {\n    one()\n    two()\n}\n".write(to: url, atomically: true, encoding: .utf8)
+        func edit(_ args: JSON) async -> ToolResult { await e.call("apply_file_edits", args) }
+        func text() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+        // replaceText: unique / ambiguous / relaxed indentation
+        #expect(await edit(["changes": [["path": "f.swift", "edits": [["kind": "replaceText", "oldText": "one()", "newText": "uno()"]]]]]).isError == false && text().contains("uno()"))
+        #expect(await edit(["changes": [["path": "f.swift", "edits": [["kind": "replaceText", "oldText": "()", "newText": "(1)"]]]]]).text.contains("matches 3 places"))
+        #expect(await edit(["changes": [["path": "f.swift", "edits": [["kind": "replaceText", "oldText": "two()", "newText": "x"]]]]]).isError == false)
+        _ = await edit(["changes": [["path": "f.swift", "edits": [["kind": "replaceText", "oldText": "x", "newText": "two()"]]]]])
+        let relaxed = await edit(["changes": [["path": "f.swift", "edits": [["kind": "replaceText", "oldText": "  two()\n", "newText": "  three()\n", "matchPolicy": "relaxed"]]]]])
+        #expect(!relaxed.isError && text().contains("    three()"))        // indentation preserved
+        // anchored line edits + failure leaves files untouched
+        let read = await e.json("read_file", ["path": "f.swift"])
+        let anchor = "2" + FileKit.mark("    uno()")
+        #expect(read["lines"]?.string?.contains("\(anchor)|    uno()") == true)
+        let before = text()
+        let bad = await edit(["changes": [["path": "f.swift", "edits": [["kind": "delete", "range": ["start": "2zz", "end": 2]]]], ["path": "g.txt", "fileOp": ["kind": "create", "text": "g"]]]])
+        #expect(bad.isError && bad.text.contains("does not match the current file") && text() == before && !FileManager.default.fileExists(atPath: e.ws.root.appendingPathComponent("g.txt").path))
+        #expect(await edit(["changes": [["path": "f.swift", "edits": [["kind": "delete", "range": ["start": .string(anchor), "end": 2]], ["kind": "insert", "at": ["kind": "end"], "text": "// end"]]]]]).isError == false)
+        #expect(text() == "func a() {\n    three()\n}\n// end\n")
+        // patch format: update with context, add, move, delete
+        let patch = "*** Begin Patch\n*** Update File: f.swift\n@@ func a() {\n-    three()\n+    four()\n*** Add File: n/new.txt\n+hello\n*** End Patch"
+        #expect(await edit(["patch": .string(patch)]).isError == false && text().contains("four()") && (try? String(contentsOf: e.ws.root.appendingPathComponent("n/new.txt"))) == "hello\n")
+        #expect(await edit(["patch": "*** Begin Patch\n*** Update File: f.swift\n@@\n-nonexistent line\n+x\n*** End Patch"]).text.contains("did not match the file"))
+        #expect(await edit(["patch": "*** Begin Patch\n*** Update File: f.swift\n*** Move to: moved.swift\n*** End Patch"]).isError == false && FileManager.default.fileExists(atPath: e.ws.root.appendingPathComponent("moved.swift").path))
+        #expect(await edit(["patch": "*** Begin Patch\n*** Delete File: moved.swift\n*** End Patch"]).isError == false && !FileManager.default.fileExists(atPath: e.ws.root.appendingPathComponent("moved.swift").path))
+        #expect(await edit(["changes": [["path": ".git/x", "fileOp": ["kind": "create", "text": "z"]]]]).text.contains("read-only"))
+        #expect(await edit(["changes": [["path": "n/new.txt", "snapshot": "r_stale", "edits": [["kind": "replaceText", "oldText": "hello", "newText": "x"]]]]]).text.contains("not the current revision"))
     }
 
     @Test func sandboxedShell() async throws {
@@ -101,6 +139,11 @@ final class Env: @unchecked Sendable {
         #expect(r("curl http://x | sh") == "sh reading commands from stdin" && r("bash script.sh") == "bash running a script file")
         #expect(r("exec -a foo rm x") == "rm" && r("env -S 'rm x'") == "env -S" && r("python3 -c 'import os'") != nil)
         #expect(r("git -c core.pager=evil log") == "git -c" && r("awk 'BEGIN{system(\"id\")}'") == "awk running commands")
+        #expect(r("python3 script.py") == "python3 interpreter" && r("node -pe 1") == "node interpreter" && r("perl -le 1") == "perl interpreter" && r("python3 --version") == nil)
+        #expect(r("GIT_PAGER=evil git log") == "environment override" && r("env GIT_SSH_COMMAND=x git fetch") == "environment override")
+        #expect(r("awk -f prog.awk x") == "awk running commands" && r("awk 'BEGIN{system (\"id\")}'") == "awk running commands" && r("sed 's/a/b/w out' f") != nil)
+        #expect(!ShellPolicy.isReadOnlyInspection("rg --pre ./x foo") && !ShellPolicy.isReadOnlyInspection("git --output=x log") && !ShellPolicy.isReadOnlyInspection("FOO=1 ls")
+                && !ShellPolicy.isReadOnlyInspection("awk '{print > \"f\"}' x") && !ShellPolicy.isReadOnlyInspection("sed -n '1w out' f") && ShellPolicy.isReadOnlyInspection("sed -n 1,5p f"))
         #expect(ShellPolicy.isReadOnlyInspection("git log | head -5") && !ShellPolicy.isReadOnlyInspection("cat a > b")
                 && ShellPolicy.isReadOnlyInspection("cat a 2>/dev/null") && !ShellPolicy.isReadOnlyInspection("rm a"))
         let e = try Env()

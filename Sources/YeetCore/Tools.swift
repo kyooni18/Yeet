@@ -52,11 +52,11 @@ public struct Workspace: Sendable {
 }
 
 public enum BuiltinTools {
-    /// read_file, list_dir, grep, run_shell, shell_job — plus write_file and edit_file when `allowWrites`.
+    /// read_file, list_files, search_workspace, run_shell, shell_job — plus apply_file_edits when `allowWrites`.
     /// Pass the same `jobs` registry you keep (e.g. `Harness.shellJobs`) so background jobs are tracked and cleaned up.
     public static func all(_ ws: Workspace, jobs: ShellJobs? = nil) -> [Tool] {
         let j = jobs ?? ShellJobs(workspace: ws)
-        return [readFile(ws), listDir(ws), grep(ws), runShell(ws, j), shellJob(j)] + (ws.allowWrites ? [writeFile(ws), editFile(ws)] : [])
+        return [readFileTool(ws), listFilesTool(ws), searchWorkspaceTool(ws), runShell(ws, j), shellJob(j)] + (ws.allowWrites ? [applyFileEditsTool(ws)] : [])
     }
 
     static func str(_ a: JSON, _ k: String) -> String? { a[k]?.string }

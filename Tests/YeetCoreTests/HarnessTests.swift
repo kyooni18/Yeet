@@ -116,7 +116,7 @@ struct Summarizer: Provider {
         let h = Harness(settings: .init(), settingsDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".yeet"))
         h.update { $0.maxTokens = 400 }
         h.useBuiltinTools(Workspace(root: dir))
-        let (text, r) = try await h.complete("Write hello.txt containing 'hi' (write_file), then run `wc -c hello.txt` with run_shell and report the count.",
+        let (text, r) = try await h.complete("Write hello.txt containing 'hi' (apply_file_edits with fileOp create), then run `wc -c hello.txt` with run_shell and report the count.",
                                              model: "claude-api/claude-haiku-5-5", system: "Be terse.")
         print("LIVETOOLS turns=\(r.turns) text=\(text) file=\((try? String(contentsOf: dir.appendingPathComponent("hello.txt"))) ?? "nil")")
         #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("hello.txt").path))
