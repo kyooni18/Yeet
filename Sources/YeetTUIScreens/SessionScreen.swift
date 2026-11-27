@@ -146,7 +146,7 @@ public struct SessionScreen: Equatable, Sendable {
             Self.drawHistoryRow(into: &canvas, row: top + view.viewport + 1, width: width, maxScroll: view.maxTop,
                                 metrics: turnMetrics)
         }
-        if !model.isEmpty, height >= 5 {
+        if !model.isEmpty, width >= 100, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
             canvas.write("│" + body + "│", row: height - 5 - (portrait ? 1 : 0), column: inset, maxWidth: max(0, transcriptWidth))
         }

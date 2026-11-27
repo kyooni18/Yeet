@@ -104,6 +104,11 @@ public enum WorkbenchChrome {
             canvas.write(ScreenText.fit(notice, max(0, width - 1)), row: row, column: 1, maxWidth: max(0, width - 1))
             return
         }
+        // Below 100 columns the Rust status row drops the clock and keeps only the location, so the location gets the room.
+        guard width >= 100 else {
+            canvas.write(" " + ScreenText.fit(location, max(0, width - 3)), row: row, column: 0)
+            return
+        }
         let clock = clock(now)
         let clockWidth = ScreenText.columns(of: clock)
         canvas.write(" " + ScreenText.fit(location, max(0, width - clockWidth - 3)), row: row, column: 0)
