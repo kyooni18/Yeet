@@ -85,17 +85,17 @@ func tabKey(_ code: Int32) -> TabKey? {
 /// The transcript of session `id`, with `streaming` drawn after it while its run is live. A session that cannot be read
 /// shows its load error in place of the transcript.
 func openSession(_ id: String, title: String, model: String, store: SessionStore, streaming: String?,
-                 storedMessageCount: Int) async -> SessionScreen {
+                 storedMessageCount: Int, updatedAt: SessionTimestamp?) async -> SessionScreen {
     do {
         let stored = try await store.load(id)
         return SessionScreen(
             sessionID: id, title: stored.title, model: stored.model,
             entries: TranscriptEntry.entries(from: stored.conversation), streamingText: streaming,
-            storedMessageCount: storedMessageCount)
+            storedMessageCount: storedMessageCount, updatedAt: updatedAt)
     } catch {
         return SessionScreen(
             sessionID: id, title: title, model: model, entries: [], loadError: String(describing: error),
-            streamingText: streaming, storedMessageCount: storedMessageCount)
+            streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt)
     }
 }
 
@@ -265,7 +265,8 @@ loop: while true {
                         session = await openSession(
                             id, title: home.sessionTabTitle, model: "", store: store,
                             streaming: live?.sessionID == id ? live?.text : nil,
-                            storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0)
+                            storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
+                            updatedAt: sessions.first { $0.id == id }?.updatedAt)
                     }
                 } else {
                     session = nil
@@ -332,7 +333,8 @@ loop: while true {
                     home.clearDraft()
                     home.notice = nil
                     session = await openSession(id, title: prompt, model: "", store: store, streaming: "",
-                                                storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0)
+                                                storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
+                                                updatedAt: sessions.first { $0.id == id }?.updatedAt)
                     welcomeTab = false
                     home.sessionTabID = id
                     if let refreshed = try? await store.list(workspace: workspace) {
@@ -347,7 +349,8 @@ loop: while true {
                 let streaming: String? = live?.sessionID == request.id ? live?.text : nil
                 session = await openSession(
                     request.id, title: request.title, model: request.model, store: store, streaming: streaming,
-                    storedMessageCount: sessions.first { $0.id == request.id }?.messageCount ?? 0)
+                    storedMessageCount: sessions.first { $0.id == request.id }?.messageCount ?? 0,
+                    updatedAt: sessions.first { $0.id == request.id }?.updatedAt)
                 home.sessionTabID = request.id
             }
             if let path = home.takeDiffRequest() {

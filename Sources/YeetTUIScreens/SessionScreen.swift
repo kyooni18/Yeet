@@ -1,4 +1,5 @@
 import Foundation
+import YeetCore
 
 /// What a session view asks of the app after a key: keep the view, return to Home, or quit.
 public enum SessionAction: Equatable, Sendable {
@@ -60,9 +61,11 @@ public struct SessionScreen: Equatable, Sendable {
     /// The message count the session list stores for this session. With entries missing from a session that has messages,
     /// the view says the conversation is unavailable.
     public let storedMessageCount: Int
+    /// When the session was last updated. The narrow title row shows its age; nil shows the time of day instead.
+    public let updatedAt: SessionTimestamp?
 
     public init(sessionID: String, title: String, model: String, entries: [TranscriptEntry], loadError: String? = nil,
-                streamingText: String? = nil, storedMessageCount: Int = 0) {
+                streamingText: String? = nil, storedMessageCount: Int = 0, updatedAt: SessionTimestamp? = nil) {
         self.sessionID = sessionID
         self.title = title
         self.model = model
@@ -70,6 +73,7 @@ public struct SessionScreen: Equatable, Sendable {
         self.loadError = loadError
         self.streamingText = streamingText
         self.storedMessageCount = storedMessageCount
+        self.updatedAt = updatedAt
     }
 
     /// Replaces the stored entries after a run settles. The scroll position stays where it is.
@@ -117,8 +121,12 @@ public struct SessionScreen: Equatable, Sendable {
     /// transcript under it, the model chip and the composer at the foot, and the status row last.
     public func canvas(width: Int, height: Int, now: Date = Date(), location: String, diffTitles: [String] = []) -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height)
-        let tabs = WorkbenchChrome.tabs(sessionTitle: tabTitle, diffTitles: diffTitles, active: .session)
-        WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
+        if width < WorkbenchChrome.narrowWidth {
+            drawTitleRow(into: &canvas, width: width, now: now)
+        } else {
+            let tabs = WorkbenchChrome.tabs(sessionTitle: tabTitle, diffTitles: diffTitles, active: .session)
+            WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
+        }
 
         let placement = Self.transcriptLayout(width: width, height: height)
         let portrait = placement.portrait
@@ -251,6 +259,25 @@ public struct SessionScreen: Equatable, Sendable {
     /// The session's name on its tab, or "New conversation" for a session without one.
     private var tabTitle: String {
         title.isEmpty ? "New conversation" : title
+    }
+
+    /// The row a session shows under 70 columns in place of the tab row, as the Rust title row does: the bold title on the
+    /// left, and on the right the age of the session without its " ago", or the time of day when its age is unknown.
+    private func drawTitleRow(into canvas: inout ScreenCanvas, width: Int, now: Date) {
+        let clock: String
+        if let updatedAt {
+            clock = RelativeAge.label(for: updatedAt, now: now).replacingOccurrences(of: " ago", with: "")
+        } else {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "HH:mm"
+            clock = formatter.string(from: now)
+        }
+        let clockWidth = ScreenText.columns(of: clock)
+        canvas.fill(row: 0, column: 0, width: width, style: .plain)
+        canvas.write(" " + ScreenText.fit(tabTitle, max(0, width - clockWidth - 3)), row: 0, column: 0,
+                     style: .bold, maxWidth: width)
+        canvas.write(clock, row: 0, column: max(0, width - clockWidth - 1), style: .muted)
     }
 
     /// What an empty transcript says, as the Rust view does: a live run with no text yet waits for its reply, a stored

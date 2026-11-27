@@ -38,8 +38,8 @@ public enum WorkbenchChrome {
     public static let sessionIcon = "\u{f27a}"
     public static let diffIcon = "\u{f407}"
 
-    /// Below this width the tab row keeps only the active tab and Home.
-    private static let narrowWidth = 70
+    /// Below this width the tab row keeps only the active tab and Home, and a session shows its title row instead.
+    static let narrowWidth = 70
     /// The launcher that starts a new conversation, drawn after the last tab.
     private static let launcher = " + "
 
