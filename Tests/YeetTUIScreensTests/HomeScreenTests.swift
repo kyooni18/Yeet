@@ -89,10 +89,10 @@ import Testing
         for character in "abcdefghij" {
             screen.handle(.character(character))
         }
-        // Width 20 leaves nine columns for the draft after the marker and the margin: eight characters and the caret.
+        // Width 20 leaves eight columns for the draft after the marker, as the Rust composer does: seven characters and the caret.
         let canvas = screen.canvas(width: 20, height: 8)
-        #expect(canvas.text(row: 6).hasPrefix("  +  cdefghij"))
-        #expect(screen.caret(width: 20, height: 8) == Caret(row: 6, column: 13))
+        #expect(canvas.text(row: 6).hasPrefix("  +  defghij"))
+        #expect(screen.caret(width: 20, height: 8) == Caret(row: 6, column: 12))
 
         screen.handle(.escape)
         #expect(screen.caret(width: 20, height: 8) == nil)
