@@ -94,7 +94,11 @@ public actor SessionRunner {
                     workspaceRoot: workspace.path, model: model, workspaceId: workspaceId)
             }
             session.updatedAt = now
-            session.conversation.append(Self.entry("user", [JSONMember("content", .string(prompt))]))
+            let userID = UUID().uuidString.lowercased()
+            let conversationStart = session.conversation.count
+            session.conversation.append(Self.entry("user", id: userID, [JSONMember("content", .string(prompt))]))
+            // The run record is saved before the reply starts, so a run that never settles is still on disk.
+            session.startRun(id: token.id, model: model, conversationStart: conversationStart, userEntryID: userID, now: now)
             try await store.save(session)
             let saved = session
             Task { await self.execute(token, session: saved, onUpdate: onUpdate) }
@@ -114,6 +118,7 @@ public actor SessionRunner {
         var streamed = ""
         var finalText: String?
         var failure: String?
+        var logFailure: String?
         do {
             let events = await harness.run(session.messages, model: session.model)
             for try await event in events {
@@ -126,6 +131,22 @@ public actor SessionRunner {
                 case .discardText:
                     streamed = ""
                     onUpdate(.discardText)
+                    await logEvent("agent-text-discarded", session.id, token.id, [], failure: &logFailure)
+                case .toolCall(let call):
+                    let fields = [JSONMember("id", .string(call.id)), JSONMember("name", .string(call.name))]
+                    await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
+                                   failure: &logFailure)
+                case .toolResult(let result):
+                    await logEvent("agent-tool-finished", session.id, token.id, [
+                        JSONMember("callId", .string(result.callID)), JSONMember("succeeded", .bool(!result.isError)),
+                    ], failure: &logFailure)
+                case .turn(let number, _):
+                    await logEvent("agent-model-turn", session.id, token.id, [JSONMember("turn", .integer(Int64(number)))],
+                                   failure: &logFailure)
+                case .compacted(let before, let after):
+                    await logEvent("agent-compacted", session.id, token.id, [
+                        JSONMember("beforeTokens", .integer(Int64(before))), JSONMember("afterTokens", .integer(Int64(after))),
+                    ], failure: &logFailure)
                 case .finished(let result):
                     finalText = result.messages.last(where: { $0.role == .assistant })?.text
                 default:
@@ -153,6 +174,14 @@ public actor SessionRunner {
         } else {
             status = .completed
         }
+        let runStatus: StoredRunStatus
+        switch status {
+        case .completed: runStatus = .completed
+        case .cancelled: runStatus = .interrupted
+        case .failed: runStatus = .failed
+        }
+        session.finishRun(id: token.id, status: runStatus,
+                          error: failure ?? logFailure.map { "Event log write failed: \($0)" })
         session.updatedAt = .now()
         do {
             try await store.save(session)
@@ -163,10 +192,21 @@ public actor SessionRunner {
         onUpdate(.settled(RunOutcome(sessionID: session.id, status: status)))
     }
 
+    /// Appends one event to the session's log. A write failure is kept in `failure`, and the run goes on, as in Rust.
+    private func logEvent(_ type: String, _ sessionID: String, _ runID: String, _ fields: [JSONMember],
+                          failure: inout String?) async {
+        do {
+            _ = try await store.appendEvent(sessionId: sessionID, runId: runID,
+                                            event: .object([JSONMember("type", .string(type))] + fields))
+        } catch {
+            failure = failure ?? String(describing: error)
+        }
+    }
+
     /// A conversation entry in the layout Rust writes: a random id, and a `kind` object tagged by `type`.
-    private static func entry(_ type: String, _ fields: [JSONMember]) -> JSONValue {
+    private static func entry(_ type: String, id: String = UUID().uuidString.lowercased(), _ fields: [JSONMember]) -> JSONValue {
         .object([
-            JSONMember("id", .string(UUID().uuidString.lowercased())),
+            JSONMember("id", .string(id)),
             JSONMember("kind", .object([JSONMember("type", .string(type))] + fields)),
         ])
     }

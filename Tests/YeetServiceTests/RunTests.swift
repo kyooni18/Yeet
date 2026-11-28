@@ -94,6 +94,10 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
             return
         }
         #expect(reply == "pong")
+        // The run record is written as running, then settled as completed, and the model turn reaches the event log.
+        #expect(saved.runs.count == 1 && saved.runs[0]["status"] == .string("completed"))
+        let events = try await store.readEvents(sessionId: id)
+        #expect(events.contains { $0["type"] == .string("agent-model-turn") })
     }
 
     /// A follow-up writes into the same session, and the model reads the earlier turns before the new prompt.
