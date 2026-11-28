@@ -128,6 +128,15 @@ final class Env: @unchecked Sendable {
         #expect((open.tools["run_shell"] != nil) == Platform.hasPOSIXProcesses)
     }
 
+    /// A sandboxed command that asks for a network allowlist is refused before anything launches (Rust refuses it too).
+    @Test func networkAllowlistIsRefusedBeforeLaunch() async throws {
+        let e = try Env()
+        let endpoint = SandboxPolicy.NetworkEndpoint(host: "example.com", port: 443)
+        #expect(throws: Workspace.Denied.self) {
+            try e.jobs.start(ShellJobs.StartOptions(command: "true", cwd: e.ws.root, networkAllow: [endpoint]))
+        }
+    }
+
     @Test(.enabled(if: Platform.hasPOSIXProcesses)) func cwdPersistsAndCdRewrite() async throws {
         let e = try Env(approve: true)
         _ = await e.sh("mkdir sub")

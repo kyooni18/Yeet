@@ -117,7 +117,7 @@ public enum BuiltinTools {
     /// workspace read, and write except any `.git`/`.yeet` path component unless `protectMetadata` is off (an approved
     /// classified operation such as `git commit` needs `.git`, as in Yeet).
     static func seatbelt(_ ws: Workspace, scratch: URL, allowWrite: Bool? = nil, read: SandboxPolicy.WorkspaceRead = .all,
-                         protectMetadata: Bool = true, networkAllow: Set<SandboxPolicy.NetworkEndpoint> = []) -> String {
+                         protectMetadata: Bool = true) -> String {
         func e(_ s: String) -> String { s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
         var p = ["(version 1)", "(deny default)", "(import \"system.sb\")", "(allow process-exec)", "(allow process-fork)",
                  "(allow signal (target self))", "(allow file-read-metadata file-test-existence)"]

@@ -69,6 +69,10 @@ public final class ShellJobs: @unchecked Sendable {
 
     func start(_ o: StartOptions) throws -> Job {
         guard Platform.hasPOSIXProcesses else { throw Workspace.Denied(description: "Shell jobs are not supported on Windows yet") }
+        // Seatbelt cannot enforce a network allowlist yet, so a sandboxed command that asks for one is refused, as in Rust.
+        if o.sandboxed && !o.networkAllow.isEmpty {
+            throw Workspace.Denied(description: "This sandbox backend cannot safely enforce the requested network allowlist yet.")
+        }
         guard ws.shellRunnable else {
             throw Workspace.Denied(description: "Shell commands need a sandbox, and none is available on this platform (Seatbelt is macOS-only). Setting sandboxShell to false in config.json runs unsandboxed; this gives no isolation.")
         }
