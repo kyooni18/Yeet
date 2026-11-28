@@ -1085,11 +1085,16 @@ public struct SessionScreen: Equatable, Sendable {
         case .text(let text, let style):
             canvas.write(text, row: top, column: left, style: style, maxWidth: width)
         case .bubble(let text, let indent):
-            canvas.write(text, row: top, column: left + indent, maxWidth: max(0, width - indent))
+            canvas.write(text, row: top, column: left + indent, style: Self.bubbleStyle, maxWidth: max(0, width - indent))
         case .blank(let indent, let bubble):
-            canvas.write(String(repeating: Self.nbsp, count: bubble), row: top, column: left + indent, maxWidth: width)
+            canvas.write(
+                String(repeating: Self.nbsp, count: bubble), row: top, column: left + indent, style: Self.bubbleStyle,
+                maxWidth: width)
         }
     }
+
+    /// The Rust user bubble: the user colour on the user surface.
+    private static let bubbleStyle = ScreenLine.Style(.user, on: .user)
 
     /// One row of the transcript: plain text from the left column, a row of a user bubble from its indent, or the shaded
     /// blank row of a bubble, which is drawn as non-breaking spaces so the row keeps its colour.
