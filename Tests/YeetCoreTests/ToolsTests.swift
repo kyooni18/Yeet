@@ -102,7 +102,8 @@ final class Env: @unchecked Sendable {
         let outside = NSHomeDirectory() + "/yc-should-not-exist-\(UUID().uuidString)"
         #expect(await e.sh("echo x > \(outside)")["exitCode"]?.int == 1 && !FileManager.default.fileExists(atPath: outside))
         #expect(await e.sh("echo x > .git/evil")["exitCode"]?.int == 1)
-        #expect(await e.sh("curl -sS -m 3 https://example.com")["exitCode"]?.int != 0)
+        // Outbound network is denied by the profile; a closed local port keeps the test off the network.
+        #expect(await e.sh("curl -sS -m 3 http://127.0.0.1:9/")["exitCode"]?.int != 0)
         let slow = await e.call("run_shell", ["command": "sleep 5", "timeoutSeconds": 1])
         #expect(slow.isError && slow.text.contains("timed out after 1 seconds"))
     }
