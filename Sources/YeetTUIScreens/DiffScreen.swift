@@ -74,9 +74,9 @@ public struct DiffScreen: Equatable, Sendable {
         return path.split(separator: "/").last.map(String.init) ?? "Diff"
     }
 
-    /// Handles one key and returns true when Escape asks for the Home tab. Enter and `o` open the file in Files, which is not
+    /// Handles one key and returns true when Escape asks to leave the diff tab. Enter and `o` open the file in Files, which is not
     /// ported yet, so they do nothing here.
-    public mutating func handle(_ key: HomeKey) -> Bool {
+    public mutating func handle(_ key: ScreenKey) -> Bool {
         switch key {
         case .escape:
             return true

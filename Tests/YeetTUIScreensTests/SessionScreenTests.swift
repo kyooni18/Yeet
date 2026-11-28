@@ -35,8 +35,8 @@ import Testing
     }
 
     /// With no tool rows, Up and Down scroll three lines, Home jumps to the oldest line and End returns to the newest. Esc
-    /// returns to Home, and `q` quits.
-    @Test func sessionFollowsTheNewestLineAndReturnsHome() {
+    /// does nothing, and `q` quits.
+    @Test func sessionFollowsTheNewestLineAndQuits() {
         var screen = SessionScreen(
             sessionID: "s", title: "Demo", model: "", entries: (1...6).map { TranscriptEntry(.assistant, "line \($0)") })
         #expect(visible(screen) == ["line 4", "", "line 5", "", "line 6"])
@@ -50,12 +50,12 @@ import Testing
         screen.handle(.end, width: 40, height: 12)
         #expect(visible(screen) == ["line 4", "", "line 5", "", "line 6"])
 
-        #expect(screen.handle(.escape, width: 40, height: 12) == .back)
+        #expect(screen.handle(.escape, width: 40, height: 12) == .stay)
         #expect(screen.handle(.character("q"), width: 40, height: 12) == .quit)
     }
 
     /// A live reply draws after the stored entries. The composer takes text while it has focus, so `q` is typed rather than
-    /// quitting, and Enter requests the draft. Esc returns to the transcript before it returns to Home.
+    /// quitting, and Enter requests the draft. Esc returns to the transcript, and a second Esc does nothing.
     @Test func liveReplyDrawsAndTheComposerTakesText() {
         var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [TranscriptEntry(.user, "hi")])
         screen.setStreaming("partial")
@@ -75,7 +75,7 @@ import Testing
 
         screen.handle(.escape, width: 40, height: 12)
         #expect(screen.focus == .transcript)
-        #expect(screen.handle(.escape, width: 40, height: 12) == .back)
+        #expect(screen.handle(.escape, width: 40, height: 12) == .stay)
     }
 
     /// A session with no messages shows its invitation a third of the way down, and a live run with no text yet waits.

@@ -4,18 +4,22 @@ import YeetCore
 import YeetService
 import YeetTUIScreens
 
-// The Home screen is the workspace overview. In its rail, `n` or `+` starts a new session in the composer, `i` or Tab
-// writes, Enter or Right opens the highlighted session or changed file, and `q` quits. A diff tab shows a changed file's patch: the arrows move between files and the lines, `f` toggles the whole file, `r` reads git again, and Esc returns to Home. In the composer, Enter sends the draft as a new
-// session, and Esc returns to the rail. In a session, the arrows and PageUp/PageDown scroll the transcript, `i` or Tab
-// writes a follow-up, Enter sends it into the session, and Esc returns to Home from the transcript. A sent prompt streams
-// its reply into the transcript. Ctrl-C stops a reply that is streaming and quits otherwise, and a resize redraws. The
-// sessions are listed before the terminal starts, so a failure shows in the rail.
+// The workbench opens on the session tab, which shows the welcome until a conversation starts: the wordmark over the composer.
+// Enter sends the composer's prompt as a new conversation. `/sessions` opens the Sessions picker, `/files` opens the Files tab,
+// and `/diff [path]` opens a diff tab; these run from either composer rather than being sent. In a session, the arrows and
+// PageUp/PageDown scroll the transcript, and `i` or Tab writes a follow-up. Esc returns from a diff or the Files tab to the
+// session tab. Ctrl-N starts a new conversation, `≥` and `≤` cycle the tabs, `˘` and `¯` move a diff tab, and Ctrl-W closes the
+// tab shown, where the session tab stays. Ctrl-C stops a reply that is streaming and quits otherwise, and a resize redraws. A
+// failure to list the sessions shows as the notice of the welcome.
 let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath()
+// The workspace shows as the shell reports it, as the Rust status row does, while the store keys sessions by the resolved path.
+let shownWorkspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+let location = WorkbenchChrome.displayPath(shownWorkspace.path)
 let configDirectory = ConfigStore().directory
 let store = SessionStore(configDirectory: configDirectory)
 let runner = SessionRunner(harness: Harness(settingsDirectory: configDirectory), store: store, workspace: workspace)
 let mailbox = RunMailbox()
-// The harness creates the workspace's project settings when it starts, as the Rust service does, so the Home lists it the same way.
+// The harness creates the workspace's project settings when it starts, as the Rust service does.
 if let projectSettings = try? ProjectSettingsStore(workspaceRoot: workspace) {
     try? projectSettings.ensure()
 }
@@ -94,15 +98,15 @@ struct LiveRun {
 
 /// The key for a value from `yeet_tui_read_key`, or nil for a key the screens do not read.
 /// The keys the modal dialogs read: Ctrl-u clears a form or a search, and Ctrl-d pages down, as the Rust dialogs read them.
-func modalKey(_ code: Int32) -> HomeKey? {
+func modalKey(_ code: Int32) -> ScreenKey? {
     switch code {
     case 21: return .clearLine
     case 4: return .pageDown
-    default: return homeKey(code)
+    default: return screenKey(code)
     }
 }
 
-func homeKey(_ code: Int32) -> HomeKey? {
+func screenKey(_ code: Int32) -> ScreenKey? {
     switch code {
     case yeet_tui_named_key(YEET_TUI_KEY_UP): return .up
     case yeet_tui_named_key(YEET_TUI_KEY_DOWN): return .down
@@ -145,6 +149,26 @@ func tabKey(_ code: Int32) -> TabKey? {
     }
 }
 
+/// Whether the loop goes on after a key, or quits.
+enum LoopFlow: Equatable {
+    case keep
+    case quit
+}
+
+/// The view state the loop draws. `session` is the conversation the session tab shows, or nil for the welcome; `place` is the
+/// tab on screen; `live` is the run in flight.
+var welcome = WelcomeScreen(location: location)
+var session: SessionScreen?
+var live: LiveRun?
+var diffs: [DiffScreen] = []
+var files: FilesScreen?
+var place: TabPlace = .session
+var picker: SessionsDialog?
+/// The session manager that `e` opens over the picker. While it is open it takes the keys the picker would.
+var manager: SessionManagerDialog?
+var notice: String? = loadError.map { "Sessions did not load: \($0)" }
+var lastTickSecond = 0
+
 /// The sessions the sidebar lists beside session `id`: the others, most recently updated first, up to four.
 @MainActor func sidebarEntries(excluding id: String) -> [SidebarSession] {
     sessions.filter { $0.id != id }.prefix(4).map { SidebarSession(title: $0.title, updatedAt: $0.updatedAt) }
@@ -156,12 +180,10 @@ func tabKey(_ code: Int32) -> TabKey? {
                  storedMessageCount: Int, updatedAt: SessionTimestamp?, sidebar: [SidebarSession]) async -> SessionScreen {
     do {
         let stored = try await store.load(id)
-        if !stored.model.isEmpty { home.activeModel = stored.model }
         // A session outside this workspace's list is named by its first prompt in the tab row and the header, as the Rust
         // conversation title names it. A listed session keeps its title.
         let listed = sessions.contains { $0.id == id }
         let shown = listed ? stored.title : (firstUserPrompt(stored.conversation) ?? stored.title)
-        home.unlistedSessionTitle = listed ? nil : shown
         return SessionScreen(
             sessionID: id, title: shown, model: stored.model,
             items: TranscriptItem.items(from: stored.conversation),
@@ -181,7 +203,7 @@ func knownWorkspacePaths() async -> [String] {
 }
 
 /// Renames, moves or deletes a session through the store, as the Rust Harness does for the session manager. Returns the
-/// failure to show on Home, or nil when the change was made. A deleted session is kept as a verified archive first.
+/// failure to show, or nil when the change was made. A deleted session is kept as a verified archive first.
 func applySessionChange(_ outcome: SessionManagerDialog.Outcome) async -> String? {
     do {
         switch outcome {
@@ -245,51 +267,6 @@ func paint(_ canvas: ScreenCanvas, rows: Int) {
     }
 }
 
-/// Draws the open transcript when there is one, the active diff when its tab is shown, and the Home overview otherwise.
-func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], activeDiff: Int?, welcome: Bool,
-          files: FilesScreen?, filesShown: Bool, picker: SessionsDialog?, manager: SessionManagerDialog?) {
-    let rows = Int(yeet_tui_rows())
-    let cols = Int(yeet_tui_cols())
-    yeet_tui_clear()
-    var caret: Caret?
-    // The Files tab is in the tab row once `/files` opens it, so every view draws the row with it.
-    let hasFiles = files != nil
-    if let session {
-        // The session fills the terminal under the same tab row as Home: the transcript, the model chip, the composer, the status.
-        paint(session.canvas(width: cols, height: rows, location: home.location, diffTitles: diffs.map(\.title),
-                             hasFiles: hasFiles), rows: rows)
-        caret = session.caret(width: cols, height: rows)
-    } else if let index = activeDiff, diffs.indices.contains(index) {
-        // A diff fills the terminal under the same tab row as Home.
-        let tabs = WorkbenchChrome.tabs(
-            sessionTitle: home.sessionTabStrip, diffTitles: diffs.map(\.title), active: .diff(index), hasFiles: hasFiles)
-        paint(diffs[index].canvas(width: cols, height: rows, now: Date(), tabs: tabs), rows: rows)
-    } else if filesShown, let files {
-        // The Files browser fills the terminal under the same tab row as Home.
-        let tabs = WorkbenchChrome.tabs(
-            sessionTitle: home.sessionTabStrip, diffTitles: diffs.map(\.title), active: .files, hasFiles: true)
-        paint(files.canvas(width: cols, height: rows, now: Date(), tabs: tabs, location: home.location), rows: rows)
-    } else if welcome {
-        // The session tab with no conversation yet shows the wordmark over the composer.
-        paint(home.welcomeCanvas(width: cols, height: rows, diffTitles: diffs.map(\.title), hasFiles: hasFiles), rows: rows)
-        caret = home.welcomeCaret(width: cols, height: rows)
-    } else {
-        // Home fills the terminal, as the Rust Home does: the canvas holds the tabs, the panes, the composer and the status.
-        // The Sessions picker, when open, is drawn over it and takes the cursor away.
-        var canvas = home.canvas(width: cols, height: rows, diffTitles: diffs.map(\.title), hasFiles: hasFiles)
-        picker?.draw(into: &canvas, now: Date())
-        manager?.draw(into: &canvas)
-        paint(canvas, rows: rows)
-        caret = picker == nil ? home.caret(width: cols, height: rows) : nil
-    }
-    if let caret {
-        yeet_tui_show_cursor(Int32(caret.row), Int32(caret.column))
-    } else {
-        yeet_tui_hide_cursor()
-    }
-    yeet_tui_refresh()
-}
-
 /// The terminal attribute for a screen style: its colour pair, and its bold or reverse bits. With colour, a highlighted row is
 /// the highlight's background, and without it the row is drawn in reverse video.
 func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
@@ -306,91 +283,293 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
     return (colorPair(style.foreground, style.background ?? .background) << YEET_TUI_STYLE_PAIR_SHIFT) | bits
 }
 
-// The Home shows the directory as the shell reports it, as the Rust Home does, while the store keys sessions by the resolved path.
-let homeWorkspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-var home = HomeScreen(
-    workspace: homeWorkspace, sessions: sessions, loadError: loadError,
-    git: GitSnapshot.load(workspace: homeWorkspace))
-// The composer names the configured model and reasoning level, as the Rust service's startup reads them from config.json.
-if let config = try? ConfigStore() {
-    home.activeModel = (try? config.model()) ?? ""
-    home.activeReasoning = (try? config.reasoningLevel()) ?? ""
-}
-var session: SessionScreen?
-var live: LiveRun?
-/// The diff tabs in the order the tab row shows them, and the one shown in place of Home, when there is one.
-var diffs: [DiffScreen] = []
-var activeDiff: Int?
-/// The session tab is shown with no conversation yet, so the composer and the wordmark are drawn in its place.
-var welcomeTab = false
-/// The session or diff last recorded as visited, so a view is recorded once per visit rather than once per key.
-var observed: RecentView.Target?
-/// Whether a session has been shown in this run. Rust has no current session until the first one opens, so that first
-/// open records "Current session" before the session itself.
-var sessionShown = false
-/// The whole second of the last idle redraw, so the screen redraws once a second while nothing else changes.
-var lastTickSecond = 0
-/// The Files tab, opened by `/files` on the Home composer, and whether it is the view on screen.
-var files: FilesScreen?
-var filesShown = false
-/// The Sessions picker, opened by `/sessions` on the Home composer. While it is open it takes every key.
-var picker: SessionsDialog?
-/// The session manager that `e` opens over the picker. While it is open it takes the keys the picker would.
-var manager: SessionManagerDialog?
-draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab, files: files,
-     filesShown: filesShown, picker: picker, manager: manager)
-/// Paints Home, or the open tab, with the picker and the manager over it. The loop calls it after each key.
-@MainActor func redrawHome() {
-    home.runningSessionIDs = live.map { [$0.sessionID] } ?? []
-    draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab,
-         files: files, filesShown: filesShown, picker: picker, manager: manager)
+/// The session tab's name: the conversation's title, or "New conversation" while there is none.
+@MainActor func sessionTabTitle() -> String {
+    guard let session, !session.title.isEmpty else { return "New conversation" }
+    return session.title
 }
 
-loop: while true {
-    var dirty = false
-    // Run updates are applied between keys, so the key loop is the only place that redraws.
-    for update in mailbox.drain() {
-        dirty = true
-        switch update {
-        case .text(let chunk):
-            live?.text += chunk
-            if let run = live, session?.sessionID == run.sessionID {
-                session?.setStreaming(run.text)
+/// Reads the sessions again after a change, keeping the list it had when the store fails.
+@MainActor func refreshSessions() async {
+    if let refreshed = try? await store.list(workspace: workspace) {
+        sessions = refreshed
+    }
+}
+
+/// Runs a composer line that names a local command rather than a prompt: `/sessions` opens the picker, `/files` opens the
+/// Files tab, and `/diff [path]` opens a diff tab. Returns false for any other line, which is sent as a prompt.
+@MainActor func runCommand(_ prompt: String) async -> Bool {
+    let parts = prompt.split(separator: " ", maxSplits: 1).map(String.init)
+    let argument = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+    switch parts.first ?? "" {
+    case "/sessions":
+        picker = SessionsDialog(items: await sessionPickerItems(), currentSessionID: session?.sessionID)
+    case "/files":
+        files = FilesScreen(workspace: shownWorkspace.path, git: GitSnapshot.load(workspace: shownWorkspace))
+        place = .files
+    case "/diff":
+        diffs.append(DiffScreen.open(workspace: shownWorkspace, selecting: argument.isEmpty ? nil : argument))
+        place = .diff(diffs.count - 1)
+    default:
+        return false
+    }
+    notice = nil
+    return true
+}
+
+/// Starts a run for `prompt`, into session `id` when one is given, and returns the id it writes to. A refused start shows
+/// as the notice and returns nil.
+@MainActor func startRun(_ prompt: String, in id: String?) async -> String? {
+    let sink = mailbox
+    do {
+        let started = try await runner.start(prompt, in: id) { sink.post($0) }
+        live = LiveRun(sessionID: started, text: "")
+        notice = nil
+        return started
+    } catch {
+        notice = String(describing: error)
+        return nil
+    }
+}
+
+/// Sends a line from the welcome composer: a command, or the first prompt of a new conversation, which the session tab then shows.
+@MainActor func submitWelcome(_ prompt: String) async {
+    if await runCommand(prompt) {
+        welcome.clearDraft()
+        return
+    }
+    guard let started = await startRun(prompt, in: nil) else { return }
+    welcome.clearDraft()
+    await refreshSessions()
+    session = await openSession(
+        started, title: prompt, model: "", store: store, streaming: "",
+        storedMessageCount: sessions.first { $0.id == started }?.messageCount ?? 0,
+        updatedAt: sessions.first { $0.id == started }?.updatedAt, sidebar: sidebarEntries(excluding: started))
+    place = .session
+}
+
+/// Sends a line from the session composer: a command, or the next turn of the conversation, which then shows its reply.
+@MainActor func submit(_ prompt: String, into current: inout SessionScreen) async {
+    if await runCommand(prompt) {
+        current.clearDraft()
+        return
+    }
+    guard await startRun(prompt, in: current.sessionID) != nil else { return }
+    current.clearDraft()
+    if let stored = try? await store.load(current.sessionID) {
+        current.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                              turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
+    }
+    current.setStreaming("")
+}
+
+/// Applies one update from the run in flight to the session it writes to.
+@MainActor func apply(_ update: RunUpdate) async {
+    switch update {
+    case .text(let chunk):
+        live?.text += chunk
+        if let run = live, session?.sessionID == run.sessionID {
+            session?.setStreaming(run.text)
+        }
+    case .discardText:
+        live?.text = ""
+        if session?.sessionID == live?.sessionID {
+            session?.setStreaming(nil)
+        }
+    case .settled(let outcome):
+        live = nil
+        await refreshSessions()
+        if session?.sessionID == outcome.sessionID {
+            if let stored = try? await store.load(outcome.sessionID) {
+                session?.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                                       turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
             }
-        case .discardText:
-            live?.text = ""
-            if session?.sessionID == live?.sessionID {
-                session?.setStreaming(nil)
-            }
-        case .settled(let outcome):
-            live = nil
-            if let refreshed = try? await store.list(workspace: workspace) {
-                home.replaceSessions(refreshed)
-            }
-            // A finished run may have edited files, so the Home's changed files are read again.
-            home.replaceGit(GitSnapshot.load(workspace: homeWorkspace))
-            if session?.sessionID == outcome.sessionID {
-                if let stored = try? await store.load(outcome.sessionID) {
-                    session?.setTranscript(items: TranscriptItem.items(from: stored.conversation),
-                                           turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
-                }
-                session?.setStreaming(nil)
-            }
-            if case .failed(let message) = outcome.status, session?.sessionID != outcome.sessionID {
-                home.notice = "Run failed: \(message)"
-            }
+            session?.setStreaming(nil)
+        } else if case .failed(let message) = outcome.status {
+            notice = "Run failed: \(message)"
         }
     }
+}
 
+/// Moves between the tabs, moves the diff tab shown, or closes the tab shown. The session tab never closes.
+@MainActor func moveTab(_ tab: TabKey) {
+    switch tab {
+    case .cycle(let backwards):
+        place = TabOrder.cycled(from: place, diffCount: diffs.count, backwards: backwards, hasFiles: files != nil)
+    case .move(let delta):
+        guard case .diff(let index) = place else { return }
+        let to = TabOrder.moved(diff: index, by: delta, diffCount: diffs.count)
+        diffs.insert(diffs.remove(at: index), at: to)
+        place = .diff(to)
+    case .close:
+        switch place {
+        case .session:
+            return
+        case .files:
+            place = TabOrder.focusAfterClosing(.files, diffCount: diffs.count, hasFiles: true)
+            files = nil
+        case .diff(let index):
+            place = TabOrder.focusAfterClosing(place, diffCount: diffs.count, hasFiles: files != nil)
+            diffs.remove(at: index)
+        }
+    }
+}
+
+/// Paints the tab shown with the picker and the manager over it, and places the cursor where the view takes text.
+@MainActor func redraw() {
+    let rows = Int(yeet_tui_rows())
+    let cols = Int(yeet_tui_cols())
+    yeet_tui_clear()
+    let tabs = WorkbenchChrome.tabs(
+        sessionTitle: sessionTabTitle(), diffTitles: diffs.map(\.title), active: place, hasFiles: files != nil)
+    var canvas: ScreenCanvas
+    var caret: Caret?
+    if case .diff(let index) = place, diffs.indices.contains(index) {
+        canvas = diffs[index].canvas(width: cols, height: rows, now: Date(), tabs: tabs)
+    } else if case .files = place, let files {
+        canvas = files.canvas(width: cols, height: rows, now: Date(), tabs: tabs, location: location)
+    } else if var shown = session {
+        shown.notice = notice
+        canvas = shown.canvas(width: cols, height: rows, location: location, diffTitles: diffs.map(\.title),
+                              hasFiles: files != nil)
+        caret = shown.caret(width: cols, height: rows)
+    } else {
+        welcome.notice = notice
+        canvas = welcome.canvas(width: cols, height: rows, tabs: tabs)
+        caret = welcome.caret(width: cols, height: rows)
+    }
+    // The Sessions picker, when open, is drawn over the tab and takes the cursor away. The manager draws over the picker.
+    picker?.draw(into: &canvas, now: Date())
+    manager?.draw(into: &canvas)
+    if picker != nil {
+        caret = nil
+    }
+    paint(canvas, rows: rows)
+    if let caret {
+        yeet_tui_show_cursor(Int32(caret.row), Int32(caret.column))
+    } else {
+        yeet_tui_hide_cursor()
+    }
+    yeet_tui_refresh()
+}
+
+/// Handles one key that the loop did not take as a run update, a tick or a resize. Modal dialogs take the keys first, then the
+/// tab keys, then the tab shown.
+@MainActor func handleKey(_ code: Int32) async -> LoopFlow {
+    if var open = manager {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key, currentSessionID: session?.sessionID)
+        manager = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            manager = nil
+        case .rename, .move, .delete:
+            manager = nil
+            notice = await applySessionChange(outcome)
+            await refreshSessions()
+            picker?.reload(await sessionPickerItems())
+            if case .rename(let id, let title) = outcome, session?.sessionID == id {
+                session = await openSession(
+                    id, title: title, model: "", store: store, streaming: live?.sessionID == id ? live?.text : nil,
+                    storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
+                    updatedAt: sessions.first { $0.id == id }?.updatedAt, sidebar: sidebarEntries(excluding: id))
+            }
+        }
+        return .keep
+    }
+    if var dialog = picker {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = dialog.handle(key)
+        picker = dialog
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            picker = nil
+        case .newSession:
+            picker = nil
+            session = nil
+            place = .session
+        case .manage(let id):
+            if let item = dialog.items.first(where: { $0.id == id }) {
+                manager = SessionManagerDialog(
+                    id: id, title: SessionsDialog.displayTitle(item.title), workspaces: await knownWorkspacePaths())
+            }
+        case .open(let id):
+            picker = nil
+            let item = dialog.items.first { $0.id == id }
+            session = await openSession(
+                id, title: item?.title ?? "", model: item?.model ?? "", store: store,
+                streaming: live?.sessionID == id ? live?.text : nil,
+                storedMessageCount: item?.messageCount ?? 0, updatedAt: item?.updatedAt,
+                sidebar: sidebarEntries(excluding: id))
+            place = .session
+        }
+        return .keep
+    }
+    if let tab = tabKey(code) {
+        moveTab(tab)
+        return .keep
+    }
+    guard let key = screenKey(code) else { return .keep }
+    if key == .newConversation {
+        session = nil
+        welcome.clearDraft()
+        notice = nil
+        place = .session
+        return .keep
+    }
+    switch place {
+    case .session:
+        if var current = session {
+            if current.handle(key, width: Int(yeet_tui_cols()), height: Int(yeet_tui_rows())) == .quit {
+                return .quit
+            }
+            if let prompt = current.takeSubmitRequest() {
+                await submit(prompt, into: &current)
+            }
+            session = current
+        } else {
+            welcome.handle(key)
+            if let prompt = welcome.takeSubmitRequest() {
+                await submitWelcome(prompt)
+            }
+        }
+    case .diff(let index):
+        if diffs.indices.contains(index), diffs[index].handle(key) {
+            place = .session
+        }
+    case .files:
+        // Esc returns to the session tab from the Files browser, as it does from a diff; the other keys move through the folders.
+        if key == .escape {
+            place = .session
+        } else {
+            files?.handle(key)
+        }
+    }
+    return .keep
+}
+
+redraw()
+loop: while true {
+    let updates = Array(mailbox.drain())
+    for update in updates {
+        await apply(update)
+    }
+    if !updates.isEmpty {
+        redraw()
+    }
     // A read with no key in time returns -1, so the loop comes back here to pick up run updates.
     let code = yeet_tui_read_key(50)
     switch code {
     case -1:
-        // Rust redraws every tick, so the ages in the activity list count up while the screen is idle.
+        // The ages on the screen count up while it is idle, so it redraws once a second.
         let second = Int(Date().timeIntervalSince1970)
         if second != lastTickSecond {
             lastTickSecond = second
-            redrawHome()
+            redraw()
         }
     case 3: // Ctrl-C stops a live reply, and quits when nothing is running.
         if runner.isBusy {
@@ -399,273 +578,13 @@ loop: while true {
             break loop
         }
     case yeet_tui_named_key(YEET_TUI_KEY_RESIZE):
-        dirty = true
+        redraw()
     default:
-        // The Sessions picker takes the keys while it is open, so the tab keys wait for it to close.
-        if var open = manager {
-            guard let key = modalKey(code) else { redrawHome(); continue loop }
-            dirty = true
-            let outcome = open.handle(key, currentSessionID: home.sessionTabID)
-            manager = open
-            switch outcome {
-            case .keep:
-                break
-            case .close:
-                manager = nil
-            case .rename, .move, .delete:
-                manager = nil
-                home.notice = await applySessionChange(outcome)
-                // The list, the Home tab and the picker show the change, as Rust requests the sessions again.
-                sessions = (try? await store.list(workspace: workspace)) ?? sessions
-                home.replaceSessions(sessions)
-                picker?.reload(await sessionPickerItems())
-                if case .rename(let id, let title) = outcome, session != nil, home.sessionTabID == id {
-                    session = await openSession(
-                        id, title: title, model: "", store: store,
-                        streaming: live?.sessionID == id ? live?.text : nil,
-                        storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
-                        updatedAt: sessions.first { $0.id == id }?.updatedAt, sidebar: sidebarEntries(excluding: id))
-                }
-            }
-            redrawHome()
-            continue loop
-        } else if var dialog = picker {
-            guard let key = modalKey(code) else { redrawHome(); continue loop }
-            dirty = true
-            let outcome = dialog.handle(key)
-            picker = dialog
-            switch outcome {
-            case .keep:
-                break
-            case .close:
-                picker = nil
-            case .newSession:
-                picker = nil
-                home.sessionTabID = nil
-                welcomeTab = true
-            case .manage(let id):
-                if let item = dialog.items.first(where: { $0.id == id }) {
-                    manager = SessionManagerDialog(
-                        id: id, title: SessionsDialog.displayTitle(item.title), workspaces: await knownWorkspacePaths())
-                }
-            case .open(let id):
-                picker = nil
-                let item = dialog.items.first { $0.id == id }
-                session = await openSession(
-                    id, title: item?.title ?? "", model: item?.model ?? "", store: store,
-                    streaming: live?.sessionID == id ? live?.text : nil,
-                    storedMessageCount: item?.messageCount ?? 0, updatedAt: item?.updatedAt,
-                    sidebar: sidebarEntries(excluding: id))
-                welcomeTab = false
-                home.sessionTabID = id
-            }
-            redrawHome()
-            continue loop
+        if await handleKey(code) == .quit {
+            await stopLiveRun(runner)
+            break loop
         }
-        // Tab keys act before the view takes the key. Ctrl-W stays a word delete while the Home composer holds a draft.
-        let composerEditing = session == nil && activeDiff == nil && home.focus == .composer && !home.draft.isEmpty
-        if let tab = tabKey(code), !(code == 23 && composerEditing) {
-            dirty = true
-            // The tab shown now, with the session tab always in the strip as the Home tab row shows it.
-            let place: TabPlace = if session != nil || welcomeTab {
-                .session
-            } else if let index = activeDiff {
-                .diff(index)
-            } else if filesShown {
-                .files
-            } else {
-                .home
-            }
-            var next = place
-            switch tab {
-            case .cycle(let backwards):
-                next = TabOrder.cycled(
-                    from: place, hasSession: true, diffCount: diffs.count, backwards: backwards, hasFiles: files != nil)
-            case .move(let delta):
-                if case .diff(let index) = place {
-                    let to = TabOrder.moved(diff: index, by: delta, diffCount: diffs.count)
-                    let moving = diffs.remove(at: index)
-                    diffs.insert(moving, at: to)
-                    next = .diff(to)
-                }
-            case .close:
-                // Ctrl-W on the session tab returns to Home, as Rust does; the session tab itself stays in the strip.
-                if case .session = place {
-                    next = .home
-                    home.sessionTabClosed = true
-                } else {
-                    next = TabOrder.focusAfterClosing(place, hasSession: true, diffCount: diffs.count, hasFiles: files != nil)
-                    if case .diff(let index) = place {
-                        diffs.remove(at: index)
-                    }
-                    if case .files = place {
-                        files = nil
-                    }
-                }
-            }
-            switch next {
-            case .home:
-                session = nil
-                activeDiff = nil
-                welcomeTab = false
-                filesShown = false
-            case .files:
-                session = nil
-                activeDiff = nil
-                welcomeTab = false
-                filesShown = files != nil
-            case .session:
-                activeDiff = nil
-                filesShown = false
-                if let id = home.sessionTabID {
-                    welcomeTab = false
-                    if session == nil {
-                        session = await openSession(
-                            id, title: home.sessionTabTitle, model: "", store: store,
-                            streaming: live?.sessionID == id ? live?.text : nil,
-                            storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
-                            updatedAt: sessions.first { $0.id == id }?.updatedAt,
-                            sidebar: sidebarEntries(excluding: id))
-                    }
-                } else {
-                    session = nil
-                    welcomeTab = true
-                }
-            case .diff(let index):
-                session = nil
-                activeDiff = index
-                welcomeTab = false
-                filesShown = false
-            }
-            break
-        }
-        guard let key = homeKey(code) else { break }
-        dirty = true
-        if var current = session {
-            let action = current.handle(key, width: Int(yeet_tui_cols()), height: Int(yeet_tui_rows()))
-            if action == .quit {
-                await stopLiveRun(runner)
-                break loop
-            }
-            if action == .back {
-                session = nil
-            } else {
-                if let prompt = current.takeSubmitRequest() {
-                    let sink = mailbox
-                    do {
-                        let id = try await runner.start(prompt, in: current.sessionID) { sink.post($0) }
-                        live = LiveRun(sessionID: id, text: "")
-                        current.clearDraft()
-                        current.notice = nil
-                        if let stored = try? await store.load(id) {
-                            current.setTranscript(items: TranscriptItem.items(from: stored.conversation),
-                                                  turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
-                        }
-                        current.setStreaming("")
-                    } catch {
-                        current.notice = String(describing: error)
-                    }
-                }
-                session = current
-            }
-        } else if let index = activeDiff {
-            if diffs[index].handle(key) {
-                activeDiff = nil
-            }
-        } else if filesShown {
-            // Esc returns to Home from the Files browser, as it does from a diff; the other keys move through the folders.
-            if key == .escape {
-                filesShown = false
-            } else {
-                files?.handle(key)
-            }
-        } else {
-            if home.handle(key) {
-                await stopLiveRun(runner)
-                break loop
-            }
-            // `r` in the rail reads the git state again.
-            if home.takeRefreshRequest() {
-                home.replaceGit(GitSnapshot.load(workspace: homeWorkspace))
-            }
-            // `n` on the rail starts a new conversation: the welcome shows under a new session tab, as Rust does.
-            if home.takeNewSessionRequest() {
-                home.sessionTabID = nil
-                welcomeTab = true
-            }
-            if let prompt = home.takeSubmitRequest() {
-                if prompt == "/sessions" {
-                    // `/sessions` opens the Sessions picker over Home rather than starting a session.
-                    home.clearDraft()
-                    home.notice = nil
-                    picker = SessionsDialog(items: await sessionPickerItems(), currentSessionID: home.sessionTabID)
-                } else if prompt == "/files" {
-                    // `/files` opens the Files browser in a tab rather than starting a session.
-                    home.clearDraft()
-                    home.notice = nil
-                    files = FilesScreen(workspace: homeWorkspace.path, git: GitSnapshot.load(workspace: homeWorkspace))
-                    filesShown = true
-                    welcomeTab = false
-                } else {
-                    let sink = mailbox
-                    do {
-                        let id = try await runner.start(prompt) { sink.post($0) }
-                        live = LiveRun(sessionID: id, text: "")
-                        home.clearDraft()
-                        home.notice = nil
-                        session = await openSession(id, title: prompt, model: "", store: store, streaming: "",
-                                                    storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
-                                                    updatedAt: sessions.first { $0.id == id }?.updatedAt,
-                                sidebar: sidebarEntries(excluding: id))
-                        welcomeTab = false
-                        home.sessionTabID = id
-                        if let refreshed = try? await store.list(workspace: workspace) {
-                            home.replaceSessions(refreshed)
-                        }
-                    } catch {
-                        home.notice = String(describing: error)
-                    }
-                }
-            }
-            if let request = home.takeOpenRequest() {
-                welcomeTab = false
-                let streaming: String? = live?.sessionID == request.id ? live?.text : nil
-                session = await openSession(
-                    request.id, title: request.title, model: request.model, store: store, streaming: streaming,
-                    storedMessageCount: sessions.first { $0.id == request.id }?.messageCount ?? 0,
-                    updatedAt: sessions.first { $0.id == request.id }?.updatedAt,
-                            sidebar: sidebarEntries(excluding: request.id))
-                home.sessionTabID = request.id
-            }
-            if let path = home.takeDiffRequest() {
-                welcomeTab = false
-                diffs.append(DiffScreen.open(workspace: homeWorkspace, selecting: path))
-                activeDiff = diffs.count - 1
-            }
-        }
-    }
-    // The view on screen is recorded in Recent views when it changes, as the Rust workbench does. Home clears it, so
-    // reopening the same diff records a fresh visit.
-    let shown: RecentView.Target? = if let session {
-        .session(session.sessionID)
-    } else if let index = activeDiff, let path = diffs[index].selectedPath {
-        .diff(path)
-    } else {
-        nil
-    }
-    if shown != observed {
-        if let shown {
-            if case .session = shown, !sessionShown {
-                home.visit(.currentSession, at: Date())
-            }
-            home.visit(shown, at: Date())
-        }
-        if case .session = shown { sessionShown = true }
-        observed = shown
-        dirty = true
-    }
-    if dirty {
-        redrawHome()
+        redraw()
     }
 }
 yeet_tui_stop()

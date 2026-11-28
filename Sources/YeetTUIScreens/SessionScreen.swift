@@ -1,10 +1,9 @@
 import Foundation
 import YeetCore
 
-/// What a session view asks of the app after a key: keep the view, return to Home, or quit.
+/// What a session view asks of the app after a key: keep the view, or quit.
 public enum SessionAction: Equatable, Sendable {
     case stay
-    case back
     case quit
 }
 
@@ -134,13 +133,13 @@ public struct SessionScreen: Equatable, Sendable {
         draft = ComposerDraft()
     }
 
-    /// Reads one key. In the transcript, Esc, Left and Backspace return to Home, `q` quits, `i` and Tab open the composer,
-    /// and the other keys scroll. In the composer, Esc returns to the transcript, and the other keys edit the draft, so `q`
+    /// Reads one key. In the transcript, `q` quits, `i` and Tab open the composer, and the other keys scroll; Esc, Left and
+    /// Backspace do nothing there. In the composer, Esc returns to the transcript, and the other keys edit the draft, so `q`
     /// is text there.
     /// `width` and `height` are the terminal's size, which the transcript's layout depends on for the rows that Up and Down move
     /// through.
     @discardableResult
-    public mutating func handle(_ key: HomeKey, width: Int, height: Int) -> SessionAction {
+    public mutating func handle(_ key: ScreenKey, width: Int, height: Int) -> SessionAction {
         switch focus {
         case .transcript:
             return handleTranscriptKey(key, width: width, height: height)
@@ -546,9 +545,9 @@ public struct SessionScreen: Equatable, Sendable {
         if showCenter { paint("◇", row: bottom, column: center, ScreenLine.Style(.border)) }
     }
 
-    private mutating func handleTranscriptKey(_ key: HomeKey, width: Int, height: Int) -> SessionAction {
+    private mutating func handleTranscriptKey(_ key: ScreenKey, width: Int, height: Int) -> SessionAction {
         switch key {
-        case .escape, .left, .backspace: return .back
+        case .escape, .left, .backspace: return .stay
         case .character("q"), .character("Q"): return .quit
         case .character("i"), .tab: focus = .composer
         case .up, .character("k"): moveWork(-1, width: width, height: height)

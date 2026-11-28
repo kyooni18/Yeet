@@ -45,7 +45,7 @@ public struct FilesScreen: Equatable, Sendable {
     public var selectedPath: String? { selected.map { dir + "/" + $0.name } }
 
     /// Moves the cursor, opens a folder, or goes to the parent folder, as the arrow keys and Enter do in the Rust view.
-    public mutating func handle(_ key: HomeKey) {
+    public mutating func handle(_ key: ScreenKey) {
         switch key {
         case .up:
             cursor = max(cursor - 1, 0)
@@ -162,7 +162,7 @@ public struct FilesScreen: Equatable, Sendable {
         drawBreadcrumb(into: &canvas, width: width, row: height - 4)
 
         ComposerRow.drawInput(
-            into: &canvas, row: height - 2, width: width, anchor: ComposerRow.homeAnchor(width: width),
+            into: &canvas, row: height - 2, width: width, anchor: ComposerRow.composerAnchor(width: width),
             draft: ComposerDraft(), placeholder: nil)
     }
 

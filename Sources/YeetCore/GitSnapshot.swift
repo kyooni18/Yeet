@@ -2,7 +2,7 @@ import Foundation
 
 /// The git state of a workspace, read with the Rust harness's commands: the repository root, the branch, and each changed
 /// file with its line counts. `message` is git's own error when the workspace is not a repository or a read failed, and the
-/// Home shows it in place of the changed files.
+/// Files tab shows it in place of the changed files.
 public struct GitSnapshot: Equatable, Sendable {
     /// The added and removed lines of one file.
     public struct Stats: Equatable, Sendable {

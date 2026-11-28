@@ -1,13 +1,13 @@
 import Foundation
 
-/// The composer form drawn at the foot of Home and of a session: a marker, the draft scrolled so the caret stays in view, and
-/// an arrow at the right edge. The keys that edit the draft are the same on both screens, and each screen decides what Esc does.
+/// The composer form drawn at the foot of the welcome and of a session: a marker, the draft scrolled so the caret stays in view,
+/// and an arrow at the right edge. The keys that edit the draft are the same on both, and each view decides what Esc does.
 enum ComposerRow {
     static let marker = "+  "
     static let placeholder = "Ask Yeet..."
 
-    /// The text anchor Home passes the composer: the marker's inset from the left edge, plus the marker's width.
-    static func homeAnchor(width: Int) -> Int {
+    /// The text anchor the welcome passes the composer: the marker's inset from the left edge, plus the marker's width.
+    static func composerAnchor(width: Int) -> Int {
         max(width * 30 / 1208, 2) + marker.count
     }
 
@@ -46,7 +46,7 @@ enum ComposerRow {
     }
 
     /// Applies a key that edits the draft. Returns the trimmed prompt when Enter sends a non-empty draft, and nil otherwise.
-    static func edit(_ key: HomeKey, draft: inout ComposerDraft) -> String? {
+    static func edit(_ key: ScreenKey, draft: inout ComposerDraft) -> String? {
         switch key {
         case .character(let character):
             draft.insert(character)

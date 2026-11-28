@@ -1,7 +1,7 @@
 import Foundation
 import YeetCore
 
-/// The Sessions picker that `/sessions` opens over Home. It draws the Rust `draw_sessions` modal: a centered frame with a
+/// The Sessions picker that `/sessions` opens over the current tab. It draws the Rust `draw_sessions` modal: a centered frame with a
 /// search row, one row per session with its workspace line, and a "+ New session" row. It takes the keys the Rust picker
 /// takes; `e` hands the highlighted session to the session manager.
 public struct SessionsDialog: Equatable, Sendable {
@@ -64,7 +64,7 @@ public struct SessionsDialog: Equatable, Sendable {
     }
 
     /// Reads one key. `/` starts a search, in which typing edits the filter until Enter or Esc.
-    public mutating func handle(_ key: HomeKey) -> Outcome {
+    public mutating func handle(_ key: ScreenKey) -> Outcome {
         if searching {
             switch key {
             case .escape, .enter:

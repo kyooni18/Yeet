@@ -43,7 +43,7 @@ public struct SessionManagerDialog: Equatable, Sendable {
 
     /// Reads one key. `currentSessionID` is the session open in the session tab: it can be renamed but not moved or
     /// deleted from here.
-    public mutating func handle(_ key: HomeKey, currentSessionID: String?) -> Outcome {
+    public mutating func handle(_ key: ScreenKey, currentSessionID: String?) -> Outcome {
         error = nil
         if stage == .actions {
             return handleAction(key, currentSessionID: currentSessionID)
@@ -74,7 +74,7 @@ public struct SessionManagerDialog: Equatable, Sendable {
 
     /// The first screen: `j`/`k` and the arrows move the highlight, `r`, `m` and `d` choose an action, and `q` or Esc
     /// closes the manager.
-    private mutating func handleAction(_ key: HomeKey, currentSessionID: String?) -> Outcome {
+    private mutating func handleAction(_ key: ScreenKey, currentSessionID: String?) -> Outcome {
         switch key {
         case .escape, .character("q"):
             return .close

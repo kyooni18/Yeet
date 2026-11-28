@@ -1,9 +1,9 @@
 import Foundation
 
-/// One tab of the workbench tab row: Home, the session, the Files browser, or a diff. Every tab but Home closes with `×`.
+/// One tab of the workbench tab row: the session, the Files browser, or a diff. The session tab stays in the row, and the
+/// other tabs close with `×`.
 public struct WorkbenchTab: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
-        case home
         case session
         case files
         case diff
@@ -22,47 +22,34 @@ public struct WorkbenchTab: Equatable, Sendable {
     /// The text the tab draws: its icon and its title, with a space either side. The title is fit to 26 columns.
     var label: String {
         switch kind {
-        case .home: " \(WorkbenchChrome.homeIcon) Home "
         case .session: " \(WorkbenchChrome.sessionIcon) \(ScreenText.fit(title, 26)) "
         case .files: " \(WorkbenchChrome.filesIcon) Files "
         case .diff: " \(WorkbenchChrome.diffIcon) \(ScreenText.fit(title, 26)) "
         }
     }
 
-    var isClosable: Bool { kind != .home }
+    var isClosable: Bool { kind != .session }
 }
 
-/// The chrome the Home and the diff views share: the tab row above them and the status row below them, laid out as the Rust
+/// The chrome the workbench views share: the tab row above them and the status row below them, laid out as the Rust
 /// workbench lays them out.
 public enum WorkbenchChrome {
-    /// The Nerd Font glyphs of the tabs: Home, a conversation, the Files browser, and a diff.
-    public static let homeIcon = "\u{f015}"
+    /// The Nerd Font glyphs of the tabs: a conversation, the Files browser, and a diff.
     public static let sessionIcon = "\u{f27a}"
     public static let filesIcon = "\u{f07b}"
     public static let diffIcon = "\u{f407}"
 
-    /// Below this width the tab row keeps only the active tab and Home, and a session shows its title row instead.
+    /// Below this width the tab row keeps only the active tab and the session tab.
     static let narrowWidth = 70
     /// The launcher that starts a new conversation, drawn after the last tab.
     private static let launcher = " + "
 
-    /// The tab that shows the body of the screen: Home, or the diff at an index in the list of diff tabs.
-    public enum ActiveTab: Equatable, Sendable {
-        case home
-        case session
-        case files
-        case diff(Int)
-    }
-
-    /// The tabs in the order the row shows them: Home, the session tab, the Files tab when it is open, then one tab per open diff.
+    /// The tabs in the order the row shows them: the session tab, the Files tab when it is open, then one tab per open diff.
+    /// The tab `active` is the one shown.
     public static func tabs(
-        sessionTitle: String?, diffTitles: [String], active: ActiveTab, hasFiles: Bool = false
+        sessionTitle: String, diffTitles: [String], active: TabPlace, hasFiles: Bool = false
     ) -> [WorkbenchTab] {
-        // A nil session title is a closed session tab, which Rust removes from the row.
-        var tabs = [WorkbenchTab(kind: .home, title: "Home", isActive: active == .home)]
-        if let sessionTitle {
-            tabs.append(WorkbenchTab(kind: .session, title: sessionTitle, isActive: active == .session))
-        }
+        var tabs = [WorkbenchTab(kind: .session, title: sessionTitle, isActive: active == .session)]
         if hasFiles {
             tabs.append(WorkbenchTab(kind: .files, title: "Files", isActive: active == .files))
         }
@@ -72,22 +59,23 @@ public enum WorkbenchChrome {
         return tabs
     }
 
-    /// Draws the tab row. The active tab and Home are bold and muted otherwise. Below 70 columns only those two are kept, and
-    /// while the tabs need more than the row less four columns, the rightmost inactive tab other than Home is dropped.
+    /// Draws the tab row. The active tab is bold and the others muted. Below 70 columns only the active tab and the session tab
+    /// are kept, and while the tabs need more than the row less four columns, the rightmost inactive tab other than the session
+    /// tab is dropped.
     public static func drawTabs(into canvas: inout ScreenCanvas, width: Int, tabs: [WorkbenchTab]) {
         guard width >= 4 else { return }
         var shown = tabs
         if width < narrowWidth {
-            shown = shown.filter { $0.isActive || $0.kind == .home }
+            shown = shown.filter { $0.isActive || $0.kind == .session }
         }
-        // The Home tab is at least a sixteenth of the row wide, as the Rust tab bar sizes it.
+        // The session tab is at least a sixteenth of the row wide, as the Rust tab bar sizes its first tab.
         func columns(_ tab: WorkbenchTab) -> Int {
             let label = ScreenText.columns(of: tab.label)
-            if tab.kind == .home { return max(label, width * 160 / 1440) }
+            if tab.kind == .session { return max(label, width * 160 / 1440) }
             return label + (tab.isClosable ? 2 : 0)
         }
         var total = shown.reduce(0) { $0 + columns($1) }
-        while total > width - 4, let index = shown.lastIndex(where: { !$0.isActive && $0.kind != .home }) {
+        while total > width - 4, let index = shown.lastIndex(where: { !$0.isActive && $0.kind != .session }) {
             total -= columns(shown[index])
             shown.remove(at: index)
         }
