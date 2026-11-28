@@ -168,6 +168,8 @@ var picker: SessionsDialog?
 var manager: SessionManagerDialog?
 /// The Settings dialog that `/settings` opens. While it is open it takes the keys first, as the Rust settings view does.
 var settings: SettingsDialog?
+/// The Permissions dialog that `/permissions` opens, over the Settings dialog when Settings opened it.
+var permissions: PermissionsDialog?
 var notice: String? = loadError.map { "Sessions did not load: \($0)" }
 var lastTickSecond = 0
 
@@ -345,6 +347,23 @@ struct SettingsFailure: Error, CustomStringConvertible {
     }
 }
 
+/// The Permissions dialog over the saved sandbox policy. A policy that cannot be read is shown with its error and no preset.
+@MainActor func openPermissions() -> PermissionsDialog {
+    do {
+        return PermissionsDialog(policy: try SandboxPolicyStore(workspaceRoot: workspace).load())
+    } catch {
+        var dialog = PermissionsDialog(policy: .unlimited)
+        dialog.fail("\(error)")
+        return dialog
+    }
+}
+
+/// Saves a permissions preset as the whole sandbox policy, and returns the notice the dialog shows.
+@MainActor func applyPermissions(_ preset: SandboxPolicy.Preset) throws -> String {
+    try SandboxPolicyStore(workspaceRoot: workspace).save(preset.policy)
+    return "Permissions set to \(preset.rawValue)."
+}
+
 /// Reads the sessions again after a change, keeping the list it had when the store fails.
 @MainActor func refreshSessions() async {
     if let refreshed = try? await store.list(workspace: workspace) {
@@ -362,6 +381,8 @@ struct SettingsFailure: Error, CustomStringConvertible {
         picker = SessionsDialog(items: await sessionPickerItems(), currentSessionID: session?.sessionID)
     case "/settings":
         settings = SettingsDialog(snapshot: settingsSnapshot())
+    case "/permissions":
+        permissions = openPermissions()
     case "/files":
         files = FilesScreen(workspace: shownWorkspace.path, git: GitSnapshot.load(workspace: shownWorkspace))
         place = .files
@@ -500,7 +521,8 @@ struct SettingsFailure: Error, CustomStringConvertible {
     picker?.draw(into: &canvas, now: Date())
     manager?.draw(into: &canvas)
     settings?.draw(into: &canvas)
-    if picker != nil || settings != nil {
+    permissions?.draw(into: &canvas)
+    if picker != nil || settings != nil || permissions != nil {
         caret = nil
     }
     paint(canvas, rows: rows)
@@ -538,6 +560,27 @@ struct SettingsFailure: Error, CustomStringConvertible {
         }
         return .keep
     }
+    if var open = permissions {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        permissions = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            permissions = nil
+        case .refresh:
+            permissions = openPermissions()
+        case .apply(let preset):
+            do {
+                let message = try applyPermissions(preset)
+                permissions?.reload(preset.policy, notice: message)
+            } catch {
+                permissions?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
     if var open = settings {
         guard let key = modalKey(code) else { return .keep }
         let outcome = open.handle(key)
@@ -556,7 +599,9 @@ struct SettingsFailure: Error, CustomStringConvertible {
             } catch {
                 settings?.fail("\(error)")
             }
-        case .openPermissions, .openCapabilities:
+        case .openPermissions:
+            permissions = openPermissions()
+        case .openCapabilities:
             settings?.fail("This panel is not ported yet.")
         }
         return .keep
