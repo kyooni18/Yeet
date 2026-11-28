@@ -25,6 +25,17 @@ void yeet_tui_box(void);
 #define YEET_TUI_STYLE_PLAIN 0
 #define YEET_TUI_STYLE_REVERSE 1
 #define YEET_TUI_STYLE_BOLD 2
+/* The colour pair sits above the style bits: `pair << YEET_TUI_STYLE_PAIR_SHIFT`. */
+#define YEET_TUI_STYLE_PAIR_SHIFT 8
+
+/* Turns colour on when the terminal has it. Returns 1 when colours are on, 0 when they are not. */
+int yeet_tui_start_colors(void);
+
+/* Gives colour pair `pair` (1 to 255) a foreground and a background, each as red, green and blue from 0 to 255. */
+void yeet_tui_define_pair(int pair, int fg_r, int fg_g, int fg_b, int bg_r, int bg_g, int bg_b);
+
+/* Paints the whole screen, and every clear, with colour pair `pair`. */
+void yeet_tui_set_background(int pair);
 
 /* Writes `text` at `row`, `col` of the back buffer, drawn with the style bits above. */
 void yeet_tui_put(int row, int col, const char *text, int style);

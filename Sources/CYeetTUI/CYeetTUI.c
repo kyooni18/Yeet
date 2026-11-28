@@ -62,6 +62,29 @@ void yeet_tui_box(void) {
     box(stdscr, 0, 0);
 }
 
+int yeet_tui_start_colors(void) {
+    if (!has_colors()) {
+        return 0;
+    }
+    start_color();
+    return 1;
+}
+
+/* Gives `pair` a foreground and a background, each as 0 to 255 per channel. Each pair owns two colour numbers, from 16
+ * up, so the colours of the pairs never collide. A terminal with no extended colours keeps the pair as it was. */
+void yeet_tui_define_pair(int pair, int fg_r, int fg_g, int fg_b, int bg_r, int bg_g, int bg_b) {
+    int fg = 16 + 2 * pair;
+    int bg = fg + 1;
+    init_extended_color(fg, fg_r * 1000 / 255, fg_g * 1000 / 255, fg_b * 1000 / 255);
+    init_extended_color(bg, bg_r * 1000 / 255, bg_g * 1000 / 255, bg_b * 1000 / 255);
+    init_extended_pair(pair, fg, bg);
+}
+
+/* Paints the whole back buffer with `pair`, so the screen and every clear take its background. */
+void yeet_tui_set_background(int pair) {
+    bkgd(COLOR_PAIR(pair) | ' ');
+}
+
 void yeet_tui_put(int row, int col, const char *text, int style) {
     chtype attrs = A_NORMAL;
     if (style & YEET_TUI_STYLE_REVERSE) {
@@ -70,6 +93,8 @@ void yeet_tui_put(int row, int col, const char *text, int style) {
     if (style & YEET_TUI_STYLE_BOLD) {
         attrs |= A_BOLD;
     }
+    /* The colour pair rides in the bits above the style bits. Pair 0 is the terminal's own colours. */
+    attrs |= COLOR_PAIR((style >> YEET_TUI_STYLE_PAIR_SHIFT) & 0xff);
     attrset(attrs);
     mvaddstr(row, col, text);
     attrset(A_NORMAL);

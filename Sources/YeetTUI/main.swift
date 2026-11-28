@@ -33,6 +33,28 @@ guard started == 0 else {
     exit(1)
 }
 
+/// The colour pairs the screens draw with, from the Rust `yeet` dark palette, which the Rust TUI uses when the configured
+/// theme is not a built-in one with a file. Pair 0 is the terminal's own colours.
+enum TerminalPair: Int32 {
+    case plain = 1
+    case muted = 2
+    case bold = 3
+    case selected = 4
+}
+
+/// Whether the terminal takes colour. Without it every style draws plain, as before.
+let colorsOn = yeet_tui_start_colors() == 1
+if colorsOn {
+    func define(_ pair: TerminalPair, fg: (Int32, Int32, Int32), bg: (Int32, Int32, Int32)) {
+        yeet_tui_define_pair(pair.rawValue, fg.0, fg.1, fg.2, bg.0, bg.1, bg.2)
+    }
+    define(.plain, fg: (242, 242, 242), bg: (16, 16, 16))
+    define(.muted, fg: (134, 134, 134), bg: (16, 16, 16))
+    define(.bold, fg: (242, 242, 242), bg: (16, 16, 16))
+    define(.selected, fg: (242, 242, 242), bg: (44, 44, 44))
+    yeet_tui_set_background(TerminalPair.plain.rawValue)
+}
+
 /// The run in flight: the session it writes to, and the reply streamed so far.
 struct LiveRun {
     let sessionID: String
@@ -236,13 +258,23 @@ func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], active
     yeet_tui_refresh()
 }
 
-/// The terminal attribute for a screen style. A terminal without color draws muted text plain.
+/// The terminal attribute for a screen style: its colour pair, and bold where the style is bold. A terminal without colour
+/// draws every style plain, except the selected row, which keeps its reverse video.
 func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
-    switch style {
-    case .plain, .muted: YEET_TUI_STYLE_PLAIN
-    case .bold: YEET_TUI_STYLE_BOLD
-    case .selected: YEET_TUI_STYLE_REVERSE
+    guard colorsOn else {
+        return style == .selected ? YEET_TUI_STYLE_REVERSE : (style == .bold ? YEET_TUI_STYLE_BOLD : YEET_TUI_STYLE_PLAIN)
     }
+    let pair: TerminalPair
+    var bits: Int32 = YEET_TUI_STYLE_PLAIN
+    switch style {
+    case .plain: pair = .plain
+    case .muted: pair = .muted
+    case .bold:
+        pair = .bold
+        bits = YEET_TUI_STYLE_BOLD
+    case .selected: pair = .selected
+    }
+    return (pair.rawValue << YEET_TUI_STYLE_PAIR_SHIFT) | bits
 }
 
 // The Home shows the directory as the shell reports it, as the Rust Home does, while the store keys sessions by the resolved path.

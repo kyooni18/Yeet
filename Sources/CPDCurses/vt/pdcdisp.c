@@ -307,12 +307,11 @@ void PDC_transform_line(int lineno, int x, int len, const chtype *srcp)
         len--;
 #endif
     PDC_gotoyx( lineno, x);
-    if( force_reset_all_attribs || (!x && !lineno))
-    {
-        force_reset_all_attribs = FALSE;
-        reset_color( NULL, 0);
-        prev_ch = ~*srcp;
-    }
+    /* Every run starts with its colours written out. The cache of the last colours sent is only valid within one run:
+     * a run that starts where the last one ended skipped its colours, and the terminal showed the default ones. */
+    force_reset_all_attribs = FALSE;
+    reset_color( NULL, 0);
+    prev_ch = ~*srcp;
     while( len)
     {
        int ch = (int)( *srcp & A_CHARTEXT), count = 1;
