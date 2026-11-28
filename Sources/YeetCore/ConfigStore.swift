@@ -266,7 +266,7 @@ public struct ConfigStore: Sendable {
         #endif
     }
 
-    private func read() throws -> ConfigDocument {
+    func read() throws -> ConfigDocument {
         guard FileManager.default.fileExists(atPath: configURL.path) else {
             return ConfigDocument()
         }
@@ -280,7 +280,7 @@ public struct ConfigStore: Sendable {
         return try ConfigDocument(json: json)
     }
 
-    private func write(_ document: ConfigDocument) throws {
+    func write(_ document: ConfigDocument) throws {
         try prepareDirectory()
         var data = document.json().prettyData()
         data.append(UInt8(ascii: "\n"))
@@ -302,7 +302,7 @@ public struct ConfigStore: Sendable {
 
 /// `config.json` as typed fields in Rust's declaration order. Unknown keys follow, sorted by UTF-8 bytes,
 /// which matches the `BTreeMap` that serde flattens into the Rust struct.
-private struct ConfigDocument {
+struct ConfigDocument {
     var version: UInt64 = 1
     var model: String?
     var reasoningLevel: String?

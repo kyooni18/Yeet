@@ -15,8 +15,8 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
     public var description: String { "\(prefix): \(message)" }
 }
 
-/// The subcommands of `src/cli.rs` that work on config, files and sessions: `theme`, `model`, `extension`, `cache` and
-/// `memory reconcile`.
+/// The subcommands of `src/cli.rs` that work on config, files and sessions: `theme`, `model`, `provider`, `extension`,
+/// `cache` and `memory`.
 /// Each returns the lines `yeet` prints, so the executable and the tests share one path. Other subcommands depend on
 /// modules that are not ported yet, so they are refused by name rather than guessed at.
 public struct CLICommands {
@@ -26,7 +26,7 @@ public struct CLICommands {
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
         "doctor", "install", "uninstall", "update", "run", "agent", "auth",
-        "usage", "provider", "providers", "endpoint", "endpoints", "skill", "skills",
+        "usage", "skill", "skills",
         "mcp", "mcpserver", "search", "sandbox",
     ]
 
@@ -52,6 +52,7 @@ public struct CLICommands {
             return [Self.version]
         case "theme": return try theme(rest)
         case "model": return try model(rest)
+        case "provider", "providers", "endpoint", "endpoints": return try provider(rest)
         case "extension", "extensions":
             return try ExtensionCLI(config: config, workspace: workspace).run(rest)
         case "cache":
@@ -135,6 +136,74 @@ public struct CLICommands {
             }
         }
         return .object(members)
+    }
+
+    /// `yeet provider [list|add|set|remove|delete]`: the custom OpenAI-compatible endpoints saved in `config.json`. The
+    /// output and usage text are those of `provider()` in `src/cli.rs`.
+    private func provider(_ args: [String]) throws -> [String] {
+        switch args.first ?? "list" {
+        case "list":
+            let providers = try config.providerConfigurations()
+            if providers.isEmpty {
+                return ["No custom API endpoints are configured."]
+            }
+            return providers.map { entry in
+                "\(entry.id)\t\(entry.baseUrl)\(entry.requireApiKey == true ? "\trequires-api-key" : "")"
+            }
+        case "add", "set":
+            guard args.count >= 3 else {
+                throw CLIError("Usage: yeet provider add id base-url [--require-api-key] [--header Name=Value]")
+            }
+            var requireApiKey = false
+            var headers: [String: String] = [:]
+            var index = 3
+            while index < args.count {
+                switch args[index] {
+                case "--require-api-key":
+                    requireApiKey = true
+                    index += 1
+                case "--header":
+                    guard index + 1 < args.count,
+                          let separator = args[index + 1].firstIndex(of: "=")
+                    else {
+                        throw CLIError("--header requires Name=Value")
+                    }
+                    let pair = args[index + 1]
+                    headers[String(pair[..<separator])] = String(pair[pair.index(after: separator)...])
+                    index += 2
+                case let other:
+                    throw CLIError("Unknown provider option: \(other)")
+                }
+            }
+            let saved: ProviderConfiguration
+            do {
+                saved = try config.setProviderConfiguration(ProviderConfiguration(
+                    id: args[1],
+                    baseUrl: args[2],
+                    headers: headers.isEmpty ? nil : headers,
+                    requireApiKey: requireApiKey
+                ))
+            } catch let error as ConfigError {
+                throw Self.harnessError(error)
+            }
+            return ["\(saved.id)\t\(saved.baseUrl)"]
+        case "remove", "delete":
+            guard args.count == 2 else { throw CLIError("Usage: yeet provider remove id") }
+            let removed: Bool
+            do {
+                removed = try config.removeProviderConfiguration(id: args[1])
+            } catch let error as ConfigError {
+                throw Self.harnessError(error)
+            }
+            return [removed ? "removed" : "not found"]
+        default:
+            throw CLIError("Usage: yeet provider [list|add id base-url|remove id]")
+        }
+    }
+
+    /// Rust prints a failure from the provider harness with an `Error:` prefix after `yeet:`, unlike its own usage errors.
+    private static func harnessError(_ error: ConfigError) -> CLIError {
+        CLIError("Error: \(error.description)")
     }
 
     private func theme(_ args: [String]) throws -> [String] {
