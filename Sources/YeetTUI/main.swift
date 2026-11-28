@@ -166,6 +166,8 @@ var place: TabPlace = .session
 var picker: SessionsDialog?
 /// The session manager that `e` opens over the picker. While it is open it takes the keys the picker would.
 var manager: SessionManagerDialog?
+/// The Settings dialog that `/settings` opens. While it is open it takes the keys first, as the Rust settings view does.
+var settings: SettingsDialog?
 var notice: String? = loadError.map { "Sessions did not load: \($0)" }
 var lastTickSecond = 0
 
@@ -297,6 +299,52 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
     place = .session
 }
 
+/// The settings the Settings dialog shows, read from the config and the project settings. A value that cannot be read takes its
+/// default, as the Rust view does for an unset key.
+@MainActor func settingsSnapshot() -> SettingsDialog.Snapshot {
+    let config = ConfigStore(directory: configDirectory)
+    let themes = try? config.themeSettings()
+    let model = try? config.model()
+    return SettingsDialog.Snapshot(
+        appearance: themes?.appearance ?? "auto",
+        themeDark: themes?.dark ?? "yeet",
+        themeLight: themes?.light ?? "adwaita",
+        reasoning: try? config.reasoningLevel(),
+        openAIFlex: (try? ProjectSettingsStore(workspaceRoot: workspace).load())?.openaiFlex ?? true,
+        model: model,
+        contextLengthOverride: model.flatMap { try? config.contextLengthOverride(model: $0) })
+}
+
+/// A settings change the store refused, with the message the status line shows.
+struct SettingsFailure: Error, CustomStringConvertible {
+    let description: String
+}
+
+/// Saves one settings change through the config or the project settings, and returns the notice the status line shows.
+@MainActor func applySettingsChange(_ change: SettingsDialog.Change) throws -> String {
+    let config = ConfigStore(directory: configDirectory)
+    switch change {
+    case .appearance(let value):
+        try config.setAppearance(value)
+        return "Appearance updated."
+    case .theme(let mode, let value):
+        try config.setTheme(mode: mode, value: value)
+        return "Theme updated."
+    case .reasoning(let level):
+        try config.setReasoningLevel(level)
+        return "Reasoning updated."
+    case .openAIFlex(let enabled):
+        try ProjectSettingsStore(workspaceRoot: workspace).saveOpenAIFlex(enabled)
+        return "OpenAI Flex \(enabled ? "enabled" : "disabled")."
+    case .contextLength(let length):
+        guard let model = try config.model() else {
+            throw SettingsFailure(description: "Select a model before setting its context window")
+        }
+        try config.setContextLengthOverride(model: model, length: length)
+        return length == nil ? "Context override returned to automatic." : "Context override updated."
+    }
+}
+
 /// Reads the sessions again after a change, keeping the list it had when the store fails.
 @MainActor func refreshSessions() async {
     if let refreshed = try? await store.list(workspace: workspace) {
@@ -312,6 +360,8 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
     switch parts.first ?? "" {
     case "/sessions":
         picker = SessionsDialog(items: await sessionPickerItems(), currentSessionID: session?.sessionID)
+    case "/settings":
+        settings = SettingsDialog(snapshot: settingsSnapshot())
     case "/files":
         files = FilesScreen(workspace: shownWorkspace.path, git: GitSnapshot.load(workspace: shownWorkspace))
         place = .files
@@ -449,7 +499,8 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
     // The Sessions picker, when open, is drawn over the tab and takes the cursor away. The manager draws over the picker.
     picker?.draw(into: &canvas, now: Date())
     manager?.draw(into: &canvas)
-    if picker != nil {
+    settings?.draw(into: &canvas)
+    if picker != nil || settings != nil {
         caret = nil
     }
     paint(canvas, rows: rows)
@@ -484,6 +535,29 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
                     storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
                     updatedAt: sessions.first { $0.id == id }?.updatedAt, sidebar: sidebarEntries(excluding: id))
             }
+        }
+        return .keep
+    }
+    if var open = settings {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        settings = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            settings = nil
+        case .refresh:
+            settings?.reload(settingsSnapshot())
+        case .apply(let change):
+            do {
+                let message = try applySettingsChange(change)
+                settings?.reload(settingsSnapshot(), notice: message)
+            } catch {
+                settings?.fail("\(error)")
+            }
+        case .openPermissions, .openCapabilities:
+            settings?.fail("This panel is not ported yet.")
         }
         return .keep
     }
