@@ -23,6 +23,8 @@ let harness = Harness(settingsDirectory: configDirectory)
 await harness.useBuiltinTools(Workspace(root: workspace))
 // The memory tools use the shared stores under the config folder, scoped to this workspace by the host.
 await harness.useMemoryTools(directory: configDirectory.appendingPathComponent("memory", isDirectory: true), workspaceRoot: workspace)
+// The document and data tools read local files in the workspace, and keep their full output in artifacts the artifact tools read back.
+await harness.useDocumentTools(Workspace(root: workspace))
 // The interface answers the permission requests the tools make; a headless run refuses them at once.
 harness.permissions.isAnswerable = true
 // `ask_user` belongs to the interactive main agent: this interface answers its questions, so it is offered here only.
