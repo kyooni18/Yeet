@@ -563,6 +563,9 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
 let helpCommandLines = [
     "/sessions  open the session picker",
     "/settings  open settings",
+    "/memories  saved memories for this workspace",
+    "/login  provider authentication status",
+    "/provider(s)  custom providers in config.json",
     "/permissions  sandbox preset",
     "/permission [allow|deny]  answer the waiting permission request",
     "/allow  allow the waiting permission request once",
