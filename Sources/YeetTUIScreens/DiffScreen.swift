@@ -308,13 +308,21 @@ public struct DiffScreen: Equatable, Sendable {
             }
             let gutter = String(repeating: " ", count: max(inset - 1, 0)) + Self.padded(number) + "  "
             let gutterWidth = gutter.count
+            // As Rust draws the patch: changed lines keep their colour on a tint, and context lines are dim on the code background.
+            let (foreground, background): (ScreenLine.Style.Foreground, ScreenLine.Style.Background) =
+                switch marker {
+                case "+": (.success, .added)
+                case "-": (.error, .removed)
+                default: (.dim, .code)
+                }
+            let text = ScreenLine.Style(foreground, on: background)
             rows.append(
                 PatchRow(
                     index: index,
                     segments: [
-                        Segment(column: 0, text: gutter, style: .muted),
-                        Segment(column: gutterWidth, text: "\(marker)  ", style: .plain),
-                        Segment(column: gutterWidth + 3, text: String(line.dropFirst()), style: .plain),
+                        Segment(column: 0, text: gutter, style: ScreenLine.Style(.muted, on: background)),
+                        Segment(column: gutterWidth, text: "\(marker)  ", style: text),
+                        Segment(column: gutterWidth + 3, text: String(line.dropFirst()), style: text),
                     ]))
         }
         return (rows, additions, deletions)

@@ -21,11 +21,20 @@ public struct ScreenCanvas: Equatable, Sendable {
     public let height: Int
     private var rows: [[Cell]]
 
-    public init(width: Int, height: Int) {
+    /// A canvas of blank cells on `background`, which a region of the screen takes, such as the body beside the rail.
+    public init(width: Int, height: Int, background: ScreenLine.Style.Background = .background) {
         self.width = max(0, width)
         self.height = max(0, height)
-        let blank = Cell(text: " ", style: .plain)
+        let blank = Cell(text: " ", style: ScreenLine.Style(on: background))
         rows = Array(repeating: Array(repeating: blank, count: self.width), count: self.height)
+    }
+
+    /// The style a cell takes: a style without a background keeps the one the cell has.
+    private func resolved(_ style: ScreenLine.Style, row: Int, column: Int) -> ScreenLine.Style {
+        guard style.background == nil else { return style }
+        var resolved = style
+        resolved.background = rows[row][column].style.background
+        return resolved
     }
 
     /// Writes `text` at `row`, `column`, clipped to `maxWidth` columns and to the canvas. A zero-width character joins the
@@ -42,9 +51,9 @@ public struct ScreenCanvas: Equatable, Sendable {
                 continue
             }
             if col + size > limit { break }
-            rows[row][col] = Cell(text: String(character), style: style)
+            rows[row][col] = Cell(text: String(character), style: resolved(style, row: row, column: col))
             if size == 2 {
-                rows[row][col + 1] = Cell(text: "", style: style)
+                rows[row][col + 1] = Cell(text: "", style: resolved(style, row: row, column: col + 1))
             }
             previous = col
             col += size
@@ -55,7 +64,7 @@ public struct ScreenCanvas: Equatable, Sendable {
     public mutating func fill(row: Int, column: Int, width fillWidth: Int, style: ScreenLine.Style) {
         guard row >= 0, row < height else { return }
         for col in max(0, column)..<min(width, column + fillWidth) {
-            rows[row][col] = Cell(text: " ", style: style)
+            rows[row][col] = Cell(text: " ", style: resolved(style, row: row, column: col))
         }
     }
 

@@ -34,25 +34,53 @@ guard started == 0 else {
 }
 
 /// The colour pairs the screens draw with, from the Rust `yeet` dark palette, which the Rust TUI uses when the configured
-/// theme is not a built-in one with a file. Pair 0 is the terminal's own colours.
-enum TerminalPair: Int32 {
-    case plain = 1
-    case muted = 2
-    case bold = 3
-    case selected = 4
+/// theme is not a built-in one with a file. Every foreground and background the screens use has a pair of its own, numbered
+/// from 1, since a pair fixes both colours. Pair 0 is the terminal's own colours.
+func colorPair(_ foreground: ScreenLine.Style.Foreground, _ background: ScreenLine.Style.Background) -> Int32 {
+    let foregrounds = ScreenLine.Style.Foreground.allCases
+    let backgrounds = ScreenLine.Style.Background.allCases
+    let fg = foregrounds.firstIndex(of: foreground) ?? 0
+    let bg = backgrounds.firstIndex(of: background) ?? 0
+    return Int32(1 + fg * backgrounds.count + bg)
 }
 
-/// Whether the terminal takes colour. Without it every style draws plain, as before.
+func channels(_ foreground: ScreenLine.Style.Foreground) -> (Int32, Int32, Int32) {
+    switch foreground {
+    case .text: return (242, 242, 242)
+    case .muted: return (134, 134, 134)
+    case .dim: return (188, 188, 188)
+    case .accent: return (82, 156, 255)
+    case .warning: return (250, 196, 82)
+    case .success: return (108, 210, 140)
+    case .error: return (255, 102, 102)
+    case .user: return (220, 220, 220)
+    }
+}
+
+func channels(_ background: ScreenLine.Style.Background) -> (Int32, Int32, Int32) {
+    switch background {
+    case .background: return (16, 16, 16)
+    case .surface: return (24, 24, 24)
+    case .raised: return (34, 34, 34)
+    case .code: return (12, 12, 12)
+    case .selected: return (44, 44, 44)
+    case .added: return (21, 31, 24)
+    case .removed: return (36, 21, 21)
+    case .user: return (30, 30, 30)
+    }
+}
+
+/// Whether the terminal takes colour. Without it every style draws plain, bold, or reverse for a highlighted row.
 let colorsOn = yeet_tui_start_colors() == 1
 if colorsOn {
-    func define(_ pair: TerminalPair, fg: (Int32, Int32, Int32), bg: (Int32, Int32, Int32)) {
-        yeet_tui_define_pair(pair.rawValue, fg.0, fg.1, fg.2, bg.0, bg.1, bg.2)
+    for foreground in ScreenLine.Style.Foreground.allCases {
+        for background in ScreenLine.Style.Background.allCases {
+            let fg = channels(foreground)
+            let bg = channels(background)
+            yeet_tui_define_pair(colorPair(foreground, background), fg.0, fg.1, fg.2, bg.0, bg.1, bg.2)
+        }
     }
-    define(.plain, fg: (242, 242, 242), bg: (16, 16, 16))
-    define(.muted, fg: (134, 134, 134), bg: (16, 16, 16))
-    define(.bold, fg: (242, 242, 242), bg: (16, 16, 16))
-    define(.selected, fg: (242, 242, 242), bg: (44, 44, 44))
-    yeet_tui_set_background(TerminalPair.plain.rawValue)
+    yeet_tui_set_background(colorPair(.text, .background))
 }
 
 /// The run in flight: the session it writes to, and the reply streamed so far.
@@ -258,23 +286,20 @@ func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], active
     yeet_tui_refresh()
 }
 
-/// The terminal attribute for a screen style: its colour pair, and bold where the style is bold. A terminal without colour
-/// draws every style plain, except the selected row, which keeps its reverse video.
+/// The terminal attribute for a screen style: its colour pair, and its bold or reverse bits. With colour, a highlighted row is
+/// the highlight's background, and without it the row is drawn in reverse video.
 func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
-    guard colorsOn else {
-        return style == .selected ? YEET_TUI_STYLE_REVERSE : (style == .bold ? YEET_TUI_STYLE_BOLD : YEET_TUI_STYLE_PLAIN)
-    }
-    let pair: TerminalPair
     var bits: Int32 = YEET_TUI_STYLE_PLAIN
-    switch style {
-    case .plain: pair = .plain
-    case .muted: pair = .muted
-    case .bold:
-        pair = .bold
-        bits = YEET_TUI_STYLE_BOLD
-    case .selected: pair = .selected
+    if style.isBold {
+        bits |= YEET_TUI_STYLE_BOLD
     }
-    return (pair.rawValue << YEET_TUI_STYLE_PAIR_SHIFT) | bits
+    guard colorsOn else {
+        if style.isHighlighted {
+            bits |= YEET_TUI_STYLE_REVERSE
+        }
+        return bits
+    }
+    return (colorPair(style.foreground, style.background ?? .background) << YEET_TUI_STYLE_PAIR_SHIFT) | bits
 }
 
 // The Home shows the directory as the shell reports it, as the Rust Home does, while the store keys sessions by the resolved path.

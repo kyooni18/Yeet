@@ -3,13 +3,40 @@ import YeetCore
 
 /// One row of a screen body, before a terminal draws it.
 public struct ScreenLine: Equatable, Sendable {
-    public enum Style: Equatable, Sendable {
-        case plain
-        case bold
-        /// Secondary text. A terminal without color draws it plain.
-        case muted
-        /// The highlighted row. It is drawn in reverse video across the whole width.
-        case selected
+    /// How a run of text is drawn: its colours from the Rust palette, and whether it is bold or a highlighted row. A terminal
+    /// without colour draws every style plain, except bold text and highlighted rows, which keep bold and reverse video.
+    public struct Style: Equatable, Sendable {
+        /// The text colour.
+        public enum Foreground: CaseIterable, Sendable {
+            case text, muted, dim, accent, warning, success, error, user
+        }
+
+        /// The background colour. A region of the screen has one, such as the tab bar or the body.
+        public enum Background: CaseIterable, Sendable {
+            case background, surface, raised, code, selected, added, removed, user
+        }
+
+        public var foreground: Foreground
+        /// `nil` keeps the background the cell already has, so text written over a region stays on it.
+        public var background: Background?
+        public var isBold: Bool
+        public var isHighlighted: Bool
+
+        public init(_ foreground: Foreground = .text, on background: Background? = nil, bold: Bool = false, highlighted: Bool = false) {
+            self.foreground = foreground
+            self.background = background
+            self.isBold = bold
+            self.isHighlighted = highlighted
+        }
+
+        public static let plain = Style()
+        public static let bold = Style(bold: true)
+        /// Secondary text.
+        public static let muted = Style(.muted)
+        /// The highlighted row of a list.
+        public static let selected = Style(on: .selected, highlighted: true)
+        /// The highlighted row of the Home rail, on the surface colour as Rust draws it.
+        public static let railSelected = Style(on: .surface, highlighted: true)
     }
 
     public let text: String
