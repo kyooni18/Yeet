@@ -31,7 +31,30 @@ struct MarkupThenAnswer: Provider {
     func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
 }
 
+/// Answers "first" until a Stop hook note arrives, then answers "done".
+struct NoteThenAnswer: Provider {
+    func stream(_ r: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { c in
+            let noted = r.messages.contains { $0.text.contains("keep going") }
+            c.yield(.done(ChatResponse(message: .assistant(noted ? "done" : "first"), finishReason: .stop)))
+            c.finish()
+        }
+    }
+    func models() async throws -> [ModelInfo] { [] }
+    func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
+}
+
 @Suite struct HarnessTests {
+    @Test func stopHookOutputKeepsTheTurnGoingOnce() async throws {
+        let h = Harness(settings: .init())
+        await h.setHooks(try HookEngine.parse(Data(#"{"hooks":{"Stop":[{"command":"echo keep going"}]}}"#.utf8)))
+        await h.register(NoteThenAnswer(), as: "mock")
+        let (text, r) = try await h.complete("go", model: "mock/m")
+        // The second answer ends the turn: the unchanged hook output is not repeated. The note is request-only.
+        #expect(text == "done" && r.turns == 2)
+        #expect(!r.messages.contains { $0.text.contains("keep going") })
+    }
+
     @Test func markupReplyIsReissuedNotKept() async throws {
         #expect(Harness.hasUnexecutedToolMarkup("<invoke_tool name=\"Bash\"></invoke_tool>"))
         #expect(!Harness.hasUnexecutedToolMarkup("Use this shape:\n```\n<invoke_tool>\n```\nDone."))

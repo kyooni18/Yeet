@@ -19,6 +19,9 @@ let location = WorkbenchChrome.displayPath(shownWorkspace.path)
 let configDirectory = ConfigStore().directory
 let store = SessionStore(configDirectory: configDirectory)
 let harness = Harness(settingsDirectory: configDirectory)
+// User hooks come only from the global config folder (hooks.json), never from the workspace. Their working directory is the workspace.
+await harness.setHooks(HookEngine.load(from: configDirectory))
+await harness.update { $0.workspaceRoot = workspace }
 // The built-in tools run in the workspace, as the Rust service offers them. The shell reads the saved sandbox policy per call.
 await harness.useBuiltinTools(Workspace(root: workspace))
 // The memory tools use the shared stores under the config folder, scoped to this workspace by the host.

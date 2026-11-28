@@ -349,8 +349,10 @@ public actor Harness {
         var turn = 0
         var markupRepairs = 0
         var stopContinuations = 0
-        var userPromptInjected = false
+        // Request-only guidance (hook output, repair notes): sent with the next model call, not kept in `messages`.
         var pendingNote: Message?
+        // Rust `run_turn`: UserPromptSubmit output goes with the first model call of the turn.
+        if let context = await runHooks(.userPromptSubmit, cwd: hookCwd) { pendingNote = .user(context) }
         // Rollover: a compaction replaces the replayed window, so each one counts as a rollover. Budgets come from
         // the settings this run started with.
         var budget = LoopBudget()
@@ -408,7 +410,15 @@ public actor Harness {
                 pendingNote = .user("Your previous reply wrote tool calls and their results as plain text. Nothing ran. Issue each tool call through the tool-calling interface, and do not write tool output yourself.")
                 continue
             }
-            if calls.isEmpty { return Result(messages: messages, usage: usage, turns: turn, finishReason: finish) }
+            if calls.isEmpty {
+                // A Stop hook's output keeps the turn going, up to the limit. Its output is not repeated while unchanged.
+                if stopContinuations < HookEngine.stopContinuationLimit, let context = await runHooks(.stop, cwd: hookCwd) {
+                    stopContinuations += 1
+                    pendingNote = .user(context)
+                    continue
+                }
+                return Result(messages: messages, usage: usage, turns: turn, finishReason: finish)
+            }
             let gate = toolGate
             let results = await withTaskGroup(of: (Int, ToolResult).self) { g in
                 for (i, c) in calls.enumerated() {
@@ -423,6 +433,19 @@ public actor Harness {
             }
             for r in results { out.yield(.toolResult(r)) }
             messages.append(.tool(results))
+            if let context = await runHooks(.postToolRound, cwd: hookCwd) { pendingNote = .user(context) }
         }
+    }
+
+    /// Runs the hooks for `event` on a detached task, so a slow hook does not hold the other calls to this harness.
+    private func runHooks(_ event: HookEngine.Event, cwd: String) async -> String? {
+        guard let engine = hooks else { return nil }
+        let (output, updated) = await Task.detached { () -> (String?, HookEngine) in
+            var engine = engine
+            let output = engine.run(event, cwd: cwd)
+            return (output, engine)
+        }.value
+        hooks = updated
+        return output
     }
 }
