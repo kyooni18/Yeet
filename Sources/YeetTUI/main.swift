@@ -289,6 +289,14 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
     return session.title
 }
 
+/// Starts a new conversation on the session tab: the welcome with its composer cleared. Ctrl-N and `/new` both do this.
+@MainActor func startNewConversation() {
+    session = nil
+    welcome.clearDraft()
+    notice = nil
+    place = .session
+}
+
 /// Reads the sessions again after a change, keeping the list it had when the store fails.
 @MainActor func refreshSessions() async {
     if let refreshed = try? await store.list(workspace: workspace) {
@@ -515,10 +523,7 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
     }
     guard let key = screenKey(code) else { return .keep }
     if key == .newConversation {
-        session = nil
-        welcome.clearDraft()
-        notice = nil
-        place = .session
+        startNewConversation()
         return .keep
     }
     switch place {
@@ -528,13 +533,22 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
                 return .quit
             }
             if let prompt = current.takeSubmitRequest() {
+                // `/new` is handled here, before the write-back below, so it is not undone by it.
+                if prompt == "/new" {
+                    startNewConversation()
+                    return .keep
+                }
                 await submit(prompt, into: &current)
             }
             session = current
         } else {
             welcome.handle(key)
             if let prompt = welcome.takeSubmitRequest() {
-                await submitWelcome(prompt)
+                if prompt == "/new" {
+                    startNewConversation()
+                } else {
+                    await submitWelcome(prompt)
+                }
             }
         }
     case .diff(let index):
