@@ -203,6 +203,8 @@ var capabilities: CapabilitiesDialog?
 var reasoning: ReasoningDialog?
 /// The read-only info dialog that `/help`, `/status` and `/workspace` open. It takes the keys above the other dialogs.
 var info: InfoDialog?
+/// The Model dialog that the Settings Model row opens, over the Settings dialog. It lists the saved catalog cache.
+var models: ModelPickerDialog?
 /// The permission prompt for the oldest request the tools wait on. The loop shows it as the request arrives.
 var permissionPrompt: PermissionPromptDialog?
 /// The question prompt for the oldest `ask_user` question still waiting. The model waits on it, so it shows above the tabs.
@@ -364,7 +366,7 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
 
 /// The settings the Settings dialog shows, read from the config and the project settings. A value that cannot be read takes its
 /// default, as the Rust view does for an unset key.
-@MainActor func settingsSnapshot() -> SettingsDialog.Snapshot {
+@MainActor func settingsSnapshot() async -> SettingsDialog.Snapshot {
     let config = ConfigStore(directory: configDirectory)
     let themes = try? config.themeSettings()
     let model = try? config.model()
@@ -374,6 +376,7 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
         themeLight: themes?.light ?? "adwaita",
         reasoning: try? config.reasoningLevel(),
         openAIFlex: (try? ProjectSettingsStore(workspaceRoot: workspace).load())?.openaiFlex ?? true,
+        openAIKeyAvailable: await harness.hasAPIKey("openai"),
         model: model,
         contextLengthOverride: model.flatMap { try? config.contextLengthOverride(model: $0) })
 }
@@ -393,9 +396,6 @@ struct SettingsFailure: Error, CustomStringConvertible {
     case .theme(let mode, let value):
         try config.setTheme(mode: mode, value: value)
         return "Theme updated."
-    case .reasoning(let level):
-        try config.setReasoningLevel(level)
-        return "Reasoning updated."
     case .openAIFlex(let enabled):
         try ProjectSettingsStore(workspaceRoot: workspace).saveOpenAIFlex(enabled)
         return "OpenAI Flex \(enabled ? "enabled" : "disabled")."
@@ -472,6 +472,51 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
         return try applyReasoning(level)
     } catch {
         return "\(error)"
+    }
+}
+
+/// The Model dialog over the cached catalog and the saved default. A cache that cannot be read opens with its error.
+@MainActor func openModelPicker() -> ModelPickerDialog {
+    let config = ConfigStore(directory: configDirectory)
+    do {
+        let items = try config.modelCatalogCache().map {
+            ModelPickerDialog.Item(id: $0.id, contextLength: $0.contextLength)
+        }
+        return ModelPickerDialog(items: items, current: try config.model())
+    } catch {
+        var dialog = ModelPickerDialog(items: [], current: nil)
+        dialog.fail("\(error)")
+        return dialog
+    }
+}
+
+/// Saves the default model and reloads the harness, so the next run uses it. Returns the notice the Settings dialog shows.
+@MainActor func applyModel(_ id: String) async throws -> String {
+    try ConfigStore(directory: configDirectory).setModel(id)
+    try await harness.reload()
+    return "Model set to \(id)."
+}
+
+/// The status of each provider's API key. The key itself is never shown.
+@MainActor func authenticationLines() async -> [String] {
+    var lines = ["Keys are read from the environment. Login and logout are not available in this TUI."]
+    for (provider, variable) in [
+        ("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY"),
+        ("gemini", "GEMINI_API_KEY"), ("openrouter", "OPENROUTER_API_KEY"),
+    ] {
+        let status = await harness.hasAPIKey(provider) ? "key set" : "no key"
+        lines.append("\(provider): \(status) (\(variable))")
+    }
+    return lines
+}
+
+/// The custom OpenAI-compatible providers in config.json, sorted by id. Adding or editing them is not ported.
+@MainActor func customProviderLines() async -> [String] {
+    let providers = await harness.settings.providers
+    guard !providers.isEmpty else { return ["No custom providers are configured in config.json."] }
+    return providers.sorted { $0.key < $1.key }.map { entry in
+        let key = entry.value.requireApiKey == true ? "  API key required" : ""
+        return "\(entry.key)  \(entry.value.baseUrl)\(key)"
     }
 }
 
@@ -627,7 +672,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     case "/sessions":
         picker = SessionsDialog(items: await sessionPickerItems(), currentSessionID: session?.sessionID)
     case "/settings":
-        settings = SettingsDialog(snapshot: settingsSnapshot())
+        settings = SettingsDialog(snapshot: await settingsSnapshot())
     case "/permissions":
         permissions = openPermissions()
     case "/capabilities":
@@ -819,12 +864,13 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     settings?.draw(into: &canvas)
     permissions?.draw(into: &canvas)
     capabilities?.draw(into: &canvas)
+    models?.draw(into: &canvas)
     reasoning?.draw(into: &canvas)
     info?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
     questionPrompt?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil || reasoning != nil || info != nil || permissionPrompt != nil || questionPrompt != nil {
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || reasoning != nil || info != nil || permissionPrompt != nil || questionPrompt != nil {
         caret = nil
     }
     paint(canvas, rows: rows)
@@ -887,6 +933,27 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         info = outcome == .close ? nil : open
         return .keep
     }
+    if var open = models {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        models = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            models = nil
+        case .choose(let id):
+            do {
+                let message = try await applyModel(id)
+                models = nil
+                notice = message
+                settings?.reload(await settingsSnapshot(), notice: message)
+            } catch {
+                models?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
     if var open = reasoning {
         guard let key = modalKey(code) else { return .keep }
         let outcome = open.handle(key)
@@ -901,7 +968,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
                 let message = try applyReasoning(level)
                 reasoning = nil
                 notice = message
-                settings?.reload(settingsSnapshot(), notice: message)
+                settings?.reload(await settingsSnapshot(), notice: message)
             } catch {
                 reasoning?.fail("\(error)")
             }
@@ -960,11 +1027,11 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         case .close:
             settings = nil
         case .refresh:
-            settings?.reload(settingsSnapshot())
+            settings?.reload(await settingsSnapshot())
         case .apply(let change):
             do {
                 let message = try applySettingsChange(change)
-                settings?.reload(settingsSnapshot(), notice: message)
+                settings?.reload(await settingsSnapshot(), notice: message)
             } catch {
                 settings?.fail("\(error)")
             }
@@ -972,6 +1039,14 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
             permissions = openPermissions()
         case .openCapabilities:
             capabilities = openCapabilities()
+        case .openReasoning:
+            reasoning = openReasoning()
+        case .openModels:
+            models = openModelPicker()
+        case .openAuthentication:
+            info = InfoDialog(title: "Authentication", lines: await authenticationLines())
+        case .openCustomProviders:
+            info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
         }
         return .keep
     }

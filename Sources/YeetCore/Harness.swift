@@ -232,6 +232,11 @@ public actor Harness {
         keys[id] ?? Self.envKeys[id].flatMap { ProcessInfo.processInfo.environment[$0] }
     }
 
+    /// Whether a key for `provider` is saved or in its environment variable. The key itself is never returned.
+    public func hasAPIKey(_ provider: String) -> Bool {
+        key(provider) != nil
+    }
+
     /// Resolves `"provider/model"` into a provider and the provider-local model name.
     public func resolve(_ model: String) throws -> (provider: any Provider, model: String) {
         guard let slash = model.firstIndex(of: "/"), slash != model.startIndex, model.index(after: slash) != model.endIndex

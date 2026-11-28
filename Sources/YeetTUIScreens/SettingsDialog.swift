@@ -16,19 +16,22 @@ public struct SettingsDialog: Equatable, Sendable {
         /// Nil when no reasoning level is saved.
         public var reasoning: String?
         public var openAIFlex: Bool
-        /// Nil when no model is selected. The model section, and its controls, are hidden then, as in Rust.
+        /// Whether an OpenAI key is saved or in the environment. OpenAI Flex needs it, as Rust needs an authenticated OpenAI provider.
+        public var openAIKeyAvailable: Bool
+        /// Nil when no model is selected. The Model and Reasoning rows still show, and the context window row is hidden.
         public var model: String?
         public var contextLengthOverride: UInt64?
 
         public init(
             appearance: String, themeDark: String, themeLight: String, reasoning: String?, openAIFlex: Bool,
-            model: String?, contextLengthOverride: UInt64?
+            openAIKeyAvailable: Bool, model: String?, contextLengthOverride: UInt64?
         ) {
             self.appearance = appearance
             self.themeDark = themeDark
             self.themeLight = themeLight
             self.reasoning = reasoning
             self.openAIFlex = openAIFlex
+            self.openAIKeyAvailable = openAIKeyAvailable
             self.model = model
             self.contextLengthOverride = contextLengthOverride
         }
@@ -38,7 +41,6 @@ public struct SettingsDialog: Equatable, Sendable {
     public enum Change: Equatable, Sendable {
         case appearance(String)
         case theme(mode: String, value: String)
-        case reasoning(String)
         case openAIFlex(Bool)
         case contextLength(UInt64?)
     }
@@ -52,6 +54,10 @@ public struct SettingsDialog: Equatable, Sendable {
         case refresh
         case openPermissions
         case openCapabilities
+        case openReasoning
+        case openModels
+        case openAuthentication
+        case openCustomProviders
     }
 
     /// One control row: its id, its label and value, the detail after the value, and how it reacts to Enter.
@@ -111,17 +117,24 @@ public struct SettingsDialog: Equatable, Sendable {
                         kind: .toggle, enabled: flexAvailable),
             ]),
         ]
+        var model: [Control] = [
+            Control(id: "model", icon: "\u{f0e7}", label: "Model", value: snapshot.model ?? "not selected",
+                    detail: "Persistent default", kind: .navigation, enabled: true),
+            Control(id: "reasoning", icon: "\u{f0eb}", label: "Reasoning", value: snapshot.reasoning ?? "auto",
+                    detail: "Persistent default", kind: .navigation, enabled: true),
+        ]
         if snapshot.model != nil {
-            sections.append(Section(label: "Model", controls: [
-                Control(id: "reasoning", icon: "\u{f0eb}", label: "Reasoning", value: snapshot.reasoning ?? "default",
-                        detail: "Reasoning effort for the current model", kind: .choice, enabled: true),
-                Control(id: "context_length", icon: "\u{f15c}", label: "Context window",
-                        value: snapshot.contextLengthOverride.map(String.init) ?? "auto",
-                        detail: "Current-model override; auto uses the model default", kind: .editor, enabled: true),
-            ]))
+            model.append(Control(id: "context_length", icon: "\u{f15c}", label: "Context window",
+                                 value: snapshot.contextLengthOverride.map(String.init) ?? "auto",
+                                 detail: "Current-model override; auto uses the model default", kind: .editor, enabled: true))
         }
+        sections.append(Section(label: "Model", controls: model))
         sections.append(Section(label: "Advanced", controls: [
             Control(id: "permissions", icon: "\u{f023}", label: "Sandbox & permissions", value: "open",
+                    detail: "Open detailed controls", kind: .navigation, enabled: true),
+            Control(id: "auth", icon: "\u{f084}", label: "Authentication", value: "open",
+                    detail: "Open detailed controls", kind: .navigation, enabled: true),
+            Control(id: "providers", icon: "\u{f0ac}", label: "Custom providers", value: "open",
                     detail: "Open detailed controls", kind: .navigation, enabled: true),
             Control(id: "capabilities", icon: "\u{f0e7}", label: "Manage capabilities", value: "open",
                     detail: "Open detailed controls", kind: .navigation, enabled: true),
@@ -132,9 +145,9 @@ public struct SettingsDialog: Equatable, Sendable {
     /// The controls the highlight moves over, in the order they are drawn.
     var controls: [Control] { sections.flatMap(\.controls) }
 
-    /// OpenAI Flex is offered only for an OpenAI model. The API-key check the Rust view also makes is not ported yet.
+    /// OpenAI Flex is offered only for an OpenAI model with an OpenAI key, as the Rust view requires an authenticated OpenAI provider.
     private var flexAvailable: Bool {
-        snapshot.model?.hasPrefix("openai/") ?? false
+        (snapshot.model?.hasPrefix("openai/") ?? false) && snapshot.openAIKeyAvailable
     }
 
     /// Replaces the snapshot after a change, closes any edit, and shows `notice` on the status line.
@@ -193,7 +206,13 @@ public struct SettingsDialog: Equatable, Sendable {
         case "appearance":
             return .apply(.appearance(Self.next(snapshot.appearance, in: ["auto", "light", "dark"])))
         case "reasoning":
-            return .apply(.reasoning(Self.next(snapshot.reasoning ?? "", in: ConfigStore.reasoningLevels)))
+            return .openReasoning
+        case "model":
+            return .openModels
+        case "auth":
+            return .openAuthentication
+        case "providers":
+            return .openCustomProviders
         case "openai_flex":
             return .apply(.openAIFlex(!snapshot.openAIFlex))
         case "theme_dark":
