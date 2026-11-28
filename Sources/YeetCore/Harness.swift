@@ -149,12 +149,14 @@ public actor Harness {
         var fileKeys: [String: String] = [:]
         if let data = try? Data(contentsOf: dir.appendingPathComponent("config.json")),
            let o = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let v = o["defaultModel"] as? String { s.defaultModel = v }
+            // `model` and `reasoningLevel` are Rust's keys, the ones ConfigStore writes. The older Swift keys still load
+            // when the new ones are absent.
+            if let v = o["model"] as? String { s.defaultModel = v } else if let v = o["defaultModel"] as? String { s.defaultModel = v }
             if let v = o["systemPrompt"] as? String { s.systemPrompt = v }
             if let v = o["maxTurns"] as? Int { s.maxTurns = v }
             if let v = o["maxTokens"] as? Int { s.maxTokens = v }
             if let v = o["temperature"] as? Double { s.temperature = v }
-            if let v = o["reasoning"] as? String { s.reasoning = v }
+            if let v = o["reasoningLevel"] as? String { s.reasoning = v } else if let v = o["reasoning"] as? String { s.reasoning = v }
             if let v = o["promptCache"] as? Bool { s.promptCache = v }
             if let v = o["compactAtTokens"] as? Int { s.compactAtTokens = v }
             if let v = o["keepRecentTokens"] as? Int { s.keepRecentTokens = v }

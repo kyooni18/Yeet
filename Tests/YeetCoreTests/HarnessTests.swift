@@ -56,11 +56,11 @@ struct MarkupThenAnswer: Provider {
     @Test func settingsDirectoryAndKeys() async throws {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        try #"{"version":1,"defaultModel":"x/y","maxTurns":3,"providers":{"local":{"baseUrl":"http://localhost:1/v1"}}}"#.write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+        try #"{"version":1,"model":"x/y","reasoningLevel":"high","maxTurns":3,"providers":{"local":{"baseUrl":"http://localhost:1/v1"}}}"#.write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
         try #"{"version":1,"providers":{"gemini":{"type":"api-key","value":"file-key"}}}"#.write(to: d.appendingPathComponent("credentials.json"), atomically: true, encoding: .utf8)
         let h = Harness(settingsDirectory: d, apiKeys: ["gemini": "hand-key"])
         let s = await h.settings
-        #expect(s.defaultModel == "x/y" && s.maxTurns == 3)
+        #expect(s.defaultModel == "x/y" && s.reasoning == "high" && s.maxTurns == 3)
         _ = try await h.resolve("local/m")            // custom provider from file, no key required
         _ = try await h.resolve("gemini/g")           // hand key wins over file key
         await #expect(throws: Harness.HarnessError.self) { try await h.resolve("nope/m") }
