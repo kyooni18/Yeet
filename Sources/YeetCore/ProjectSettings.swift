@@ -65,7 +65,7 @@ public struct ProjectCapabilities: Equatable, Sendable {
     public var disabled: [String] = []
 
     /// Always enabled, so a disable for one of these is dropped.
-    static func isPermanentCore(_ value: String) -> Bool {
+    public static func isPermanentCore(_ value: String) -> Bool {
         ["builtin:file-read", "builtin:file-write", "builtin:workspace-search", "builtin:code-symbols", "builtin:shell"]
             .contains(value)
     }

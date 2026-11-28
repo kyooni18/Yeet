@@ -1,0 +1,23 @@
+import Foundation
+import Testing
+import YeetCore
+@testable import YeetTUIScreens
+
+@Suite struct CapabilitiesDialogTests {
+    /// Core capabilities stay on and do not toggle; an optional one toggles from its saved state.
+    @Test func coreStaysOnAndOptionalTogglesFromSavedState() {
+        var dialog = CapabilitiesDialog(disabled: ["builtin:memory"])
+        #expect(dialog.items.first { $0.id == "builtin:memory" }?.enabled == false)
+
+        #expect(dialog.handle(.enter) == .keep)
+        #expect(dialog.notice == "File Read is always on.")
+
+        dialog.handle(.down)
+        dialog.handle(.down)
+        dialog.handle(.down)
+        dialog.handle(.down)
+        dialog.handle(.down)
+        #expect(dialog.items[dialog.selected].id == "builtin:memory")
+        #expect(dialog.handle(.enter) == .toggle(id: "builtin:memory", enabled: true))
+    }
+}

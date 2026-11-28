@@ -170,6 +170,8 @@ var manager: SessionManagerDialog?
 var settings: SettingsDialog?
 /// The Permissions dialog that `/permissions` opens, over the Settings dialog when Settings opened it.
 var permissions: PermissionsDialog?
+/// The Capabilities dialog that `/capabilities` opens, over the Settings dialog when Settings opened it.
+var capabilities: CapabilitiesDialog?
 var notice: String? = loadError.map { "Sessions did not load: \($0)" }
 var lastTickSecond = 0
 
@@ -364,6 +366,32 @@ struct SettingsFailure: Error, CustomStringConvertible {
     return "Permissions set to \(preset.rawValue)."
 }
 
+/// The Capabilities dialog over the saved project capabilities. Settings that cannot be read are shown with their error and no rows.
+@MainActor func openCapabilities() -> CapabilitiesDialog {
+    do {
+        let saved = try ProjectSettingsStore(workspaceRoot: workspace).load()
+        return CapabilitiesDialog(disabled: saved.capabilities.disabled)
+    } catch {
+        var dialog = CapabilitiesDialog(disabled: [])
+        dialog.fail("\(error)")
+        return dialog
+    }
+}
+
+/// Turns one built-in capability on or off for this project, and returns the disabled list that was saved.
+@MainActor func applyCapabilities(id: String, enabled: Bool) throws -> [String] {
+    let store = try ProjectSettingsStore(workspaceRoot: workspace)
+    let saved = try store.load().capabilities
+    var disabled = saved.disabled
+    if enabled {
+        disabled.removeAll { $0 == id }
+    } else if !disabled.contains(id) {
+        disabled.append(id)
+    }
+    try store.saveCapabilities(attached: saved.attached, disabled: disabled)
+    return disabled
+}
+
 /// Reads the sessions again after a change, keeping the list it had when the store fails.
 @MainActor func refreshSessions() async {
     if let refreshed = try? await store.list(workspace: workspace) {
@@ -383,6 +411,8 @@ struct SettingsFailure: Error, CustomStringConvertible {
         settings = SettingsDialog(snapshot: settingsSnapshot())
     case "/permissions":
         permissions = openPermissions()
+    case "/capabilities":
+        capabilities = openCapabilities()
     case "/files":
         files = FilesScreen(workspace: shownWorkspace.path, git: GitSnapshot.load(workspace: shownWorkspace))
         place = .files
@@ -522,7 +552,8 @@ struct SettingsFailure: Error, CustomStringConvertible {
     manager?.draw(into: &canvas)
     settings?.draw(into: &canvas)
     permissions?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil {
+    capabilities?.draw(into: &canvas)
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil {
         caret = nil
     }
     paint(canvas, rows: rows)
@@ -556,6 +587,27 @@ struct SettingsFailure: Error, CustomStringConvertible {
                     id, title: title, model: "", store: store, streaming: live?.sessionID == id ? live?.text : nil,
                     storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
                     updatedAt: sessions.first { $0.id == id }?.updatedAt, sidebar: sidebarEntries(excluding: id))
+            }
+        }
+        return .keep
+    }
+    if var open = capabilities {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        capabilities = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            capabilities = nil
+        case .refresh:
+            capabilities = openCapabilities()
+        case .toggle(let id, let enabled):
+            do {
+                let disabled = try applyCapabilities(id: id, enabled: enabled)
+                capabilities?.reload(disabled: disabled, notice: "\(id) is \(enabled ? "on" : "off") for this project.")
+            } catch {
+                capabilities?.fail("\(error)")
             }
         }
         return .keep
@@ -602,7 +654,7 @@ struct SettingsFailure: Error, CustomStringConvertible {
         case .openPermissions:
             permissions = openPermissions()
         case .openCapabilities:
-            settings?.fail("This panel is not ported yet.")
+            capabilities = openCapabilities()
         }
         return .keep
     }
