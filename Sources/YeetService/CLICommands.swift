@@ -15,8 +15,8 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
     public var description: String { "\(prefix): \(message)" }
 }
 
-/// The subcommands of `src/cli.rs` that work on config, files and sessions: `theme`, `model`, `provider`, `extension`,
-/// `cache` and `memory`.
+/// The subcommands of `src/cli.rs` that work on config, files and sessions: `theme`, `model`, `provider`, `skill` (list only),
+/// `extension`, `cache` and `memory`.
 /// Each returns the lines `yeet` prints, so the executable and the tests share one path. Other subcommands depend on
 /// modules that are not ported yet, so they are refused by name rather than guessed at.
 public struct CLICommands {
@@ -26,7 +26,7 @@ public struct CLICommands {
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
         "doctor", "install", "uninstall", "update", "run", "agent", "auth",
-        "usage", "skill", "skills",
+        "usage",
         "mcp", "mcpserver", "search", "sandbox",
     ]
 
@@ -53,6 +53,7 @@ public struct CLICommands {
         case "theme": return try theme(rest)
         case "model": return try model(rest)
         case "provider", "providers", "endpoint", "endpoints": return try provider(rest)
+        case "skill", "skills": return try skill(rest)
         case "extension", "extensions":
             return try ExtensionCLI(config: config, workspace: workspace).run(rest)
         case "cache":
@@ -204,6 +205,25 @@ public struct CLICommands {
     /// Rust prints a failure from the provider harness with an `Error:` prefix after `yeet:`, unlike its own usage errors.
     private static func harnessError(_ error: ConfigError) -> CLIError {
         CLIError("Error: \(error.description)")
+    }
+
+    /// `yeet skill [list]`: the skills visible from this workspace, one `name<TAB>description` line each. The subcommands that
+    /// read or change skill files still run in the sidecar, so they are refused by name.
+    private func skill(_ args: [String]) throws -> [String] {
+        let sub = args.first ?? "list"
+        switch sub {
+        case "list":
+            let registry = SkillRegistry.fromEnvironment(configDirectory: config.directory, projectRoot: workspace)
+            do {
+                return try registry.list().map { "\($0.name)\t\($0.description)" }
+            } catch let error as SkillError {
+                throw CLIError("Error: \(error.description)")
+            }
+        case "show", "read", "validate", "install", "remove", "uninstall":
+            throw CLIError("'skill \(sub)' is not ported to the Swift harness yet")
+        default:
+            throw CLIError("Usage: yeet skill [list|show|read|validate|install|remove] ...")
+        }
     }
 
     private func theme(_ args: [String]) throws -> [String] {
