@@ -105,6 +105,21 @@ func openSession(_ id: String, title: String, model: String, store: SessionStore
     }
 }
 
+/// The sessions of every workspace the store knows, the current workspace first, as the Rust `/sessions` picker lists them.
+func sessionPickerItems() async -> [SessionsDialog.Item] {
+    guard let catalog = try? await store.listWorkspaceCatalog(current: workspace) else { return [] }
+    let owners = Dictionary(uniqueKeysWithValues: catalog.workspaces.map { ($0.id, $0) })
+    return catalog.sessionGroups.flatMap { group -> [SessionsDialog.Item] in
+        let owner = owners[group.workspaceId]
+        return group.sessions.map { summary in
+            SessionsDialog.Item(
+                id: summary.id, title: summary.title, model: summary.model, updatedAt: summary.updatedAt,
+                messageCount: summary.messageCount, workspaceName: owner?.displayName ?? "",
+                workspaceCurrent: owner?.isCurrent ?? false)
+        }
+    }
+}
+
 /// Cancels a live run and waits up to two seconds for it to save its partial reply, so quitting keeps what streamed.
 func stopLiveRun(_ runner: SessionRunner) async {
     guard runner.isBusy else { return }
@@ -126,7 +141,7 @@ func paint(_ canvas: ScreenCanvas, rows: Int) {
 
 /// Draws the open transcript when there is one, the active diff when its tab is shown, and the Home overview otherwise.
 func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], activeDiff: Int?, welcome: Bool,
-          files: FilesScreen?, filesShown: Bool) {
+          files: FilesScreen?, filesShown: Bool, picker: SessionsDialog?) {
     let rows = Int(yeet_tui_rows())
     let cols = Int(yeet_tui_cols())
     yeet_tui_clear()
@@ -154,8 +169,11 @@ func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], active
         caret = home.welcomeCaret(width: cols, height: rows)
     } else {
         // Home fills the terminal, as the Rust Home does: the canvas holds the tabs, the panes, the composer and the status.
-        paint(home.canvas(width: cols, height: rows, diffTitles: diffs.map(\.title), hasFiles: hasFiles), rows: rows)
-        caret = home.caret(width: cols, height: rows)
+        // The Sessions picker, when open, is drawn over it and takes the cursor away.
+        var canvas = home.canvas(width: cols, height: rows, diffTitles: diffs.map(\.title), hasFiles: hasFiles)
+        picker?.draw(into: &canvas, now: Date())
+        paint(canvas, rows: rows)
+        caret = picker == nil ? home.caret(width: cols, height: rows) : nil
     }
     if let caret {
         yeet_tui_show_cursor(Int32(caret.row), Int32(caret.column))
@@ -191,7 +209,10 @@ var observed: RecentView.Target?
 /// The Files tab, opened by `/files` on the Home composer, and whether it is the view on screen.
 var files: FilesScreen?
 var filesShown = false
-draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab, files: files, filesShown: filesShown)
+/// The Sessions picker, opened by `/sessions` on the Home composer. While it is open it takes every key.
+var picker: SessionsDialog?
+draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab, files: files,
+     filesShown: filesShown, picker: picker)
 loop: while true {
     var dirty = false
     // Run updates are applied between keys, so the key loop is the only place that redraws.
@@ -237,6 +258,34 @@ loop: while true {
     case yeet_tui_named_key(YEET_TUI_KEY_RESIZE):
         dirty = true
     default:
+        // The Sessions picker takes the keys while it is open, so the tab keys wait for it to close.
+        if var dialog = picker {
+            guard let key = homeKey(code) else { break }
+            dirty = true
+            let outcome = dialog.handle(key)
+            picker = dialog
+            switch outcome {
+            case .keep:
+                break
+            case .close:
+                picker = nil
+            case .newSession:
+                picker = nil
+                home.sessionTabID = nil
+                welcomeTab = true
+            case .open(let id):
+                picker = nil
+                let item = dialog.items.first { $0.id == id }
+                session = await openSession(
+                    id, title: item?.title ?? "", model: item?.model ?? "", store: store,
+                    streaming: live?.sessionID == id ? live?.text : nil,
+                    storedMessageCount: item?.messageCount ?? 0, updatedAt: item?.updatedAt,
+                    sidebar: sidebarEntries(excluding: id))
+                welcomeTab = false
+                home.sessionTabID = id
+            }
+            break
+        }
         // Tab keys act before the view takes the key. Ctrl-W stays a word delete while the Home composer holds a draft.
         let composerEditing = session == nil && activeDiff == nil && home.focus == .composer && !home.draft.isEmpty
         if let tab = tabKey(code), !(code == 23 && composerEditing) {
@@ -368,7 +417,12 @@ loop: while true {
                 welcomeTab = true
             }
             if let prompt = home.takeSubmitRequest() {
-                if prompt == "/files" {
+                if prompt == "/sessions" {
+                    // `/sessions` opens the Sessions picker over Home rather than starting a session.
+                    home.clearDraft()
+                    home.notice = nil
+                    picker = SessionsDialog(items: await sessionPickerItems(), currentSessionID: home.sessionTabID)
+                } else if prompt == "/files" {
                     // `/files` opens the Files browser in a tab rather than starting a session.
                     home.clearDraft()
                     home.notice = nil
@@ -432,7 +486,7 @@ loop: while true {
     if dirty {
         home.runningSessionIDs = live.map { [$0.sessionID] } ?? []
         draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab,
-             files: files, filesShown: filesShown)
+             files: files, filesShown: filesShown, picker: picker)
     }
 }
 yeet_tui_stop()
