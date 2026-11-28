@@ -60,7 +60,9 @@ public final class ShellJobs: @unchecked Sendable {
     // MARK: Start
 
     struct StartOptions { var command: String; var direct: (String, [String])?; var shell = "auto"; var loadConfig = false; var login = false
-                          var cwd: URL; var timeout: Int = 0; var allowWrite = true; var trackCwd = true }
+                          var cwd: URL; var timeout: Int = 0; var allowWrite = true; var trackCwd = true
+                          /// false runs unsandboxed (the policy's `unlimited` mode, or a command an allowed prefix covers).
+                          var sandboxed = true; var read: SandboxPolicy.WorkspaceRead = .all; var environment: [String: String] = [:] }
 
     func start(_ o: StartOptions) throws -> Job {
         guard Platform.hasPOSIXProcesses else { throw Workspace.Denied(description: "Shell jobs are not supported on Windows yet") }
@@ -77,10 +79,12 @@ public final class ShellJobs: @unchecked Sendable {
         let job = Job(command: o.command, cwdStart: o.cwd, scratch: scratch, capture: ws.maxOutputBytes)
         var (exe, args) = try launch(o, cwdFile: o.trackCwd && o.direct == nil ? scratch.appendingPathComponent("cwd") : nil)
         var env = BuiltinTools.nonInteractiveEnv(pty: false)
-        if ws.sandboxShell {
-            args = ["-p", BuiltinTools.seatbelt(ws, scratch: scratch, allowWrite: o.allowWrite), exe] + args; exe = "/usr/bin/sandbox-exec"
+        if ws.sandboxShell && o.sandboxed {
+            args = ["-p", BuiltinTools.seatbelt(ws, scratch: scratch, allowWrite: o.allowWrite, read: o.read), exe] + args; exe = "/usr/bin/sandbox-exec"
             env = BuiltinTools.sandboxEnv(ws, scratch: scratch, cwd: o.cwd).merging(env) { $1 }
         } else { env = ProcessInfo.processInfo.environment.merging(env) { $1 } }
+        // The policy's environment is the user's explicit choice, so it wins over the defaults.
+        env.merge(o.environment) { _, policy in policy }
         try spawn(job, exe, args, env, o.cwd)
         job.timeout = o.timeout
         lock.withLock { jobs[job.id] = job }

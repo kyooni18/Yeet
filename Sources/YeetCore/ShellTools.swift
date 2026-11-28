@@ -62,11 +62,21 @@ extension BuiltinTools {
             }
             let shell = a["shell"]?.string ?? "auto"
             guard ["auto", "bash", "zsh", "sh"].contains(shell) else { throw err("shell must be auto, bash, zsh, or sh") }
+            // The saved policy is read now, so an edit to `.yeet/sandbox.json` applies to this command. `unlimited` runs
+            // unsandboxed without asking, and so does a command an allowed prefix covers (both as in Yeet). Other restricted
+            // commands ask, unless the policy auto-approves.
+            let policy = try ws.shellPolicy()
+            let byRule = direct == nil && policy.mode == .sandboxed && ShellPolicy.allowedByRule(command, policy.allowedCommands)
+            let unrestricted = policy.mode == .unlimited || byRule
             // Approval gate (direct execution is always "restricted", as in Yeet).
             let op: String? = direct != nil ? "direct process execution" : ws.requiresApproval(command)
-            if ws.enforceShellPolicy, let op {
+            if ws.enforceShellPolicy, let op, !unrestricted, !policy.autoApprove {
                 guard let approve = ws.approveRestricted, await approve(command, op) else { throw err("Command requires approval (\(op)) and was not run.") }
             }
+            // The policy's wall time caps every command; a requested timeout can only shorten it.
+            let wall = Int(policy.limits.wallTimeSeconds)
+            let requested = a["timeoutSeconds"]?.int ?? 0
+            let timeout = requested > 0 ? min(requested, wall) : wall
             // Working directory + leading-cd rewrite.
             var cwd = try a["workingDirectory"]?.string.map { try ws.resolve($0) } ?? jobs.shellCwd ?? ws.root
             var isDir: ObjCBool = false
@@ -85,8 +95,9 @@ extension BuiltinTools {
             let explicitCwd = a["workingDirectory"] != nil
             let savedCwd = jobs.shellCwd
             let job = try jobs.start(.init(command: command, direct: direct, shell: shell, loadConfig: a["loadConfig"]?.bool ?? false,
-                                           login: a["login"]?.bool ?? false, cwd: cwd, timeout: a["timeoutSeconds"]?.int ?? 0,
-                                           allowWrite: ws.allowWrites, trackCwd: !background))
+                                           login: a["login"]?.bool ?? false, cwd: cwd, timeout: timeout,
+                                           allowWrite: ws.allowWrites, trackCwd: !background, sandboxed: !unrestricted,
+                                           read: policy.workspaceRead, environment: policy.environment))
             var base: [String: Any] = ["jobId": job.id, "command": command, "workingDirectory": cwd.path]
             if let cdNote { base["cdNote"] = cdNote }
             if background {
@@ -106,8 +117,7 @@ extension BuiltinTools {
             if explicitCwd { jobs.setCwd(savedCwd) }
             var d = jobs.snapshot(job)
             if job.lock.withLock({ job.timedOut }) {
-                let secs = a["timeoutSeconds"]?.int ?? 0
-                throw err("Shell command timed out after \(secs) seconds. Partial output (tails; stdout \(d["stdoutBytes"] ?? 0) bytes, stderr \(d["stderrBytes"] ?? 0) bytes):\nSTDOUT:\n\(d["stdout"] ?? "")\nSTDERR:\n\(d["stderr"] ?? "")\nFor long-running work, start in the background and wait on the returned job handle.\nShell jobId: \(job.id). Read retained output with shell_job action=output, jobId=\(job.id), offset=0.")
+                throw err("Shell command timed out after \(timeout) seconds. Partial output (tails; stdout \(d["stdoutBytes"] ?? 0) bytes, stderr \(d["stderrBytes"] ?? 0) bytes):\nSTDOUT:\n\(d["stdout"] ?? "")\nSTDERR:\n\(d["stderr"] ?? "")\nFor long-running work, start in the background and wait on the returned job handle.\nShell jobId: \(job.id). Read retained output with shell_job action=output, jobId=\(job.id), offset=0.")
             }
             if let ex = d["exitCode"] as? Int, ex == 1, (d["stdout"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                (d["stderr"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, ShellPolicy.isSearchCommand(command) { d["noMatches"] = true }

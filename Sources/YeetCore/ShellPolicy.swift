@@ -38,6 +38,20 @@ public enum ShellPolicy {
         return !s.incomplete && !s.writesFiles && !s.commands.isEmpty && s.commands.allSatisfy { isReader($0.words) }
     }
 
+    /// True when the command is only allowed prefixes of the saved rules, with no file writes and no leading assignments
+    /// (Yeet `allowed_by_command_rules`). A rule must match the words of one command exactly, literally.
+    public static func allowedByRule(_ command: String, _ rules: Set<[String]>) -> Bool {
+        guard !rules.isEmpty else { return false }
+        let s = parse(command)
+        guard !s.incomplete, !s.writesFiles, !s.commands.isEmpty else { return false }
+        return s.commands.allSatisfy { c in
+            if let first = c.words.first, isAssignment(first.text) { return false }
+            return rules.contains { rule in
+                rule.count <= c.words.count && zip(rule, c.words).allSatisfy { $0 == $1.text && $1.literal }
+            }
+        }
+    }
+
     // MARK: Classification
 
     static func restricted(_ command: String, _ depth: Int) -> String? {

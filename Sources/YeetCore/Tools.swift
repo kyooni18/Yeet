@@ -25,6 +25,10 @@ public struct Workspace: Sendable {
     public var maxReadBytes = 256 * 1024
     public init(root: URL) { self.root = Self.canonical(root) }
 
+    /// The saved sandbox policy, read on every shell call so an edit to `.yeet/sandbox.json` applies to the next command.
+    /// A malformed file throws, so the call fails closed.
+    func shellPolicy() throws -> SandboxPolicy { try SandboxPolicyStore(workspaceRoot: root).load() }
+
     /// `realpath(3)` (Foundation's `resolvingSymlinksInPath` maps `/private/var` back to `/var`, which Seatbelt rejects).
     static func canonical(_ url: URL) -> URL {
         #if os(Windows)
@@ -82,7 +86,7 @@ public enum BuiltinTools {
 
     /// Yeet's macOS profile: deny default + system.sb; read-only trusted tool roots; writable scratch;
     /// workspace read, and write except any `.git`/`.yeet` path component.
-    static func seatbelt(_ ws: Workspace, scratch: URL, allowWrite: Bool? = nil) -> String {
+    static func seatbelt(_ ws: Workspace, scratch: URL, allowWrite: Bool? = nil, read: SandboxPolicy.WorkspaceRead = .all) -> String {
         func e(_ s: String) -> String { s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
         var p = ["(version 1)", "(deny default)", "(import \"system.sb\")", "(allow process-exec)", "(allow process-fork)",
                  "(allow signal (target self))", "(allow file-read-metadata file-test-existence)"]
@@ -92,9 +96,20 @@ public enum BuiltinTools {
         p.append("(allow file-read* file-write* file-test-existence (subpath \"\(sp)\"))")
         let root = e(ws.root.path)
         p.append("(allow file-read-metadata file-test-existence (path-ancestors \"\(root)\"))")
-        p.append("(allow file-read* file-test-existence file-map-executable (subpath \"\(root)\"))")
+        // The policy's workspace access: `none` reads and writes nothing, `all` the whole root, `paths` only those paths.
+        let scopes: [String]
+        switch read {
+        case .none: scopes = []
+        case .all: scopes = [root]
+        case .paths(let paths): scopes = paths.sorted().map { e(ws.root.appendingPathComponent($0).path) }
+        }
+        for scope in scopes {
+            p.append("(allow file-read* file-test-existence file-map-executable (subpath \"\(scope)\"))")
+        }
         if allowWrite ?? ws.allowWrites {
-            p.append("(allow file-write* (require-all (subpath \"\(root)\") (require-not (regex #\"/\\.(git|yeet)(/|$)\"))))")
+            for scope in scopes {
+                p.append("(allow file-write* (require-all (subpath \"\(scope)\") (require-not (regex #\"/\\.(git|yeet)(/|$)\"))))")
+            }
         }
         return p.joined(separator: "\n")
     }

@@ -17,7 +17,10 @@ let shownWorkspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPa
 let location = WorkbenchChrome.displayPath(shownWorkspace.path)
 let configDirectory = ConfigStore().directory
 let store = SessionStore(configDirectory: configDirectory)
-let runner = SessionRunner(harness: Harness(settingsDirectory: configDirectory), store: store, workspace: workspace)
+let harness = Harness(settingsDirectory: configDirectory)
+// The built-in tools run in the workspace, as the Rust service offers them. The shell reads the saved sandbox policy per call.
+await harness.useBuiltinTools(Workspace(root: workspace))
+let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
 let mailbox = RunMailbox()
 // The harness creates the workspace's project settings when it starts, as the Rust service does.
 if let projectSettings = try? ProjectSettingsStore(workspaceRoot: workspace) {

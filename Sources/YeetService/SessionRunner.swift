@@ -41,7 +41,7 @@ public enum SessionRunnerError: Error, CustomStringConvertible {
 
 /// Starts a prompt as a new session, or as the next turn of an existing one, and streams its reply. The prompt is saved
 /// before the reply starts, and the reply is saved when the run settles, so a session keeps what was said even when the
-/// run fails or is cancelled. Only top-level runs with no tools are ported.
+/// run fails or is cancelled. The tools offered to a run are the harness's own (`Harness.useBuiltinTools`).
 public actor SessionRunner {
     private let harness: Harness
     private let store: SessionStore

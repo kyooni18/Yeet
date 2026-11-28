@@ -6,9 +6,11 @@ import GenericAI
 final class Env: @unchecked Sendable {
     let ws: Workspace, jobs: ShellJobs, tools: [String: Tool]
     /// `sandbox` defaults to the platform's real sandbox. Without Seatbelt, shell tests opt out explicitly so they still run.
-    init(approve: Bool = false, sandbox: Bool = Platform.hasSeatbelt) throws {
+    /// `policy` is saved as `.yeet/sandbox.json`; nil leaves the file missing, which loads as `unlimited`.
+    init(approve: Bool = false, sandbox: Bool = Platform.hasSeatbelt, policy: SandboxPolicy? = .balanced) throws {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("yc-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: d.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        if let policy { try SandboxPolicyStore(workspaceRoot: d).save(policy) }
         var w = Workspace(root: d)
         w.sandboxShell = sandbox
         if approve { w.approveRestricted = { _, _ in true } }
@@ -185,6 +187,12 @@ final class Env: @unchecked Sendable {
                 && !ShellPolicy.isReadOnlyInspection("awk '{print > \"f\"}' x") && !ShellPolicy.isReadOnlyInspection("sed -n '1w out' f") && ShellPolicy.isReadOnlyInspection("sed -n 1,5p f"))
         #expect(ShellPolicy.isReadOnlyInspection("git log | head -5") && !ShellPolicy.isReadOnlyInspection("cat a > b")
                 && ShellPolicy.isReadOnlyInspection("cat a 2>/dev/null") && !ShellPolicy.isReadOnlyInspection("rm a"))
+    }
+
+    /// A workspace with no `.yeet/sandbox.json` runs shell commands unlimited, as Rust does: no approval is asked.
+    @Test(.enabled(if: Platform.hasPOSIXProcesses)) func missingPolicyRunsUnlimited() async throws {
+        let e = try Env(policy: nil)
+        #expect(await e.sh("rm -f nothing; echo done")["stdout"]?.string == "done\n")
     }
 
     @Test(.enabled(if: Platform.hasPOSIXProcesses)) func shellPolicyEnforcedByTool() async throws {
