@@ -385,9 +385,12 @@ public struct DiffScreen: Equatable, Sendable {
         let count = " \(paths.count) files  "
         let countRow = min(last, body)
         canvas.write(count, row: countRow, column: 0, style: .muted, maxWidth: width)
+        let added = "+\(addedTotal)  "
+        let countStart = min(ScreenText.columns(of: count), width)
+        canvas.write(added, row: countRow, column: countStart, style: ScreenLine.Style(.success), maxWidth: max(width - countStart, 0))
         canvas.write(
-            "+\(addedTotal)  -\(removedTotal)", row: countRow, column: min(ScreenText.columns(of: count), width),
-            style: .plain, maxWidth: max(width - ScreenText.columns(of: count), 0))
+            "-\(removedTotal)", row: countRow, column: min(countStart + ScreenText.columns(of: added), width),
+            style: ScreenLine.Style(.error), maxWidth: max(width - countStart - ScreenText.columns(of: added), 0))
     }
 
     /// The rail rows: a directory row for each folder that changes from the row above, a row for each file, and a blank row
