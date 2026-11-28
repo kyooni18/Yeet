@@ -104,6 +104,8 @@ public actor Harness {
     public internal(set) var shellJobs: ShellJobs?
     /// Asks the user about outside-workspace paths and restricted commands from the built-in tools; the interface answers `pending`.
     public nonisolated let permissions = PermissionBroker()
+    /// Holds the questions `ask_user` puts to the user; the interface answers `pending` (see `useUserQuestions`).
+    public nonisolated let questions = UserQuestionBroker()
     /// Cumulative usage of every model call made through this harness (including compaction calls).
     public private(set) var usage = Usage.zero
     public private(set) var usageByModel: [String: Usage] = [:]

@@ -21,8 +21,13 @@ let store = SessionStore(configDirectory: configDirectory)
 let harness = Harness(settingsDirectory: configDirectory)
 // The built-in tools run in the workspace, as the Rust service offers them. The shell reads the saved sandbox policy per call.
 await harness.useBuiltinTools(Workspace(root: workspace))
+// The memory tools use the shared stores under the config folder, scoped to this workspace by the host.
+await harness.useMemoryTools(directory: configDirectory.appendingPathComponent("memory", isDirectory: true), workspaceRoot: workspace)
 // The interface answers the permission requests the tools make; a headless run refuses them at once.
 harness.permissions.isAnswerable = true
+// `ask_user` belongs to the interactive main agent: this interface answers its questions, so it is offered here only.
+await harness.useUserQuestions()
+harness.questions.isAnswerable = true
 let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
 let mailbox = RunMailbox()
 // The harness creates the workspace's project settings when it starts, as the Rust service does.
@@ -180,6 +185,8 @@ var permissions: PermissionsDialog?
 var capabilities: CapabilitiesDialog?
 /// The permission prompt for the oldest request the tools wait on. The loop shows it as the request arrives.
 var permissionPrompt: PermissionPromptDialog?
+/// The question prompt for the oldest `ask_user` question still waiting. The model waits on it, so it shows above the tabs.
+var questionPrompt: QuestionDialog?
 var notice: String? = loadError.map { "Sessions did not load: \($0)" }
 var lastTickSecond = 0
 
@@ -190,6 +197,21 @@ var lastTickSecond = 0
     guard pending?.id != permissionPrompt?.request.id else { return false }
     permissionPrompt = pending.map { PermissionPromptDialog(request: $0) }
     return true
+}
+
+/// Shows the oldest question still waiting as the question prompt, or clears it when none waits. Returns true when it changed.
+@MainActor func syncQuestionPrompt() -> Bool {
+    let pending = harness.questions.pending
+    guard pending?.id != questionPrompt?.question.id else { return false }
+    questionPrompt = pending.map { QuestionDialog(question: $0) }
+    return true
+}
+
+/// Syncs both prompts the tools wait on. Returns true when either changed, so the caller redraws.
+@MainActor func syncPrompts() -> Bool {
+    let permissionChanged = syncPermissionPrompt()
+    let questionChanged = syncQuestionPrompt()
+    return permissionChanged || questionChanged
 }
 
 /// The sessions the sidebar lists beside session `id`: the others, most recently updated first, up to four.
@@ -572,7 +594,8 @@ struct SettingsFailure: Error, CustomStringConvertible {
     capabilities?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil || permissionPrompt != nil {
+    questionPrompt?.draw(into: &canvas)
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || permissionPrompt != nil || questionPrompt != nil {
         caret = nil
     }
     paint(canvas, rows: rows)
@@ -592,7 +615,18 @@ struct SettingsFailure: Error, CustomStringConvertible {
         if let key = modalKey(code), let decision = prompt.handle(key) {
             harness.permissions.resolve(prompt.request.id, decision)
         }
-        _ = syncPermissionPrompt()
+        _ = syncPrompts()
+        return .keep
+    }
+    // The question prompt takes the keys next: Esc dismisses it, and the answer goes back to the asking tool.
+    if let question = questionPrompt {
+        if let key = modalKey(code), let outcome = questionPrompt?.handle(key) {
+            switch outcome {
+            case .answer(let answer): harness.questions.resolve(question.question.id, answer)
+            case .dismiss: harness.questions.resolve(question.question.id, nil)
+            }
+        }
+        _ = syncPrompts()
         return .keep
     }
     if var open = manager {
@@ -770,7 +804,7 @@ loop: while true {
     for update in updates {
         await apply(update)
     }
-    if !updates.isEmpty || syncPermissionPrompt() {
+    if !updates.isEmpty || syncPrompts() {
         redraw()
     }
     // A read with no key in time returns -1, so the loop comes back here to pick up run updates.
