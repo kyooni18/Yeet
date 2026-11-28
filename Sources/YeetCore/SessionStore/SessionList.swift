@@ -131,16 +131,13 @@ extension SessionStore {
             guard let digest = manifest.digests[.metadata] else { return nil }
             let objects = root.appendingPathComponent(SessionLayout.objectsDirectory, isDirectory: true)
             let metadata = try Self.readObject(digest, named: SessionComponent.metadata.rawValue, in: objects)
-            return ListRecord(id: id, metadata: metadata, messageCount: Self.messageCount(metadata, manifest, objects))
+            return ListRecord(id: id, metadata: metadata, messageCount: Self.messageCount(manifest, objects))
         }
     }
 
-    /// The message count the list shows: the metadata's `messageCount`, or else the conversation's length. A conversation
-    /// that cannot be read counts as empty, so it does not hide the session.
-    private static func messageCount(_ metadata: JSONValue, _ manifest: SessionManifest, _ objects: URL) -> Int {
-        if case .integer(let count)? = metadata["messageCount"] {
-            return Int(count)
-        }
+    /// The message count the list shows: the conversation's length in entries, as the spec and the Rust list show it. A
+    /// conversation that cannot be read counts as empty, so it does not hide the session.
+    private static func messageCount(_ manifest: SessionManifest, _ objects: URL) -> Int {
         guard let digest = manifest.digests[.conversation],
               case .array(let entries)? = try? readObject(digest, named: SessionComponent.conversation.rawValue, in: objects)
         else { return 0 }
