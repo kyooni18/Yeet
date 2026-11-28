@@ -51,7 +51,7 @@ public struct ThemeFile: Equatable, Sendable {
         do {
             try collectThemeFiles(directory, into: &files)
         } catch {
-            throw ThemeError("Could not scan theme directory \(directory): \(error.localizedDescription)")
+            throw ThemeError("Could not scan theme directory \(directory): \(OSErrorText.describe(error))")
         }
         files.sort { componentsPrecede($0, $1) }
 
@@ -73,7 +73,7 @@ public struct ThemeFile: Equatable, Sendable {
         do {
             return try String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8)
         } catch {
-            throw ThemeError("Could not read theme \(path): \(error.localizedDescription)")
+            throw ThemeError("Could not read theme \(path): \(OSErrorText.describe(error))")
         }
     }
 

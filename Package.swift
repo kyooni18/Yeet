@@ -16,6 +16,7 @@ let package = Package(
         .library(name: "YeetCore", targets: ["YeetCore"]),
         .library(name: "YeetService", targets: ["YeetService"]),
         .executable(name: "yeet-tui", targets: ["YeetTUI"]),
+        .executable(name: "yeet", targets: ["YeetCLI"]),
     ],
     dependencies: [
         .package(path: "../GenericAI"),
@@ -66,6 +67,8 @@ let package = Package(
         ]),
         // The service layer turns CLI words into core calls and formats the results. It holds no harness rules.
         .target(name: "YeetService", dependencies: ["YeetCore"]),
+        // The `yeet` command line for the subcommands ported so far; the Rust `yeet` binary is the parity oracle.
+        .executableTarget(name: "YeetCLI", dependencies: ["YeetCore", "YeetService"]),
         .testTarget(name: "YeetCoreTests", dependencies: ["YeetCore"]),
         .testTarget(name: "YeetServiceTests", dependencies: ["YeetService", "YeetCore"]),
         .testTarget(name: "YeetTUIScreensTests", dependencies: ["YeetTUIScreens", "YeetCore"]),

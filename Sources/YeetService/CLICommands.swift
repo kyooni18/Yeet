@@ -1,15 +1,18 @@
 import Foundation
 import YeetCore
 
-/// A failure `yeet` prints as `yeet: <message>`.
+/// A failure `yeet` prints as `<prefix>: <message>`. Rust prints a handled failure as `yeet: <message>`, but an unknown
+/// subcommand as `Error: <message>`, because it is returned to `main` rather than handled in `cli::run`.
 public struct CLIError: Error, Equatable, CustomStringConvertible {
     public let message: String
+    public let prefix: String
 
-    init(_ message: String) {
+    init(_ message: String, prefix: String = "yeet") {
         self.message = message
+        self.prefix = prefix
     }
 
-    public var description: String { message }
+    public var description: String { "\(prefix): \(message)" }
 }
 
 /// The subcommands of `src/cli.rs` that work on config, files and sessions: `theme`, `model`, `extension`, `cache` and
@@ -58,7 +61,7 @@ public struct CLICommands {
         case let command where Self.unportedCommands.contains(command):
             throw CLIError("'\(command)' is not ported to the Swift harness yet")
         case let command:
-            throw CLIError("Unknown command: \(command)")
+            throw CLIError("Unknown command: \(command)", prefix: "Error")
         }
     }
 
