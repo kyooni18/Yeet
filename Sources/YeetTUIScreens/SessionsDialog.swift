@@ -72,6 +72,9 @@ public struct SessionsDialog: Equatable, Sendable {
             case .backspace:
                 if !filter.isEmpty { filter.removeLast() }
                 index = 0
+            case .clearLine:
+                filter = ""
+                index = 0
             case .character(let character):
                 filter.append(character)
                 index = 0
@@ -87,7 +90,7 @@ public struct SessionsDialog: Equatable, Sendable {
         case .down, .character("j"): index = min(index + 1, count)
         case .home, .character("g"): index = 0
         case .end, .character("G"): index = count
-        case .pageUp: index = max(index - 8, 0)
+        case .pageUp, .clearLine: index = max(index - 8, 0)
         case .pageDown: index = min(index + 8, count)
         case .character("/"): searching = true
         case .character("e"):

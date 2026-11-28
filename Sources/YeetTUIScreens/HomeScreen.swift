@@ -27,6 +27,8 @@ public enum HomeKey: Equatable, Sendable {
     case up, down, left, right
     case pageUp, pageDown, home, end
     case enter, tab, escape, backspace
+    /// Ctrl-u: a modal clears its form text or its search.
+    case clearLine
 }
 
 /// Where the keys go. The rail moves the highlight, and the composer takes the text.

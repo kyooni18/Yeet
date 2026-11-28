@@ -60,6 +60,8 @@ public struct SessionManagerDialog: Equatable, Sendable {
             text = workspaces[next]
         case .backspace:
             if !text.isEmpty { text.removeLast() }
+        case .clearLine:
+            text = ""
         case .character(let character):
             if character.unicodeScalars.first?.properties.generalCategory != .control {
                 text.append(character)

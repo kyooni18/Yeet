@@ -40,6 +40,15 @@ struct LiveRun {
 }
 
 /// The key for a value from `yeet_tui_read_key`, or nil for a key the screens do not read.
+/// The keys the modal dialogs read: Ctrl-u clears a form or a search, and Ctrl-d pages down, as the Rust dialogs read them.
+func modalKey(_ code: Int32) -> HomeKey? {
+    switch code {
+    case 21: return .clearLine
+    case 4: return .pageDown
+    default: return homeKey(code)
+    }
+}
+
 func homeKey(_ code: Int32) -> HomeKey? {
     switch code {
     case yeet_tui_named_key(YEET_TUI_KEY_UP): return .up
@@ -312,7 +321,7 @@ loop: while true {
     default:
         // The Sessions picker takes the keys while it is open, so the tab keys wait for it to close.
         if var open = manager {
-            guard let key = homeKey(code) else { redrawHome(); continue loop }
+            guard let key = modalKey(code) else { redrawHome(); continue loop }
             dirty = true
             let outcome = open.handle(key, currentSessionID: home.sessionTabID)
             manager = open
@@ -339,7 +348,7 @@ loop: while true {
             redrawHome()
             continue loop
         } else if var dialog = picker {
-            guard let key = homeKey(code) else { redrawHome(); continue loop }
+            guard let key = modalKey(code) else { redrawHome(); continue loop }
             dirty = true
             let outcome = dialog.handle(key)
             picker = dialog
