@@ -89,12 +89,17 @@ func tabKey(_ code: Int32) -> TabKey? {
 
 /// The transcript of session `id`, with `streaming` drawn after it while its run is live. A session that cannot be read
 /// shows its load error in place of the transcript.
-func openSession(_ id: String, title: String, model: String, store: SessionStore, streaming: String?,
+@MainActor func openSession(_ id: String, title: String, model: String, store: SessionStore, streaming: String?,
                  storedMessageCount: Int, updatedAt: SessionTimestamp?, sidebar: [SidebarSession]) async -> SessionScreen {
     do {
         let stored = try await store.load(id)
+        // A session outside this workspace's list is named by its first prompt in the tab row and the header, as the Rust
+        // conversation title names it. A listed session keeps its title.
+        let listed = sessions.contains { $0.id == id }
+        let shown = listed ? stored.title : (firstUserPrompt(stored.conversation) ?? stored.title)
+        home.unlistedSessionTitle = listed ? nil : shown
         return SessionScreen(
-            sessionID: id, title: stored.title, model: stored.model,
+            sessionID: id, title: shown, model: stored.model,
             items: TranscriptItem.items(from: stored.conversation),
             turnPhase: TranscriptItem.turnPhase(from: stored.conversation), streamingText: streaming,
             storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
@@ -118,6 +123,17 @@ func sessionPickerItems() async -> [SessionsDialog.Item] {
                 workspaceCurrent: owner?.isCurrent ?? false)
         }
     }
+}
+
+/// The text of the first user entry in a conversation, or nil when there is none.
+func firstUserPrompt(_ conversation: [JSONValue]) -> String? {
+    for entry in conversation {
+        guard case .string("user")? = entry["kind"]?["type"],
+              case .string(let content)? = entry["kind"]?["content"]
+        else { continue }
+        return content
+    }
+    return nil
 }
 
 /// Cancels a live run and waits up to two seconds for it to save its partial reply, so quitting keeps what streamed.

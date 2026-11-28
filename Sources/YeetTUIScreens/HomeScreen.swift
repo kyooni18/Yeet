@@ -567,8 +567,15 @@ public struct HomeScreen: Equatable, Sendable {
         if let id = sessionTabID, let title = sessions.first(where: { $0.id == id })?.title, !title.isEmpty {
             return title
         }
+        if let unlistedSessionTitle, !unlistedSessionTitle.isEmpty {
+            return unlistedSessionTitle
+        }
         return "New conversation"
     }
+
+    /// The name of the open session when it is outside this workspace's list: its first prompt, as Rust's conversation
+    /// title names it. The session's open sets it, and nil when the session is listed.
+    public var unlistedSessionTitle: String?
 
     /// The tab row: the Home tab, the session tab, the Files tab when it is open, then one tab per open diff. Home is the active tab.
     private func drawTabs(into canvas: inout ScreenCanvas, width: Int, diffTitles: [String], hasFiles: Bool) {
