@@ -58,6 +58,7 @@ public struct SettingsDialog: Equatable, Sendable {
         case openModels
         case openAuthentication
         case openCustomProviders
+        case openMemories
     }
 
     /// One control row: its id, its label and value, the detail after the value, and how it reacts to Enter.
@@ -131,6 +132,8 @@ public struct SettingsDialog: Equatable, Sendable {
         sections.append(Section(label: "Model", controls: model))
         sections.append(Section(label: "Advanced", controls: [
             Control(id: "permissions", icon: "\u{f023}", label: "Sandbox & permissions", value: "open",
+                    detail: "Open detailed controls", kind: .navigation, enabled: true),
+            Control(id: "memories", icon: "\u{f02d}", label: "Manage memories", value: "open",
                     detail: "Open detailed controls", kind: .navigation, enabled: true),
             Control(id: "auth", icon: "\u{f084}", label: "Authentication", value: "open",
                     detail: "Open detailed controls", kind: .navigation, enabled: true),
@@ -213,6 +216,8 @@ public struct SettingsDialog: Equatable, Sendable {
             return .openAuthentication
         case "providers":
             return .openCustomProviders
+        case "memories":
+            return .openMemories
         case "openai_flex":
             return .apply(.openAIFlex(!snapshot.openAIFlex))
         case "theme_dark":

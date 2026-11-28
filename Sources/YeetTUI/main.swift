@@ -205,6 +205,8 @@ var reasoning: ReasoningDialog?
 var info: InfoDialog?
 /// The Model dialog that the Settings Model row opens, over the Settings dialog. It lists the saved catalog cache.
 var models: ModelPickerDialog?
+/// The Memories dialog that `/memories` and the Settings row open. It lists this workspace's memories and deletes them.
+var memories: MemoriesDialog?
 /// The permission prompt for the oldest request the tools wait on. The loop shows it as the request arrives.
 var permissionPrompt: PermissionPromptDialog?
 /// The question prompt for the oldest `ask_user` question still waiting. The model waits on it, so it shows above the tabs.
@@ -475,6 +477,43 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
     }
 }
 
+/// The memory store in the app directory, the same one the memory tools use.
+@MainActor func memoryStore() throws -> MemoryStore {
+    try MemoryStore(directory: configDirectory.appendingPathComponent("memory", isDirectory: true))
+}
+
+/// Management access to this workspace's memories, which the TUI owns as the local user.
+@MainActor func memoryAccess() throws -> MemoryAccess {
+    try MemoryAccess.localManagement(workspaceId: SessionWorkspace.ensureId(at: workspace))
+}
+
+/// The Memories dialog over the workspace's memories. A store that cannot be read opens with its error.
+@MainActor func openMemories(notice: String? = nil) async -> MemoriesDialog {
+    do {
+        let store = try memoryStore()
+        let access = try memoryAccess()
+        let page = try await store.list(access, MemoryFilter(limit: 100))
+        let items = page.records.map {
+            MemoriesDialog.Item(id: $0.id, revision: $0.revision, kind: $0.kind.rawValue, privacy: $0.privacy.rawValue, text: $0.text)
+        }
+        var dialog = MemoriesDialog(items: items)
+        dialog.reload(items, notice: notice)
+        return dialog
+    } catch {
+        var dialog = MemoriesDialog(items: [])
+        dialog.fail("\(error)")
+        return dialog
+    }
+}
+
+/// Deletes one memory the store has at `revision`, and returns the notice the dialog shows.
+@MainActor func deleteMemory(id: String, revision: UInt64) async throws -> String {
+    let store = try memoryStore()
+    let access = try memoryAccess()
+    try await store.delete(access, id: id, revision: revision)
+    return "Memory deleted."
+}
+
 /// The Model dialog over the cached catalog and the saved default. A cache that cannot be read opens with its error.
 @MainActor func openModelPicker() -> ModelPickerDialog {
     let config = ConfigStore(directory: configDirectory)
@@ -684,6 +723,12 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
             notice = reasoningCommandNotice(argument)
             return true
         }
+    case "/memories":
+        memories = await openMemories()
+    case "/login":
+        info = InfoDialog(title: "Authentication", lines: await authenticationLines())
+    case "/provider", "/providers":
+        info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
     case "/help":
         info = InfoDialog(title: "Commands", lines: helpCommandLines)
     case "/status":
@@ -862,6 +907,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     picker?.draw(into: &canvas, now: Date())
     manager?.draw(into: &canvas)
     settings?.draw(into: &canvas)
+    memories?.draw(into: &canvas)
     permissions?.draw(into: &canvas)
     capabilities?.draw(into: &canvas)
     models?.draw(into: &canvas)
@@ -870,7 +916,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
     questionPrompt?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || reasoning != nil || info != nil || permissionPrompt != nil || questionPrompt != nil {
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || info != nil || permissionPrompt != nil || questionPrompt != nil {
         caret = nil
     }
     paint(canvas, rows: rows)
@@ -931,6 +977,25 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         guard let key = modalKey(code) else { return .keep }
         let outcome = open.handle(key)
         info = outcome == .close ? nil : open
+        return .keep
+    }
+    if var open = memories {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        memories = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            memories = nil
+        case .delete(let id, let revision):
+            do {
+                let message = try await deleteMemory(id: id, revision: revision)
+                memories = await openMemories(notice: message)
+            } catch {
+                memories?.fail("\(error)")
+            }
+        }
         return .keep
     }
     if var open = models {
@@ -1047,6 +1112,8 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
             info = InfoDialog(title: "Authentication", lines: await authenticationLines())
         case .openCustomProviders:
             info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
+        case .openMemories:
+            memories = await openMemories()
         }
         return .keep
     }
