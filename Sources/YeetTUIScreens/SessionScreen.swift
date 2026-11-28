@@ -185,6 +185,7 @@ public struct SessionScreen: Equatable, Sendable {
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
+            drawContentGuides(into: &canvas, width: width, height: height, top: top, capacity: capacity)
         } else {
             let rows = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth).rows
             view = window(total: rows.count, capacity: capacity, taskRows: taskCount)
@@ -498,6 +499,46 @@ public struct SessionScreen: Equatable, Sendable {
         let row = Self.transcriptTop + capacity / 3
         canvas.write(state.title, row: row, column: column, style: .bold, maxWidth: textWidth)
         canvas.write(state.detail, row: row + 2, column: column, style: .muted, maxWidth: textWidth)
+    }
+
+    /// The Rust content guides of an empty conversation: a frame of marks round the content column, on the Wide and UltraWide
+    /// shapes only, and only where the gutters on both sides are at least two columns. The corners are accent, the sides carry
+    /// dim rules and accent ticks, and a centre mark sits on the top and bottom edges.
+    private func drawContentGuides(into canvas: inout ScreenCanvas, width: Int, height: Int, top: Int, capacity: Int) {
+        guard height >= 18, width >= 132, width * 100 / max(1, height * 2) >= 150 else { return }
+        let column = Self.contentColumn(width: width, height: height)
+        let side = Self.sidebarWidth(width: width, height: height)
+        let left = column.x - 2
+        let right = column.x + column.width + 1
+        guard left > 0, right < width, left - side >= 2, width - right - 1 >= 2 else { return }
+        let bottom = top + capacity - 1
+        guard capacity > 0, bottom > top else { return }
+        let center = column.x + column.width / 2
+        let showCenter = center > left + 2 && center < right - 2
+
+        func paint(_ symbol: String, row: Int, column: Int, _ style: ScreenLine.Style) {
+            canvas.write(symbol, row: row, column: column, style: style)
+        }
+        paint("╭", row: top, column: left, ScreenLine.Style(.accent))
+        paint("─", row: top, column: left + 1, ScreenLine.Style(.borderDim))
+        paint("─", row: top, column: right - 1, ScreenLine.Style(.borderDim))
+        paint("╮", row: top, column: right, ScreenLine.Style(.accentHot))
+        if showCenter { paint("·", row: top, column: center, ScreenLine.Style(.muted)) }
+
+        let span = bottom - top
+        if span >= 10 {
+            let middle = top + span / 2
+            paint("╴", row: middle, column: left, ScreenLine.Style(.borderDim))
+            paint("╶", row: middle, column: right, ScreenLine.Style(.borderDim))
+            paint("·", row: top + span / 3, column: left, ScreenLine.Style(.accent))
+            paint("·", row: top + span * 2 / 3, column: right, ScreenLine.Style(.accentHot))
+        }
+
+        paint("╰", row: bottom, column: left, ScreenLine.Style(.accent))
+        paint("─", row: bottom, column: left + 1, ScreenLine.Style(.borderDim))
+        paint("─", row: bottom, column: right - 1, ScreenLine.Style(.borderDim))
+        paint("╯", row: bottom, column: right, ScreenLine.Style(.accent))
+        if showCenter { paint("◇", row: bottom, column: center, ScreenLine.Style(.border)) }
     }
 
     private mutating func handleTranscriptKey(_ key: HomeKey, width: Int, height: Int) -> SessionAction {

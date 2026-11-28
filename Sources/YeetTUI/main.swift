@@ -50,6 +50,9 @@ func channels(_ foreground: ScreenLine.Style.Foreground) -> (Int32, Int32, Int32
     case .muted: return (134, 134, 134)
     case .dim: return (188, 188, 188)
     case .accent: return (82, 156, 255)
+    case .accentHot: return (122, 182, 255)
+    case .border: return (54, 54, 54)
+    case .borderDim: return (34, 34, 34)
     case .warning: return (250, 196, 82)
     case .success: return (108, 210, 140)
     case .error: return (255, 102, 102)
@@ -113,6 +116,7 @@ func homeKey(_ code: Int32) -> HomeKey? {
     case 9: return .tab
     case 10, 13: return .enter
     case 27: return .escape
+    case 14: return .newConversation // Ctrl-N
     case 32...126: return .character(Character(Unicode.Scalar(UInt8(code))))
     default:
         // Text outside ASCII arrives as its code point. Keys with no character sit above the code-point range.

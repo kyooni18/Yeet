@@ -8,7 +8,7 @@ public struct ScreenLine: Equatable, Sendable {
     public struct Style: Equatable, Sendable {
         /// The text colour.
         public enum Foreground: CaseIterable, Sendable {
-            case text, muted, dim, accent, warning, success, error, user
+            case text, muted, dim, accent, accentHot, border, borderDim, warning, success, error, user
         }
 
         /// The background colour. A region of the screen has one, such as the tab bar or the body.
@@ -56,6 +56,8 @@ public enum HomeKey: Equatable, Sendable {
     case enter, tab, escape, backspace
     /// Ctrl-u: a modal clears its form text or its search.
     case clearLine
+    /// Ctrl-n: a new conversation.
+    case newConversation
 }
 
 /// Where the keys go. The rail moves the highlight, and the composer takes the text.
@@ -283,6 +285,12 @@ public struct HomeScreen: Equatable, Sendable {
     /// Reads one key. Returns `true` when the app should quit, which the rail does on `q` or `Q`. In the composer, `q` is text.
     @discardableResult
     public mutating func handle(_ key: HomeKey) -> Bool {
+        // Ctrl-N starts a new conversation from either focus, as the Rust composer's new-session action does.
+        if key == .newConversation {
+            newSessionRequested = true
+            focus = .composer
+            return false
+        }
         switch focus {
         case .rail: return handleRailKey(key)
         case .composer:
