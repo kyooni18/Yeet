@@ -85,8 +85,10 @@ public enum BuiltinTools {
     }
 
     /// Yeet's macOS profile: deny default + system.sb; read-only trusted tool roots; writable scratch;
-    /// workspace read, and write except any `.git`/`.yeet` path component.
-    static func seatbelt(_ ws: Workspace, scratch: URL, allowWrite: Bool? = nil, read: SandboxPolicy.WorkspaceRead = .all) -> String {
+    /// workspace read, and write except any `.git`/`.yeet` path component unless `protectMetadata` is off (an approved
+    /// classified operation such as `git commit` needs `.git`, as in Yeet).
+    static func seatbelt(_ ws: Workspace, scratch: URL, allowWrite: Bool? = nil, read: SandboxPolicy.WorkspaceRead = .all,
+                         protectMetadata: Bool = true) -> String {
         func e(_ s: String) -> String { s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
         var p = ["(version 1)", "(deny default)", "(import \"system.sb\")", "(allow process-exec)", "(allow process-fork)",
                  "(allow signal (target self))", "(allow file-read-metadata file-test-existence)"]
@@ -108,7 +110,11 @@ public enum BuiltinTools {
         }
         if allowWrite ?? ws.allowWrites {
             for scope in scopes {
-                p.append("(allow file-write* (require-all (subpath \"\(scope)\") (require-not (regex #\"/\\.(git|yeet)(/|$)\"))))")
+                if protectMetadata {
+                    p.append("(allow file-write* (require-all (subpath \"\(scope)\") (require-not (regex #\"/\\.(git|yeet)(/|$)\"))))")
+                } else {
+                    p.append("(allow file-write* (subpath \"\(scope)\"))")
+                }
             }
         }
         return p.joined(separator: "\n")

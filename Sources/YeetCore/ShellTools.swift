@@ -73,6 +73,9 @@ extension BuiltinTools {
             if ws.enforceShellPolicy, let op, !unrestricted, !policy.autoApprove {
                 guard let approve = ws.approveRestricted, await approve(command, op) else { throw err("Command requires approval (\(op)) and was not run.") }
             }
+            // As in Yeet, an approved classified command (such as `git commit`) keeps write access to `.git` and `.yeet`;
+            // direct execution and everything else stays protected.
+            let protectMetadata = direct != nil || op == nil
             // The policy's wall time caps every command; a requested timeout can only shorten it.
             let wall = Int(policy.limits.wallTimeSeconds)
             let requested = a["timeoutSeconds"]?.int ?? 0
@@ -97,7 +100,8 @@ extension BuiltinTools {
             let job = try jobs.start(.init(command: command, direct: direct, shell: shell, loadConfig: a["loadConfig"]?.bool ?? false,
                                            login: a["login"]?.bool ?? false, cwd: cwd, timeout: timeout,
                                            allowWrite: ws.allowWrites, trackCwd: !background, sandboxed: !unrestricted,
-                                           read: policy.workspaceRead, environment: policy.environment))
+                                           read: policy.workspaceRead, environment: policy.environment,
+                                           protectMetadata: protectMetadata))
             var base: [String: Any] = ["jobId": job.id, "command": command, "workingDirectory": cwd.path]
             if let cdNote { base["cdNote"] = cdNote }
             if background {

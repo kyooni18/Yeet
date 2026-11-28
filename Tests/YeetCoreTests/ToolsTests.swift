@@ -107,6 +107,16 @@ final class Env: @unchecked Sendable {
         #expect(slow.isError && slow.text.contains("timed out after 1 seconds"))
     }
 
+    /// An approved classified command (`touch` is a write executable) may write `.git`; an unapproved one is refused.
+    @Test(.enabled(if: Platform.hasSeatbelt)) func approvedCommandMayWriteGit() async throws {
+        let approved = try Env(approve: true)
+        #expect(await approved.sh("touch .git/marker")["exitCode"]?.int == 0)
+        #expect(FileManager.default.fileExists(atPath: approved.ws.root.appendingPathComponent(".git/marker").path))
+        let refused = try Env()
+        #expect(await refused.call("run_shell", ["command": "touch .git/marker"]).isError)
+        #expect(!FileManager.default.fileExists(atPath: refused.ws.root.appendingPathComponent(".git/marker").path))
+    }
+
     /// Shell tools exist only with a sandbox (fail closed) or an explicit `sandboxShell = false`. Runs on every OS.
     @Test func shellIsFailClosedWithoutSandbox() async throws {
         let sandboxed = try Env(sandbox: true)
