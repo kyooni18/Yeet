@@ -25,7 +25,7 @@ public struct CLICommands {
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "doctor", "install", "uninstall", "update", "memories", "run", "agent", "auth",
+        "doctor", "install", "uninstall", "update", "run", "agent", "auth",
         "usage", "provider", "providers", "endpoint", "endpoints", "skill", "skills",
         "mcp", "mcpserver", "search", "sandbox",
     ]
@@ -56,7 +56,7 @@ public struct CLICommands {
             return try ExtensionCLI(config: config, workspace: workspace).run(rest)
         case "cache":
             return try await cache(rest)
-        case "memory":
+        case "memory", "memories":
             return try await memory(rest)
         case let command where Self.unportedCommands.contains(command):
             throw CLIError("'\(command)' is not ported to the Swift harness yet")
@@ -90,10 +90,13 @@ public struct CLICommands {
         return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
     }
 
-    /// `yeet memory reconcile`: retries the eligible committed runs of this workspace's sessions into the memory store and
-    /// prints how many were captured. It never backfills history from before whole-session capture was enabled. The other
-    /// `memory` subcommands are not ported yet.
+    /// `yeet memory`: prints the usage for no arguments, `help` or `--help`. `reconcile` retries the eligible committed runs
+    /// of this workspace's sessions into the memory store and prints how many were captured. It never backfills history from
+    /// before whole-session capture was enabled. The other `memory` subcommands are not ported yet.
     private func memory(_ args: [String]) async throws -> [String] {
+        if args.isEmpty || args == ["help"] || args == ["--help"] {
+            return MemoryHelp.text.components(separatedBy: "\n")
+        }
         guard args == ["reconcile"] else {
             throw CLIError("Usage: yeet memory reconcile (other memory subcommands are not ported yet)")
         }
