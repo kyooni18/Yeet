@@ -83,10 +83,11 @@ public actor Harness {
     public enum ToolDecision: Sendable { case allow, deny(String) }
 
     public enum HarnessError: Error, CustomStringConvertible {
-        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText
+        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText, malformedToolArguments
         public var description: String {
             switch self {
             case .toolMarkupAsText: "The model wrote tool calls as plain text instead of issuing them"
+            case .malformedToolArguments: "The model repeatedly emitted malformed structured tool-call arguments"
             case .noModel: "No model given and no defaultModel configured"
             case .badModel(let m): "Model must use provider/model form, got: \(m)"
             case .unknownProvider(let p): "Unknown provider: \(p)"
@@ -332,6 +333,74 @@ public actor Harness {
             .contains { prose.contains($0) }
     }
 
+    /// Recovers calls a provider wrote as text: `<tool_call>` blocks holding JSON, or a `<function=name>` block with
+    /// `<parameter=name>` values. Blocks that do not parse are skipped (Rust `recover_text_tool_calls`).
+    static func recoverTextToolCalls(_ text: String) -> [ToolCall] {
+        var blocks: [Substring] = []
+        var cursor = text.startIndex
+        while let open = text.range(of: "<tool_call>", range: cursor..<text.endIndex),
+              let close = text.range(of: "</tool_call>", range: open.upperBound..<text.endIndex) {
+            blocks.append(text[open.upperBound..<close.lowerBound])
+            cursor = close.upperBound
+        }
+        if blocks.isEmpty, text.contains("<function=") { blocks.append(text[...]) }
+        return blocks.compactMap(parseTextToolCallBlock)
+    }
+
+    private static func parseTextToolCallBlock(_ block: Substring) -> ToolCall? {
+        let spaces = CharacterSet.whitespacesAndNewlines
+        let trimmed = block.trimmingCharacters(in: spaces).trimmingCharacters(in: CharacterSet(charactersIn: "`"))
+            .trimmingCharacters(in: spaces)
+        if let value = parseJSONText(trimmed), let call = toolCallFromJSON(value) { return call }
+        guard let open = trimmed.range(of: "<function="),
+              let nameEnd = trimmed.range(of: ">", range: open.upperBound..<trimmed.endIndex) else { return nil }
+        let name = trimmed[open.upperBound..<nameEnd.lowerBound].trimmingCharacters(in: spaces)
+        guard !name.isEmpty else { return nil }
+        let bodyEnd = trimmed.range(of: "</function>", range: nameEnd.upperBound..<trimmed.endIndex)?.lowerBound ?? trimmed.endIndex
+        let body = trimmed[nameEnd.upperBound..<bodyEnd]
+        var arguments: [String: JSON] = [:]
+        var cursor = body.startIndex
+        while let open = body.range(of: "<parameter=", range: cursor..<body.endIndex),
+              let nameClose = body.range(of: ">", range: open.upperBound..<body.endIndex),
+              let valueEnd = body.range(of: "</parameter>", range: nameClose.upperBound..<body.endIndex) {
+            let parameter = body[open.upperBound..<nameClose.lowerBound].trimmingCharacters(in: spaces)
+            if parameter.isEmpty { break }
+            let raw = body[nameClose.upperBound..<valueEnd.lowerBound].trimmingCharacters(in: spaces)
+            arguments[parameter] = parseJSONText(raw) ?? .string(raw)
+            cursor = valueEnd.upperBound
+        }
+        if arguments.isEmpty, let object = parseJSONText(body.trimmingCharacters(in: spaces))?.object {
+            arguments = object
+        }
+        return ToolCall(id: recoveredID(), name: name, arguments: .object(arguments))
+    }
+
+    /// Converts a JSON call shape (`name` and `arguments` at the top, or under `function`) into a call.
+    private static func toolCallFromJSON(_ value: JSON) -> ToolCall? {
+        guard let object = value.object else { return nil }
+        let function = object["function"]?.object
+        guard let name = object["name"]?.string ?? function?["name"]?.string else { return nil }
+        let raw = object["arguments"] ?? function?["arguments"] ?? .object([:])
+        let arguments: JSON
+        if let text = raw.string {
+            guard let parsed = parseJSONText(text), parsed.object != nil else { return nil }
+            arguments = parsed
+        } else if raw.object != nil {
+            arguments = raw
+        } else {
+            return nil
+        }
+        return ToolCall(id: object["id"]?.string ?? recoveredID(), name: name, arguments: arguments)
+    }
+
+    private static func parseJSONText(_ text: String) -> JSON? {
+        JSON(parsing: text)
+    }
+
+    private static func recoveredID() -> String {
+        "recovered-" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    }
+
     private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
                       _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
         let s = settings
@@ -347,6 +416,7 @@ public actor Harness {
         var lastInput = 0
         let providerId = String(modelId[..<modelId.firstIndex(of: "/")!])
         var turn = 0
+        var malformedRepairs = 0
         var markupRepairs = 0
         var stopContinuations = 0
         // Request-only guidance (hook output, repair notes): sent with the next model call, not kept in `messages`.
@@ -400,7 +470,26 @@ public actor Harness {
             finish = r.finishReason
             messages.append(r.message)
             out.yield(.turn(turn, r))
-            let calls = r.message.toolCalls
+            // Arguments that are not a JSON object never run. The turn is reissued once, as Rust's coordinator does.
+            if r.message.toolCalls.contains(where: { $0.arguments.object == nil }) {
+                messages.removeLast()
+                out.yield(.discardText)
+                guard malformedRepairs < 1 else { throw HarnessError.malformedToolArguments }
+                malformedRepairs += 1
+                pendingNote = .user("The previous tool call had malformed or incomplete JSON arguments. Reissue it with one complete JSON object.")
+                continue
+            }
+            var calls = r.message.toolCalls
+            // Calls a provider wrote as text are recovered into structured calls, as Rust does.
+            if calls.isEmpty {
+                let recovered = Self.recoverTextToolCalls(r.message.text)
+                if !recovered.isEmpty {
+                    if !r.message.text.isEmpty { out.yield(.discardText) }
+                    messages[messages.count - 1] = Message(.assistant, parts: recovered.map(Part.toolCall))
+                    for c in recovered { out.yield(.toolCall(c)) }
+                    calls = recovered
+                }
+            }
             if calls.isEmpty, Self.hasUnexecutedToolMarkup(r.message.text) {
                 // Tool calls written as text never ran, so the reply is dropped rather than kept as an answer.
                 messages.removeLast()

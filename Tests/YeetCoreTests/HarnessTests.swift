@@ -44,7 +44,32 @@ struct NoteThenAnswer: Provider {
     func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
 }
 
+/// Sends a call whose arguments are not a JSON object until the reissue note arrives, then answers.
+struct MalformedThenAnswer: Provider {
+    func stream(_ r: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { c in
+            let reissued = r.messages.contains { $0.text.contains("malformed") }
+            let msg: Message = reissued ? .assistant("done")
+                : Message(.assistant, parts: [.toolCall(ToolCall(id: "1", name: "echo", arguments: .string("{\"x\":")))])
+            c.yield(.done(ChatResponse(message: msg, finishReason: reissued ? .stop : .toolCalls)))
+            c.finish()
+        }
+    }
+    func models() async throws -> [ModelInfo] { [] }
+    func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
+}
+
 @Suite struct HarnessTests {
+    @Test func malformedArgumentsAreReissuedOnceAndTextCallsRecovered() async throws {
+        let h = Harness(settings: .init())
+        await h.register(MalformedThenAnswer(), as: "mock")
+        let (text, r) = try await h.complete("go", model: "mock/m")
+        #expect(text == "done" && r.turns == 2)
+        #expect(!r.messages.contains { !$0.toolCalls.isEmpty })
+        let recovered = Harness.recoverTextToolCalls("<tool_call>{\"name\":\"echo\",\"arguments\":{\"x\":\"hi\"}}</tool_call>")
+        #expect(recovered.first?.name == "echo" && recovered.first?.arguments["x"]?.string == "hi")
+    }
+
     @Test func stopHookOutputKeepsTheTurnGoingOnce() async throws {
         let h = Harness(settings: .init())
         await h.setHooks(try HookEngine.parse(Data(#"{"hooks":{"Stop":[{"command":"echo keep going"}]}}"#.utf8)))
