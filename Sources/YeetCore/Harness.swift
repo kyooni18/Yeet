@@ -20,7 +20,6 @@ public actor Harness {
     public struct Settings: Sendable, Codable {
         public var defaultModel: String?          // "provider/model"
         public var systemPrompt: String?
-        public var maxTurns: Int = 50
         public var maxTokens: Int?
         public var temperature: Double?
         public var reasoning: String?             // low | medium | high | xhigh | max (see ReasoningPolicy)
@@ -67,7 +66,6 @@ public actor Harness {
         public var usage: Usage
         public var turns: Int
         public var finishReason: FinishReason
-        public var hitTurnLimit: Bool
     }
 
     public enum ToolDecision: Sendable { case allow, deny(String) }
@@ -153,7 +151,6 @@ public actor Harness {
             // when the new ones are absent.
             if let v = o["model"] as? String { s.defaultModel = v } else if let v = o["defaultModel"] as? String { s.defaultModel = v }
             if let v = o["systemPrompt"] as? String { s.systemPrompt = v }
-            if let v = o["maxTurns"] as? Int { s.maxTurns = v }
             if let v = o["maxTokens"] as? Int { s.maxTokens = v }
             if let v = o["temperature"] as? Double { s.temperature = v }
             if let v = o["reasoningLevel"] as? String { s.reasoning = v } else if let v = o["reasoning"] as? String { s.reasoning = v }
@@ -248,13 +245,13 @@ public actor Harness {
     // MARK: Run
 
     /// Runs the agent loop: model call → execute tool calls (concurrently) → repeat until the model
-    /// answers without tools, `maxTurns` is hit, or the consuming task is cancelled.
+    /// answers without tools, or the consuming task is cancelled. There is no turn limit, as in Yeet.
     public func run(_ input: [Message], model: String? = nil, system: String? = nil, tools extra: [Tool] = [],
-                    toolChoice: ToolChoice? = nil, maxTurns: Int? = nil, reasoning: String? = nil,
+                    toolChoice: ToolChoice? = nil, reasoning: String? = nil,
                     cacheKey: String? = nil) -> AsyncThrowingStream<Event, Error> {
         AsyncThrowingStream { continuation in
             let task = Task { [self] in
-                do { continuation.yield(.finished(try await loop(input, model, system, extra, toolChoice, maxTurns, reasoning, cacheKey, continuation))); continuation.finish() }
+                do { continuation.yield(.finished(try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation))); continuation.finish() }
                 catch { continuation.finish(throwing: error) }
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -311,14 +308,13 @@ public actor Harness {
     }
 
     private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
-                      _ turns: Int?, _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
+                      _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
         let s = settings
         guard let modelId = model ?? s.defaultModel else { throw HarnessError.noModel }
         let (provider, name) = try resolve(modelId)
         var built = Toolbox(tools); built.add(extra)
         let box = built
         let sys = system ?? s.systemPrompt
-        let limit = turns ?? s.maxTurns
         var messages = input.filter { $0.role != .system }
         var usage = Usage.zero
         var finish: FinishReason = .stop
@@ -327,7 +323,7 @@ public actor Harness {
         var turn = 0
         var markupRepairs = 0
         var pendingNote: Message?
-        while turn < limit {
+        while true {
             try Task.checkCancellation()
             turn += 1
             if let limit = s.compactAtTokens, max(Compaction.estimate(messages), lastInput) > limit {
@@ -370,7 +366,7 @@ public actor Harness {
                 pendingNote = .user("Your previous reply wrote tool calls and their results as plain text. Nothing ran. Issue each tool call through the tool-calling interface, and do not write tool output yourself.")
                 continue
             }
-            if calls.isEmpty { return Result(messages: messages, usage: usage, turns: turn, finishReason: finish, hitTurnLimit: false) }
+            if calls.isEmpty { return Result(messages: messages, usage: usage, turns: turn, finishReason: finish) }
             let gate = toolGate
             let results = await withTaskGroup(of: (Int, ToolResult).self) { g in
                 for (i, c) in calls.enumerated() {
@@ -386,6 +382,5 @@ public actor Harness {
             for r in results { out.yield(.toolResult(r)) }
             messages.append(.tool(results))
         }
-        return Result(messages: messages, usage: usage, turns: turn, finishReason: finish, hitTurnLimit: true)
     }
 }

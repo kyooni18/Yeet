@@ -47,7 +47,7 @@ struct MarkupThenAnswer: Provider {
         await h.register(Scripted(), as: "mock")
         await h.setTools([Tool("echo", "echo", parameters: .object(["x": .string()])) { (a: JSON) in a["x"]?.string ?? "" }])
         let (text, r) = try await h.complete("go", model: "mock/m")
-        #expect(text == "done" && r.turns == 2 && !r.hitTurnLimit)
+        #expect(text == "done" && r.turns == 2)
         await h.setToolGate { _ in .deny("no") }
         let (_, r2) = try await h.complete("go", model: "mock/m")
         #expect(r2.messages.contains { $0.toolResults.contains { $0.isError } })
@@ -56,11 +56,11 @@ struct MarkupThenAnswer: Provider {
     @Test func settingsDirectoryAndKeys() async throws {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        try #"{"version":1,"model":"x/y","reasoningLevel":"high","maxTurns":3,"providers":{"local":{"baseUrl":"http://localhost:1/v1"}}}"#.write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+        try #"{"version":1,"model":"x/y","reasoningLevel":"high","providers":{"local":{"baseUrl":"http://localhost:1/v1"}}}"#.write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
         try #"{"version":1,"providers":{"gemini":{"type":"api-key","value":"file-key"}}}"#.write(to: d.appendingPathComponent("credentials.json"), atomically: true, encoding: .utf8)
         let h = Harness(settingsDirectory: d, apiKeys: ["gemini": "hand-key"])
         let s = await h.settings
-        #expect(s.defaultModel == "x/y" && s.reasoning == "high" && s.maxTurns == 3)
+        #expect(s.defaultModel == "x/y" && s.reasoning == "high")
         _ = try await h.resolve("local/m")            // custom provider from file, no key required
         _ = try await h.resolve("gemini/g")           // hand key wins over file key
         await #expect(throws: Harness.HarnessError.self) { try await h.resolve("nope/m") }
@@ -73,11 +73,11 @@ struct MarkupThenAnswer: Provider {
         let h = Harness(settingsDirectory: d)
         let failed = await h.settingsError
         #expect(failed != nil)
-        try #"{"maxTurns":3}"#.write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+        try #"{"model":"x/y"}"#.write(to: d.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
         try await h.reload()
         let recovered = await h.settingsError
         let s = await h.settings
-        #expect(recovered == nil && s.maxTurns == 3)
+        #expect(recovered == nil && s.defaultModel == "x/y")
     }
 }
 
