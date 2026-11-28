@@ -65,6 +65,9 @@ int yeet_tui_read_key(int timeout_ms);
 #define YEET_TUI_KEY_END 8
 #define YEET_TUI_KEY_BACKSPACE 9
 #define YEET_TUI_KEY_RESIZE 10
+#define YEET_TUI_KEY_WHEEL_UP 11
+#define YEET_TUI_KEY_WHEEL_DOWN 12
+#define YEET_TUI_KEY_CTRL_END 13
 
 int yeet_tui_named_key(int name);
 

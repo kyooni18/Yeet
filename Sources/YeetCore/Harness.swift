@@ -273,6 +273,29 @@ public actor Harness {
         }
     }
 
+    /// Lists models from providers that can be resolved with the current configuration. A provider that
+    /// does not support listing, or fails to respond, does not prevent the other catalogs from loading.
+    public func discoverModels() async -> [ModelCatalogItem] {
+        let ids = Set(["openai", "anthropic", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
+        return await withTaskGroup(of: [ModelCatalogItem].self, returning: [ModelCatalogItem].self) { group in
+            for id in ids {
+                guard let resolved = try? resolve("\(id)/_") else { continue }
+                group.addTask {
+                    guard let models = try? await resolved.provider.models() else { return [] }
+                    return models.compactMap { model in
+                        let fullID = "\(id)/\(model.id)"
+                        guard (try? ConfigStore.validateModelID(fullID)) == fullID else { return nil }
+                        return ModelCatalogItem(id: fullID, provider: id, model: model.id,
+                                                contextLength: model.contextWindow.flatMap(UInt64.init(exactly:)))
+                    }
+                }
+            }
+            var models: [ModelCatalogItem] = []
+            for await batch in group { models += batch }
+            return models
+        }
+    }
+
     // MARK: Run
 
     /// Runs the agent loop: model call → execute tool calls (concurrently) → repeat until the model
@@ -466,7 +489,7 @@ public actor Harness {
                 switch e {
                 case .text(let t): out.yield(.text(t))
                 case .reasoning(let t): out.yield(.reasoning(t))
-                case .toolCall(let c): out.yield(.toolCall(c))
+                case .toolCall: break // Publish only calls accepted for execution below.
                 case .done(let r): response = r
                 }
             }
@@ -492,7 +515,6 @@ public actor Harness {
                 if !recovered.isEmpty {
                     if !r.message.text.isEmpty { out.yield(.discardText) }
                     messages[messages.count - 1] = Message(.assistant, parts: recovered.map(Part.toolCall))
-                    for c in recovered { out.yield(.toolCall(c)) }
                     calls = recovered
                 }
             }
@@ -527,6 +549,7 @@ public actor Harness {
                 }
                 return Result(messages: messages, usage: usage, turns: turn, finishReason: finish)
             }
+            for call in calls { out.yield(.toolCall(call)) }
             let gate = toolGate
             let results = await withTaskGroup(of: (Int, ToolResult).self) { g in
                 for (i, c) in calls.enumerated() {
@@ -536,10 +559,12 @@ public actor Harness {
                     }
                 }
                 var acc: [(Int, ToolResult)] = []
-                for await x in g { acc.append(x) }
+                for await x in g {
+                    out.yield(.toolResult(x.1))
+                    acc.append(x)
+                }
                 return acc.sorted { $0.0 < $1.0 }.map(\.1)
             }
-            for r in results { out.yield(.toolResult(r)) }
             messages.append(.tool(results))
             if let context = await runHooks(.postToolRound, cwd: hookCwd) { pendingNote = .user(context) }
         }

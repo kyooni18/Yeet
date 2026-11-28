@@ -5,6 +5,7 @@
 
 #ifndef _WIN32
 #include <sys/ioctl.h>
+#include <termios.h>
 #include <unistd.h>
 #endif
 
@@ -35,8 +36,20 @@ int yeet_tui_start(void) {
     }
     /* Raw mode passes Ctrl-C through as a key, so the caller decides when to quit. */
     raw();
+    PDC_set_function_key(FUNCTION_KEY_COPY, 0);
+#ifndef _WIN32
+    /* PDCurses' VT raw() does not clear ISIG. Leave restoration to endwin(). */
+    struct termios input;
+    if (tcgetattr(STDIN_FILENO, &input) == 0) {
+        input.c_lflag &= ~ISIG;
+        tcsetattr(STDIN_FILENO, TCSANOW, &input);
+    }
+#endif
     noecho();
     keypad(stdscr, TRUE);
+    scrollok(stdscr, FALSE);
+    /* Claim the wheel so the terminal does not scroll its own history while the TUI is active. */
+    nc_mousemask(MOUSE_WHEEL_SCROLL | BUTTON4_PRESSED | BUTTON5_PRESSED, NULL);
     curs_set(0);
     return 0;
 }
@@ -123,6 +136,14 @@ int yeet_tui_read_key(int timeout_ms) {
         return -1;
     }
     if (result == KEY_CODE_YES) {
+        if (ch == KEY_MOUSE) {
+            MEVENT event;
+            if (nc_getmouse(&event) == OK) {
+                if (event.bstate & BUTTON4_PRESSED) return yeet_tui_named_key(YEET_TUI_KEY_WHEEL_UP);
+                if (event.bstate & BUTTON5_PRESSED) return yeet_tui_named_key(YEET_TUI_KEY_WHEEL_DOWN);
+            }
+            return -1;
+        }
         return YEET_TUI_KEY_CODE_BASE + (int)ch;
     }
     return (int)ch;
@@ -140,6 +161,9 @@ int yeet_tui_named_key(int name) {
     case YEET_TUI_KEY_END: return YEET_TUI_KEY_CODE_BASE + KEY_END;
     case YEET_TUI_KEY_BACKSPACE: return YEET_TUI_KEY_CODE_BASE + KEY_BACKSPACE;
     case YEET_TUI_KEY_RESIZE: return YEET_TUI_KEY_CODE_BASE + KEY_RESIZE;
+    case YEET_TUI_KEY_WHEEL_UP: return YEET_TUI_KEY_CODE_BASE + KEY_MAX + 1;
+    case YEET_TUI_KEY_WHEEL_DOWN: return YEET_TUI_KEY_CODE_BASE + KEY_MAX + 2;
+    case YEET_TUI_KEY_CTRL_END: return YEET_TUI_KEY_CODE_BASE + CTL_END;
     default: return -2;
     }
 }

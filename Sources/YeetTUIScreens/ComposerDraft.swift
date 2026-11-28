@@ -4,6 +4,11 @@ public struct ComposerDraft: Equatable, Sendable {
     /// The caret position, in characters from the start of the text.
     public private(set) var cursor = 0
 
+    public init(_ text: String = "") {
+        self.text = text
+        cursor = text.count
+    }
+
     public var isEmpty: Bool { text.isEmpty }
 
     /// Inserts `character` at the caret and moves the caret past it.

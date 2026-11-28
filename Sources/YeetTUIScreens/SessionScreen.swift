@@ -43,7 +43,7 @@ public struct SessionScreen: Equatable, Sendable {
 
     public let sessionID: String
     public let title: String
-    public let model: String
+    public var model: String
     /// The transcript as stored, in the order the view draws it. `setTranscript` replaces it when a run settles.
     public private(set) var items: [TranscriptItem]
     /// The stored entries in order. A narration counts as its text followed by its tool calls.
@@ -68,6 +68,7 @@ public struct SessionScreen: Equatable, Sendable {
     public private(set) var focus = SessionFocus.transcript
     /// The composer's text, which the caller sends as the next turn of this session.
     public private(set) var draft = ComposerDraft()
+    private var suggestions = CommandSuggestions()
     /// The prompt the user asked to send. The caller takes it with `takeSubmitRequest`, which clears it.
     public private(set) var submitRequest: String?
     /// A one-line message in the status row, such as why a send did not start. Nil shows the location and the clock.
@@ -131,6 +132,7 @@ public struct SessionScreen: Equatable, Sendable {
     /// Empties the composer. The caller clears it once a send has started, so a refused send keeps its text.
     public mutating func clearDraft() {
         draft = ComposerDraft()
+        suggestions = CommandSuggestions()
     }
 
     /// Reads one key. In the transcript, `q` quits, `i` and Tab open the composer, and the other keys scroll; Esc, Left and
@@ -140,10 +142,29 @@ public struct SessionScreen: Equatable, Sendable {
     /// through.
     @discardableResult
     public mutating func handle(_ key: ScreenKey, width: Int, height: Int) -> SessionAction {
+        // Scrolling the transcript never takes focus away from a draft.
+        switch key {
+        case .pageUp, .pageDown, .wheelUp, .wheelDown:
+            let distance = switch key {
+            case .pageUp: -Self.pageLines
+            case .pageDown: Self.pageLines
+            case .wheelUp: -Self.scrollLines
+            default: Self.scrollLines
+            }
+            selectedWork = nil
+            scroll(by: distance, width: width, height: height)
+            return .stay
+        case .latest:
+            scrollY = nil
+            selectedWork = nil
+            return .stay
+        default: break
+        }
         switch focus {
         case .transcript:
             return handleTranscriptKey(key, width: width, height: height)
         case .composer:
+            if suggestions.handle(key, draft: &draft) { return .stay }
             if key == .escape {
                 focus = .transcript
             } else if let prompt = ComposerRow.edit(key, draft: &draft) {
@@ -209,8 +230,14 @@ public struct SessionScreen: Equatable, Sendable {
             ComposerRow.drawInput(into: &canvas, row: height - 3 - (portrait ? 1 : 0), origin: side, width: width - side,
                                   anchor: Self.composerAnchor(width: width, height: height), draft: draft, placeholder: nil)
         }
+        if focus == .composer {
+            let input = ComposerRow.layout(origin: side, width: width - side,
+                                           anchor: Self.composerAnchor(width: width, height: height))
+            suggestions.draw(into: &canvas, above: height - 3 - (portrait ? 1 : 0), column: input.textColumn,
+                             width: input.room, draft: draft)
+        }
         if height >= 1 {
-            if scrolled, view.maxTop > view.top {
+            if notice == nil, scrolled, view.maxTop > view.top {
                 Self.drawLinesBelow(into: &canvas, row: height - 1, width: width, remaining: view.maxTop - view.top)
             } else {
                 WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
@@ -550,17 +577,18 @@ public struct SessionScreen: Equatable, Sendable {
         case .escape, .left, .backspace: return .stay
         case .character("q"), .character("Q"): return .quit
         case .character("i"), .tab: focus = .composer
+        case .character("/"):
+            focus = .composer
+            if draft.isEmpty { draft.insert("/") }
         case .up, .character("k"): moveWork(-1, width: width, height: height)
         case .down, .character("j"): moveWork(1, width: width, height: height)
         case .enter, .character(" "), .character("e"):
             // With a tool row selected, these keys open or close its details. Without one, `e` opens or closes every row.
             if let selected = selectedWork {
-                toggleWork(selected, width: width)
+                toggleWork(selected, width: width, height: height)
             } else if key == .character("e") {
                 expandAll.toggle()
             }
-        case .pageUp: scroll(by: -Self.pageLines, width: width, height: height)
-        case .pageDown: scroll(by: Self.pageLines, width: width, height: height)
         case .home: scrollY = 0
         case .end:
             scrollY = nil
@@ -605,8 +633,9 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// Flips the selected stop: a tool row's details, or a rich tool row's raw disclosure, as the Rust view flips them.
-    private mutating func toggleWork(_ index: Int, width: Int) {
-        let transcript = transcriptRows(width: max(0, width - 4))
+    private mutating func toggleWork(_ index: Int, width: Int, height: Int) {
+        let placement = Self.transcriptLayout(width: width, height: height)
+        let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
         guard transcript.stops.indices.contains(index), let id = transcript.stops[index].id else { return }
         if transcript.stops[index].raw {
             rawRows[id] = !isRawExpanded(id)
@@ -617,7 +646,7 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// Whether a tool row shows its details: its own choice when it has one, and otherwise the setting of `e`.
     private func isExpanded(_ id: String?) -> Bool {
-        expandAll || (id.flatMap { expandedRows[$0] } ?? false)
+        id.flatMap { expandedRows[$0] } ?? (expandAll || id?.hasPrefix("narration:") == true)
     }
 
     /// Whether a rich tool row shows its raw input and output. Only its own choice opens it; `e` does not.
@@ -641,7 +670,7 @@ public struct SessionScreen: Equatable, Sendable {
             capacity: placement.capacity, taskRows: taskRowCount(portrait: placement.portrait))
         let next = view.top + lines
         if lines < 0 {
-            scrollY = max(0, next)
+            if view.maxTop > 0 { scrollY = max(0, next) }
         } else {
             scrollY = next >= view.maxTop ? nil : next
         }
@@ -856,7 +885,13 @@ public struct SessionScreen: Equatable, Sendable {
         }
         func section(_ detail: ToolDetail) {
             indented("\(detail.title):")
-            indented(detail.content)
+            if detail.monospaced {
+                for line in detail.content.split(separator: "\n", omittingEmptySubsequences: false) {
+                    lines += Self.hardWrap(Self.sourceText(String(line)), width: max(1, inner - 1)).map { " " + $0 }
+                }
+            } else {
+                indented(detail.content)
+            }
         }
         if let duration = entry.duration {
             indented("Duration: \(duration)")

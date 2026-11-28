@@ -37,3 +37,10 @@ All of these are also readable from `config.json` (`promptCache`, `compactAtToke
 ## Code symbols (multi-language)
 
 `outline` and `find_symbol` use a language-table lexer (comments/strings masked, declarations matched per language, nesting by braces or indentation) rather than tree-sitter, so they cover Rust, Swift, TS/JS, Python, Go, Java/Kotlin/C#/Scala, C/C++/ObjC, Ruby and PHP. Heuristic: unusual formatting can miss a declaration. Add a language by adding an entry to `Symbols.langs`.
+
+### Terminal workbench (`yeet-tui`)
+
+- Type `/` for command suggestions. Use ↑/↓ to browse, Tab to complete, or Enter to run.
+- Use `/model` to search cached and available provider models, or `/model provider/model` to set one directly. This updates the default and the open conversation's model for its next turn.
+- Use the mouse wheel or Page Up/Page Down to read history, even while composing. The transcript stays put as new output arrives; Ctrl+End resumes following it.
+- Tool calls appear as they run and are kept in the session transcript. In transcript focus, use ↑/↓ to select a tool row and Enter to inspect its details.

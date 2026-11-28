@@ -242,4 +242,22 @@ import Testing
         screen.handle(.enter, width: 100, height: 28)
         #expect(!rows(screen).contains { $0.contains("Duration: 12 ms") })
     }
+
+    @Test func wheelLocksTranscriptWhileComposingAndLatestResumesFollowing() {
+        var screen = SessionScreen(sessionID: "s", title: "Long", model: "", entries: (1...35).map {
+            TranscriptEntry(.assistant, "History \($0)")
+        })
+        screen.handle(.tab, width: 100, height: 28)
+        screen.handle(.character("x"), width: 100, height: 28)
+        screen.handle(.wheelUp, width: 100, height: 28)
+        let locked = screen.canvas(width: 100, height: 28, location: "").text(row: 2)
+        screen.setStreaming("Newest output")
+        #expect(screen.canvas(width: 100, height: 28, location: "").text(row: 2) == locked)
+        #expect(screen.draft.text == "x" && screen.focus == .composer)
+        screen.handle(.latest, width: 100, height: 28)
+        let canvas = screen.canvas(width: 100, height: 28, location: "")
+        #expect(canvas.text(row: 2) != locked)
+        #expect((2..<22).contains { canvas.text(row: $0).contains("Newest output") })
+    }
+
 }

@@ -26,4 +26,16 @@ import Testing
         #expect(canvas.text(row: 0).contains("New conversation"))
         #expect(canvas.text(row: 25).contains("→"))
     }
+
+    @Test func slashSuggestionsCompleteAndSubmitFromTheComposer() {
+        var welcome = WelcomeScreen(location: "")
+        for character in "/mod" { welcome.handle(.character(character)) }
+        let canvas = welcome.canvas(width: 90, height: 24, tabs: [])
+        #expect((0..<24).contains { canvas.text(row: $0).contains("/model [provider/model]") })
+        welcome.handle(.tab)
+        #expect(welcome.draft.text == "/model ")
+        welcome.handle(.enter)
+        #expect(welcome.takeSubmitRequest() == "/model")
+    }
+
 }

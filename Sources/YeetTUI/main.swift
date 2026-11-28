@@ -121,6 +121,7 @@ if colorsOn {
 struct LiveRun {
     let sessionID: String
     var text: String
+    var conversation: [JSONValue]?
 }
 
 /// The key for a value from `yeet_tui_read_key`, or nil for a key the screens do not read.
@@ -143,6 +144,9 @@ func screenKey(_ code: Int32) -> ScreenKey? {
     case yeet_tui_named_key(YEET_TUI_KEY_PAGE_DOWN): return .pageDown
     case yeet_tui_named_key(YEET_TUI_KEY_HOME): return .home
     case yeet_tui_named_key(YEET_TUI_KEY_END): return .end
+    case yeet_tui_named_key(YEET_TUI_KEY_WHEEL_UP): return .wheelUp
+    case yeet_tui_named_key(YEET_TUI_KEY_WHEEL_DOWN): return .wheelDown
+    case yeet_tui_named_key(YEET_TUI_KEY_CTRL_END): return .latest
     case yeet_tui_named_key(YEET_TUI_KEY_BACKSPACE), 8, 127: return .backspace
     case 9: return .tab
     case 10, 13: return .enter
@@ -203,8 +207,9 @@ var capabilities: CapabilitiesDialog?
 var reasoning: ReasoningDialog?
 /// The read-only info dialog that `/help`, `/status` and `/workspace` open. It takes the keys above the other dialogs.
 var info: InfoDialog?
-/// The Model dialog that the Settings Model row opens, over the Settings dialog. It lists the saved catalog cache.
+/// The searchable Model dialog opened by /model and Settings.
 var models: ModelPickerDialog?
+var modelRefresh: Task<Void, Never>?
 /// The Memories dialog that `/memories` and the Settings row open. It lists this workspace's memories and deletes them.
 var memories: MemoriesDialog?
 /// The permission prompt for the oldest request the tools wait on. The loop shows it as the request arrives.
@@ -253,10 +258,11 @@ var lastTickSecond = 0
         // conversation title names it. A listed session keeps its title.
         let listed = sessions.contains { $0.id == id }
         let shown = listed ? stored.title : (firstUserPrompt(stored.conversation) ?? stored.title)
+        let conversation = (live?.sessionID == id ? live?.conversation : nil) ?? stored.conversation
         return SessionScreen(
             sessionID: id, title: shown, model: stored.model,
-            items: TranscriptItem.items(from: stored.conversation),
-            turnPhase: TranscriptItem.turnPhase(from: stored.conversation), streamingText: streaming,
+            items: TranscriptItem.items(from: conversation),
+            turnPhase: TranscriptItem.turnPhase(from: conversation), streamingText: streaming,
             storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     } catch {
         return SessionScreen(
@@ -514,25 +520,68 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
     return "Memory deleted."
 }
 
-/// The Model dialog over the cached catalog and the saved default. A cache that cannot be read opens with its error.
-@MainActor func openModelPicker() -> ModelPickerDialog {
+@MainActor func activeModel() -> String? {
+    if let session, !session.model.isEmpty { return session.model }
+    return try? ConfigStore(directory: configDirectory).model()
+}
+
+/// Open immediately from the cache; provider discovery must not block typing in the picker.
+@MainActor func openModelPicker() {
     let config = ConfigStore(directory: configDirectory)
-    do {
-        let items = try config.modelCatalogCache().map {
-            ModelPickerDialog.Item(id: $0.id, contextLength: $0.contextLength)
+    let current = activeModel()
+    let cached = (try? config.modelCatalogCache()) ?? []
+    let initial = modelPickerItems(cached, current: current)
+    models = ModelPickerDialog(items: initial, current: current)
+    models?.isLoading = true
+    modelRefresh?.cancel()
+    modelRefresh = Task { @MainActor in
+        let discovered = await harness.discoverModels()
+        guard !Task.isCancelled else { return }
+        if !discovered.isEmpty {
+            var merged = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for model in discovered {
+                if model.contextLength != nil || merged[model.id] == nil { merged[model.id] = model }
+            }
+            let catalog = merged.values.sorted { $0.id < $1.id }
+            try? config.setModelCatalogCache(catalog)
+            models?.reload(modelPickerItems(catalog, current: current))
+        } else {
+            models?.isLoading = false
         }
-        return ModelPickerDialog(items: items, current: try config.model())
-    } catch {
-        var dialog = ModelPickerDialog(items: [], current: nil)
-        dialog.fail("\(error)")
-        return dialog
+        modelRefresh = nil
+        redraw()
     }
 }
 
-/// Saves the default model and reloads the harness, so the next run uses it. Returns the notice the Settings dialog shows.
+func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [ModelPickerDialog.Item] {
+    var items = catalog.map { ModelPickerDialog.Item(id: $0.id, contextLength: $0.contextLength) }
+    if let current, !items.contains(where: { $0.id == current }) {
+        items.insert(ModelPickerDialog.Item(id: current, contextLength: nil), at: 0)
+    }
+    return items
+}
+
+@MainActor func closeModelPicker() {
+    modelRefresh?.cancel()
+    modelRefresh = nil
+    models = nil
+}
+
+/// Selects the default and, if a conversation is open, its model for subsequent turns.
 @MainActor func applyModel(_ id: String) async throws -> String {
-    try ConfigStore(directory: configDirectory).setModel(id)
+    let config = ConfigStore(directory: configDirectory)
+    let id = try ConfigStore.validateModelID(id)
+    guard !runner.isBusy else { throw SessionRunnerError.busy }
+    let stored: StoredSession?
+    if let session { stored = try await store.load(session.sessionID) }
+    else { stored = nil }
+    try config.setModel(id)
     try await harness.reload()
+    if stored?.model != id, var changed = stored {
+        changed.model = id
+        try await store.save(changed)
+        session?.model = id
+    }
     return "Model set to \(id)."
 }
 
@@ -559,31 +608,6 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
     }
 }
 
-/// The commands the TUI runs, for `/help`. `/model` and the agent views are not ported, so they are not listed.
-let helpCommandLines = [
-    "/sessions  open the session picker",
-    "/settings  open settings",
-    "/memories  saved memories for this workspace",
-    "/login  provider authentication status",
-    "/provider(s)  custom providers in config.json",
-    "/permissions  sandbox preset",
-    "/permission [allow|deny]  answer the waiting permission request",
-    "/allow  allow the waiting permission request once",
-    "/deny  deny the waiting permission request",
-    "/capabilities  built-in capabilities for this project",
-    "/attach ID  turn a built-in capability on for this project",
-    "/detach ID  turn a built-in capability off for this project",
-    "/reasoning [auto|low|medium|high|xhigh|max]  reasoning level for the model",
-    "/context [LENGTH|auto]  context window for the model",
-    "/status  model, reasoning, context, permission and workspace",
-    "/workspace  show the workspace",
-    "/cd PATH  change the workspace (not in the TUI yet)",
-    "/files  changed files",
-    "/diff [PATH]  diff of a file or the workspace",
-    "/clear  dismiss the notice",
-    "/help  this list",
-]
-
 /// The workspace a change command cannot make from the TUI: the tools are fixed to the directory yeet started in.
 let workspaceChangeNotice = "Changing the workspace is not available in the TUI; start yeet in that directory."
 
@@ -607,7 +631,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
 /// The lines `/status` shows. Each value comes from the saved config or project settings, and reads as unknown when it cannot be read.
 @MainActor func statusLines() -> [String] {
     let config = ConfigStore(directory: configDirectory)
-    let model = try? config.model()
+    let model = activeModel()
     let reasoningLevel = try? config.reasoningLevel()
     let policy = try? SandboxPolicyStore(workspaceRoot: workspace).load()
     let disabled = (try? ProjectSettingsStore(workspaceRoot: workspace).load().capabilities.disabled) ?? []
@@ -627,7 +651,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
 /// and a number sets it, as the Rust `/context` does.
 @MainActor func contextNotice(_ argument: String) -> String {
     let config = ConfigStore(directory: configDirectory)
-    guard let model = try? config.model(), !model.isEmpty else { return "No model is selected." }
+    guard let model = activeModel() else { return "No model is selected." }
     let word = argument.trimmingCharacters(in: .whitespaces)
     do {
         switch word.lowercased() {
@@ -708,9 +732,17 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
 /// Runs a composer line that names a local command rather than a prompt: `/sessions` opens the picker, `/files` opens the
 /// Files tab, and `/diff [path]` opens a diff tab. Returns false for any other line, which is sent as a prompt.
 @MainActor func runCommand(_ prompt: String) async -> Bool {
-    let parts = prompt.split(separator: " ", maxSplits: 1).map(String.init)
+    let parts = prompt.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
     let argument = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
     switch parts.first ?? "" {
+    case "/model":
+        if argument.isEmpty {
+            openModelPicker()
+        } else {
+            do { notice = try await applyModel(argument) }
+            catch { notice = String(describing: error) }
+            return true
+        }
     case "/sessions":
         picker = SessionsDialog(items: await sessionPickerItems(), currentSessionID: session?.sessionID)
     case "/settings":
@@ -733,7 +765,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     case "/provider", "/providers":
         info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
     case "/help":
-        info = InfoDialog(title: "Commands", lines: helpCommandLines)
+        info = InfoDialog(title: "Commands", lines: CommandSuggestions.helpLines)
     case "/status":
         info = InfoDialog(title: "Status", lines: statusLines())
     case "/workspace":
@@ -819,6 +851,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
 /// Sends a line from the session composer: a command, or the next turn of the conversation, which then shows its reply.
 @MainActor func submit(_ prompt: String, into current: inout SessionScreen) async {
     if await runCommand(prompt) {
+        current.model = session?.model ?? current.model
         current.clearDraft()
         return
     }
@@ -843,6 +876,14 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         live?.text = ""
         if session?.sessionID == live?.sessionID {
             session?.setStreaming(nil)
+        }
+    case .transcript(let conversation):
+        live?.conversation = conversation
+        live?.text = ""
+        if session?.sessionID == live?.sessionID {
+            session?.setTranscript(items: TranscriptItem.items(from: conversation),
+                                   turnPhase: TranscriptItem.turnPhase(from: conversation))
+            session?.setStreaming("")
         }
     case .settled(let outcome):
         live = nil
@@ -921,6 +962,9 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     questionPrompt?.draw(into: &canvas)
     if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || info != nil || permissionPrompt != nil || questionPrompt != nil {
         caret = nil
+    }
+    if let models, reasoning == nil, info == nil, permissionPrompt == nil, questionPrompt == nil {
+        caret = models.caret(width: cols, height: rows)
     }
     paint(canvas, rows: rows)
     if let caret {
@@ -1009,11 +1053,11 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         case .keep:
             break
         case .close:
-            models = nil
+            closeModelPicker()
         case .choose(let id):
             do {
                 let message = try await applyModel(id)
-                models = nil
+                closeModelPicker()
                 notice = message
                 settings?.reload(await settingsSnapshot(), notice: message)
             } catch {
@@ -1110,7 +1154,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         case .openReasoning:
             reasoning = openReasoning()
         case .openModels:
-            models = openModelPicker()
+            openModelPicker()
         case .openAuthentication:
             info = InfoDialog(title: "Authentication", lines: await authenticationLines())
         case .openCustomProviders:
@@ -1201,11 +1245,13 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
 
 redraw()
 loop: while true {
-    let updates = Array(mailbox.drain())
+    await Task.yield() // Let background UI work publish results even when no keys arrive.
+    let updates = mailbox.drain()
     for update in updates {
         await apply(update)
     }
-    if !updates.isEmpty || syncPrompts() {
+    let promptsChanged = syncPrompts()
+    if !updates.isEmpty || promptsChanged {
         redraw()
     }
     // A read with no key in time returns -1, so the loop comes back here to pick up run updates.

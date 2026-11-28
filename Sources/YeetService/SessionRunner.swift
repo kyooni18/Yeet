@@ -1,11 +1,13 @@
 import Foundation
 import YeetCore
 
-/// What a run reports while it streams: a chunk of the reply, then how the run ended.
+/// Live text and tool activity, followed by the run outcome.
 public enum RunUpdate: Sendable, Equatable {
     case text(String)
     /// The streamed reply was dropped, so the text shown so far is cleared.
     case discardText
+    /// A transcript snapshot after a tool starts or finishes. Any preceding streamed text is now in the snapshot.
+    case transcript([JSONValue])
     case settled(RunOutcome)
 }
 
@@ -117,6 +119,8 @@ public actor SessionRunner {
         var session = start
         var streamed = ""
         var finalText: String?
+        var roundText = ""
+        var toolCalls: [String: ToolActivity] = [:]
         var failure: String?
         var logFailure: String?
         do {
@@ -130,17 +134,32 @@ public actor SessionRunner {
                     onUpdate(.text(chunk))
                 case .discardText:
                     streamed = ""
+                    roundText = ""
                     onUpdate(.discardText)
                     await logEvent("agent-text-discarded", session.id, token.id, [], failure: &logFailure)
                 case .toolCall(let call):
+                    if !roundText.isEmpty { session.conversation.append(Self.assistantEntry(roundText)) }
+                    roundText = ""
+                    streamed = ""
+                    let activity = ToolActivity(index: session.conversation.count, name: call.name,
+                                                arguments: call.arguments.jsonString)
+                    toolCalls[call.id] = activity
+                    session.conversation.append(activity.entry(status: "running"))
+                    onUpdate(.transcript(session.conversation))
                     let fields = [JSONMember("id", .string(call.id)), JSONMember("name", .string(call.name))]
                     await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
                                    failure: &logFailure)
                 case .toolResult(let result):
+                    if let activity = toolCalls.removeValue(forKey: result.callID) {
+                        session.conversation[activity.index] = activity.entry(
+                            status: result.isError ? "failed" : "completed", output: result.text)
+                        onUpdate(.transcript(session.conversation))
+                    }
                     await logEvent("agent-tool-finished", session.id, token.id, [
                         JSONMember("callId", .string(result.callID)), JSONMember("succeeded", .bool(!result.isError)),
                     ], failure: &logFailure)
-                case .turn(let number, _):
+                case .turn(let number, let response):
+                    roundText = response.message.text
                     await logEvent("agent-model-turn", session.id, token.id, [JSONMember("turn", .integer(Int64(number)))],
                                    failure: &logFailure)
                 case .compacted(let before, let after):
@@ -157,12 +176,11 @@ public actor SessionRunner {
             failure = String(describing: error)
         }
 
-        let reply = finalText ?? streamed
-        if !reply.isEmpty {
-            session.conversation.append(Self.entry("assistant", [
-                JSONMember("content", .string(reply)), JSONMember("toolCalls", .array([])),
-            ]))
+        for activity in toolCalls.values {
+            session.conversation[activity.index] = activity.entry(status: token.isCancelled ? "cancelled" : "interrupted")
         }
+        let reply = finalText ?? streamed
+        if !reply.isEmpty { session.conversation.append(Self.assistantEntry(reply)) }
         if let failure {
             session.conversation.append(Self.entry("system", [JSONMember("content", .string("Run failed: \(failure)"))]))
         }
@@ -190,6 +208,32 @@ public actor SessionRunner {
         }
         runs.release(token)
         onUpdate(.settled(RunOutcome(sessionID: session.id, status: status)))
+    }
+
+    private struct ToolActivity {
+        let index: Int
+        let name: String
+        let arguments: String
+        let entryID = UUID().uuidString.lowercased()
+        let started = ContinuousClock.now
+
+        func entry(status: String, output: String? = nil) -> JSONValue {
+            var fields = [JSONMember("id", .string(entryID)), JSONMember("name", .string(name)),
+                          JSONMember("arguments", .string(arguments)), JSONMember("status", .string(status))]
+            if status != "running" {
+                let duration = started.duration(to: .now).components
+                let milliseconds = duration.seconds * 1_000 + duration.attoseconds / 1_000_000_000_000_000
+                fields.append(JSONMember("durationMs", .integer(milliseconds)))
+            }
+            if let output, !output.isEmpty {
+                fields.append(JSONMember(status == "failed" ? "error" : "result", .string(output)))
+            }
+            return SessionRunner.entry("toolCall", id: entryID, [JSONMember("toolCall", .object(fields))])
+        }
+    }
+
+    private static func assistantEntry(_ text: String) -> JSONValue {
+        entry("assistant", [JSONMember("content", .string(text)), JSONMember("toolCalls", .array([]))])
     }
 
     /// Appends one event to the session's log. A write failure is kept in `failure`, and the run goes on, as in Rust.

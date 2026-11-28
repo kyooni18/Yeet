@@ -32,6 +32,19 @@ struct Counting: Provider {
     func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
 }
 
+private struct UsingTool: Provider {
+    func stream(_ request: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let finished = request.messages.last?.role == .tool
+            let message: Message = finished ? .assistant("Done") : Message(.assistant, parts: [
+                .text("Checking"), .toolCall(ToolCall(id: "call", name: "echo", arguments: ["text": "hello"])),
+            ])
+            continuation.yield(.done(ChatResponse(message: message, finishReason: finished ? .stop : .toolCalls)))
+            continuation.finish()
+        }
+    }
+}
+
 /// The text of one stored conversation entry.
 private func storedText(_ entry: JSONValue) -> String? {
     guard case .string(let text)? = entry["kind"]?["content"] else { return nil }
@@ -98,6 +111,33 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
         #expect(saved.runs.count == 1 && saved.runs[0]["status"] == .string("completed"))
         let events = try await store.readEvents(sessionId: id)
         #expect(events.contains { $0["type"] == .string("agent-model-turn") })
+    }
+
+    @Test func toolActivityStreamsAndSurvivesReload() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let harness = Harness(settings: .init())
+        await harness.register(UsingTool(), as: "mock")
+        await harness.update { $0.defaultModel = "mock/m" }
+        await harness.setTools([Tool("echo") { args in args["text"]?.string ?? "" }])
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config", isDirectory: true))
+        let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
+        let (updates, continuation) = AsyncStream<RunUpdate>.makeStream()
+        let id = try await runner.start("Try it") { continuation.yield($0) }
+        var calls: [JSONValue] = []
+        for await update in updates {
+            if case .settled = update { break }
+            if case .transcript(let entries) = update, let call = entries.last?["kind"]?["toolCall"] {
+                calls.append(call)
+            }
+        }
+        #expect(calls.map { $0["status"] } == [.string("running"), .string("completed")])
+        let saved = try await store.load(id)
+        #expect(saved.conversation.compactMap(storedText) == ["Try it", "Checking", "Done"])
+        #expect(saved.conversation.compactMap { $0["kind"]?["toolCall"] } == Array(calls.suffix(1)))
+        #expect(calls.last?["result"] == .string("hello"))
     }
 
     /// A follow-up writes into the same session, and the model reads the earlier turns before the new prompt.

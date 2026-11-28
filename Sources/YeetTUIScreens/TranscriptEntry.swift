@@ -183,7 +183,7 @@ public struct TranscriptEntry: Equatable, Sendable {
         let bare = (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
         switch bare {
         case "run_shell":
-            return field(["command"]) ?? nonEmptyDetail
+            return field(["command", "executable"]) ?? nonEmptyDetail
         case "apply_file_edits":
             let files = editedFiles(arguments: arguments, result: result)
             guard let first = files.first else { return fallback() }
@@ -499,14 +499,26 @@ public struct TranscriptEntry: Equatable, Sendable {
         var sections: [ToolDetail] = []
         switch bare {
         case "run_shell":
-            if let command = argument(arguments, ["command"]) {
+            let output = toolArguments(result)
+            if let command = argument(output, ["command"]) ?? argument(arguments, ["command", "executable"]) {
                 sections.append(ToolDetail(title: "Command", content: command, monospaced: true))
             }
-            if let cwd = argument(arguments, ["workingDirectory", "working_directory", "cwd"]) {
+            if let cwd = argument(output, ["workingDirectory"]) ?? argument(arguments, ["workingDirectory", "working_directory", "cwd"]) {
                 sections.append(ToolDetail(title: "Working directory", content: cwd, monospaced: true))
             }
-            if let output = trimmedText(result) {
-                sections.append(ToolDetail(title: "Output", content: output, monospaced: true))
+            if case .integer(let code)? = output?["exitCode"] {
+                sections.append(ToolDetail(title: "Exit code", content: String(code), isError: code != 0))
+            }
+            for (key, title) in [("stdout", "Standard output"), ("stderr", "Standard error")] {
+                if let text = string(output?[key]), !text.isEmpty {
+                    sections.append(ToolDetail(title: title, content: text, monospaced: true, isError: key == "stderr"))
+                }
+            }
+            if let job = argument(output, ["jobId"]) {
+                sections.append(ToolDetail(title: "Shell job", content: job, monospaced: true))
+            }
+            if let hint = argument(output, ["hint"]) {
+                sections.append(ToolDetail(title: "Next step", content: hint))
             }
         case "apply_file_edits":
             let files = editedFiles(arguments: arguments, result: result)
@@ -525,7 +537,9 @@ public struct TranscriptEntry: Equatable, Sendable {
         if !raw.isEmpty, raw != "{}", !sections.contains(where: { $0.title == "Input" }) {
             sections.append(ToolDetail(title: "Input", content: input, monospaced: true))
         }
-        if let output = trimmedText(result), !sections.contains(where: { trimmedText($0.content) == output }) {
+        // Shell JSON already has dedicated fields above; don't repeat it (and its output) as escaped text.
+        let structuredShell = bare == "run_shell" && toolArguments(result) != nil && !sections.isEmpty
+        if let output = trimmedText(result), !structuredShell, !sections.contains(where: { trimmedText($0.content) == output }) {
             sections.append(ToolDetail(title: "Output", content: output, monospaced: true))
         }
         if let error = trimmedText(error) {

@@ -6,6 +6,7 @@ import Foundation
 public struct WelcomeScreen: Equatable, Sendable {
     /// The composer's text, which the caller sends as a new conversation.
     public private(set) var draft = ComposerDraft()
+    private var suggestions = CommandSuggestions()
     /// The prompt the user asked to send. The caller takes it with `takeSubmitRequest`, and clears the draft once the run starts.
     public private(set) var submitRequest: String?
     /// A one-line message in the status row, such as why the last send did not start. Nil shows the location and the clock.
@@ -20,6 +21,7 @@ public struct WelcomeScreen: Equatable, Sendable {
 
     /// Reads one key into the composer. Enter queues the trimmed prompt when the draft has text.
     public mutating func handle(_ key: ScreenKey) {
+        if suggestions.handle(key, draft: &draft) { return }
         if let prompt = ComposerRow.edit(key, draft: &draft) {
             submitRequest = prompt
         }
@@ -34,6 +36,7 @@ public struct WelcomeScreen: Equatable, Sendable {
     /// Empties the composer, once the prompt it held has started a run.
     public mutating func clearDraft() {
         draft = ComposerDraft()
+        suggestions = CommandSuggestions()
     }
 
     /// The welcome canvas for a `width` by `height` terminal: the tab row `tabs` draws, the wordmark, the composer, and the
@@ -48,6 +51,9 @@ public struct WelcomeScreen: Equatable, Sendable {
         drawWordmark(into: &canvas, top: 1, height: max(0, height - 5), width: width, column: column)
         ComposerRow.drawInput(
             into: &canvas, row: height - 3, width: width, anchor: column.x + 1, draft: draft, placeholder: nil)
+        let input = ComposerRow.layout(width: width, anchor: column.x + 1)
+        suggestions.draw(into: &canvas, above: height - 3, column: input.textColumn,
+                         width: input.room, draft: draft)
         WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
         return canvas
     }

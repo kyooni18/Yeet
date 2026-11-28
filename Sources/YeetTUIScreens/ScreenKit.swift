@@ -50,6 +50,7 @@ public enum ScreenKey: Equatable, Sendable {
     case character(Character)
     case up, down, left, right
     case pageUp, pageDown, home, end
+    case wheelUp, wheelDown, latest
     case enter, tab, escape, backspace
     /// Ctrl-u: a modal clears its form text or its search.
     case clearLine
