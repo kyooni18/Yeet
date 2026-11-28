@@ -30,6 +30,22 @@ enum Compaction {
         return Int((bytes / 3.2).rounded(.up))
     }
 
+    /// UTF-8 bytes of the text, tool calls and tool results in `messages`: the request size the rollover counters track.
+    static func requestBytes(_ messages: [Message]) -> Int {
+        var bytes = 0
+        for m in messages {
+            for p in m.parts {
+                switch p {
+                case .text(let t): bytes += t.utf8.count
+                case .toolCall(let c): bytes += c.name.utf8.count + c.arguments.jsonString.utf8.count
+                case .toolResult(let r): bytes += r.text.utf8.count
+                case .media, .reasoning: break
+                }
+            }
+        }
+        return bytes
+    }
+
     /// Index where the kept tail starts: a `.user` message so tool call/result pairs are never split.
     static func splitIndex(_ messages: [Message], keepRecent: Int) -> Int? {
         var k = messages.count

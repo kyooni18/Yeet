@@ -31,6 +31,12 @@ public actor Harness {
         public var keepRecentTokens: Int = 6_000
         /// "provider/model" for summaries (default: the run's model).
         public var compactModel: String?
+        /// Context budgets (Yeet `ContextSettings`). A run rolls over, compacting the replayed window, once it reaches
+        /// the proactive threshold of the rollover budget. Defaults match Yeet's project settings.
+        public var context = ContextSettings()
+        /// Context window per "provider/model" (Yeet `config.json` `contextLengths`; `contextLengthOverrides` win). Missing
+        /// models use `context.unknownModelTokens`.
+        public var contextWindows: [String: UInt64] = [:]
         /// USD per 1M tokens keyed by "provider/model", for `estimatedCostUSD`.
         public var pricing: [String: Pricing] = [:]
         /// OpenAI-compatible endpoints, keyed by provider id (Yeet `config.json` "providers").
@@ -162,6 +168,11 @@ public actor Harness {
             if let v = o["compactAtTokens"] as? Int { s.compactAtTokens = v }
             if let v = o["keepRecentTokens"] as? Int { s.keepRecentTokens = v }
             if let v = o["compactModel"] as? String { s.compactModel = v }
+            for key in ["contextLengths", "contextLengthOverrides"] {
+                for (model, value) in (o[key] as? [String: Any]) ?? [:] {
+                    if let n = value as? Int, n > 0 { s.contextWindows[model] = UInt64(n) }
+                }
+            }
             if let p = o["pricing"] {
                 let c = try JSONDecoder().decode([String: Pricing].self, from: JSONSerialization.data(withJSONObject: p))
                 s.pricing.merge(c) { $1 }
@@ -327,13 +338,26 @@ public actor Harness {
         var turn = 0
         var markupRepairs = 0
         var pendingNote: Message?
+        // Rollover: a compaction replaces the replayed window, so each one counts as a rollover. Budgets come from
+        // the settings this run started with.
+        var budget = LoopBudget()
+        let rolloverBudget = ContextBudget.rollover(capacity: s.contextWindows[modelId], policy: s.context)
         while true {
             try Task.checkCancellation()
             turn += 1
-            if let limit = s.compactAtTokens, max(Compaction.estimate(messages), lastInput) > limit {
+            var requestBytes = Compaction.requestBytes(messages)
+            budget.observeRequest(bytes: requestBytes)
+            let estimated = max(Compaction.estimate(messages), lastInput)
+            let rolloverDue = budget.proactiveRolloverReason(requestBytes: requestBytes,
+                                                             estimatedContextTokens: UInt64(estimated),
+                                                             rolloverBudget: rolloverBudget) != nil
+            if rolloverDue || (s.compactAtTokens.map { estimated > $0 } ?? false) {
                 if let c = try await compact(messages, model: modelId) {
                     out.yield(.compacted(beforeTokens: c.before, afterTokens: c.after))
                     messages = c.messages; lastInput = 0
+                    budget.recordRollover()
+                    requestBytes = Compaction.requestBytes(messages)
+                    budget.observeRequest(bytes: requestBytes)
                 }
             }
             var wire = messages
@@ -357,6 +381,7 @@ public actor Harness {
             }
             guard let r = response else { throw GenericAIError.noResponse }
             usage += r.usage; record(r.usage, modelId); lastInput = r.usage.inputTokens
+            budget.observeUsage(r.usage)
             finish = r.finishReason
             messages.append(r.message)
             out.yield(.turn(turn, r))
