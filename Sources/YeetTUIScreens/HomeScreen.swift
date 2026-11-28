@@ -77,7 +77,14 @@ public struct HomeScreen: Equatable, Sendable {
     /// The sessions with a live run. The rail marks each one with `●`, as the Rust recent list marks a running session.
     public var runningSessionIDs: Set<String> = []
     /// The session the session tab shows. The tab shows its saved title, or "New conversation" when it has none.
-    public var sessionTabID: String?
+    public var sessionTabID: String? {
+        didSet { sessionTabClosed = false }
+    }
+    /// Whether Ctrl+W has closed the session tab. Rust removes the tab but keeps the session current, so the rail and the
+    /// picker still mark it.
+    public var sessionTabClosed = false
+    /// The model the composer's footer names: the last session's model, or empty for auto, as Rust's active model reads.
+    public var activeModel = ""
     /// The git state of the workspace, or nil before it has been read. A read that failed carries git's own message.
     public private(set) var git: GitSnapshot?
     /// Whether `r` asked for a fresh git read. The caller takes it with `takeRefreshRequest`, which clears it.
@@ -235,7 +242,7 @@ public struct HomeScreen: Equatable, Sendable {
             selected = kept
         } else {
             let list = targets
-            selected = list.isEmpty ? nil : list[min(previous.index ?? 0, list.count - 1)]
+            selected = list.first
         }
     }
 
@@ -564,6 +571,11 @@ public struct HomeScreen: Equatable, Sendable {
         return "\(branch) · \(status)"
     }
 
+    /// The session tab's title in the tab row, or nil once Ctrl+W has closed it.
+    public var sessionTabStrip: String? {
+        sessionTabClosed ? nil : sessionTabTitle
+    }
+
     /// The title on the session tab: the saved title of the session it shows, or "New conversation" when there is none.
     public var sessionTabTitle: String {
         if let id = sessionTabID, let title = sessions.first(where: { $0.id == id })?.title, !title.isEmpty {
@@ -582,7 +594,7 @@ public struct HomeScreen: Equatable, Sendable {
     /// The tab row: the Home tab, the session tab, the Files tab when it is open, then one tab per open diff. Home is the active tab.
     private func drawTabs(into canvas: inout ScreenCanvas, width: Int, diffTitles: [String], hasFiles: Bool) {
         let tabs = WorkbenchChrome.tabs(
-            sessionTitle: sessionTabTitle, diffTitles: diffTitles, active: .home, hasFiles: hasFiles)
+            sessionTitle: sessionTabStrip, diffTitles: diffTitles, active: .home, hasFiles: hasFiles)
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
     }
 
@@ -805,7 +817,7 @@ public struct HomeScreen: Equatable, Sendable {
         let anchor = origin + ComposerRow.homeAnchor(width: width)
         if !session {
             let layout = ComposerRow.layout(origin: origin, width: width, anchor: anchor)
-            canvas.write("model: auto  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, origin + width - layout.textColumn))
+            canvas.write("\(activeModel.isEmpty ? "model: auto" : activeModel)  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, origin + width - layout.textColumn))
         }
         // The Rust composer draws its prompt one row under the model line, and a third row beneath it once it is three rows tall.
         let promptRow = session ? row : row + (height >= 3 ? 2 : 1)

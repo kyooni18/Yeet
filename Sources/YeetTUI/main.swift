@@ -102,6 +102,7 @@ func tabKey(_ code: Int32) -> TabKey? {
                  storedMessageCount: Int, updatedAt: SessionTimestamp?, sidebar: [SidebarSession]) async -> SessionScreen {
     do {
         let stored = try await store.load(id)
+        if !stored.model.isEmpty { home.activeModel = stored.model }
         // A session outside this workspace's list is named by its first prompt in the tab row and the header, as the Rust
         // conversation title names it. A listed session keeps its title.
         let listed = sessions.contains { $0.id == id }
@@ -207,12 +208,12 @@ func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], active
     } else if let index = activeDiff, diffs.indices.contains(index) {
         // A diff fills the terminal under the same tab row as Home.
         let tabs = WorkbenchChrome.tabs(
-            sessionTitle: home.sessionTabTitle, diffTitles: diffs.map(\.title), active: .diff(index), hasFiles: hasFiles)
+            sessionTitle: home.sessionTabStrip, diffTitles: diffs.map(\.title), active: .diff(index), hasFiles: hasFiles)
         paint(diffs[index].canvas(width: cols, height: rows, now: Date(), tabs: tabs), rows: rows)
     } else if filesShown, let files {
         // The Files browser fills the terminal under the same tab row as Home.
         let tabs = WorkbenchChrome.tabs(
-            sessionTitle: home.sessionTabTitle, diffTitles: diffs.map(\.title), active: .files, hasFiles: true)
+            sessionTitle: home.sessionTabStrip, diffTitles: diffs.map(\.title), active: .files, hasFiles: true)
         paint(files.canvas(width: cols, height: rows, now: Date(), tabs: tabs, location: home.location), rows: rows)
     } else if welcome {
         // The session tab with no conversation yet shows the wordmark over the composer.
@@ -410,6 +411,7 @@ loop: while true {
                 // Ctrl-W on the session tab returns to Home, as Rust does; the session tab itself stays in the strip.
                 if case .session = place {
                     next = .home
+                    home.sessionTabClosed = true
                 } else {
                     next = TabOrder.focusAfterClosing(place, hasSession: true, diffCount: diffs.count, hasFiles: files != nil)
                     if case .diff(let index) = place {

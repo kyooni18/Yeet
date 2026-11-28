@@ -56,12 +56,13 @@ public enum WorkbenchChrome {
 
     /// The tabs in the order the row shows them: Home, the session tab, the Files tab when it is open, then one tab per open diff.
     public static func tabs(
-        sessionTitle: String, diffTitles: [String], active: ActiveTab, hasFiles: Bool = false
+        sessionTitle: String?, diffTitles: [String], active: ActiveTab, hasFiles: Bool = false
     ) -> [WorkbenchTab] {
-        var tabs = [
-            WorkbenchTab(kind: .home, title: "Home", isActive: active == .home),
-            WorkbenchTab(kind: .session, title: sessionTitle, isActive: active == .session),
-        ]
+        // A nil session title is a closed session tab, which Rust removes from the row.
+        var tabs = [WorkbenchTab(kind: .home, title: "Home", isActive: active == .home)]
+        if let sessionTitle {
+            tabs.append(WorkbenchTab(kind: .session, title: sessionTitle, isActive: active == .session))
+        }
         if hasFiles {
             tabs.append(WorkbenchTab(kind: .files, title: "Files", isActive: active == .files))
         }
