@@ -83,8 +83,10 @@ public struct HomeScreen: Equatable, Sendable {
     /// Whether Ctrl+W has closed the session tab. Rust removes the tab but keeps the session current, so the rail and the
     /// picker still mark it.
     public var sessionTabClosed = false
-    /// The model the composer's footer names: the last session's model, or empty for auto, as Rust's active model reads.
+    /// The model the composer's footer names: the configured model or the last session's, or empty for auto, as Rust's active model reads.
     public var activeModel = ""
+    /// The reasoning level the composer's footer names, or empty for auto.
+    public var activeReasoning = ""
     /// The git state of the workspace, or nil before it has been read. A read that failed carries git's own message.
     public private(set) var git: GitSnapshot?
     /// Whether `r` asked for a fresh git read. The caller takes it with `takeRefreshRequest`, which clears it.
@@ -390,6 +392,8 @@ public struct HomeScreen: Equatable, Sendable {
             case .session(let id):
                 append(view.target, title: sessions.first { $0.id == id }?.title ?? "", age: view.elapsed(now: now),
                        running: runningSessionIDs.contains(id))
+            case .currentSession:
+                append(view.target, title: Self.currentSessionTitle, age: view.elapsed(now: now))
             case .diff(let path):
                 append(view.target, title: path, age: view.elapsed(now: now))
             }
@@ -653,6 +657,9 @@ public struct HomeScreen: Equatable, Sendable {
         }
     }
 
+    /// The title of the recent view for a session that has no id yet, as Rust names it.
+    static let currentSessionTitle = "Current session"
+
     /// One recent view: the icon of its kind at column 2, its title at column 5, and the elapsed time of its visit at the right
     /// edge. The highlight covers the row.
     private func drawRecentRow(
@@ -665,6 +672,9 @@ public struct HomeScreen: Equatable, Sendable {
         case .session(let id):
             icon = WorkbenchChrome.sessionIcon
             title = sessions.first { $0.id == id }?.title ?? ""
+        case .currentSession:
+            icon = WorkbenchChrome.sessionIcon
+            title = Self.currentSessionTitle
         case .diff(let path):
             icon = WorkbenchChrome.diffIcon
             title = path
@@ -817,7 +827,7 @@ public struct HomeScreen: Equatable, Sendable {
         let anchor = origin + ComposerRow.homeAnchor(width: width)
         if !session {
             let layout = ComposerRow.layout(origin: origin, width: width, anchor: anchor)
-            canvas.write("\(activeModel.isEmpty ? "model: auto" : activeModel)  ·  reasoning: auto", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, origin + width - layout.textColumn))
+            canvas.write("\(activeModel.isEmpty ? "model: auto" : activeModel)  ·  reasoning: \(activeReasoning.isEmpty ? "auto" : activeReasoning)", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, origin + width - layout.textColumn))
         }
         // The Rust composer draws its prompt one row under the model line, and a third row beneath it once it is three rows tall.
         let promptRow = session ? row : row + (height >= 3 ? 2 : 1)

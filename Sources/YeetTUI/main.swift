@@ -250,6 +250,11 @@ let homeWorkspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPat
 var home = HomeScreen(
     workspace: homeWorkspace, sessions: sessions, loadError: loadError,
     git: GitSnapshot.load(workspace: homeWorkspace))
+// The composer names the configured model and reasoning level, as the Rust service's startup reads them from config.json.
+if let config = try? ConfigStore() {
+    home.activeModel = (try? config.model()) ?? ""
+    home.activeReasoning = (try? config.reasoningLevel()) ?? ""
+}
 var session: SessionScreen?
 var live: LiveRun?
 /// The diff tabs in the order the tab row shows them, and the one shown in place of Home, when there is one.
@@ -259,6 +264,11 @@ var activeDiff: Int?
 var welcomeTab = false
 /// The session or diff last recorded as visited, so a view is recorded once per visit rather than once per key.
 var observed: RecentView.Target?
+/// Whether a session has been shown in this run. Rust has no current session until the first one opens, so that first
+/// open records "Current session" before the session itself.
+var sessionShown = false
+/// The whole second of the last idle redraw, so the screen redraws once a second while nothing else changes.
+var lastTickSecond = 0
 /// The Files tab, opened by `/files` on the Home composer, and whether it is the view on screen.
 var files: FilesScreen?
 var filesShown = false
@@ -310,7 +320,12 @@ loop: while true {
     let code = yeet_tui_read_key(50)
     switch code {
     case -1:
-        break
+        // Rust redraws every tick, so the ages in the activity list count up while the screen is idle.
+        let second = Int(Date().timeIntervalSince1970)
+        if second != lastTickSecond {
+            lastTickSecond = second
+            redrawHome()
+        }
     case 3: // Ctrl-C stops a live reply, and quits when nothing is running.
         if runner.isBusy {
             runner.cancel()
@@ -574,8 +589,12 @@ loop: while true {
     }
     if shown != observed {
         if let shown {
+            if case .session = shown, !sessionShown {
+                home.visit(.currentSession, at: Date())
+            }
             home.visit(shown, at: Date())
         }
+        if case .session = shown { sessionShown = true }
         observed = shown
         dirty = true
     }

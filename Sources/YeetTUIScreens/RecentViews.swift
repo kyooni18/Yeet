@@ -5,6 +5,9 @@ import Foundation
 public struct RecentView: Equatable, Sendable {
     public enum Target: Equatable, Sendable {
         case session(String)
+        /// The session tab before the session has an id, titled "Current session", as Rust records it when the Home is hidden
+        /// and no session is current yet.
+        case currentSession
         /// A changed file's path relative to the git root, shown as a diff.
         case diff(String)
     }
