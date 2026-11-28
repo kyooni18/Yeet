@@ -102,6 +102,8 @@ public actor Harness {
     public private(set) var settingsError: Error?
     /// Registry of shell jobs started by the built-in `run_shell` tool (set by `useBuiltinTools`).
     public internal(set) var shellJobs: ShellJobs?
+    /// Asks the user about outside-workspace paths and restricted commands from the built-in tools; the interface answers `pending`.
+    public nonisolated let permissions = PermissionBroker()
     /// Cumulative usage of every model call made through this harness (including compaction calls).
     public private(set) var usage = Usage.zero
     public private(set) var usageByModel: [String: Usage] = [:]

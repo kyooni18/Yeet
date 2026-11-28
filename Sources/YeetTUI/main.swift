@@ -10,7 +10,8 @@ import YeetTUIScreens
 // PageUp/PageDown scroll the transcript, and `i` or Tab writes a follow-up. Esc returns from a diff or the Files tab to the
 // session tab. Ctrl-N starts a new conversation, `≥` and `≤` cycle the tabs, `˘` and `¯` move a diff tab, and Ctrl-W closes the
 // tab shown, where the session tab stays. Ctrl-C stops a reply that is streaming and quits otherwise, and a resize redraws. A
-// failure to list the sessions shows as the notice of the welcome.
+// failure to list the sessions shows as the notice of the welcome. A tool that needs leave to act outside the project, or to run
+// a restricted command, opens a permission prompt over the tab: `y` allows it once, `a` for the session, and `n` or Esc refuses.
 let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath()
 // The workspace shows as the shell reports it, as the Rust status row does, while the store keys sessions by the resolved path.
 let shownWorkspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -20,6 +21,8 @@ let store = SessionStore(configDirectory: configDirectory)
 let harness = Harness(settingsDirectory: configDirectory)
 // The built-in tools run in the workspace, as the Rust service offers them. The shell reads the saved sandbox policy per call.
 await harness.useBuiltinTools(Workspace(root: workspace))
+// The interface answers the permission requests the tools make; a headless run refuses them at once.
+harness.permissions.isAnswerable = true
 let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
 let mailbox = RunMailbox()
 // The harness creates the workspace's project settings when it starts, as the Rust service does.
@@ -175,8 +178,19 @@ var settings: SettingsDialog?
 var permissions: PermissionsDialog?
 /// The Capabilities dialog that `/capabilities` opens, over the Settings dialog when Settings opened it.
 var capabilities: CapabilitiesDialog?
+/// The permission prompt for the oldest request the tools wait on. The loop shows it as the request arrives.
+var permissionPrompt: PermissionPromptDialog?
 var notice: String? = loadError.map { "Sessions did not load: \($0)" }
 var lastTickSecond = 0
+
+/// Shows the oldest request still waiting as the permission prompt, or clears the prompt when none waits. Returns true when the
+/// prompt changed, so the caller redraws.
+@MainActor func syncPermissionPrompt() -> Bool {
+    let pending = harness.permissions.pending
+    guard pending?.id != permissionPrompt?.request.id else { return false }
+    permissionPrompt = pending.map { PermissionPromptDialog(request: $0) }
+    return true
+}
 
 /// The sessions the sidebar lists beside session `id`: the others, most recently updated first, up to four.
 @MainActor func sidebarEntries(excluding id: String) -> [SidebarSession] {
@@ -556,7 +570,9 @@ struct SettingsFailure: Error, CustomStringConvertible {
     settings?.draw(into: &canvas)
     permissions?.draw(into: &canvas)
     capabilities?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil {
+    // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
+    permissionPrompt?.draw(into: &canvas)
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || permissionPrompt != nil {
         caret = nil
     }
     paint(canvas, rows: rows)
@@ -571,6 +587,14 @@ struct SettingsFailure: Error, CustomStringConvertible {
 /// Handles one key that the loop did not take as a run update, a tick or a resize. Modal dialogs take the keys first, then the
 /// tab keys, then the tab shown.
 @MainActor func handleKey(_ code: Int32) async -> LoopFlow {
+    // The permission prompt takes every key while a tool waits on it.
+    if let prompt = permissionPrompt {
+        if let key = modalKey(code), let decision = prompt.handle(key) {
+            harness.permissions.resolve(prompt.request.id, decision)
+        }
+        _ = syncPermissionPrompt()
+        return .keep
+    }
     if var open = manager {
         guard let key = modalKey(code) else { return .keep }
         let outcome = open.handle(key, currentSessionID: session?.sessionID)
@@ -746,7 +770,7 @@ loop: while true {
     for update in updates {
         await apply(update)
     }
-    if !updates.isEmpty {
+    if !updates.isEmpty || syncPermissionPrompt() {
         redraw()
     }
     // A read with no key in time returns -1, so the loop comes back here to pick up run updates.

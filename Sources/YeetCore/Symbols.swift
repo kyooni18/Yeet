@@ -168,7 +168,7 @@ extension BuiltinTools {
         Tool("outline", "List a source file's declarations (functions, types, methods, …) with line numbers and signatures; cheaper than reading the whole file. Works for Rust, Swift, TypeScript/JavaScript, Python, Go, Java/Kotlin/C#/Scala, C/C++/Objective-C, Ruby and PHP.",
              parameters: .object(["path": .string("File path")])) { (a: JSON) in
             let req = a["path"]?.string ?? ""
-            let url = try ws.resolve(req)
+            let url = try await ws.resolveAccess(req, reason: "The model wants to outline \(req), which is outside the workspace.")
             guard Symbols.supports(url.path) else { return "\(req): no symbols (outline supports Rust, Swift, TypeScript, JavaScript, Python, Go, Java/Kotlin/C#, C/C++, Ruby, PHP); use read_file." }
             let source = FileKit.normalize(try Data(contentsOf: url))
             let syms = Symbols.outline(path: url.path, source: source)
@@ -182,7 +182,7 @@ extension BuiltinTools {
              parameters: .object(["name": .string("A single identifier"), "path": .optional(.string("Directory or file, default workspace root"))])) { (a: JSON) in
             let name = (a["name"]?.string ?? "").trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }) else { throw FileKit.Err("find_symbol name must be a single identifier") }
-            let base = try ws.resolve(a["path"]?.string ?? ".")
+            let base = try await ws.resolveAccess(a["path"]?.string ?? ".", reason: "The model wants to search symbols outside the workspace.")
             var files: [URL] = []
             func collect(_ u: URL) {
                 if FileKit.isLink(u) { return }

@@ -15,6 +15,8 @@ public struct Workspace: Sendable {
     /// nil ⇒ restricted commands are refused. Set `enforceShellPolicy = false` to disable the classifier.
     public var approveRestricted: (@Sendable (_ command: String, _ operation: String) async -> Bool)?
     public var enforceShellPolicy = true
+    /// Asks the user about paths outside the workspace and restricted commands when `approveRestricted` is nil. nil refuses them.
+    public var permissions: PermissionBroker?
     /// `.allowlist` ⇒ approval for anything not recognised as read-only inspection (stricter than Yeet's denylist).
     public var shellPolicyMode: ShellPolicy.Mode = .denylist
     func requiresApproval(_ command: String) -> String? {
@@ -46,19 +48,46 @@ public struct Workspace: Sendable {
 
     /// Resolves a model-supplied path (absolute or workspace-relative); symlinks are resolved so they cannot escape.
     func resolve(_ path: String, forWrite: Bool = false) throws -> URL {
+        let url = resolvedLocation(path)
+        guard PathRules.isInside(url.path, root: root.path, style: PathRules.native) else { throw Denied(description: "Path escapes workspace root: \(path)") }
+        try checkWritable(url, path: path, forWrite: forWrite)
+        return url
+    }
+
+    /// Like `resolve`, but a path outside the workspace is allowed once the user approves it, as Yeet asks before an
+    /// outside-context access. An unlimited or auto-approving sandbox policy allows it without asking.
+    func resolveAccess(_ path: String, forWrite: Bool = false, reason: String = "The model requested access outside the workspace.") async throws -> URL {
+        let url = resolvedLocation(path)
+        if PathRules.isInside(url.path, root: root.path, style: PathRules.native) {
+            try checkWritable(url, path: path, forWrite: forWrite)
+            return url
+        }
+        guard let broker = permissions else { throw Denied(description: "Path escapes workspace root: \(path)") }
+        let policy = try shellPolicy()
+        if policy.mode == .unlimited || policy.autoApprove { return url }
+        let operation = forWrite ? "outside-context file write" : "outside-context file read"
+        guard await broker.request(kind: "file", target: path, operation: operation, reason: reason) else {
+            throw Denied(description: "User denied \(operation): \(path)")
+        }
+        return url
+    }
+
+    /// The path as the filesystem names it, with symlinks resolved on the existing part; no containment check.
+    private func resolvedLocation(_ path: String) -> URL {
         let raw = PathRules.isAbsolute(path, style: PathRules.native) ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
         var existing = raw.standardizedFileURL
         var tail: [String] = []
         while !FileManager.default.fileExists(atPath: existing.path), existing.path != "/" {
             tail.insert(existing.lastPathComponent, at: 0); existing = existing.deletingLastPathComponent()
         }
-        let url = tail.reduce(Self.canonical(existing)) { $0.appendingPathComponent($1) }
-        guard PathRules.isInside(url.path, root: root.path, style: PathRules.native) else { throw Denied(description: "Path escapes workspace root: \(path)") }
+        return tail.reduce(Self.canonical(existing)) { $0.appendingPathComponent($1) }
+    }
+
+    private func checkWritable(_ url: URL, path: String, forWrite: Bool) throws {
         if forWrite, let rel = PathRules.components(below: root.path, url.path, style: PathRules.native),
            rel.contains(".git") || rel.contains(".yeet") {
             throw Denied(description: "Path is read-only (.git/.yeet): \(path)")
         }
-        return url
     }
 }
 
@@ -175,6 +204,8 @@ extension Harness {
     /// (whole process groups) when the harness is deallocated or `shutdownShellJobs()` is called.
     public func useBuiltinTools(_ workspace: Workspace) {
         shellJobs?.shutdown()
+        var workspace = workspace
+        workspace.permissions = workspace.permissions ?? permissions
         let jobs = ShellJobs(workspace: workspace)
         shellJobs = jobs
         let built = BuiltinTools.all(workspace, jobs: jobs)

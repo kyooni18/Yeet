@@ -40,7 +40,7 @@ enum FileKit {
 extension BuiltinTools {
     // MARK: read_file
 
-    static func readOne(_ ws: Workspace, _ a: JSON) throws -> JSON {
+    static func readOne(_ ws: Workspace, _ a: JSON) async throws -> JSON {
         func pos(_ k: String) throws -> Int? {
             guard let v = a[k] else { return nil }
             guard let n = v.int, n >= 1 else { throw FileKit.Err("\(k) must be a positive integer") }
@@ -52,7 +52,7 @@ extension BuiltinTools {
         if let c = count, c > 480 { throw FileKit.Err("read_file line range is too large") }
         if let r = a["refresh"], r.bool == nil { throw FileKit.Err("refresh must be a boolean; reads always use current contents") }
         guard let path = a["path"]?.string else { throw FileKit.Err("missing string argument path") }
-        let url = try ws.resolve(path)
+        let url = try await ws.resolveAccess(path, reason: "The model wants to read \(path), which is outside the workspace.")
         let data = try Data(contentsOf: url)
         if data.contains(0) { throw FileKit.Err("Binary file: \(url.lastPathComponent)") }
         let text = FileKit.normalize(data), ls = FileKit.lines(text), n = ls.count
@@ -84,15 +84,16 @@ extension BuiltinTools {
                 if ["path", "startLine", "endLine", "lineCount", "refresh"].contains(where: { a[$0] != nil }) { throw FileKit.Err("read_file accepts either path/range fields or requests, not both") }
                 guard let arr = reqs.array, !arr.isEmpty else { throw FileKit.Err("read_file requires path or a non-empty requests array") }
                 guard arr.count <= 8 else { throw FileKit.Err("read_file accepts 1 to 8 batch requests") }
-                let out: [Any] = arr.map { e in
-                    if e.string != nil || e.array != nil || e.int != nil || e.bool != nil { return ["error": "read_file requests must be objects"] as [String: Any] }
-                    if e["requests"] != nil { return ["error": "read_file batch entries must be individual file requests, not nested batches", "path": e["path"]?.string ?? NSNull()] as [String: Any] }
-                    do { return try JSONSerialization.jsonObject(with: Data(try readOne(ws, e).jsonString.utf8)) }
-                    catch { return ["error": "\(error)", "path": e["path"]?.string ?? NSNull()] as [String: Any] }
+                var out: [Any] = []
+                for e in arr {
+                    if e.string != nil || e.array != nil || e.int != nil || e.bool != nil { out.append(["error": "read_file requests must be objects"] as [String: Any]); continue }
+                    if e["requests"] != nil { out.append(["error": "read_file batch entries must be individual file requests, not nested batches", "path": e["path"]?.string ?? NSNull()] as [String: Any]); continue }
+                    do { out.append(try JSONSerialization.jsonObject(with: Data(try await readOne(ws, e).jsonString.utf8))) }
+                    catch { out.append(["error": "\(error)", "path": e["path"]?.string ?? NSNull()] as [String: Any]) }
                 }
                 return JSON(parsing: String(decoding: (try? JSONSerialization.data(withJSONObject: out)) ?? Data("[]".utf8), as: UTF8.self)) ?? .string("[]")
             }
-            return try readOne(ws, a)
+            return try await readOne(ws, a)
         }
     }
 
@@ -103,7 +104,7 @@ extension BuiltinTools {
              parameters: .object(["path": .optional(.string()), "maxResults": .optional(.integer("Default 50, max 500")), "maxDepth": .optional(.integer("Default 2, max 12"))])) { (a: JSON) in
             let p = a["path"]?.string ?? "."
             if FileKit.ignoredComponent(p) { throw FileKit.Err("List path points into generated or internal workspace state.") }
-            let base = try ws.resolve(p)
+            let base = try await ws.resolveAccess(p, reason: "The model wants to list \(p), which is outside the workspace.")
             let maxResults = min(max(a["maxResults"]?.int ?? 50, 1), 500), maxDepth = min(max(a["maxDepth"]?.int ?? 2, 1), 12)
             var out: [[String: Any]] = [], limit = false, depthLimited = false
             func walk(_ dir: URL, _ depth: Int) {
@@ -137,7 +138,7 @@ extension BuiltinTools {
             let re: NSRegularExpression
             do { re = try NSRegularExpression(pattern: isRegex ? query : NSRegularExpression.escapedPattern(for: query), options: opts) }
             catch { throw FileKit.Err("Invalid search regex: \(error.localizedDescription)") }
-            let base = try ws.resolve(p)
+            let base = try await ws.resolveAccess(p, reason: "The model wants to search \(p), which is outside the workspace.")
             var files: [URL] = []
             func collect(_ u: URL) {
                 if FileKit.isLink(u) { return }

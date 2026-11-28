@@ -71,7 +71,10 @@ extension BuiltinTools {
             // Approval gate (direct execution is always "restricted", as in Yeet).
             let op: String? = direct != nil ? "direct process execution" : ws.requiresApproval(command)
             if ws.enforceShellPolicy, let op, !unrestricted, !policy.autoApprove {
-                guard let approve = ws.approveRestricted, await approve(command, op) else { throw err("Command requires approval (\(op)) and was not run.") }
+                let approved: Bool
+                if let approve = ws.approveRestricted { approved = await approve(command, op) }
+                else { approved = await ws.permissions?.request(kind: "shell", target: command, operation: op, reason: "The model wants to run a command that needs approval (\(op)).") ?? false }
+                guard approved else { throw err("Command requires approval (\(op)) and was not run.") }
             }
             // As in Yeet, an approved classified command (such as `git commit`) keeps write access to `.git` and `.yeet`;
             // direct execution and everything else stays protected.
@@ -81,14 +84,16 @@ extension BuiltinTools {
             let requested = a["timeoutSeconds"]?.int ?? 0
             let timeout = requested > 0 ? min(requested, wall) : wall
             // Working directory + leading-cd rewrite.
-            var cwd = try a["workingDirectory"]?.string.map { try ws.resolve($0) } ?? jobs.shellCwd ?? ws.root
+            var cwd: URL
+            if let wd = a["workingDirectory"]?.string { cwd = try await ws.resolveAccess(wd, reason: "The model wants to run a command in \(wd), which is outside the workspace.") }
+            else { cwd = jobs.shellCwd ?? ws.root }
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: cwd.path, isDirectory: &isDir), isDir.boolValue else { throw err("Invalid shell working directory: \(cwd.path)") }
             var cdNote: String?
             if direct == nil, let (target, rest) = splitLeadingCd(command) {
                 let home = NSHomeDirectory()
                 let path = target == "~" || target.hasPrefix("~/") ? home + target.dropFirst() : target.hasPrefix("/") ? target : cwd.appendingPathComponent(target).path
-                if let dir = try? ws.resolve(path), FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue {
+                if let dir = try? await ws.resolveAccess(path, reason: "The model wants to change directory to \(path), which is outside the workspace."), FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue {
                     command = rest
                     if dir.path == Workspace.canonical(cwd).path { cdNote = "Removed a redundant leading cd: commands already start in shellCwd." }
                     else { cdNote = "Moved the leading cd to the working directory (\(dir.path)). Do not prefix cd; set workingDirectory instead, or rely on the directory persisting between calls."; cwd = dir }

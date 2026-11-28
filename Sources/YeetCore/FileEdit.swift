@@ -323,7 +323,7 @@ extension BuiltinTools {
             var pending: [Pending] = [], touched = Set<String>()
             for ch in changes {
                 guard let reqPath = ch["path"]?.string else { throw FileKit.Err("Each change needs its own path: changes:[{path:\"FILE\",edits:[...]}]") }
-                let url = try ws.resolve(reqPath, forWrite: true)
+                let url = try await ws.resolveAccess(reqPath, forWrite: true, reason: "The model wants to change \(reqPath), which is outside the workspace.")
                 let rel = FileKit.rel(ws, url)
                 guard touched.insert(url.path).inserted else { throw FileKit.Err("\(rel) appears in more than one change; combine them into one change.") }
                 let op = ch["fileOp"]?.string == nil ? ch["fileOp"]?["kind"]?.string : nil
@@ -348,7 +348,7 @@ extension BuiltinTools {
                 var dest = url
                 if op == "move" {
                     guard let d = ch["fileOp"]?["destination"]?.string else { throw FileKit.Err("move requires fileOp.destination") }
-                    dest = try ws.resolve(d, forWrite: true)
+                    dest = try await ws.resolveAccess(d, forWrite: true, reason: "The model wants to move a file to \(d), which is outside the workspace.")
                     if FileManager.default.fileExists(atPath: dest.path) { throw FileKit.Err("\(FileKit.rel(ws, dest)) already exists; move needs a free destination.") }
                 }
                 if edits.isEmpty { pending.append(.init(target: dest, remove: url, info: ["path": rel, "operation": "move", "destination": FileKit.rel(ws, dest)])); continue }
