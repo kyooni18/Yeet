@@ -17,7 +17,31 @@ struct Scripted: Provider {
     func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
 }
 
+/// Writes a tool call as plain text until the reissue note arrives, then answers.
+struct MarkupThenAnswer: Provider {
+    func stream(_ r: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { c in
+            let reissued = r.messages.contains { $0.text.contains("plain text") }
+            let text = reissued ? "done" : "<invoke_tool name=\"echo\"><parameter name=\"x\">hi</parameter></invoke_tool>"
+            c.yield(.done(ChatResponse(message: .assistant(text), finishReason: .stop)))
+            c.finish()
+        }
+    }
+    func models() async throws -> [ModelInfo] { [] }
+    func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
+}
+
 @Suite struct HarnessTests {
+    @Test func markupReplyIsReissuedNotKept() async throws {
+        #expect(Harness.hasUnexecutedToolMarkup("<invoke_tool name=\"Bash\"></invoke_tool>"))
+        #expect(!Harness.hasUnexecutedToolMarkup("Use this shape:\n```\n<invoke_tool>\n```\nDone."))
+        let h = Harness(settings: .init())
+        await h.register(MarkupThenAnswer(), as: "mock")
+        let (text, r) = try await h.complete("go", model: "mock/m")
+        #expect(text == "done" && r.turns == 2)
+        #expect(!r.messages.contains { $0.text.contains("<invoke_tool") })
+    }
+
     @Test func toolLoopAndGate() async throws {
         let h = Harness(settings: .init())
         await h.register(Scripted(), as: "mock")

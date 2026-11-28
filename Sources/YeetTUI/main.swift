@@ -357,6 +357,11 @@ loop: while true {
             if let run = live, session?.sessionID == run.sessionID {
                 session?.setStreaming(run.text)
             }
+        case .discardText:
+            live?.text = ""
+            if session?.sessionID == live?.sessionID {
+                session?.setStreaming(nil)
+            }
         case .settled(let outcome):
             live = nil
             if let refreshed = try? await store.list(workspace: workspace) {

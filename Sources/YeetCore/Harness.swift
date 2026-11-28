@@ -57,6 +57,8 @@ public actor Harness {
         case toolResult(ToolResult)
         case turn(Int, ChatResponse)
         case compacted(beforeTokens: Int, afterTokens: Int)
+        /// The streamed text of a reply was not kept; the run reissues the turn or fails.
+        case discardText
         case finished(Result)
     }
 
@@ -71,9 +73,10 @@ public actor Harness {
     public enum ToolDecision: Sendable { case allow, deny(String) }
 
     public enum HarnessError: Error, CustomStringConvertible {
-        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String)
+        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText
         public var description: String {
             switch self {
+            case .toolMarkupAsText: "The model wrote tool calls as plain text instead of issuing them"
             case .noModel: "No model given and no defaultModel configured"
             case .badModel(let m): "Model must use provider/model form, got: \(m)"
             case .unknownProvider(let p): "Unknown provider: \(p)"
@@ -293,6 +296,18 @@ public actor Harness {
         return (out, Compaction.estimate(messages), Compaction.estimate(out))
     }
 
+    /// Detects tool-call markup written as plain text outside code fences. Such text never runs as a tool call.
+    static func hasUnexecutedToolMarkup(_ text: String) -> Bool {
+        var prose = ""
+        var inFence = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { inFence.toggle(); continue }
+            if !inFence { prose += line; prose += "\n" }
+        }
+        return ["<invoke_tool", "<invoke name=", "<function_calls>", "<tool_call>", "<parameter name="]
+            .contains { prose.contains($0) }
+    }
+
     private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
                       _ turns: Int?, _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
         let s = settings
@@ -308,6 +323,8 @@ public actor Harness {
         var lastInput = 0
         let providerId = String(modelId[..<modelId.firstIndex(of: "/")!])
         var turn = 0
+        var markupRepairs = 0
+        var pendingNote: Message?
         while turn < limit {
             try Task.checkCancellation()
             turn += 1
@@ -319,6 +336,7 @@ public actor Harness {
             }
             var wire = messages
             if let p = prepare { wire = await p(wire) }
+            if let note = pendingNote { wire.append(note); pendingNote = nil }
             if let sys, !sys.isEmpty { wire.insert(.system(sys), at: 0) }
             var req = ChatRequest(model: name, messages: wire, tools: box.tools, toolChoice: box.tools.isEmpty ? nil : choice,
                                   maxTokens: s.maxTokens, temperature: s.temperature)
@@ -341,6 +359,15 @@ public actor Harness {
             messages.append(r.message)
             out.yield(.turn(turn, r))
             let calls = r.message.toolCalls
+            if calls.isEmpty, Self.hasUnexecutedToolMarkup(r.message.text) {
+                // Tool calls written as text never ran, so the reply is dropped rather than kept as an answer.
+                messages.removeLast()
+                out.yield(.discardText)
+                guard markupRepairs < 1 else { throw HarnessError.toolMarkupAsText }
+                markupRepairs += 1
+                pendingNote = .user("Your previous reply wrote tool calls and their results as plain text. Nothing ran. Issue each tool call through the tool-calling interface, and do not write tool output yourself.")
+                continue
+            }
             if calls.isEmpty { return Result(messages: messages, usage: usage, turns: turn, finishReason: finish, hitTurnLimit: false) }
             let gate = toolGate
             let results = await withTaskGroup(of: (Int, ToolResult).self) { g in

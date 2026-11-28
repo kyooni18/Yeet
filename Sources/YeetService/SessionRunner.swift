@@ -4,6 +4,8 @@ import YeetCore
 /// What a run reports while it streams: a chunk of the reply, then how the run ended.
 public enum RunUpdate: Sendable, Equatable {
     case text(String)
+    /// The streamed reply was dropped, so the text shown so far is cleared.
+    case discardText
     case settled(RunOutcome)
 }
 
@@ -121,6 +123,9 @@ public actor SessionRunner {
                 case .text(let chunk):
                     streamed += chunk
                     onUpdate(.text(chunk))
+                case .discardText:
+                    streamed = ""
+                    onUpdate(.discardText)
                 case .finished(let result):
                     finalText = result.messages.last(where: { $0.role == .assistant })?.text
                 default:
