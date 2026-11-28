@@ -93,7 +93,7 @@ public struct WebBackendSettings: Equatable, Sendable {
     }
 }
 
-public struct ContextSettings: Equatable, Sendable {
+public struct ContextSettings: Equatable, Sendable, Codable {
     /// Explicit working-set cap in tokens. `nil` omits the key.
     public var workingSetTokens: UInt64?
     public var unknownModelTokens: UInt64 = 32_768
