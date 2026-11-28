@@ -762,6 +762,33 @@ pub(super) fn recover_text_tool_calls(text: &str) -> Vec<ToolCall> {
         .collect()
 }
 
+/// Detects tool-call markup written as plain text outside code fences. Such
+/// text never runs as a tool call, so a turn containing it must not finish as
+/// an answer.
+pub(super) fn has_unexecuted_tool_markup(text: &str) -> bool {
+    let mut prose = String::with_capacity(text.len());
+    let mut in_fence = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if !in_fence {
+            prose.push_str(line);
+            prose.push('\n');
+        }
+    }
+    [
+        "<invoke_tool",
+        "<invoke name=",
+        "<function_calls>",
+        "<tool_call>",
+        "<parameter name=",
+    ]
+    .iter()
+    .any(|marker| prose.contains(marker))
+}
+
 /// Parses one JSON or XML-like textual tool-call block.
 fn parse_text_tool_call_block(block: &str) -> Option<ToolCall> {
     let trimmed = block.trim().trim_matches('`').trim();
@@ -854,6 +881,15 @@ fn tool_call_from_json(value: &Value) -> Option<ToolCall> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_markup_in_prose_is_detected_but_not_in_code_fences() {
+        let fake = "<invoke_tool name=\"Bash\">\n<parameter name=\"command\">date</parameter>\n</invoke_tool>";
+        assert!(has_unexecuted_tool_markup(fake));
+        let quoted = "Use this shape:\n```xml\n<invoke_tool name=\"Bash\"></invoke_tool>\n```\nDone.";
+        assert!(!has_unexecuted_tool_markup(quoted));
+        assert!(!has_unexecuted_tool_markup("Plain answer."));
+    }
 
     #[test]
     fn missing_stream_call_ids_are_unique_across_rounds() {

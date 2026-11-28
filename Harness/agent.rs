@@ -39,7 +39,10 @@ use progress::{tool_execution_succeeded, tool_made_progress};
 use session_controls::{
     bridge_transport_error, goal_retry_delay, retryable_goal_error, wait_for_goal,
 };
-use tool_protocol::{collect_tool_calls, normalize_tool_output_for_model, recover_text_tool_calls};
+use tool_protocol::{
+    collect_tool_calls, has_unexecuted_tool_markup, normalize_tool_output_for_model,
+    recover_text_tool_calls,
+};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -130,6 +133,7 @@ impl AgentCoordinator {
         let mut model_attempts = 0usize;
         let mut tool_rounds = 0usize;
         let mut malformed_repairs = 0usize;
+        let mut markup_repairs = 0usize;
         let mut length_continuations = 0usize;
         let mut workspace_write_generation = self.registry.workspace_write_generation();
         loop {
@@ -276,6 +280,23 @@ impl AgentCoordinator {
                     }
                     calls = recovered;
                 }
+            }
+            if calls.is_empty() && has_unexecuted_tool_markup(&text) {
+                if markup_repairs < TEXT_TOOL_MARKUP_REPAIR_LIMIT {
+                    markup_repairs += 1;
+                    if !emitted_text.is_empty() {
+                        emit(AgentEvent::DiscardAssistantText(std::mem::take(
+                            &mut emitted_text,
+                        )));
+                    }
+                    retry_instruction = Some("Your previous reply wrote tool calls and their results as plain text. Nothing ran. Issue each tool call through the tool-calling interface, and do not write tool output yourself.".into());
+                    emit(AgentEvent::Finished {
+                        reason: finish_reason,
+                        usage: finish_usage,
+                    });
+                    continue;
+                }
+                bail!("model wrote tool calls as plain text instead of issuing them");
             }
             if finish_reason == "error" {
                 if !text.is_empty() {

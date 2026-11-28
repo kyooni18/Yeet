@@ -3,6 +3,9 @@
 use std::time::Duration;
 
 pub(super) const MALFORMED_TOOL_REPAIR_LIMIT: usize = 1;
+/// A turn that writes tool calls as plain text gets this many reissue requests
+/// before the run fails instead of showing the unexecuted calls as an answer.
+pub(super) const TEXT_TOOL_MARKUP_REPAIR_LIMIT: usize = 1;
 pub(super) const LENGTH_CONTINUATION_LIMIT: usize = 1;
 pub(super) const MODEL_ATTEMPT_TIMEOUT_MS: u64 = 15 * 60 * 1_000;
 /// A stream that delivers no event for this long is abandoned and retried.
