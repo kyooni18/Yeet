@@ -20,6 +20,8 @@ public struct FilesScreen: Equatable, Sendable {
     /// The changed files of the workspace's git state, keyed by absolute path, with the porcelain status.
     public private(set) var changes: [String: String]
     public private(set) var branch: String
+    /// The short hash of HEAD, the inspector's Commit row.
+    public private(set) var commit: String
     /// The directories visited, newest first, as the rail's RECENT lists them.
     public private(set) var recent: [String]
     /// The workspace the rail's RECENT names are relative to.
@@ -33,6 +35,7 @@ public struct FilesScreen: Equatable, Sendable {
         self.changes = Dictionary(
             git.changes.map { (git.root + "/" + $0.path, $0.status) }, uniquingKeysWith: { first, _ in first })
         self.branch = git.branch
+        self.commit = git.commit
         self.recent = [workspace]
     }
 
@@ -266,7 +269,7 @@ public struct FilesScreen: Equatable, Sendable {
         let git: [(String, String)] = [
             ("Status", Self.changeLabel(status) + Self.changeStage(status)),
             ("Branch", branch),
-            ("Commit", ""),
+            ("Commit", commit),
         ]
         var lines: [(text: String, style: ScreenLine.Style)] = [
             (" \(icon)  " + ScreenText.fit(entry.name, max(0, width - 5)), .bold),

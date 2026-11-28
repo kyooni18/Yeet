@@ -29,6 +29,8 @@ public struct GitSnapshot: Equatable, Sendable {
     public let workspace: String
     public let root: String
     public let branch: String
+    /// The short hash of HEAD, as the Rust reader shows it. Empty before the first commit or outside a repository.
+    public let commit: String
     /// The changed files, sorted by path the way the Rust reader sorts them: component by component.
     public let changes: [Change]
     public let message: String?
@@ -38,10 +40,12 @@ public struct GitSnapshot: Equatable, Sendable {
         let directory = workspace.path
         var root = directory
         var branch = ""
+        var commit = ""
         do {
             root = try line(["rev-parse", "--show-toplevel"], in: directory)
             branch = (try? line(["symbolic-ref", "--short", "HEAD"], in: root))
                 ?? (try? line(["rev-parse", "--short", "HEAD"], in: root)) ?? ""
+            commit = (try? line(["rev-parse", "--short", "HEAD"], in: root)) ?? ""
             let status = try bytes(["status", "--porcelain=v1", "-z", "--untracked-files=all"], in: root)
             // Before the first commit there is no HEAD, so the diff compares against the empty tree.
             let base: String
@@ -54,17 +58,22 @@ public struct GitSnapshot: Equatable, Sendable {
             let numstat = parseNumstat(
                 try bytes(["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", base], in: root))
             let changes = parseStatus(status, root: root, numstat: numstat)
-            return GitSnapshot(workspace: directory, root: root, branch: branch, changes: changes, message: nil)
+            return GitSnapshot(
+                workspace: directory, root: root, branch: branch, commit: commit, changes: changes, message: nil)
         } catch {
             let message = (error as? GitFailure)?.message ?? String(describing: error)
-            return GitSnapshot(workspace: directory, root: root, branch: branch, changes: [], message: message)
+            return GitSnapshot(
+                workspace: directory, root: root, branch: branch, commit: commit, changes: [], message: message)
         }
     }
 
-    init(workspace: String, root: String, branch: String, changes: [Change], message: String?) {
+    init(
+        workspace: String, root: String, branch: String, commit: String = "", changes: [Change], message: String?
+    ) {
         self.workspace = workspace
         self.root = root
         self.branch = branch
+        self.commit = commit
         self.changes = changes
         self.message = message
     }
