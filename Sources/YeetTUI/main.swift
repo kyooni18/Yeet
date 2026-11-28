@@ -199,6 +199,8 @@ var settings: SettingsDialog?
 var permissions: PermissionsDialog?
 /// The Capabilities dialog that `/capabilities` opens, over the Settings dialog when Settings opened it.
 var capabilities: CapabilitiesDialog?
+/// The Reasoning dialog that `/reasoning` and the Settings row open. It takes the keys above Settings.
+var reasoning: ReasoningDialog?
 /// The permission prompt for the oldest request the tools wait on. The loop shows it as the request arrives.
 var permissionPrompt: PermissionPromptDialog?
 /// The question prompt for the oldest `ask_user` question still waiting. The model waits on it, so it shows above the tabs.
@@ -421,6 +423,56 @@ struct SettingsFailure: Error, CustomStringConvertible {
     return "Permissions set to \(preset.rawValue)."
 }
 
+/// The Reasoning dialog for the saved model and level. A config that cannot be read opens with its error.
+@MainActor func openReasoning() -> ReasoningDialog {
+    let config = ConfigStore(directory: configDirectory)
+    do {
+        return ReasoningDialog(model: try config.model(), current: try config.reasoningLevel())
+    } catch {
+        var dialog = ReasoningDialog(model: nil, current: nil)
+        dialog.fail("\(error)")
+        return dialog
+    }
+}
+
+/// Saves a reasoning level, or clears it for `auto` when `level` is nil, and returns the notice. A level the model does not
+/// support is refused, as the Rust `select_reasoning` refuses it.
+@MainActor func applyReasoning(_ level: String?) throws -> String {
+    let config = ConfigStore(directory: configDirectory)
+    guard let level else {
+        try config.clearReasoningLevel()
+        return "Reasoning: auto"
+    }
+    let model = try config.model() ?? ""
+    if !model.isEmpty, !ReasoningPolicy.choices(for: model).contains(level) {
+        throw ReasoningRefusal(message: "Reasoning level \(level) is not supported for \(model)")
+    }
+    try config.setReasoningLevel(level)
+    return "Reasoning: \(level)"
+}
+
+/// A reasoning level the current model does not accept. Its message is the notice text.
+struct ReasoningRefusal: Error, CustomStringConvertible {
+    let message: String
+    var description: String { message }
+}
+
+/// Runs `/reasoning ARG` and returns the notice: `auto` clears the level, any other word must be a known level.
+@MainActor func reasoningCommandNotice(_ argument: String) -> String {
+    let word = argument.trimmingCharacters(in: .whitespaces)
+    if word.lowercased() == "auto" {
+        return (try? applyReasoning(nil)) ?? "Could not save the reasoning level."
+    }
+    guard let level = ConfigStore.normalizeReasoningLevel(word) else {
+        return "Unsupported reasoning level: \(word). Use auto, low, medium, high, xhigh or max."
+    }
+    do {
+        return try applyReasoning(level)
+    } catch {
+        return "\(error)"
+    }
+}
+
 /// The Capabilities dialog over the saved project capabilities. Settings that cannot be read are shown with their error and no rows.
 @MainActor func openCapabilities() -> CapabilitiesDialog {
     do {
@@ -468,6 +520,13 @@ struct SettingsFailure: Error, CustomStringConvertible {
         permissions = openPermissions()
     case "/capabilities":
         capabilities = openCapabilities()
+    case "/reasoning":
+        if argument.isEmpty {
+            reasoning = openReasoning()
+        } else {
+            notice = reasoningCommandNotice(argument)
+            return true
+        }
     case "/files":
         files = FilesScreen(workspace: shownWorkspace.path, git: GitSnapshot.load(workspace: shownWorkspace))
         place = .files
@@ -608,10 +667,11 @@ struct SettingsFailure: Error, CustomStringConvertible {
     settings?.draw(into: &canvas)
     permissions?.draw(into: &canvas)
     capabilities?.draw(into: &canvas)
+    reasoning?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
     questionPrompt?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil || permissionPrompt != nil || questionPrompt != nil {
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || reasoning != nil || permissionPrompt != nil || questionPrompt != nil {
         caret = nil
     }
     paint(canvas, rows: rows)
@@ -664,6 +724,27 @@ struct SettingsFailure: Error, CustomStringConvertible {
                     id, title: title, model: "", store: store, streaming: live?.sessionID == id ? live?.text : nil,
                     storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
                     updatedAt: sessions.first { $0.id == id }?.updatedAt, sidebar: sidebarEntries(excluding: id))
+            }
+        }
+        return .keep
+    }
+    if var open = reasoning {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        reasoning = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            reasoning = nil
+        case .apply(let level):
+            do {
+                let message = try applyReasoning(level)
+                reasoning = nil
+                notice = message
+                settings?.reload(settingsSnapshot(), notice: message)
+            } catch {
+                reasoning?.fail("\(error)")
             }
         }
         return .keep

@@ -6,6 +6,35 @@ import GenericAI
 public enum ReasoningPolicy {
     static let levels = ["low", "medium", "high", "xhigh", "max"]
 
+    /// The choices offered for `model`, `auto` first, as Rust's `reasoning_levels_for_model`. A nil or empty model gets
+    /// the standard set. Only the model families Rust marks extended get xhigh and max.
+    public static func choices(for model: String?) -> [String] {
+        let standard = ["auto", "low", "medium", "high"]
+        let extended = ["auto", "low", "medium", "high", "xhigh", "max"]
+        guard let model, !model.isEmpty else { return standard }
+        let parts = model.split(separator: "/", maxSplits: 1).map(String.init)
+        let provider = parts.count == 2 ? parts[0] : ""
+        var routed = parts.count == 2 ? parts[1] : model
+        if ["openrouter", "opencode", "opencode-go"].contains(provider), let slash = routed.firstIndex(of: "/") {
+            routed = String(routed[routed.index(after: slash)...])
+        }
+        if provider == "exaone" { return extended }
+        if routed.lowercased().hasPrefix("gpt-") {
+            let numeric = routed.dropFirst(4).prefix { $0.isNumber || $0 == "." }
+            let pieces = numeric.split(separator: ".", omittingEmptySubsequences: false)
+            let major = pieces.first.flatMap { Int($0) } ?? 0
+            let minor = pieces.count > 1 ? (Int(pieces[1]) ?? 0) : 0
+            if major > 5 || (major == 5 && minor >= 6) { return extended }
+        }
+        let lower = routed.lowercased()
+        let extendedPrefixes = [
+            "claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5",
+            "claude-opus-4.7", "claude-opus-4-7", "claude-opus-4.8", "claude-opus-4-8",
+        ]
+        if extendedPrefixes.contains(where: { lower.hasPrefix($0) }) { return extended }
+        return standard
+    }
+
     public static func apply(_ req: inout ChatRequest, provider: String, model: String, level: String?) {
         guard req.reasoning == nil, req.reasoningBudget == nil else { return }
         let want = level.map { $0.lowercased() }.flatMap { levels.contains($0) ? $0 : nil }

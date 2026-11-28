@@ -86,6 +86,14 @@ public struct ConfigStore: Sendable {
         return normalized
     }
 
+    /// `auto` removes the saved level, so requests use the provider default, as Rust's `auto` does.
+    public func clearReasoningLevel() throws {
+        var document = try read()
+        document.version = 1
+        document.reasoningLevel = nil
+        try write(document)
+    }
+
     public func themeSettings() throws -> ThemeSettings {
         let document = try read()
         return ThemeSettings(
