@@ -419,6 +419,7 @@ public actor Harness {
         var malformedRepairs = 0
         var markupRepairs = 0
         var stopContinuations = 0
+        var lengthContinuations = 0
         // Request-only guidance (hook output, repair notes): sent with the next model call, not kept in `messages`.
         var pendingNote: Message?
         // Rust `run_turn`: UserPromptSubmit output goes with the first model call of the turn.
@@ -500,8 +501,21 @@ public actor Harness {
                 continue
             }
             if calls.isEmpty {
+                // Output cut at the token limit continues once, keeping the partial reply (Rust `LENGTH_CONTINUATION_LIMIT`).
+                if case .length = finish, lengthContinuations < 1 {
+                    lengthContinuations += 1
+                    pendingNote = .user("Your previous response hit the output-token limit. Continue where it stopped without repeating it.")
+                    continue
+                }
+                // Replies stopped early (Rust `stopped_early`) finish without the Stop hook.
+                let stoppedEarly: Bool
+                switch finish {
+                case .length, .contentFilter: stoppedEarly = true
+                case .other(let reason): stoppedEarly = reason == "context_length" || reason == "unknown"
+                default: stoppedEarly = false
+                }
                 // A Stop hook's output keeps the turn going, up to the limit. Its output is not repeated while unchanged.
-                if stopContinuations < HookEngine.stopContinuationLimit, let context = await runHooks(.stop, cwd: hookCwd) {
+                if !stoppedEarly, stopContinuations < HookEngine.stopContinuationLimit, let context = await runHooks(.stop, cwd: hookCwd) {
                     stopContinuations += 1
                     pendingNote = .user(context)
                     continue
