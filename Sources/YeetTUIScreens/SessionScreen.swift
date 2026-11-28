@@ -81,6 +81,8 @@ public struct SessionScreen: Equatable, Sendable {
     public let updatedAt: SessionTimestamp?
     /// The other sessions the sidebar lists under the current one, most recently updated first. The sidebar shows the first four.
     public let sidebar: [SidebarSession]
+    /// The last transcript layout, kept so a redraw or a scroll does not lay every row out again.
+    private let rowCache = RowCache()
 
     public init(sessionID: String, title: String, model: String, entries: [TranscriptEntry], loadError: String? = nil,
                 streamingText: String? = nil, storedMessageCount: Int = 0, updatedAt: SessionTimestamp? = nil,
@@ -673,6 +675,38 @@ public struct SessionScreen: Equatable, Sendable {
     /// tool calls stack without one, as the Rust view groups them into one activity block.
     /// The rows, the row each tool entry starts at, and each tool entry's row key, in order.
     private func transcriptRows(width: Int, bubbleWidth: Int? = nil) -> (rows: [Row], stops: [Stop]) {
+        let key = RowCache.Key(
+            width: width, bubbleWidth: bubbleWidth, items: items, loadError: loadError, streamingText: streamingText,
+            selectedWork: selectedWork, expandedRows: expandedRows, rawRows: rawRows, expandAll: expandAll)
+        if key == rowCache.key, let value = rowCache.value { return value }
+        let value = buildTranscriptRows(width: width, bubbleWidth: bubbleWidth)
+        rowCache.key = key
+        rowCache.value = value
+        return value
+    }
+
+    /// The rows of the transcript for one set of inputs. A redraw or a scroll repeats them, so they are kept until an input changes.
+    /// A cache is derived from the other fields, so two screens with the same state are equal whatever they cached. The screen
+    /// is only drawn on the thread that owns it, which is what lets the reference cross the Sendable check.
+    private final class RowCache: Equatable, @unchecked Sendable {
+        static func == (lhs: RowCache, rhs: RowCache) -> Bool { true }
+
+        struct Key: Equatable {
+            let width: Int
+            let bubbleWidth: Int?
+            let items: [TranscriptItem]
+            let loadError: String?
+            let streamingText: String?
+            let selectedWork: Int?
+            let expandedRows: [String: Bool]
+            let rawRows: [String: Bool]
+            let expandAll: Bool
+        }
+        var key: Key?
+        var value: (rows: [Row], stops: [Stop])?
+    }
+
+    private func buildTranscriptRows(width: Int, bubbleWidth: Int? = nil) -> (rows: [Row], stops: [Stop]) {
         if let loadError {
             return ([.text("Failed: \(loadError)")], [])
         }
