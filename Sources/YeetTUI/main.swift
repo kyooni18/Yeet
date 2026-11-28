@@ -110,6 +110,32 @@ func tabKey(_ code: Int32) -> TabKey? {
     }
 }
 
+/// The workspace paths the store knows, the current workspace first: the ones the move form's Tab cycles through.
+func knownWorkspacePaths() async -> [String] {
+    guard let catalog = try? await store.listWorkspaceCatalog(current: workspace) else { return [] }
+    return catalog.workspaces.map(\.path)
+}
+
+/// Renames, moves or deletes a session through the store, as the Rust Harness does for the session manager. Returns the
+/// failure to show on Home, or nil when the change was made. A deleted session is kept as a verified archive first.
+func applySessionChange(_ outcome: SessionManagerDialog.Outcome) async -> String? {
+    do {
+        switch outcome {
+        case .rename(let id, let title):
+            try await store.rename(id, title: title)
+        case .move(let id, let path):
+            try await store.moveToWorkspace(id, to: URL(fileURLWithPath: path))
+        case .delete(let id):
+            _ = try await store.exportSession(id, deleteSource: true)
+        case .keep, .close:
+            break
+        }
+        return nil
+    } catch {
+        return String(describing: error)
+    }
+}
+
 /// The sessions of every workspace the store knows, the current workspace first, as the Rust `/sessions` picker lists them.
 func sessionPickerItems() async -> [SessionsDialog.Item] {
     guard let catalog = try? await store.listWorkspaceCatalog(current: workspace) else { return [] }
@@ -157,7 +183,7 @@ func paint(_ canvas: ScreenCanvas, rows: Int) {
 
 /// Draws the open transcript when there is one, the active diff when its tab is shown, and the Home overview otherwise.
 func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], activeDiff: Int?, welcome: Bool,
-          files: FilesScreen?, filesShown: Bool, picker: SessionsDialog?) {
+          files: FilesScreen?, filesShown: Bool, picker: SessionsDialog?, manager: SessionManagerDialog?) {
     let rows = Int(yeet_tui_rows())
     let cols = Int(yeet_tui_cols())
     yeet_tui_clear()
@@ -188,6 +214,7 @@ func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], active
         // The Sessions picker, when open, is drawn over it and takes the cursor away.
         var canvas = home.canvas(width: cols, height: rows, diffTitles: diffs.map(\.title), hasFiles: hasFiles)
         picker?.draw(into: &canvas, now: Date())
+        manager?.draw(into: &canvas)
         paint(canvas, rows: rows)
         caret = picker == nil ? home.caret(width: cols, height: rows) : nil
     }
@@ -227,8 +254,17 @@ var files: FilesScreen?
 var filesShown = false
 /// The Sessions picker, opened by `/sessions` on the Home composer. While it is open it takes every key.
 var picker: SessionsDialog?
+/// The session manager that `e` opens over the picker. While it is open it takes the keys the picker would.
+var manager: SessionManagerDialog?
 draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab, files: files,
-     filesShown: filesShown, picker: picker)
+     filesShown: filesShown, picker: picker, manager: manager)
+/// Paints Home, or the open tab, with the picker and the manager over it. The loop calls it after each key.
+@MainActor func redrawHome() {
+    home.runningSessionIDs = live.map { [$0.sessionID] } ?? []
+    draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab,
+         files: files, filesShown: filesShown, picker: picker, manager: manager)
+}
+
 loop: while true {
     var dirty = false
     // Run updates are applied between keys, so the key loop is the only place that redraws.
@@ -275,8 +311,35 @@ loop: while true {
         dirty = true
     default:
         // The Sessions picker takes the keys while it is open, so the tab keys wait for it to close.
-        if var dialog = picker {
-            guard let key = homeKey(code) else { break }
+        if var open = manager {
+            guard let key = homeKey(code) else { redrawHome(); continue loop }
+            dirty = true
+            let outcome = open.handle(key, currentSessionID: home.sessionTabID)
+            manager = open
+            switch outcome {
+            case .keep:
+                break
+            case .close:
+                manager = nil
+            case .rename, .move, .delete:
+                manager = nil
+                home.notice = await applySessionChange(outcome)
+                // The list, the Home tab and the picker show the change, as Rust requests the sessions again.
+                sessions = (try? await store.list(workspace: workspace)) ?? sessions
+                home.replaceSessions(sessions)
+                picker?.reload(await sessionPickerItems())
+                if case .rename(let id, let title) = outcome, session != nil, home.sessionTabID == id {
+                    session = await openSession(
+                        id, title: title, model: "", store: store,
+                        streaming: live?.sessionID == id ? live?.text : nil,
+                        storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
+                        updatedAt: sessions.first { $0.id == id }?.updatedAt, sidebar: sidebarEntries(excluding: id))
+                }
+            }
+            redrawHome()
+            continue loop
+        } else if var dialog = picker {
+            guard let key = homeKey(code) else { redrawHome(); continue loop }
             dirty = true
             let outcome = dialog.handle(key)
             picker = dialog
@@ -289,6 +352,11 @@ loop: while true {
                 picker = nil
                 home.sessionTabID = nil
                 welcomeTab = true
+            case .manage(let id):
+                if let item = dialog.items.first(where: { $0.id == id }) {
+                    manager = SessionManagerDialog(
+                        id: id, title: SessionsDialog.displayTitle(item.title), workspaces: await knownWorkspacePaths())
+                }
             case .open(let id):
                 picker = nil
                 let item = dialog.items.first { $0.id == id }
@@ -300,7 +368,8 @@ loop: while true {
                 welcomeTab = false
                 home.sessionTabID = id
             }
-            break
+            redrawHome()
+            continue loop
         }
         // Tab keys act before the view takes the key. Ctrl-W stays a word delete while the Home composer holds a draft.
         let composerEditing = session == nil && activeDiff == nil && home.focus == .composer && !home.draft.isEmpty
@@ -500,9 +569,7 @@ loop: while true {
         dirty = true
     }
     if dirty {
-        home.runningSessionIDs = live.map { [$0.sessionID] } ?? []
-        draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab,
-             files: files, filesShown: filesShown, picker: picker)
+        redrawHome()
     }
 }
 yeet_tui_stop()

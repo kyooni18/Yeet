@@ -3,7 +3,7 @@ import YeetCore
 
 /// The Sessions picker that `/sessions` opens over Home. It draws the Rust `draw_sessions` modal: a centered frame with a
 /// search row, one row per session with its workspace line, and a "+ New session" row. It takes the keys the Rust picker
-/// takes, except `e`, which opens the session manager that is not ported yet.
+/// takes; `e` hands the highlighted session to the session manager.
 public struct SessionsDialog: Equatable, Sendable {
     /// One session the picker lists, with the name of the workspace it belongs to.
     public struct Item: Equatable, Sendable {
@@ -35,10 +35,12 @@ public struct SessionsDialog: Equatable, Sendable {
         case close
         case open(String)
         case newSession
+        /// Open the session manager on this session.
+        case manage(String)
     }
 
     /// Every session, the current workspace first, as the Rust picker lists them.
-    public let items: [Item]
+    public private(set) var items: [Item]
     /// The session open in the session tab, if any. Its row is marked current, and the highlight starts on it.
     public let currentSessionID: String?
     /// The highlight among the filtered rows. The row after the last session is "+ New session".
@@ -88,6 +90,10 @@ public struct SessionsDialog: Equatable, Sendable {
         case .pageUp: index = max(index - 8, 0)
         case .pageDown: index = min(index + 8, count)
         case .character("/"): searching = true
+        case .character("e"):
+            let shown = filtered
+            guard index < shown.count else { return .keep }
+            return .manage(shown[index].id)
         case .character("n"): return .newSession
         case .enter:
             let shown = filtered
@@ -96,6 +102,12 @@ public struct SessionsDialog: Equatable, Sendable {
         default: break
         }
         return .keep
+    }
+
+    /// Replaces the rows after a change to the sessions, keeping the filter. The highlight goes back to the top, as Rust does.
+    public mutating func reload(_ items: [Item]) {
+        self.items = items
+        index = 0
     }
 
     /// Paints the picker over `canvas`. The modal's cells are cleared first, as the Rust backdrop clears its area, so the
@@ -108,7 +120,8 @@ public struct SessionsDialog: Equatable, Sendable {
         for row in top...bottom {
             canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
         }
-        drawFrame(into: &canvas, box: box)
+        Self.drawFrame(
+            into: &canvas, box: box, heading: " Sessions ", hint: " j/k move · Enter open · e manage · n new · q close ")
 
         // The content sits inside the border and one column of padding on each side.
         let contentX = box.x + 2
@@ -215,14 +228,12 @@ public struct SessionsDialog: Equatable, Sendable {
         ]
     }
 
-    /// The frame: the rounded border, the heading on the top edge and the key hints on the bottom edge.
-    private func drawFrame(into canvas: inout ScreenCanvas, box: Box) {
+    /// The rounded frame: the heading on the top edge and, when given, the key hints on the bottom edge.
+    static func drawFrame(into canvas: inout ScreenCanvas, box: Box, heading: String, hint: String) {
         let top = box.y
         let bottom = box.y + box.height - 1
         let left = box.x
         let right = box.x + box.width - 1
-        let heading = " Sessions "
-        let hint = " j/k move · Enter open · e manage · n new · q close "
 
         canvas.write("╭", row: top, column: left)
         canvas.write(heading, row: top, column: left + 1, style: .bold)
@@ -252,7 +263,7 @@ public struct SessionsDialog: Equatable, Sendable {
     }
 
     /// The title with its whitespace collapsed, or the placeholder a session without one shows.
-    static func displayTitle(_ title: String) -> String {
+    public static func displayTitle(_ title: String) -> String {
         let collapsed = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return collapsed.isEmpty ? "Untitled session" : collapsed
     }
@@ -313,15 +324,15 @@ public struct SessionsDialog: Equatable, Sendable {
     }
 
     /// The modal's rectangle on the screen.
-    private struct Box {
+    struct Box {
         let x: Int
         let y: Int
         let width: Int
         let height: Int
 
-        /// The Rust `modal_rect` at 82 by 76 percent: the share of the screen, held between the shape's minimum and cap,
-        /// centered on the screen.
-        static func modal(width: Int, height: Int) -> Box {
+        /// The Rust `modal_rect` at `percentX` by `percentY` (82 by 76 for the picker): the share of the screen, held between
+        /// the shape's minimum and cap, centered on the screen.
+        static func modal(width: Int, height: Int, percentX: Int = 82, percentY: Int = 76) -> Box {
             guard width > 0, height > 0 else { return Box(x: 0, y: 0, width: width, height: height) }
             let shape = Shape(width: width, height: height)
             let widthCap: Int
@@ -340,7 +351,7 @@ public struct SessionsDialog: Equatable, Sendable {
             case .compact: minimumWidth = min(width, 54)
             default: minimumWidth = min(width, 64)
             }
-            let boxWidth = min(max(width * 82 / 100, minimumWidth), widthCap, width)
+            let boxWidth = min(max(width * percentX / 100, minimumWidth), widthCap, width)
 
             let heightCap: Int
             switch shape {
@@ -349,7 +360,7 @@ public struct SessionsDialog: Equatable, Sendable {
             default: heightCap = height
             }
             let minimumHeight = shape == .tiny || shape == .shortWide ? min(height, 6) : min(height, 12)
-            let boxHeight = min(max(height * 76 / 100, minimumHeight), heightCap, height)
+            let boxHeight = min(max(height * percentY / 100, minimumHeight), heightCap, height)
             return Box(x: (width - boxWidth) / 2, y: (height - boxHeight) / 2, width: boxWidth, height: boxHeight)
         }
     }
