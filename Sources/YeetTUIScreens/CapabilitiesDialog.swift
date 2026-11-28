@@ -25,7 +25,7 @@ public struct CapabilitiesDialog: Equatable, Sendable {
     }
 
     /// The built-in capabilities in the Rust catalog order, with a short description for each row.
-    static let catalog: [(id: String, name: String, detail: String)] = [
+    public static let catalog: [(id: String, name: String, detail: String)] = [
         ("builtin:file-read", "File Read", "read UTF-8 files"),
         ("builtin:file-write", "File Write", "create, edit, move, or delete files"),
         ("builtin:workspace-search", "Workspace Search", "search workspace source"),

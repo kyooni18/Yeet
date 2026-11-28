@@ -201,6 +201,8 @@ var permissions: PermissionsDialog?
 var capabilities: CapabilitiesDialog?
 /// The Reasoning dialog that `/reasoning` and the Settings row open. It takes the keys above Settings.
 var reasoning: ReasoningDialog?
+/// The read-only info dialog that `/help`, `/status` and `/workspace` open. It takes the keys above the other dialogs.
+var info: InfoDialog?
 /// The permission prompt for the oldest request the tools wait on. The loop shows it as the request arrives.
 var permissionPrompt: PermissionPromptDialog?
 /// The question prompt for the oldest `ask_user` question still waiting. The model waits on it, so it shows above the tabs.
@@ -473,6 +475,116 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
     }
 }
 
+/// The commands the TUI runs, for `/help`. `/model` and the agent views are not ported, so they are not listed.
+let helpCommandLines = [
+    "/sessions  open the session picker",
+    "/settings  open settings",
+    "/permissions  sandbox preset",
+    "/permission [allow|deny]  answer the waiting permission request",
+    "/allow  allow the waiting permission request once",
+    "/deny  deny the waiting permission request",
+    "/capabilities  built-in capabilities for this project",
+    "/attach ID  turn a built-in capability on for this project",
+    "/detach ID  turn a built-in capability off for this project",
+    "/reasoning [auto|low|medium|high|xhigh|max]  reasoning level for the model",
+    "/context [LENGTH|auto]  context window for the model",
+    "/status  model, reasoning, context, permission and workspace",
+    "/workspace  show the workspace",
+    "/cd PATH  change the workspace (not in the TUI yet)",
+    "/files  changed files",
+    "/diff [PATH]  diff of a file or the workspace",
+    "/clear  dismiss the notice",
+    "/help  this list",
+]
+
+/// The workspace a change command cannot make from the TUI: the tools are fixed to the directory yeet started in.
+let workspaceChangeNotice = "Changing the workspace is not available in the TUI; start yeet in that directory."
+
+/// The lines `/workspace` and `/cd` without a change show.
+@MainActor func workspaceLines() -> [String] {
+    ["Workspace: \(shownWorkspace.path)", "Context roots: none", workspaceChangeNotice]
+}
+
+/// The context window of `model` for display: a manual override, the automatic length, or unknown. Matches `yeet model context`.
+@MainActor func contextSummary(model: String) -> String {
+    let config = ConfigStore(directory: configDirectory)
+    if let length = try? config.contextLengthOverride(model: model) {
+        return "\(length) tokens (manual override)"
+    }
+    if let length = try? config.contextLength(model: model) {
+        return "\(length) tokens (automatic)"
+    }
+    return "unknown"
+}
+
+/// The lines `/status` shows. Each value comes from the saved config or project settings, and reads as unknown when it cannot be read.
+@MainActor func statusLines() -> [String] {
+    let config = ConfigStore(directory: configDirectory)
+    let model = try? config.model()
+    let reasoningLevel = try? config.reasoningLevel()
+    let policy = try? SandboxPolicyStore(workspaceRoot: workspace).load()
+    let disabled = (try? ProjectSettingsStore(workspaceRoot: workspace).load().capabilities.disabled) ?? []
+    return [
+        "Model: \(model ?? "not selected")",
+        "Reasoning: \(reasoningLevel ?? "auto")",
+        "Context: \(model.map(contextSummary(model:)) ?? "no model selected")",
+        "Permission: \(policy.map { $0.preset?.rawValue ?? "custom" } ?? "unknown")",
+        "Capabilities: \(disabled.count) turned off for this project",
+        "Workspace: \(shownWorkspace.path)",
+        "Runtime: \(live == nil ? "idle" : "executing")",
+        "Permission request: \(harness.permissions.pending == nil ? "none" : "waiting for an answer")",
+    ]
+}
+
+/// Runs `/context [LENGTH|auto]` and returns the notice. With no argument it shows the window, `auto` clears the override,
+/// and a number sets it, as the Rust `/context` does.
+@MainActor func contextNotice(_ argument: String) -> String {
+    let config = ConfigStore(directory: configDirectory)
+    guard let model = try? config.model(), !model.isEmpty else { return "No model is selected." }
+    let word = argument.trimmingCharacters(in: .whitespaces)
+    do {
+        switch word.lowercased() {
+        case "":
+            return "Context length for \(model): \(contextSummary(model: model))."
+        case "auto", "reset":
+            try config.setContextLengthOverride(model: model, length: nil)
+            return "Context length override cleared for \(model)."
+        default:
+            let length = try ConfigStore.parseContextLength(word)
+            try config.setContextLengthOverride(model: model, length: length)
+            return "Context length for \(model) set to \(length) tokens."
+        }
+    } catch {
+        return "\(error)"
+    }
+}
+
+/// Answers the waiting permission request with `decision` and returns the notice. With none waiting it says so.
+@MainActor func answerPermission(_ decision: PermissionDecision) -> String {
+    guard let pending = harness.permissions.pending else { return "No permission request is waiting." }
+    harness.permissions.resolve(pending.id, decision)
+    _ = syncPrompts()
+    return decision == .deny ? "Pending permission denied." : "Pending permission allowed once."
+}
+
+/// Turns a built-in capability on or off for this project, as the Capabilities dialog does, and returns the notice.
+@MainActor func capabilityNotice(_ argument: String, enable: Bool) -> String {
+    let id = argument.trimmingCharacters(in: .whitespaces)
+    let verb = enable ? "/attach" : "/detach"
+    guard !id.isEmpty else { return "Usage: \(verb) capability-id" }
+    if id == "vision" { return "Vision is handled automatically when an image is present." }
+    guard let entry = CapabilitiesDialog.catalog.first(where: { $0.id == id }) else {
+        return "Unknown capability: \(id)"
+    }
+    if ProjectCapabilities.isPermanentCore(id) { return "\(entry.name) is always on." }
+    do {
+        _ = try applyCapabilities(id: id, enabled: enable)
+        return "\(entry.name) is \(enable ? "on" : "off") for this project."
+    } catch {
+        return "\(error)"
+    }
+}
+
 /// The Capabilities dialog over the saved project capabilities. Settings that cannot be read are shown with their error and no rows.
 @MainActor func openCapabilities() -> CapabilitiesDialog {
     do {
@@ -527,6 +639,46 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
             notice = reasoningCommandNotice(argument)
             return true
         }
+    case "/help":
+        info = InfoDialog(title: "Commands", lines: helpCommandLines)
+    case "/status":
+        info = InfoDialog(title: "Status", lines: statusLines())
+    case "/workspace":
+        guard argument.isEmpty || argument == "list" || argument == "show" else {
+            notice = workspaceChangeNotice
+            return true
+        }
+        info = InfoDialog(title: "Workspace", lines: workspaceLines())
+    case "/cd":
+        guard argument.isEmpty else {
+            notice = workspaceChangeNotice
+            return true
+        }
+        info = InfoDialog(title: "Workspace", lines: workspaceLines())
+    case "/context":
+        notice = contextNotice(argument)
+        return true
+    case "/allow":
+        notice = answerPermission(.once)
+        return true
+    case "/deny":
+        notice = answerPermission(.deny)
+        return true
+    case "/permission":
+        switch argument {
+        case "allow": notice = answerPermission(.once)
+        case "deny": notice = answerPermission(.deny)
+        default: notice = "Usage: /permission [allow|deny]"
+        }
+        return true
+    case "/attach":
+        notice = capabilityNotice(argument, enable: true)
+        return true
+    case "/detach":
+        notice = capabilityNotice(argument, enable: false)
+        return true
+    case "/clear":
+        break
     case "/files":
         files = FilesScreen(workspace: shownWorkspace.path, git: GitSnapshot.load(workspace: shownWorkspace))
         place = .files
@@ -668,10 +820,11 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
     permissions?.draw(into: &canvas)
     capabilities?.draw(into: &canvas)
     reasoning?.draw(into: &canvas)
+    info?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
     questionPrompt?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil || reasoning != nil || permissionPrompt != nil || questionPrompt != nil {
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || reasoning != nil || info != nil || permissionPrompt != nil || questionPrompt != nil {
         caret = nil
     }
     paint(canvas, rows: rows)
@@ -726,6 +879,12 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
                     updatedAt: sessions.first { $0.id == id }?.updatedAt, sidebar: sidebarEntries(excluding: id))
             }
         }
+        return .keep
+    }
+    if var open = info {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        info = outcome == .close ? nil : open
         return .keep
     }
     if var open = reasoning {
