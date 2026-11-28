@@ -41,6 +41,12 @@ public actor Harness {
         public var pricing: [String: Pricing] = [:]
         /// OpenAI-compatible endpoints, keyed by provider id (Yeet `config.json` "providers").
         public var providers: [String: CustomProvider] = [:]
+        /// Timeout for one model call attempt in seconds (Rust `MODEL_ATTEMPT_TIMEOUT_MS` = 15 min).
+        public var modelAttemptTimeoutSeconds: TimeInterval = 900
+        /// Timeout when a model stream delivers no event (Rust `MODEL_STREAM_IDLE_TIMEOUT` = 300s).
+        public var modelStreamIdleTimeoutSeconds: TimeInterval = 300
+        /// Working directory passed to hooks (defaults to current directory when nil).
+        public var workspaceRoot: URL?
         public init() {}
     }
 
@@ -100,6 +106,10 @@ public actor Harness {
     public private(set) var toolGate: (@Sendable (ToolCall) async -> ToolDecision)?
     /// Called with the request messages before every model call (compaction, request-only guidance…). Set with `setPrepare(_:)`.
     public private(set) var prepare: (@Sendable ([Message]) async -> [Message])?
+
+    /// User-configured command hooks (`<config dir>/hooks.json`); optional, loaded by the interface.
+    public var hooks: HookEngine?
+    public func setHooks(_ engine: HookEngine) { hooks = engine }
 
     private var keys: [String: String] = [:]
     private var injected: [String: any Provider] = [:]
@@ -326,6 +336,7 @@ public actor Harness {
                       _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
         let s = settings
         guard let modelId = model ?? s.defaultModel else { throw HarnessError.noModel }
+        let hookCwd = s.workspaceRoot?.path ?? FileManager.default.currentDirectoryPath
         let (provider, name) = try resolve(modelId)
         var built = Toolbox(tools); built.add(extra)
         let box = built
@@ -337,6 +348,8 @@ public actor Harness {
         let providerId = String(modelId[..<modelId.firstIndex(of: "/")!])
         var turn = 0
         var markupRepairs = 0
+        var stopContinuations = 0
+        var userPromptInjected = false
         var pendingNote: Message?
         // Rollover: a compaction replaces the replayed window, so each one counts as a rollover. Budgets come from
         // the settings this run started with.

@@ -106,7 +106,7 @@ extension BuiltinTools {
                                            login: a["login"]?.bool ?? false, cwd: cwd, timeout: timeout,
                                            allowWrite: ws.allowWrites, trackCwd: !background, sandboxed: !unrestricted,
                                            read: policy.workspaceRead, environment: policy.environment,
-                                           protectMetadata: protectMetadata))
+                                           protectMetadata: protectMetadata, networkAllow: policy.networkAllow))
             var base: [String: Any] = ["jobId": job.id, "command": command, "workingDirectory": cwd.path]
             if let cdNote { base["cdNote"] = cdNote }
             if background {

@@ -64,7 +64,8 @@ public final class ShellJobs: @unchecked Sendable {
                           /// false runs unsandboxed (the policy's `unlimited` mode, or a command an allowed prefix covers).
                           var sandboxed = true; var read: SandboxPolicy.WorkspaceRead = .all; var environment: [String: String] = [:]
                           /// false lets a sandboxed command write `.git` and `.yeet` (an approved classified operation only).
-                          var protectMetadata = true }
+                          var protectMetadata = true
+                          var networkAllow: Set<SandboxPolicy.NetworkEndpoint> = [] }
 
     func start(_ o: StartOptions) throws -> Job {
         guard Platform.hasPOSIXProcesses else { throw Workspace.Denied(description: "Shell jobs are not supported on Windows yet") }

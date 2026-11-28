@@ -25,6 +25,17 @@ await harness.useBuiltinTools(Workspace(root: workspace))
 await harness.useMemoryTools(directory: configDirectory.appendingPathComponent("memory", isDirectory: true), workspaceRoot: workspace)
 // The document and data tools read local files in the workspace, and keep their full output in artifacts the artifact tools read back.
 await harness.useDocumentTools(Workspace(root: workspace))
+// Web search and read run in-process (Exa by default, or SearXNG if configured in project settings).
+let projectSettings = try? ProjectSettingsStore(workspaceRoot: workspace).load()
+let webBackend: any WebSearchBackend = {
+    let searxng = projectSettings?.web.searxngURL.flatMap { URL(string: $0) }.map { SearXNGSearch(baseURL: $0) }
+    switch projectSettings?.web.backend {
+    case .searxng: return searxng ?? ExaSearch()
+    case .agentReach: return ExaSearch()
+    default: return searxng.map { ChainedSearch([ExaSearch(), $0]) } ?? ExaSearch()
+    }
+}()
+await harness.useWebTools(webBackend)
 // The interface answers the permission requests the tools make; a headless run refuses them at once.
 harness.permissions.isAnswerable = true
 // `ask_user` belongs to the interactive main agent: this interface answers its questions, so it is offered here only.
