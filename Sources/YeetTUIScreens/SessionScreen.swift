@@ -187,7 +187,7 @@ public struct SessionScreen: Equatable, Sendable {
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
-            drawContentGuides(into: &canvas, width: width, height: height, top: top, capacity: capacity)
+            Self.drawContentGuides(into: &canvas, width: width, height: height, top: top, capacity: capacity, side: side)
         } else {
             let rows = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth).rows
             view = window(total: rows.count, capacity: capacity, taskRows: taskCount)
@@ -276,8 +276,12 @@ public struct SessionScreen: Equatable, Sendable {
     /// The content column of the Rust responsive shape as `(x, width)`: its horizontal margin on each side, centered within
     /// the shape's widest content width.
     static func contentColumn(width: Int, height: Int) -> (x: Int, width: Int) {
+        contentColumn(width: width, height: height, side: sidebarWidth(width: width, height: height))
+    }
+
+    /// The content column beside a sidebar of `side` columns, which is 0 where no sidebar is drawn.
+    static func contentColumn(width: Int, height: Int, side: Int) -> (x: Int, width: Int) {
         let rules = columnRules(width: width, height: height)
-        let side = sidebarWidth(width: width, height: height)
         let body = width - side
         let margin = min(rules.margin, body / 2)
         let available = body - 2 * margin
@@ -506,10 +510,9 @@ public struct SessionScreen: Equatable, Sendable {
     /// The Rust content guides of an empty conversation: a frame of marks round the content column, on the Wide and UltraWide
     /// shapes only, and only where the gutters on both sides are at least two columns. The corners are accent, the sides carry
     /// dim rules and accent ticks, and a centre mark sits on the top and bottom edges.
-    private func drawContentGuides(into canvas: inout ScreenCanvas, width: Int, height: Int, top: Int, capacity: Int) {
+    static func drawContentGuides(into canvas: inout ScreenCanvas, width: Int, height: Int, top: Int, capacity: Int, side: Int) {
         guard height >= 18, width >= 132, width * 100 / max(1, height * 2) >= 150 else { return }
-        let column = Self.contentColumn(width: width, height: height)
-        let side = Self.sidebarWidth(width: width, height: height)
+        let column = Self.contentColumn(width: width, height: height, side: side)
         let left = column.x - 2
         let right = column.x + column.width + 1
         guard left > 0, right < width, left - side >= 2, width - right - 1 >= 2 else { return }

@@ -452,9 +452,14 @@ public struct HomeScreen: Equatable, Sendable {
         let tabs = WorkbenchChrome.tabs(
             sessionTitle: sessionTabTitle, diffTitles: diffTitles, active: .session, hasFiles: hasFiles)
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
+        // The welcome screen draws no sidebar, so its content column spans the width less the margins. The guides frame that
+        // column, and the wordmark, the prompt and the composer sit in it.
+        let column = SessionScreen.contentColumn(width: width, height: height, side: 0)
+        SessionScreen.drawContentGuides(
+            into: &canvas, width: width, height: height, top: 2, capacity: max(0, height - 8), side: 0)
         // The body ends one row above the composer's input row, which has one blank row under it, as the Rust session view lays out.
-        drawWelcome(into: &canvas, top: 1, height: max(0, height - 5), width: width)
-        drawComposer(into: &canvas, row: height - 3, width: width, session: true)
+        drawWelcome(into: &canvas, top: 1, height: max(0, height - 5), width: width, column: column)
+        ComposerRow.drawInput(into: &canvas, row: height - 3, width: width, anchor: column.x + 1, draft: draft, placeholder: nil)
         drawStatus(into: &canvas, row: height - 1, width: width, now: now)
         return canvas
     }
@@ -462,13 +467,14 @@ public struct HomeScreen: Equatable, Sendable {
     /// Where the terminal caret goes on the welcome canvas: on its input row, when the composer has focus.
     public func welcomeCaret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 3 else { return nil }
-        let layout = ComposerRow.layout(width: width, anchor: ComposerRow.homeAnchor(width: width))
+        let anchor = SessionScreen.contentColumn(width: width, height: height, side: 0).x + 1
+        let layout = ComposerRow.layout(width: width, anchor: anchor)
         let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
         return Caret(row: height - 3, column: min(layout.textColumn + field.caret, max(0, width - 1)))
     }
 
     /// The wordmark and its prompt, centred in the body when it is tall and wide enough, else the short brand line.
-    private func drawWelcome(into canvas: inout ScreenCanvas, top: Int, height: Int, width: Int) {
+    private func drawWelcome(into canvas: inout ScreenCanvas, top: Int, height: Int, width: Int, column: (x: Int, width: Int)) {
         let wordmark = [
             "█   █  █▀▀▀  █▀▀▀  ▀▀█▀▀",
             "▀█ █▀  █▄▄   █▄▄     █  ",
@@ -482,8 +488,8 @@ public struct HomeScreen: Equatable, Sendable {
         for (index, line) in lines.enumerated() where index < block {
             let columns = ScreenText.columns(of: line)
             // Rust's centring rounds the spare columns up on the left, so a line one column short sits a column right.
-            let column = max(0, (width - columns + 1) / 2)
-            canvas.write(line, row: first + index, column: column, style: .bold, maxWidth: max(0, width - column))
+            let start = column.x + max(0, (column.width - columns + 1) / 2)
+            canvas.write(line, row: first + index, column: start, style: .bold, maxWidth: max(0, width - start))
         }
     }
 
@@ -858,17 +864,15 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// The composer on `row`, with the model line above the input row: the marker, the draft or the placeholder, and the arrow.
     /// The composer on `row` and the input row under it. The session composer has no model line and shows no placeholder.
-    private func drawComposer(into canvas: inout ScreenCanvas, row: Int, origin: Int = 0, width: Int, height: Int = 2, session: Bool = false) {
+    private func drawComposer(into canvas: inout ScreenCanvas, row: Int, origin: Int = 0, width: Int, height: Int = 2) {
         let anchor = origin + ComposerRow.homeAnchor(width: width)
-        if !session {
-            let layout = ComposerRow.layout(origin: origin, width: width, anchor: anchor)
-            canvas.write("\(activeModel.isEmpty ? "model: auto" : activeModel)  ·  reasoning: \(activeReasoning.isEmpty ? "auto" : activeReasoning)", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, origin + width - layout.textColumn))
-        }
+        let layout = ComposerRow.layout(origin: origin, width: width, anchor: anchor)
+        canvas.write("\(activeModel.isEmpty ? "model: auto" : activeModel)  ·  reasoning: \(activeReasoning.isEmpty ? "auto" : activeReasoning)", row: row, column: layout.textColumn, style: .muted, maxWidth: max(0, origin + width - layout.textColumn))
         // The Rust composer draws its prompt one row under the model line, and a third row beneath it once it is three rows tall.
-        let promptRow = session ? row : row + (height >= 3 ? 2 : 1)
+        let promptRow = row + (height >= 3 ? 2 : 1)
         ComposerRow.drawInput(
             into: &canvas, row: promptRow, origin: origin, width: width, anchor: anchor, draft: draft,
-            placeholder: session ? nil : ComposerRow.placeholder)
+            placeholder: ComposerRow.placeholder)
     }
 
     /// The last row: the notice when there is one, and otherwise the workspace on the left and the clock on the right.
