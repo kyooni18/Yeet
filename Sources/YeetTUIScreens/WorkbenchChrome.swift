@@ -1,10 +1,11 @@
 import Foundation
 
-/// One tab of the workbench tab row: Home, the session, or a diff. The session and diff tabs close with `×`.
+/// One tab of the workbench tab row: Home, the session, the Files browser, or a diff. Every tab but Home closes with `×`.
 public struct WorkbenchTab: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case home
         case session
+        case files
         case diff
     }
 
@@ -23,6 +24,7 @@ public struct WorkbenchTab: Equatable, Sendable {
         switch kind {
         case .home: " \(WorkbenchChrome.homeIcon) Home "
         case .session: " \(WorkbenchChrome.sessionIcon) \(ScreenText.fit(title, 26)) "
+        case .files: " \(WorkbenchChrome.filesIcon) Files "
         case .diff: " \(WorkbenchChrome.diffIcon) \(ScreenText.fit(title, 26)) "
         }
     }
@@ -33,9 +35,10 @@ public struct WorkbenchTab: Equatable, Sendable {
 /// The chrome the Home and the diff views share: the tab row above them and the status row below them, laid out as the Rust
 /// workbench lays them out.
 public enum WorkbenchChrome {
-    /// The Nerd Font glyphs of the tabs: Home, a conversation, and a diff.
+    /// The Nerd Font glyphs of the tabs: Home, a conversation, the Files browser, and a diff.
     public static let homeIcon = "\u{f015}"
     public static let sessionIcon = "\u{f27a}"
+    public static let filesIcon = "\u{f07b}"
     public static let diffIcon = "\u{f407}"
 
     /// Below this width the tab row keeps only the active tab and Home, and a session shows its title row instead.
@@ -47,15 +50,21 @@ public enum WorkbenchChrome {
     public enum ActiveTab: Equatable, Sendable {
         case home
         case session
+        case files
         case diff(Int)
     }
 
-    /// The tabs in the order the row shows them: Home, the session tab, then one tab per open diff.
-    public static func tabs(sessionTitle: String, diffTitles: [String], active: ActiveTab) -> [WorkbenchTab] {
+    /// The tabs in the order the row shows them: Home, the session tab, the Files tab when it is open, then one tab per open diff.
+    public static func tabs(
+        sessionTitle: String, diffTitles: [String], active: ActiveTab, hasFiles: Bool = false
+    ) -> [WorkbenchTab] {
         var tabs = [
             WorkbenchTab(kind: .home, title: "Home", isActive: active == .home),
             WorkbenchTab(kind: .session, title: sessionTitle, isActive: active == .session),
         ]
+        if hasFiles {
+            tabs.append(WorkbenchTab(kind: .files, title: "Files", isActive: active == .files))
+        }
         for (index, title) in diffTitles.enumerated() {
             tabs.append(WorkbenchTab(kind: .diff, title: title, isActive: active == .diff(index)))
         }

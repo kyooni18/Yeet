@@ -125,27 +125,36 @@ func paint(_ canvas: ScreenCanvas, rows: Int) {
 }
 
 /// Draws the open transcript when there is one, the active diff when its tab is shown, and the Home overview otherwise.
-func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], activeDiff: Int?, welcome: Bool) {
+func draw(home: HomeScreen, session: SessionScreen?, diffs: [DiffScreen], activeDiff: Int?, welcome: Bool,
+          files: FilesScreen?, filesShown: Bool) {
     let rows = Int(yeet_tui_rows())
     let cols = Int(yeet_tui_cols())
     yeet_tui_clear()
     var caret: Caret?
+    // The Files tab is in the tab row once `/files` opens it, so every view draws the row with it.
+    let hasFiles = files != nil
     if let session {
         // The session fills the terminal under the same tab row as Home: the transcript, the model chip, the composer, the status.
-        paint(session.canvas(width: cols, height: rows, location: home.location, diffTitles: diffs.map(\.title)), rows: rows)
+        paint(session.canvas(width: cols, height: rows, location: home.location, diffTitles: diffs.map(\.title),
+                             hasFiles: hasFiles), rows: rows)
         caret = session.caret(width: cols, height: rows)
     } else if let index = activeDiff, diffs.indices.contains(index) {
         // A diff fills the terminal under the same tab row as Home.
         let tabs = WorkbenchChrome.tabs(
-            sessionTitle: home.sessionTabTitle, diffTitles: diffs.map(\.title), active: .diff(index))
+            sessionTitle: home.sessionTabTitle, diffTitles: diffs.map(\.title), active: .diff(index), hasFiles: hasFiles)
         paint(diffs[index].canvas(width: cols, height: rows, now: Date(), tabs: tabs), rows: rows)
+    } else if filesShown, let files {
+        // The Files browser fills the terminal under the same tab row as Home.
+        let tabs = WorkbenchChrome.tabs(
+            sessionTitle: home.sessionTabTitle, diffTitles: diffs.map(\.title), active: .files, hasFiles: true)
+        paint(files.canvas(width: cols, height: rows, now: Date(), tabs: tabs, location: home.location), rows: rows)
     } else if welcome {
         // The session tab with no conversation yet shows the wordmark over the composer.
-        paint(home.welcomeCanvas(width: cols, height: rows, diffTitles: diffs.map(\.title)), rows: rows)
+        paint(home.welcomeCanvas(width: cols, height: rows, diffTitles: diffs.map(\.title), hasFiles: hasFiles), rows: rows)
         caret = home.welcomeCaret(width: cols, height: rows)
     } else {
         // Home fills the terminal, as the Rust Home does: the canvas holds the tabs, the panes, the composer and the status.
-        paint(home.canvas(width: cols, height: rows, diffTitles: diffs.map(\.title)), rows: rows)
+        paint(home.canvas(width: cols, height: rows, diffTitles: diffs.map(\.title), hasFiles: hasFiles), rows: rows)
         caret = home.caret(width: cols, height: rows)
     }
     if let caret {
@@ -179,7 +188,10 @@ var activeDiff: Int?
 var welcomeTab = false
 /// The session or diff last recorded as visited, so a view is recorded once per visit rather than once per key.
 var observed: RecentView.Target?
-draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab)
+/// The Files tab, opened by `/files` on the Home composer, and whether it is the view on screen.
+var files: FilesScreen?
+var filesShown = false
+draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab, files: files, filesShown: filesShown)
 loop: while true {
     var dirty = false
     // Run updates are applied between keys, so the key loop is the only place that redraws.
@@ -234,13 +246,16 @@ loop: while true {
                 .session
             } else if let index = activeDiff {
                 .diff(index)
+            } else if filesShown {
+                .files
             } else {
                 .home
             }
             var next = place
             switch tab {
             case .cycle(let backwards):
-                next = TabOrder.cycled(from: place, hasSession: true, diffCount: diffs.count, backwards: backwards)
+                next = TabOrder.cycled(
+                    from: place, hasSession: true, diffCount: diffs.count, backwards: backwards, hasFiles: files != nil)
             case .move(let delta):
                 if case .diff(let index) = place {
                     let to = TabOrder.moved(diff: index, by: delta, diffCount: diffs.count)
@@ -253,9 +268,12 @@ loop: while true {
                 if case .session = place {
                     next = .home
                 } else {
-                    next = TabOrder.focusAfterClosing(place, hasSession: true, diffCount: diffs.count)
+                    next = TabOrder.focusAfterClosing(place, hasSession: true, diffCount: diffs.count, hasFiles: files != nil)
                     if case .diff(let index) = place {
                         diffs.remove(at: index)
+                    }
+                    if case .files = place {
+                        files = nil
                     }
                 }
             }
@@ -264,8 +282,15 @@ loop: while true {
                 session = nil
                 activeDiff = nil
                 welcomeTab = false
+                filesShown = false
+            case .files:
+                session = nil
+                activeDiff = nil
+                welcomeTab = false
+                filesShown = files != nil
             case .session:
                 activeDiff = nil
+                filesShown = false
                 if let id = home.sessionTabID {
                     welcomeTab = false
                     if session == nil {
@@ -284,6 +309,7 @@ loop: while true {
                 session = nil
                 activeDiff = index
                 welcomeTab = false
+                filesShown = false
             }
             break
         }
@@ -320,6 +346,13 @@ loop: while true {
             if diffs[index].handle(key) {
                 activeDiff = nil
             }
+        } else if filesShown {
+            // Esc returns to Home from the Files browser, as it does from a diff; the other keys move through the folders.
+            if key == .escape {
+                filesShown = false
+            } else {
+                files?.handle(key)
+            }
         } else {
             if home.handle(key) {
                 await stopLiveRun(runner)
@@ -335,23 +368,32 @@ loop: while true {
                 welcomeTab = true
             }
             if let prompt = home.takeSubmitRequest() {
-                let sink = mailbox
-                do {
-                    let id = try await runner.start(prompt) { sink.post($0) }
-                    live = LiveRun(sessionID: id, text: "")
+                if prompt == "/files" {
+                    // `/files` opens the Files browser in a tab rather than starting a session.
                     home.clearDraft()
                     home.notice = nil
-                    session = await openSession(id, title: prompt, model: "", store: store, streaming: "",
-                                                storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
-                                                updatedAt: sessions.first { $0.id == id }?.updatedAt,
-                            sidebar: sidebarEntries(excluding: id))
+                    files = FilesScreen(workspace: homeWorkspace.path, git: GitSnapshot.load(workspace: homeWorkspace))
+                    filesShown = true
                     welcomeTab = false
-                    home.sessionTabID = id
-                    if let refreshed = try? await store.list(workspace: workspace) {
-                        home.replaceSessions(refreshed)
+                } else {
+                    let sink = mailbox
+                    do {
+                        let id = try await runner.start(prompt) { sink.post($0) }
+                        live = LiveRun(sessionID: id, text: "")
+                        home.clearDraft()
+                        home.notice = nil
+                        session = await openSession(id, title: prompt, model: "", store: store, streaming: "",
+                                                    storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
+                                                    updatedAt: sessions.first { $0.id == id }?.updatedAt,
+                                sidebar: sidebarEntries(excluding: id))
+                        welcomeTab = false
+                        home.sessionTabID = id
+                        if let refreshed = try? await store.list(workspace: workspace) {
+                            home.replaceSessions(refreshed)
+                        }
+                    } catch {
+                        home.notice = String(describing: error)
                     }
-                } catch {
-                    home.notice = String(describing: error)
                 }
             }
             if let request = home.takeOpenRequest() {
@@ -389,7 +431,8 @@ loop: while true {
     }
     if dirty {
         home.runningSessionIDs = live.map { [$0.sessionID] } ?? []
-        draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab)
+        draw(home: home, session: session, diffs: diffs, activeDiff: activeDiff, welcome: welcomeTab,
+             files: files, filesShown: filesShown)
     }
 }
 yeet_tui_stop()

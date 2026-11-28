@@ -8,4 +8,10 @@ import Testing
         // Closing the last diff focuses the one before it.
         #expect(TabOrder.focusAfterClosing(.diff(2), hasSession: true, diffCount: 3) == .diff(1))
     }
+
+    @Test func theFilesTabSitsAfterTheSessionAndBeforeTheDiffs() {
+        // The Files tab is in the strip only once `/files` opened it, between the session tab and the diffs.
+        #expect(TabOrder.places(hasSession: true, diffCount: 1, hasFiles: true) == [.home, .session, .files, .diff(0)])
+        #expect(TabOrder.cycled(from: .session, hasSession: true, diffCount: 1, backwards: false, hasFiles: true) == .files)
+    }
 }

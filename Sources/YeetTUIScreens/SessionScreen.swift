@@ -154,12 +154,15 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// The session screen for a `width` by `height` terminal, as the Rust session view lays it out: the tab row, the
     /// transcript under it, the model chip and the composer at the foot, and the status row last.
-    public func canvas(width: Int, height: Int, now: Date = Date(), location: String, diffTitles: [String] = []) -> ScreenCanvas {
+    public func canvas(
+        width: Int, height: Int, now: Date = Date(), location: String, diffTitles: [String] = [], hasFiles: Bool = false
+    ) -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height)
         if width < WorkbenchChrome.narrowWidth {
             drawTitleRow(into: &canvas, width: width, now: now)
         } else {
-            let tabs = WorkbenchChrome.tabs(sessionTitle: tabTitle, diffTitles: diffTitles, active: .session)
+            let tabs = WorkbenchChrome.tabs(
+                sessionTitle: tabTitle, diffTitles: diffTitles, active: .session, hasFiles: hasFiles)
             WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
         }
 

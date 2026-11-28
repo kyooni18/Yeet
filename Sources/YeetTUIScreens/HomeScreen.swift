@@ -263,9 +263,11 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// The Home view on a `width` by `height` canvas: the tab row, the activity list and the inspector, the composer on the
     /// two rows above the status row, and the status row. `now` dates the relative ages.
-    public func canvas(width: Int, height: Int, now: Date = Date(), diffTitles: [String] = []) -> ScreenCanvas {
+    public func canvas(
+        width: Int, height: Int, now: Date = Date(), diffTitles: [String] = [], hasFiles: Bool = false
+    ) -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height)
-        drawTabs(into: &canvas, width: width, diffTitles: diffTitles)
+        drawTabs(into: &canvas, width: width, diffTitles: diffTitles, hasFiles: hasFiles)
         if width >= Self.wideWidth {
             drawWide(into: &canvas, width: width, height: height, now: now)
             return canvas
@@ -395,9 +397,12 @@ public struct HomeScreen: Equatable, Sendable {
 
     /// The session tab with no conversation yet, as the Rust session view shows it: the wordmark and its prompt in the body,
     /// the composer under them and the status row. The keys and the caret are the Home's.
-    public func welcomeCanvas(width: Int, height: Int, now: Date = Date(), diffTitles: [String] = []) -> ScreenCanvas {
+    public func welcomeCanvas(
+        width: Int, height: Int, now: Date = Date(), diffTitles: [String] = [], hasFiles: Bool = false
+    ) -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height)
-        let tabs = WorkbenchChrome.tabs(sessionTitle: sessionTabTitle, diffTitles: diffTitles, active: .session)
+        let tabs = WorkbenchChrome.tabs(
+            sessionTitle: sessionTabTitle, diffTitles: diffTitles, active: .session, hasFiles: hasFiles)
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
         // The body ends one row above the composer's input row, which has one blank row under it, as the Rust session view lays out.
         drawWelcome(into: &canvas, top: 1, height: max(0, height - 5), width: width)
@@ -565,9 +570,10 @@ public struct HomeScreen: Equatable, Sendable {
         return "New conversation"
     }
 
-    /// The tab row: the Home tab, the session tab, then one tab per open diff. Home is the active tab.
-    private func drawTabs(into canvas: inout ScreenCanvas, width: Int, diffTitles: [String]) {
-        let tabs = WorkbenchChrome.tabs(sessionTitle: sessionTabTitle, diffTitles: diffTitles, active: .home)
+    /// The tab row: the Home tab, the session tab, the Files tab when it is open, then one tab per open diff. Home is the active tab.
+    private func drawTabs(into canvas: inout ScreenCanvas, width: Int, diffTitles: [String], hasFiles: Bool) {
+        let tabs = WorkbenchChrome.tabs(
+            sessionTitle: sessionTabTitle, diffTitles: diffTitles, active: .home, hasFiles: hasFiles)
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
     }
 
