@@ -23,8 +23,26 @@ enum Markdown {
         }
     }
 
+    /// The parsed lines of one text at one width. A transcript redraws on every key, so a reply is parsed once and reused.
+    private final class LinesBox {
+        let lines: [MarkdownLine]
+        init(_ lines: [MarkdownLine]) { self.lines = lines }
+    }
+    // NSCache is thread-safe; the annotation tells strict concurrency so.
+    nonisolated(unsafe) private static let memo = NSCache<NSString, LinesBox>()
+
     static func lines(_ content: String, width: Int) -> [MarkdownLine] {
-        let source = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let key = "\(width)\u{1}\(content)" as NSString
+        if let hit = memo.object(forKey: key) { return hit.lines }
+        let parsed = parse(content, width: width)
+        memo.setObject(LinesBox(parsed), forKey: key)
+        return parsed
+    }
+
+    private static func parse(_ content: String, width: Int) -> [MarkdownLine] {
+        // Models write HTML line breaks into their replies. A `<br>` reads as the line break it is, not as the raw tag.
+        let broken = content.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
+        let source = broken.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var lines: [MarkdownLine] = []
         var index = 0
         while index < source.count {
