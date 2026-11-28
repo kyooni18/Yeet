@@ -56,7 +56,10 @@ public enum ReasoningPolicy {
         if forced || (req.temperature != nil && req.temperature != 1) { return }
         let level = want ?? "high"
         if let v = claude(model), v.major >= 5 || (v.major == 4 && v.minor >= 6 && v.family != "haiku") {
-            req.reasoning = ReasoningEffort((level == "xhigh" || level == "max") && v.major == 4 ? "high" : level)
+            // xhigh and max exist for 5.x and for Opus 4.7 and later (Yeet's `reasoning_levels_for_model`); other 4.x
+            // models get high.
+            let extended = v.major >= 5 || (v.family == "opus" && v.minor >= 7)
+            req.reasoning = ReasoningEffort((level == "xhigh" || level == "max") && !extended ? "high" : level)
         } else if model.range(of: #"^claude-(?:sonnet|opus|haiku)-4(?:[.-](?:1|5))?(?:-|$)|^claude-3[.-]7-sonnet"#, options: .regularExpression) != nil {
             let desired = level == "low" ? 1_024 : level == "medium" ? 8_192 : 24_576
             let budget = min(desired, (req.maxTokens ?? 32_000) / 2)

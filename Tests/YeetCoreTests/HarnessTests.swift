@@ -106,6 +106,7 @@ struct MarkupThenAnswer: Provider {
         #expect(eff("claude-api", "claude-sonnet-5-5", nil).0 == "high")
         #expect(eff("claude-api", "claude-sonnet-4-5", "medium").1 == 8_192)
         #expect(eff("claude-api", "claude-opus-4-6", "xhigh").0 == "high")
+        #expect(eff("claude-api", "claude-opus-4-7", "xhigh").0 == "xhigh")
         #expect(eff("gemini", "gemini-2.5-flash", "low").1 == 1_024 && eff("gemini", "gemini-3-pro-preview", "medium").0 == "high")
         #expect(eff("local", "m", nil).0 == nil && eff("local", "m", "low").0 == "low")
     }
