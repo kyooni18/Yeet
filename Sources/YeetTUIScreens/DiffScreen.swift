@@ -118,7 +118,7 @@ public struct DiffScreen: Equatable, Sendable {
     /// Draws the whole screen: the tab row, the rail, the patch, the summary, the inspector, the composer and the status row.
     /// The composer shows the shared draft but takes no input here.
     public func canvas(width: Int, height: Int, now: Date, tabs: [WorkbenchTab], draft: String = "") -> ScreenCanvas {
-        var canvas = ScreenCanvas(width: width, height: height)
+        var canvas = ScreenCanvas(width: width, height: height, background: .code)
         guard width >= 8, height >= 5 else { return canvas }
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
 

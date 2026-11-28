@@ -92,10 +92,15 @@ public enum WorkbenchChrome {
             shown.remove(at: index)
         }
 
+        // The row sits on the code background, and the active tab on the surface, as the Rust tab bar draws them.
+        canvas.fill(row: 0, column: 0, width: width, style: ScreenLine.Style(on: .code))
         var column = 0
         for tab in shown {
             let style = tab.isActive ? ScreenLine.Style.bold : .muted
             let tabWidth = columns(tab)
+            if tab.isActive {
+                canvas.fill(row: 0, column: column, width: tabWidth, style: ScreenLine.Style(on: .surface))
+            }
             canvas.write(tab.label, row: 0, column: column, style: style, maxWidth: tab.isClosable ? tabWidth - 2 : tabWidth)
             if tab.isClosable {
                 canvas.write("×", row: 0, column: column + tabWidth - 2, style: style)
