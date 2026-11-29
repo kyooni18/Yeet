@@ -8,6 +8,15 @@ public struct SkillSummary: Equatable, Sendable {
     public let root: URL
 }
 
+/// A skill with its body and files, for activation.
+public struct LoadedSkill: Equatable, Sendable {
+    public let summary: SkillSummary
+    public let instructions: String
+    /// Paths relative to the skill folder, sorted.
+    public let files: [String]
+    public let allowImplicitInvocation: Bool?
+}
+
 /// A skill that cannot be read or parsed. Its description is the message the sidecar reports.
 public struct SkillError: Error, Equatable, CustomStringConvertible {
     public let description: String
@@ -76,6 +85,23 @@ public struct SkillRegistry: Sendable {
         return byName.values.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
     }
 
+    /// One skill's instructions and supporting files, as the sidecar's `load`. Throws when no skill holds `name`.
+    public func load(_ name: String) throws -> LoadedSkill {
+        guard let summary = try list().first(where: { $0.name == name }),
+              let entrypoint = Self.entrypoint(in: summary.root) else { throw SkillError("Unknown skill: \(name)") }
+        let parsed = try SkillMarkdown.parse(String(contentsOf: entrypoint, encoding: .utf8), fallbackName: summary.root.lastPathComponent)
+        var files: [String] = []
+        let base = summary.root.resolvingSymlinksInPath().path
+        if let walker = FileManager.default.enumerator(at: summary.root, includingPropertiesForKeys: [.isRegularFileKey]) {
+            for case let url as URL in walker where (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                let path = url.resolvingSymlinksInPath().path
+                if path.hasPrefix(base + "/") { files.append(String(path.dropFirst(base.count + 1))) }
+            }
+        }
+        return LoadedSkill(summary: summary, instructions: parsed.instructions, files: files.sorted(),
+                           allowImplicitInvocation: SkillMarkdown.openAIImplicit(in: summary.root) ?? parsed.allowImplicitInvocation)
+    }
+
     /// The folder names directly inside `root`, sorted. A missing root has none. Symbolic links are skipped, as in the sidecar.
     private func skillFolders(in root: URL) throws -> [String]? {
         guard FileManager.default.fileExists(atPath: root.path) else { return nil }
@@ -104,6 +130,10 @@ enum SkillMarkdown {
     struct Frontmatter: Equatable {
         let name: String
         let description: String
+        /// `policy.allow_implicit_invocation` when present.
+        var allowImplicitInvocation: Bool? = nil
+        /// The body after the frontmatter, or the whole file for a legacy skill.
+        var instructions: String = ""
     }
 
     /// Parses a `SKILL.md`. A file without frontmatter is a legacy skill, named by its folder and described by its first
@@ -113,7 +143,7 @@ enum SkillMarkdown {
         guard normalized.hasPrefix("---\n") else {
             let name = sanitizeName(fallbackName ?? "")
             guard !name.isEmpty else { throw SkillError("SKILL.md must begin with YAML frontmatter") }
-            return Frontmatter(name: name, description: inferLegacyDescription(normalized, name: name))
+            return Frontmatter(name: name, description: inferLegacyDescription(normalized, name: name), instructions: normalized)
         }
 
         let bodyStart = normalized.index(normalized.startIndex, offsetBy: 4)
@@ -128,7 +158,22 @@ enum SkillMarkdown {
         guard !name.isEmpty else { throw SkillError("SKILL.md frontmatter requires name") }
         guard !description.isEmpty else { throw SkillError("Skill \(name) frontmatter requires description") }
         guard name.count <= 64 else { throw SkillError("Skill name exceeds 64 characters: \(name)") }
-        return Frontmatter(name: name, description: description)
+        let implicit = values["policy.allow_implicit_invocation"].map(implicitFlag)
+        var body = String(normalized[closing.upperBound...])
+        while body.hasPrefix("\n") { body.removeFirst() }
+        return Frontmatter(name: name, description: description, allowImplicitInvocation: implicit, instructions: body)
+    }
+
+    static func implicitFlag(_ value: String) -> Bool {
+        value.range(of: "^(false|no|0)$", options: [.regularExpression, .caseInsensitive]) == nil
+    }
+
+    /// `policy.allow_implicit_invocation` from `agents/openai.yaml`, as the sidecar's `openAiMetadata`.
+    static func openAIImplicit(in skillRoot: URL) -> Bool? {
+        let url = skillRoot.appendingPathComponent("agents/openai.yaml")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let values = parseFrontmatterValues(text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"))
+        return values["policy.allow_implicit_invocation"].map(implicitFlag)
     }
 
     /// Lowercases, turns each run of characters outside `a-z0-9` into one dash, and trims the dashes at the ends.

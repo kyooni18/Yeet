@@ -42,6 +42,8 @@ let webBackend: any WebSearchBackend = {
     }
 }()
 await harness.useWebTools(webBackend)
+// Skills are found and activated by the model through find_capabilities and activate_capability.
+await harness.useSkillCapabilities(SkillRegistry.fromEnvironment(configDirectory: configDirectory, projectRoot: workspace), workspaceRoot: workspace)
 // The interface answers the permission requests the tools make; a headless run refuses them at once.
 harness.permissions.isAnswerable = true
 // `ask_user` belongs to the interactive main agent: this interface answers its questions, so it is offered here only.
