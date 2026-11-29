@@ -11,6 +11,7 @@ import YeetTUIScreens
 
 // `yeet` with no arguments runs the TUI. `yeet remote` serves Yeet Remote over HTTP, `yeet gateway` the gateway over stdio
 // for the native app, and any other argument runs a CLI subcommand.
+BrokenPipe.ignore()
 if let command = CommandLine.arguments.dropFirst().first {
     let rest = Array(CommandLine.arguments.dropFirst(2))
     do {

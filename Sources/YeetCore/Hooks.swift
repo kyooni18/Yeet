@@ -107,6 +107,7 @@ public struct HookEngine: Sendable {
         } catch {
             return nil
         }
+        BrokenPipe.ignore()
         stdinPipe.fileHandleForWriting.write(input)
         try? stdinPipe.fileHandleForWriting.close()
 

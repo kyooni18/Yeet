@@ -93,7 +93,9 @@ let package = Package(
         .testTarget(name: "YeetGatewayTests", dependencies: ["YeetGateway", "YeetCore", .product(name: "GenericAI", package: "GenericAI")],
                     resources: [.copy("Fixtures")]),
         .testTarget(name: "YeetCoreTests", dependencies: ["YeetCore"]),
-        .testTarget(name: "YeetRemoteTests", dependencies: ["YeetRemote"]),
+        .testTarget(name: "YeetRemoteTests", dependencies: [
+            "YeetRemote", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
+        ]),
         .testTarget(name: "YeetServiceTests", dependencies: ["YeetService", "YeetCore"]),
         .testTarget(name: "YeetTUIScreensTests", dependencies: ["YeetTUIScreens", "YeetCore"]),
     ]

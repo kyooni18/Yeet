@@ -59,7 +59,7 @@ enum Detachment {
     /// writes later reaches the terminal, and closing the terminal does not hang it up. With no parent, the shell keeps waiting.
     static func detach(message: String) {
         print(message)
-        fflush(stdout)
+        fflush(nil)
         #if !os(Windows)
         if let end = notifier {
             var byte = UInt8(ascii: "D")

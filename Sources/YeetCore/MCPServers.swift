@@ -160,6 +160,7 @@ public actor MCPConnections {
     }
 
     static func open(_ server: MCPServerConfiguration) async -> Result<(MCPClient, [Tool]), Error> {
+        BrokenPipe.ignore()
         do {
             return .success(try await withThrowingTaskGroup(of: (MCPClient, [Tool]).self) { group in
                 group.addTask {

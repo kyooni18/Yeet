@@ -52,7 +52,8 @@ public final class RemoteAuth: @unchecked Sendable {
         let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         let temporary = url.appendingPathExtension("tmp")
         FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600])
-        _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+        // rename(2), not replaceItemAt: Linux Foundation's replaceItemAt fails when the destination does not exist yet.
+        guard rename(temporary.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
     }
 
     private var passkeys: [[String: Any]] { document["passkeys"] as? [[String: Any]] ?? [] }

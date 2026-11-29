@@ -33,7 +33,9 @@ extension YeetHost {
         // A long-running host runs the scheduled tasks too; the scheduler's lease keeps them in one process.
         let scheduler = TaskScheduler(configDirectory: configDirectory)
         scheduler.start()
+        #if canImport(Darwin)
         setvbuf(stdout, nil, _IOLBF, 0)
+        #endif
         var bind = "127.0.0.1:7331", origin: String?, setKey = false, key: String?, enroll = false
         var index = 0
         while index < arguments.count {
@@ -60,6 +62,7 @@ extension YeetHost {
         if !loopback && !auth.required { throw CocoaError(.userCancelled, userInfo: [NSLocalizedDescriptionKey: "Set an access key (--set-key) or enroll a passkey before binding beyond loopback"]) }
         let server = RemoteServer(gateway: gateway, auth: auth, webDirectory: RemoteServer.installedWebUI())
         print("Yeet Remote listening on http://\(bind)" + (publicOrigin.map { " (origin \($0.absoluteString))" } ?? ""))
+        fflush(nil) // Linux keeps stdout fully buffered into the background log.
         try await server.run(host: host, port: port)
     }
 }
@@ -82,13 +85,21 @@ enum RemoteBackground {
         try FileManager.default.createDirectory(at: logFile(config).deletingLastPathComponent(), withIntermediateDirectories: true)
         let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
         let argv = [executable, "remote"] + arguments
+        #if canImport(Darwin)
         var actions: posix_spawn_file_actions_t? = nil
+        var attributes: posix_spawnattr_t? = nil
+        let setsid = Int16(POSIX_SPAWN_SETSID)
+        #else
+        // glibc declares these as structs, and does not export POSIX_SPAWN_SETSID to Swift.
+        var actions = posix_spawn_file_actions_t()
+        var attributes = posix_spawnattr_t()
+        let setsid: Int16 = 0x80
+        #endif
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&actions, 1, logFile(config).path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
         posix_spawn_file_actions_adddup2(&actions, 1, 2)
-        var attributes: posix_spawnattr_t? = nil
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         // A session of its own: closing the terminal does not hang it up.
@@ -100,7 +111,7 @@ enum RemoteBackground {
         var mask = sigset_t()
         sigemptyset(&mask)
         posix_spawnattr_setsigmask(&attributes, &mask)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        posix_spawnattr_setflags(&attributes, setsid | Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
         var pid: pid_t = 0
         let cArguments = argv.map { strdup($0) } + [nil]
         defer { cArguments.forEach { free($0) } }
