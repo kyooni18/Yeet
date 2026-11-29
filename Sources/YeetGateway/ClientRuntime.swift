@@ -32,6 +32,8 @@ public actor ClientRuntime {
     private var transientEntries: [JSON] = []
     /// When the client last had a socket, so an idle runtime can be dropped after a while.
     private(set) var lastSeen = Date()
+    private var followingForeign = false
+    private var followedConversation: [JSONValue]?
 
     /// Keys that never travel in a `state_update`: they have their own events (protocol "Compact state update").
     static let unpatchedKeys: Set<String> = ["conversation", "conversation_revision", "active_assistant_text",
@@ -50,6 +52,14 @@ public actor ClientRuntime {
         updates = continuation
         Task { [weak self] in
             for await update in stream { await self?.apply(update) }
+        }
+        // Follows a session that another process (a detached TUI reply, another client) is running.
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                await self.followForeignRun()
+            }
         }
         let permissions = harness.permissions
         permissions.setChangeHandler { [weak self] in Task { await self?.syncPrompts() } }
@@ -281,6 +291,21 @@ public actor ClientRuntime {
     }
 
     // MARK: Sessions
+
+    /// Re-reads the current session while a run in another process writes it, and marks it streaming meanwhile.
+    func followForeignRun() async {
+        guard !runner.isBusy, let id = state["current_session_id"]?.string else { return }
+        let running = await store.isRunInProgress(id)
+        let wasFollowing = followingForeign
+        guard running || wasFollowing else { return }
+        followingForeign = running
+        if let saved = try? await store.load(id), saved.conversation != followedConversation {
+            followedConversation = saved.conversation
+            setConversation(saved.conversation)
+        }
+        if running != wasFollowing { update { $0["is_streaming"] = .bool(running) } }
+        if !running { followedConversation = nil; await refreshSessions(publish: true) }
+    }
 
     func loadSession(_ id: String) async {
         guard let saved = try? await store.load(id) else { return }

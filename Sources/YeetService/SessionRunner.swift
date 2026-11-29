@@ -254,9 +254,13 @@ public actor SessionRunner {
                 session.conversation.append(entry)
             }
         }
+        // The session is saved at each step, so a client that switches back or reattaches mid-run sees the work so far.
+        func persist() async { try? await store.save(session) }
         setActivity("thinking", "Thinking")
         onUpdate(.transcript(session.conversation))
         var failure: String?
+        var lastHistory: [Message]?
+        var inputHistory: [Message] = []
         var logFailure: String?
         do {
             // A conversation over its budget is compacted before the turn, and the checkpoint is saved with the session,
@@ -291,6 +295,7 @@ public actor SessionRunner {
             await harness.setSessionEnvironment(workingDirectory: session.workingDirectory, contextRoots: session.contextRoots)
             let infinite = session.autonomyMode == .infinite
             var input = session.messages
+            inputHistory = input
             if !images.isEmpty, let last = input.indices.last, input[last].role == .user {
                 input[last] = Message(.user, parts: input[last].parts + images.map { .media($0) })
             }
@@ -327,6 +332,7 @@ public actor SessionRunner {
                         toolCalls[call.id] = activity
                         session.conversation.append(activity.entry(status: "running"))
                         onUpdate(.transcript(session.conversation))
+                        await persist()
                         let fields = [JSONMember("id", .string(call.id)), JSONMember("name", .string(call.name))]
                         await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
                                        failure: &logFailure)
@@ -337,6 +343,7 @@ public actor SessionRunner {
                                 status: result.isError ? "failed" : "completed", output: result.text)
                             setActivity("thinking", "Thinking")
                             onUpdate(.transcript(session.conversation))
+                            await persist()
                         }
                         await logEvent("agent-tool-finished", session.id, token.id, [
                             JSONMember("callId", .string(result.callID)), JSONMember("succeeded", .bool(!result.isError)),
@@ -351,7 +358,8 @@ public actor SessionRunner {
                         ], failure: &logFailure)
                     case .finished(let result):
                         finalText = result.messages.last(where: { $0.role == .assistant })?.text
-                    finished = result
+                        finished = result
+                        lastHistory = result.messages
                     default:
                         break
                     }
@@ -377,6 +385,8 @@ public actor SessionRunner {
                 }
                 session.conversation.append(Self.entry("system", [JSONMember("content", .string(notice))]))
                 onUpdate(.transcript(session.conversation))
+                session.modelHistory = ModelHistory.encode(result.messages)
+                await persist()
                 await logEvent("agent-goal-checkpoint", session.id, token.id, [
                     JSONMember("epoch", .unsignedInteger(next.epoch)), JSONMember("notice", .string(notice)),
                 ], failure: &logFailure)
@@ -404,6 +414,13 @@ public actor SessionRunner {
         }
         let reply = finalText ?? streamed
         if !reply.isEmpty { session.conversation.append(Self.assistantEntry(reply, id: roundID)) }
+        // The model history keeps every tool call and result for the next turn. A run that did not finish keeps its input
+        // and the text it produced, so the prompt is not lost.
+        if let lastHistory {
+            session.modelHistory = ModelHistory.encode(lastHistory)
+        } else if !inputHistory.isEmpty {
+            session.modelHistory = ModelHistory.encode(inputHistory + (reply.isEmpty ? [] : [.assistant(reply)]))
+        }
         // The activity entry ends the run's entries, as in Rust, with how the run ended.
         if token.isCancelled { setActivity("interrupted", "Interrupted") }
         else if let failure { setActivity("failed", "Failed", failure) }

@@ -183,6 +183,8 @@ enum LoopFlow: Equatable {
 /// tab on screen; `live` holds the runs in flight, and `stopDialog` is the confirmation Ctrl-C opens over a running reply.
 var welcome = WelcomeScreen(location: location)
 var session: SessionScreen?
+/// The transcript last read for a session whose run another process drives.
+var followedConversation: [JSONValue]?
 var live = LiveRuns()
 /// The stop confirmation. It takes every key while it is open, and it sits above the prompts.
 var stopDialog: StopConfirmDialog?
@@ -296,8 +298,13 @@ var lastTickSecond = 0
 @MainActor func followRunState() async -> Bool {
     guard var shown = session else { return false }
     let running = await isSessionRunning(shown.sessionID)
-    guard running != shown.isRunning else { return false }
+    // A run another process drives (a detached reply, another client) saves each step, so its transcript is re-read
+    // every second while it runs and shown when it changed.
+    let foreign = running && !live.isLive(shown.sessionID)
+    guard running != shown.isRunning || foreign else { return false }
     if !live.isLive(shown.sessionID), let stored = try? await store.load(shown.sessionID) {
+        if foreign, running == shown.isRunning, stored.conversation == followedConversation { return false }
+        followedConversation = stored.conversation
         shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
                             turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
         shown.setStreaming(nil)
