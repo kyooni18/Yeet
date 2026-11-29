@@ -39,7 +39,10 @@ struct ApplicationSession {
 
     /// Reconciles every projection with `state`. True when any view changed.
     mutating func refresh(_ state: JSON) -> Bool {
-        var changed = conversation.refresh(state) != nil
+        // The composer's context follows the current session (Rust reconfigures the composer host on every update), or a
+        // submit after the first message, which creates the session, carries a stale context and is dropped.
+        var changed = composer.configure(.remoteHost(workspace: workspace.path, state: state), state: state) != nil
+        changed = conversation.refresh(state) != nil || changed
         changed = composer.refresh(state) != nil || changed
         changed = settings.refresh(state) != nil || changed
         installSeams()
