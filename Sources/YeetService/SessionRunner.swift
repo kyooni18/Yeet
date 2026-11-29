@@ -118,12 +118,15 @@ public actor SessionRunner {
         }
     }
 
-    /// Sets a saved session's Goal flag and autonomy mode together (`/goal on|off|infinite`). Refused while a run holds the
-    /// session, since that run saves the session when it ends.
-    public func setGoal(_ sessionID: String, enabled: Bool, infinite: Bool) async throws {
-        guard let token = runs.admit(UUID().uuidString.lowercased()) else { throw SessionRunnerError.busy }
+    /// Sets a saved session's Goal flag and autonomy mode (`/goal on|off|infinite`). The flag always applies, so `/goal off`
+    /// stops a running goal after its current step. The autonomy mode is saved with the session, which a running reply
+    /// owns, so while one runs it is left as is and the result is false.
+    @discardableResult
+    public func setGoal(_ sessionID: String, enabled: Bool, infinite: Bool) async throws -> Bool {
+        try await store.setGoalMode(sessionID, enabled: enabled)
+        guard let token = runs.admit(UUID().uuidString.lowercased()) else { return false }
         defer { runs.release(token) }
-        let claim = try await store.claimRun(sessionID, retrying: false)
+        guard let claim = try? await store.claimRun(sessionID, retrying: false) else { return false }
         defer { claim.release() }
         var session = try await store.load(sessionID)
         let mode: AutonomyMode = enabled ? (infinite ? .infinite : .goal) : .manual
@@ -131,7 +134,7 @@ public actor SessionRunner {
             session.autonomyMode = mode
             try await store.save(session)
         }
-        try await store.setGoalMode(sessionID, enabled: enabled)
+        return true
     }
 
     /// Compacts a saved session now, as `/compact` asks, and returns the notice to show. Refused while a run holds the

@@ -927,7 +927,11 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// Saves Goal mode for the shown session, or for the next new conversation, and returns the notice.
 @MainActor func applyGoal(_ mode: GoalDialog.Mode) async throws -> String {
     if let id = session?.sessionID {
-        try await runner.setGoal(id, enabled: mode != .off, infinite: mode == .infinite)
+        let saved = try await runner.setGoal(id, enabled: mode != .off, infinite: mode == .infinite)
+        if !saved, mode != .off {
+            session?.setGoal(true)
+            return "Goal: ON. Switching between On and Infinite applies once the running reply ends."
+        }
     } else {
         goalForNewSession = mode
     }
