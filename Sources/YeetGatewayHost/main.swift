@@ -10,6 +10,7 @@ import YeetGateway
 //   {"op":"info","id":7}                      answers {"id":7,"event":"info","info":{...}}
 //   {"op":"attachment","id":8,"media_type":"image/png","name":"a.png","data":"<base64>"}
 //                                             answers {"id":8,"event":"attachment","attachment":{...}} or "error"
+//   {"op":"remove_attachment","id":9,"attachment":"<id>"}  answers {"id":9,"event":"removed","removed":true}
 // It writes {"conn":1,"event":"message","text":"..."} for each server message and {"conn":1,"event":"closed"} once a
 // connection ends. Messages of one connection are handled in order; connections run independently.
 
@@ -68,6 +69,9 @@ for try await line in FileHandle.standardInput.bytes.lines {
         } catch {
             output.write(["id": request["id"] ?? .null, "event": "error", "message": .string(String(describing: error))])
         }
+    case "remove_attachment":
+        let removed = AttachmentStore.shared.remove(request["attachment"]?.string ?? "")
+        output.write(["id": request["id"] ?? .null, "event": "removed", "removed": .bool(removed)])
     default:
         continue
     }
