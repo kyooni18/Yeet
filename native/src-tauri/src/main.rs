@@ -17,40 +17,6 @@ pub struct Shared {
 
 /// Yeet starts helper processes by re-running its own executable. Here that executable is this
 /// app, so these entry points mirror `src/main.rs` of the Yeet binary and must run before any UI.
-fn run_yeet_helper() -> Option<i32> {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let fail = |error: anyhow::Error| {
-        eprintln!("yeet: {error:#}");
-        1
-    };
-    match arguments.first().map(String::as_str)? {
-        "__background-daemon" => {
-            let Some(workspace) = arguments.get(1).map(std::path::PathBuf::from) else {
-                eprintln!("yeet: missing daemon workspace");
-                return Some(1);
-            };
-            Some(yeet::background::run_daemon(workspace, arguments.get(2).cloned()).map_or_else(fail, |_| 0))
-        }
-        #[cfg(target_os = "linux")]
-        "__linux-sandbox-shell" => {
-            let (Some(plan), Some(command)) = (arguments.get(1), arguments.get(2)) else {
-                eprintln!("yeet: missing Linux sandbox arguments");
-                return Some(1);
-            };
-            Some(yeet::shell::run_linux_sandbox_shell_helper(std::path::Path::new(plan), command).unwrap_or_else(|error| fail(error)))
-        }
-        #[cfg(target_os = "windows")]
-        "__windows-sandbox-shell" => {
-            let (Some(command), Some(environment)) = (arguments.get(1), arguments.get(2)) else {
-                eprintln!("yeet: missing Windows sandbox arguments");
-                return Some(1);
-            };
-            Some(yeet::shell::run_windows_sandbox_shell_helper(command, environment).unwrap_or_else(|error| fail(error)))
-        }
-        _ => None,
-    }
-}
-
 fn save_window_state(window: &WebviewWindow, shared: &Shared) {
     let Ok(mut config) = NativeConfig::load(&shared.directory) else { return };
     let scale = window.scale_factor().unwrap_or(1.0);
@@ -107,12 +73,6 @@ fn configure_runtime(app: &tauri::App) {
 }
 
 fn main() {
-    if let Some(code) = run_yeet_helper() {
-        std::process::exit(code);
-    }
-    if let Err(error) = yeet::background::cleanup_stale_artifacts() {
-        eprintln!("yeet: stale background cleanup skipped: {error:#}");
-    }
     let directory = config_directory();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())

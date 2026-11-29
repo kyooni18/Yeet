@@ -1,9 +1,8 @@
 //! IPC face of the Yeet semantic gateway. The UI speaks the same protocol it would speak to a Remote
 //! WebSocket; each message is one `gateway_send` call and every reply arrives on a Tauri channel.
 //!
-//! The gateway is the Swift harness's `yeet-gateway`, spawned once and spoken to in JSON lines over
-//! stdin/stdout. It is found at `$YEET_GATEWAY`, next to this executable, or in `~/.local/bin`. When none
-//! exists, the embedded Rust gateway (`yeet::remote::embedded`) serves instead.
+//! The gateway is the Swift harness's `yeet gateway`, spawned once and spoken to in JSON lines over
+//! stdin/stdout. `yeet` is found at `$YEET_BIN`, next to this executable, in `~/.local/bin`, or on `PATH`.
 
 use std::{
     collections::HashMap,
@@ -21,31 +20,30 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{ipc::{Channel, InvokeBody, Request}, State};
-use yeet::remote::embedded::{EmbeddedConnection, EmbeddedGateway};
 
 use crate::{config::NativeConfig, Shared};
 
-type Connections = Arc<Mutex<HashMap<u32, EmbeddedConnection>>>;
 type Channels = Arc<Mutex<HashMap<u32, Channel<GatewayEvent>>>>;
 type Replies = Arc<Mutex<HashMap<u32, mpsc::Sender<Value>>>>;
 
 pub struct Gateway {
-    backend: Backend,
+    swift: Option<SwiftGateway>,
     next: AtomicU32,
-}
-
-enum Backend {
-    Swift(SwiftGateway),
-    Embedded { inner: EmbeddedGateway, connections: Connections },
 }
 
 impl Default for Gateway {
     fn default() -> Self {
-        let backend = match SwiftGateway::spawn() {
-            Some(gateway) => Backend::Swift(gateway),
-            None => Backend::Embedded { inner: EmbeddedGateway::default(), connections: Connections::default() },
-        };
-        Gateway { backend, next: AtomicU32::new(0) }
+        let swift = SwiftGateway::spawn();
+        if swift.is_none() {
+            eprintln!("yeet: the yeet binary was not found; install it or set YEET_BIN");
+        }
+        Gateway { swift, next: AtomicU32::new(0) }
+    }
+}
+
+impl Gateway {
+    fn swift(&self) -> Result<&SwiftGateway, String> {
+        self.swift.as_ref().ok_or_else(|| "the yeet binary was not found; install it or set YEET_BIN".to_owned())
     }
 }
 
@@ -68,16 +66,20 @@ struct SwiftGateway {
 
 impl SwiftGateway {
     fn binary() -> Option<PathBuf> {
+        let path_entries = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).map(|dir| dir.join("yeet")).collect::<Vec<_>>())
+            .unwrap_or_default();
         let candidates = [
-            std::env::var_os("YEET_GATEWAY").map(PathBuf::from),
-            std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("yeet-gateway"))),
-            dirs::home_dir().map(|home| home.join(".local/bin/yeet-gateway")),
+            std::env::var_os("YEET_BIN").map(PathBuf::from),
+            std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("yeet"))),
+            dirs::home_dir().map(|home| home.join(".local/bin/yeet")),
         ];
-        candidates.into_iter().flatten().find(|path| path.is_file())
+        candidates.into_iter().flatten().chain(path_entries).find(|path| path.is_file())
     }
 
     fn spawn() -> Option<Self> {
         let mut child = Command::new(Self::binary()?)
+            .arg("gateway")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -149,14 +151,12 @@ impl SwiftGateway {
 
 #[tauri::command]
 pub fn gateway_info(gateway: State<'_, Gateway>, shared: State<'_, Shared>) -> Value {
-    let mut info = match &gateway.backend {
-        Backend::Swift(swift) => swift
-            .request(json!({ "op": "info" }))
-            .ok()
-            .and_then(|answer| answer.get("info").cloned())
-            .unwrap_or_else(|| json!({})),
-        Backend::Embedded { inner, .. } => inner.protocol_info(),
-    };
+    let mut info = gateway
+        .swift()
+        .and_then(|swift| swift.request(json!({ "op": "info" })))
+        .ok()
+        .and_then(|answer| answer.get("info").cloned())
+        .unwrap_or_else(|| json!({}));
     let workspace = NativeConfig::load(&shared.directory).ok().and_then(|config| config.workspace);
     info["defaultWorkspace"] = json!(workspace);
     info
@@ -165,27 +165,16 @@ pub fn gateway_info(gateway: State<'_, Gateway>, shared: State<'_, Shared>) -> V
 #[tauri::command]
 pub fn gateway_open(gateway: State<'_, Gateway>, on_event: Channel<GatewayEvent>) -> u32 {
     let id = gateway.next.fetch_add(1, Ordering::Relaxed) + 1;
-    match &gateway.backend {
-        Backend::Swift(swift) => {
+    match &gateway.swift {
+        Some(swift) => {
             swift.channels.lock().unwrap().insert(id, on_event.clone());
             if swift.write(json!({ "op": "open", "conn": id })).is_err() {
                 swift.channels.lock().unwrap().remove(&id);
                 let _ = on_event.send(GatewayEvent::Closed);
             }
         }
-        Backend::Embedded { inner, connections } => {
-            let routes = Arc::clone(connections);
-            let (connection, run) = inner.open(move |message| match message {
-                Some(text) => {
-                    let _ = on_event.send(GatewayEvent::Message(text));
-                }
-                None => {
-                    routes.lock().unwrap().remove(&id);
-                    let _ = on_event.send(GatewayEvent::Closed);
-                }
-            });
-            connections.lock().unwrap().insert(id, connection);
-            tauri::async_runtime::spawn(run);
+        None => {
+            let _ = on_event.send(GatewayEvent::Closed);
         }
     }
     id
@@ -193,32 +182,18 @@ pub fn gateway_open(gateway: State<'_, Gateway>, on_event: Channel<GatewayEvent>
 
 #[tauri::command]
 pub fn gateway_send(gateway: State<'_, Gateway>, id: u32, text: String) -> Result<(), String> {
-    match &gateway.backend {
-        Backend::Swift(swift) => {
-            if !swift.channels.lock().unwrap().contains_key(&id) {
-                return Err("the gateway connection is closed".into());
-            }
-            swift.write(json!({ "op": "send", "conn": id, "text": text }))
-        }
-        Backend::Embedded { connections, .. } => {
-            let connections = connections.lock().unwrap();
-            let connection = connections.get(&id).ok_or("the gateway connection is closed")?;
-            connection.send(text).map_err(|error| error.to_string())
-        }
+    let swift = gateway.swift()?;
+    if !swift.channels.lock().unwrap().contains_key(&id) {
+        return Err("the gateway connection is closed".into());
     }
+    swift.write(json!({ "op": "send", "conn": id, "text": text }))
 }
 
 #[tauri::command]
 pub fn gateway_close(gateway: State<'_, Gateway>, id: u32) {
-    match &gateway.backend {
-        // The gateway answers with `closed`, which reports `Closed` on the channel.
-        Backend::Swift(swift) => {
-            let _ = swift.write(json!({ "op": "close", "conn": id }));
-        }
-        // Dropping the sender ends the connection's task, which then reports `Closed`.
-        Backend::Embedded { connections, .. } => {
-            connections.lock().unwrap().remove(&id);
-        }
+    // The gateway answers with `closed`, which reports `Closed` on the channel.
+    if let Some(swift) = &gateway.swift {
+        let _ = swift.write(json!({ "op": "close", "conn": id }));
     }
 }
 
@@ -239,30 +214,19 @@ pub fn gateway_store_attachment(gateway: State<'_, Gateway>, request: Request<'_
         .get("x-yeet-name")
         .and_then(|value| value.to_str().ok())
         .map(percent_decode);
-    match &gateway.backend {
-        Backend::Swift(swift) => {
-            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-            let answer = swift.request(json!({ "op": "attachment", "media_type": media_type, "name": name, "data": data }))?;
-            match answer.get("attachment") {
-                Some(attachment) => Ok(attachment.clone()),
-                None => Err(answer.get("message").and_then(Value::as_str).unwrap_or("the attachment failed").to_owned()),
-            }
-        }
-        Backend::Embedded { inner, .. } => {
-            inner.store_attachment(media_type, bytes.clone(), name).map_err(|error| error.to_string())
-        }
+    let swift = gateway.swift()?;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let answer = swift.request(json!({ "op": "attachment", "media_type": media_type, "name": name, "data": data }))?;
+    match answer.get("attachment") {
+        Some(attachment) => Ok(attachment.clone()),
+        None => Err(answer.get("message").and_then(Value::as_str).unwrap_or("the attachment failed").to_owned()),
     }
 }
 
 #[tauri::command]
 pub fn gateway_remove_attachment(gateway: State<'_, Gateway>, id: String) -> Result<bool, String> {
-    match &gateway.backend {
-        Backend::Swift(swift) => {
-            let answer = swift.request(json!({ "op": "remove_attachment", "attachment": id }))?;
-            Ok(answer.get("removed").and_then(Value::as_bool).unwrap_or(false))
-        }
-        Backend::Embedded { inner, .. } => inner.remove_attachment(&id).map_err(|error| error.to_string()),
-    }
+    let answer = gateway.swift()?.request(json!({ "op": "remove_attachment", "attachment": id }))?;
+    Ok(answer.get("removed").and_then(Value::as_bool).unwrap_or(false))
 }
 
 fn percent_decode(value: &str) -> String {
