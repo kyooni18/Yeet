@@ -1,0 +1,90 @@
+import Foundation
+
+/// The new-conversation view: the wordmark and its prompt in the body, the composer under them and the status row. It is the
+/// session tab before any conversation starts, and the composer's Enter sends the first prompt of one. The view draws no
+/// sidebar, so its content column spans the width less the margins.
+public struct WelcomeScreen: Equatable, Sendable {
+    /// The composer's text, which the caller sends as a new conversation.
+    public private(set) var draft = ComposerDraft()
+    private var suggestions = CommandSuggestions()
+    /// The prompt the user asked to send. The caller takes it with `takeSubmitRequest`, and clears the draft once the run starts.
+    public private(set) var submitRequest: String?
+    /// A one-line message in the status row, such as why the last send did not start. Nil shows the location and the clock.
+    public var notice: String?
+    /// The workspace the status row shows on the left.
+    public let location: String
+
+    public init(location: String, notice: String? = nil) {
+        self.location = location
+        self.notice = notice
+    }
+
+    /// Reads one key into the composer. Enter queues the trimmed prompt when the draft has text.
+    public mutating func handle(_ key: ScreenKey) {
+        if suggestions.handle(key, draft: &draft) { return }
+        if let prompt = ComposerRow.edit(key, draft: &draft) {
+            submitRequest = prompt
+        }
+    }
+
+    /// The prompt to send, once. Nil when no send is pending.
+    public mutating func takeSubmitRequest() -> String? {
+        defer { submitRequest = nil }
+        return submitRequest
+    }
+
+    /// Empties the composer, once the prompt it held has started a run.
+    public mutating func clearDraft() {
+        draft = ComposerDraft()
+        suggestions = CommandSuggestions()
+    }
+
+    /// The welcome canvas for a `width` by `height` terminal: the tab row `tabs` draws, the wordmark, the composer, and the
+    /// status row last.
+    public func canvas(width: Int, height: Int, now: Date = Date(), tabs: [WorkbenchTab]) -> ScreenCanvas {
+        var canvas = ScreenCanvas(width: width, height: height)
+        WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
+        let column = SessionScreen.contentColumn(width: width, height: height, side: 0)
+        SessionScreen.drawContentGuides(
+            into: &canvas, width: width, height: height, top: 2, capacity: max(0, height - 8), side: 0)
+        // The body ends one row above the composer's input row, which has one blank row under it, as the Rust session view lays out.
+        drawWordmark(into: &canvas, top: 1, height: max(0, height - 5), width: width, column: column)
+        ComposerRow.drawInput(
+            into: &canvas, row: height - 3, width: width, anchor: column.x + 1, draft: draft, placeholder: nil)
+        let input = ComposerRow.layout(width: width, anchor: column.x + 1)
+        suggestions.draw(into: &canvas, above: height - 3, column: input.textColumn,
+                         width: input.room, draft: draft)
+        WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
+        return canvas
+    }
+
+    /// Where the terminal caret goes: on the composer's input row, at the draft's caret.
+    public func caret(width: Int, height: Int) -> Caret? {
+        guard height >= 3 else { return nil }
+        let anchor = SessionScreen.contentColumn(width: width, height: height, side: 0).x + 1
+        let layout = ComposerRow.layout(width: width, anchor: anchor)
+        let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
+        return Caret(row: height - 3, column: min(layout.textColumn + field.caret, max(0, width - 1)))
+    }
+
+    /// The wordmark and its prompt, centred in the body when it is tall and wide enough, else the short brand line.
+    private func drawWordmark(into canvas: inout ScreenCanvas, top: Int, height: Int, width: Int,
+                              column: (x: Int, width: Int)) {
+        let wordmark = [
+            "█   █  █▀▀▀  █▀▀▀  ▀▀█▀▀",
+            "▀█ █▀  █▄▄   █▄▄     █  ",
+            "  █    █     █       █  ",
+            "  ▀    ▀▀▀▀  ▀▀▀▀    ▀  ",
+        ]
+        let showsWordmark = width >= 30 && height >= 9
+        let lines = showsWordmark ? wordmark + ["", "What are we building?"] : ["YEET /", "", "What are we building?"]
+        let block = showsWordmark ? 8 : 3
+        let first = top + max(0, height - block) / 2
+        for (index, line) in lines.enumerated() where index < block {
+            let columns = ScreenText.columns(of: line)
+            // Rust's centring rounds the spare columns up on the left, so a line one column short sits a column right.
+            let start = column.x + max(0, (column.width - columns + 1) / 2)
+            canvas.write(line, row: first + index, column: start, style: .bold, maxWidth: max(0, width - start))
+        }
+    }
+}

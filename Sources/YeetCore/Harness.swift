@@ -1,0 +1,657 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import GenericAI
+
+/// Barebone agent execution engine: model routing + settings + the tool loop, in one actor.
+/// Build richer harnesses (sessions, permissions, UI) by composition:
+/// supply `tools`, `toolGate`, `prepare` and consume `run(...)` events.
+///
+/// Settings sources (later wins): `Settings` value → files in `settingsDirectory`
+/// (`config.json` + `credentials.json`, same format as Yeet's `~/.yeet`) → `apiKeys` / `setAPIKey`.
+///
+/// Instance members are isolated to the actor, so callers outside it write `await`. Settings are read once per run,
+/// so a run keeps the settings it started with even if `update(_:)` runs while it is awaiting a model.
+public actor Harness {
+
+    // MARK: Settings
+
+    public struct Settings: Sendable, Codable {
+        public var defaultModel: String?          // "provider/model"
+        public var systemPrompt: String?
+        public var maxTokens: Int?
+        public var temperature: Double?
+        public var reasoning: String?             // low | medium | high | xhigh | max (see ReasoningPolicy)
+        /// Prompt caching: Anthropic auto cache marker, OpenAI `prompt_cache_key` (per `cacheKey`).
+        public var promptCache: Bool = true
+        /// Compact when the estimated (or last reported) input exceeds this many tokens. nil = off.
+        public var compactAtTokens: Int?
+        /// Tail kept verbatim when compacting.
+        public var keepRecentTokens: Int = 6_000
+        /// "provider/model" for summaries (default: the run's model).
+        public var compactModel: String?
+        /// Context budgets (Yeet `ContextSettings`). A run rolls over, compacting the replayed window, once it reaches
+        /// the proactive threshold of the rollover budget. Defaults match Yeet's project settings.
+        public var context = ContextSettings()
+        /// Context window per "provider/model" (Yeet `config.json` `contextLengths`; `contextLengthOverrides` win). Missing
+        /// models use `context.unknownModelTokens`.
+        public var contextWindows: [String: UInt64] = [:]
+        /// USD per 1M tokens keyed by "provider/model", for `estimatedCostUSD`.
+        public var pricing: [String: Pricing] = [:]
+        /// OpenAI-compatible endpoints, keyed by provider id (Yeet `config.json` "providers").
+        public var providers: [String: CustomProvider] = [:]
+        /// Timeout for one model call attempt in seconds (Rust `MODEL_ATTEMPT_TIMEOUT_MS` = 15 min).
+        public var modelAttemptTimeoutSeconds: TimeInterval = 900
+        /// Timeout when a model stream delivers no event (Rust `MODEL_STREAM_IDLE_TIMEOUT` = 300s).
+        public var modelStreamIdleTimeoutSeconds: TimeInterval = 300
+        /// Working directory passed to hooks (defaults to current directory when nil).
+        public var workspaceRoot: URL?
+        public init() {}
+    }
+
+    public struct CustomProvider: Sendable, Codable {
+        public var baseUrl: String
+        public var headers: [String: String]?
+        public var requireApiKey: Bool?
+        public init(baseUrl: String, headers: [String: String]? = nil, requireApiKey: Bool? = nil) {
+            self.baseUrl = baseUrl; self.headers = headers; self.requireApiKey = requireApiKey
+        }
+    }
+
+    // MARK: Events / hooks
+
+    public enum Event: Sendable {
+        case text(String)
+        case reasoning(String)
+        case toolCall(ToolCall)
+        case toolResult(ToolResult)
+        case turn(Int, ChatResponse)
+        case compacted(beforeTokens: Int, afterTokens: Int)
+        /// The streamed text of a reply was not kept; the run reissues the turn or fails.
+        case discardText
+        case finished(Result)
+    }
+
+    public struct Result: Sendable {
+        public var messages: [Message]       // full transcript incl. new turns (system excluded)
+        public var usage: Usage
+        public var turns: Int
+        public var finishReason: FinishReason
+    }
+
+    public enum ToolDecision: Sendable { case allow, deny(String) }
+
+    public enum HarnessError: Error, CustomStringConvertible {
+        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText, malformedToolArguments
+        public var description: String {
+            switch self {
+            case .toolMarkupAsText: "The model wrote tool calls as plain text instead of issuing them"
+            case .malformedToolArguments: "The model repeatedly emitted malformed structured tool-call arguments"
+            case .noModel: "No model given and no defaultModel configured"
+            case .badModel(let m): "Model must use provider/model form, got: \(m)"
+            case .unknownProvider(let p): "Unknown provider: \(p)"
+            case .missingKey(let p): "Missing API key for \(p)"
+            case .badURL(let u): "Invalid provider base URL: \(u)"
+            }
+        }
+    }
+
+    // MARK: State
+
+    /// Current settings. Change them with `update(_:)`, or re-read the settings directory with `reload()`.
+    public private(set) var settings: Settings
+    /// Tools offered to the model on every run (merged with per-run tools). Set with `setTools(_:)`.
+    public internal(set) var tools: [Tool] = []
+    /// Called before each tool executes; return `.deny(reason)` to feed an error result to the model instead. Set with `setToolGate(_:)`.
+    public private(set) var toolGate: (@Sendable (ToolCall) async -> ToolDecision)?
+    /// Called with the request messages before every model call (compaction, request-only guidance…). Set with `setPrepare(_:)`.
+    public private(set) var prepare: (@Sendable ([Message]) async -> [Message])?
+
+    /// User-configured command hooks (`<config dir>/hooks.json`); optional, loaded by the interface.
+    public var hooks: HookEngine?
+    public func setHooks(_ engine: HookEngine) { hooks = engine }
+
+    private var keys: [String: String] = [:]
+    private var injected: [String: any Provider] = [:]
+    private var directory: URL?
+    /// Error from the last read of the settings directory; nil if it loaded or there is no directory.
+    public private(set) var settingsError: Error?
+    /// Registry of shell jobs started by the built-in `run_shell` tool (set by `useBuiltinTools`).
+    public internal(set) var shellJobs: ShellJobs?
+    /// Activated skills, shared by the skill capability tools and `$skill` prompts (set by `useSkillCapabilities`).
+    var skillActivations: SkillActivations?
+    /// Asks the user about outside-workspace paths and restricted commands from the built-in tools; the interface answers `pending`.
+    public nonisolated let permissions = PermissionBroker()
+    /// The running session's working directory and context roots, which the built-in tools read (see `useBuiltinTools`).
+    public nonisolated let environment = SessionEnvironment()
+    /// Holds the questions `ask_user` puts to the user; the interface answers `pending` (see `useUserQuestions`).
+    public nonisolated let questions = UserQuestionBroker()
+    /// Cumulative usage of every model call made through this harness (including compaction calls).
+    public private(set) var usage = Usage.zero
+    public private(set) var usageByModel: [String: Usage] = [:]
+    private let session: URLSession
+
+    /// - Parameters:
+    ///   - settingsDirectory: folder holding `config.json` / `credentials.json` (e.g. `~/.yeet`). Optional.
+    ///   - apiKeys: keys set by hand, by provider id (`anthropic`, `claude-api`, `gemini`, `openai`, `openrouter`, custom ids).
+    public init(settings: Settings = Settings(), settingsDirectory: URL? = nil,
+                apiKeys: [String: String] = [:], session: URLSession = .shared) {
+        self.settings = settings; directory = settingsDirectory; keys = apiKeys; self.session = session
+        if let dir = settingsDirectory {
+            do {
+                let loaded = try Self.readSettingsFiles(in: dir, base: settings)
+                self.settings = loaded.settings
+                keys = loaded.fileKeys.merging(apiKeys) { $1 }
+            } catch { settingsError = error }
+        }
+    }
+
+    deinit { shellJobs?.shutdown() }
+
+    /// Re-reads the settings directory. File values overlay `Settings`; hand-set keys are kept.
+    /// A malformed file throws and is also kept in `settingsError`, rather than being silently ignored.
+    public func reload() throws {
+        do {
+            if let dir = directory {
+                let loaded = try Self.readSettingsFiles(in: dir, base: settings)
+                settings = loaded.settings
+                keys = loaded.fileKeys.merging(keys) { $1 }
+            }
+            settingsError = nil
+        } catch {
+            settingsError = error
+            throw error
+        }
+    }
+
+    /// Reads `config.json` and `credentials.json` from `dir` over `base`. It is static, so `init` can call it
+    /// before the actor's state is ready.
+    private static func readSettingsFiles(in dir: URL, base: Settings) throws -> (settings: Settings, fileKeys: [String: String]) {
+        var s = base
+        var fileKeys: [String: String] = [:]
+        if let data = try? Data(contentsOf: dir.appendingPathComponent("config.json")),
+           let o = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            // `model` and `reasoningLevel` are Rust's keys, the ones ConfigStore writes. The older Swift keys still load
+            // when the new ones are absent.
+            if let v = o["model"] as? String { s.defaultModel = v } else if let v = o["defaultModel"] as? String { s.defaultModel = v }
+            if let v = o["systemPrompt"] as? String { s.systemPrompt = v }
+            if let v = o["maxTokens"] as? Int { s.maxTokens = v }
+            if let v = o["temperature"] as? Double { s.temperature = v }
+            if let v = o["reasoningLevel"] as? String { s.reasoning = v } else if let v = o["reasoning"] as? String { s.reasoning = v }
+            if let v = o["promptCache"] as? Bool { s.promptCache = v }
+            if let v = o["compactAtTokens"] as? Int { s.compactAtTokens = v }
+            if let v = o["keepRecentTokens"] as? Int { s.keepRecentTokens = v }
+            if let v = o["compactModel"] as? String { s.compactModel = v }
+            for key in ["contextLengths", "contextLengthOverrides"] {
+                for (model, value) in (o[key] as? [String: Any]) ?? [:] {
+                    if let n = value as? Int, n > 0 { s.contextWindows[model] = UInt64(n) }
+                }
+            }
+            if let p = o["pricing"] {
+                let c = try JSONDecoder().decode([String: Pricing].self, from: JSONSerialization.data(withJSONObject: p))
+                s.pricing.merge(c) { $1 }
+            }
+            if let p = o["providers"] {
+                let c = try JSONDecoder().decode([String: CustomProvider].self, from: JSONSerialization.data(withJSONObject: p))
+                s.providers.merge(c) { $1 }
+            }
+        }
+        if let data = try? Data(contentsOf: dir.appendingPathComponent("credentials.json")),
+           let o = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let p = o["providers"] as? [String: [String: Any]] {
+            for (id, rec) in p where rec["type"] as? String == "api-key" {
+                if let v = rec["value"] as? String, !v.isEmpty { fileKeys[id] = v }
+            }
+        }
+        return (s, fileKeys)
+    }
+
+    public func update(_ change: (inout Settings) -> Void) { change(&settings) }
+    public func setAPIKey(_ key: String?, for provider: String) { keys[provider] = key }
+    /// Plug in any `GenericAI.Provider` under an id (wins over built-ins).
+    public func register(_ provider: any Provider, as id: String) { injected[id] = provider }
+    public func setTools(_ tools: [Tool]) { self.tools = tools }
+    public func setToolGate(_ gate: (@Sendable (ToolCall) async -> ToolDecision)?) { toolGate = gate }
+    public func setPrepare(_ hook: (@Sendable ([Message]) async -> [Message])?) { prepare = hook }
+
+    // MARK: Usage
+
+    /// Cost of `usageByModel` using `settings.pricing`; nil if nothing priced.
+    public var estimatedCostUSD: Double? {
+        let priced = usageByModel.compactMap { k, u in settings.pricing[k].map { $0.cost(u) } }
+        return priced.isEmpty ? nil : priced.reduce(0, +)
+    }
+    public func resetUsage() { usage = .zero; usageByModel = [:] }
+    func record(_ u: Usage, _ model: String) {
+        usage += u; usageByModel[model, default: .zero] += u
+    }
+
+    // MARK: Provider routing
+
+    private static let envKeys = ["openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "claude-api": "ANTHROPIC_API_KEY",
+                                  "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY"]
+
+    private func key(_ id: String) -> String? {
+        keys[id] ?? Self.envKeys[id].flatMap { ProcessInfo.processInfo.environment[$0] }
+    }
+
+    /// Whether a key for `provider` is saved or in its environment variable. The key itself is never returned.
+    public func hasAPIKey(_ provider: String) -> Bool {
+        key(provider) != nil
+    }
+
+    /// Resolves `"provider/model"` into a provider and the provider-local model name.
+    public func resolve(_ model: String) throws -> (provider: any Provider, model: String) {
+        guard let slash = model.firstIndex(of: "/"), slash != model.startIndex, model.index(after: slash) != model.endIndex
+        else { throw HarnessError.badModel(model) }
+        let id = String(model[..<slash]).trimmingCharacters(in: .whitespaces)
+        let name = String(model[model.index(after: slash)...]).trimmingCharacters(in: .whitespaces)
+        if let p = injected[id] { return (p, name) }
+        func url(_ s: String) throws -> URL { guard let u = URL(string: s) else { throw HarnessError.badURL(s) }; return u }
+        switch id {
+        case "anthropic", "claude-api":
+            guard let k = key(id) ?? key("claude-api") ?? key("anthropic") else { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url("https://api.anthropic.com/v1"), format: .anthropic(AnthropicOptions(autoCache: settings.promptCache)),
+                                 auth: .header("x-api-key", k), session: session), name)
+        case "gemini":
+            guard let k = key(id) else { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url("https://generativelanguage.googleapis.com/v1beta"), format: .gemini,
+                                 auth: .header("x-goog-api-key", k), session: session), name)
+        case "openai":
+            guard let k = key(id) else { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url("https://api.openai.com/v1"), format: .openAIResponses(),
+                                 auth: .bearer(k), session: session), name)
+        case "openrouter":
+            guard let k = key(id) else { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url("https://openrouter.ai/api/v1"),
+                                 format: .openAIChat(ChatCompletionsOptions(reasoningField: "reasoning")),
+                                 auth: .bearer(k), session: session), name)
+        default:
+            guard let c = settings.providers[id] else { throw HarnessError.unknownProvider(id) }
+            let k = key(id)
+            if c.requireApiKey == true && k == nil { throw HarnessError.missingKey(id) }
+            return (HTTPProvider(name: id, baseURL: try url(c.baseUrl.hasSuffix("/") ? String(c.baseUrl.dropLast()) : c.baseUrl),
+                                 format: .openAIChat(), auth: k.map { .bearer($0) } ?? .none,
+                                 headers: c.headers ?? [:], session: session), name)
+        }
+    }
+
+    /// Providers that stay out of the model picker. `anthropic` is an alias of `claude-api`: both reach the same endpoint
+    /// with the same key and list the same models, so only `claude-api` is offered. `resolve` still accepts `anthropic/…`,
+    /// so saved sessions that name it keep running.
+    public static let pickerHiddenProviders: Set<String> = ["anthropic"]
+
+    /// Lists models from providers that can be resolved with the current configuration. A provider that
+    /// does not support listing, or fails to respond, does not prevent the other catalogs from loading.
+    public func discoverModels() async -> [ModelCatalogItem] {
+        let ids = Set(["openai", "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
+            .subtracting(Self.pickerHiddenProviders)
+        return await withTaskGroup(of: [ModelCatalogItem].self, returning: [ModelCatalogItem].self) { group in
+            for id in ids {
+                guard let resolved = try? resolve("\(id)/_") else { continue }
+                group.addTask {
+                    guard let models = try? await resolved.provider.models() else { return [] }
+                    return models.compactMap { model in
+                        let fullID = "\(id)/\(model.id)"
+                        guard (try? ConfigStore.validateModelID(fullID)) == fullID else { return nil }
+                        return ModelCatalogItem(id: fullID, provider: id, model: model.id,
+                                                contextLength: model.contextWindow.flatMap(UInt64.init(exactly:)))
+                    }
+                }
+            }
+            var models: [ModelCatalogItem] = []
+            for await batch in group { models += batch }
+            return models
+        }
+    }
+
+    /// Whether `model` (`provider/model`) resolves with the current configuration, so a run on it can start.
+    public func canResolve(_ model: String) -> Bool {
+        (try? resolve(model)) != nil
+    }
+
+    /// The entries of `catalog` whose provider resolves with the current configuration. Cached models from a provider
+    /// whose key was removed, or whose custom provider was deleted, are dropped, as `discoverModels` drops them. Entries
+    /// from `pickerHiddenProviders` are dropped too, so an old cache cannot bring them back.
+    public func availableModels(_ catalog: [ModelCatalogItem]) -> [ModelCatalogItem] {
+        var resolvable: [String: Bool] = [:]
+        return catalog.filter { item in
+            if Self.pickerHiddenProviders.contains(item.provider) { return false }
+            if let known = resolvable[item.provider] { return known }
+            let ok = (try? resolve("\(item.provider)/_")) != nil
+            resolvable[item.provider] = ok
+            return ok
+        }
+    }
+
+    // MARK: Run
+
+    /// Runs the agent loop: model call → execute tool calls (concurrently) → repeat until the model
+    /// answers without tools, or the consuming task is cancelled. There is no turn limit, as in Yeet.
+    public func run(_ input: [Message], model: String? = nil, system: String? = nil, tools extra: [Tool] = [],
+                    toolChoice: ToolChoice? = nil, reasoning: String? = nil,
+                    cacheKey: String? = nil) -> AsyncThrowingStream<Event, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task { [self] in
+                do { continuation.yield(.finished(try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation))); continuation.finish() }
+                catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    public func run(_ prompt: String, model: String? = nil, system: String? = nil, tools extra: [Tool] = []) -> AsyncThrowingStream<Event, Error> {
+        run([.user(prompt)], model: model, system: system, tools: extra)
+    }
+
+    /// Convenience: run to completion and return the result.
+    public func complete(_ prompt: String, model: String? = nil, system: String? = nil, tools extra: [Tool] = []) async throws -> (text: String, result: Result) {
+        var text = "", final: Result?
+        for try await e in run(prompt, model: model, system: system, tools: extra) {
+            if case .text(let t) = e { text += t }
+            if case .turn(_, let r) = e { text = r.text }
+            if case .finished(let r) = e { final = r }
+        }
+        return (text, final!)
+    }
+
+    /// Yeet's OpenAI cache key: "yeet-v2-" + first 48 hex of sha256(JSON{version,model,family}).
+    static func cacheKeyHash(model: String, family: String) -> String {
+        let json = "{\"version\":2,\"model\":\"\(model)\",\"family\":\"\(family)\"}"
+        return "yeet-v2-" + Hashing.sha256(Data(json.utf8)).map { String(format: "%02x", $0) }.joined().prefix(48)
+    }
+
+    /// A compaction a host can save: the summary, how many trailing messages it keeps verbatim, and the token estimates.
+    public struct CompactionCheckpoint: Equatable, Sendable {
+        public let summary: String
+        public let keptMessages: Int
+        public let beforeTokens: Int
+        public let afterTokens: Int
+    }
+
+    /// Whether `messages` have reached the point where a turn should compact them first: the proactive rollover
+    /// threshold for `model`'s context, or `compactAtTokens` when that is lower.
+    public func needsCompaction(_ messages: [Message], model: String) -> Bool {
+        let s = settings
+        let estimated = UInt64(Compaction.estimate(messages))
+        let rollover = ContextBudget.rollover(capacity: s.contextWindows[model], policy: s.context)
+        if estimated >= ContextBudget.proactiveThreshold(rolloverBudget: rollover) { return true }
+        return s.compactAtTokens.map { estimated > UInt64($0) } ?? false
+    }
+
+    /// Summarizes the messages before the kept tail, for a host to save as a checkpoint. Nil when nothing can be compacted.
+    public func compactionCheckpoint(_ messages: [Message], model: String? = nil) async throws -> CompactionCheckpoint? {
+        guard let c = try await compact(messages, model: model) else { return nil }
+        return CompactionCheckpoint(summary: c.summary, keptMessages: c.messages.count - 1, beforeTokens: c.before, afterTokens: c.after)
+    }
+
+    /// Summarizes everything before the kept tail. Returns nil when there is nothing safe to compact.
+    public func compact(_ messages: [Message], model: String? = nil) async throws -> (messages: [Message], before: Int, after: Int, summary: String)? {
+        let s = settings
+        guard let target = s.compactModel ?? model ?? s.defaultModel else { throw HarnessError.noModel }
+        guard let k = Compaction.splitIndex(messages, keepRecent: s.keepRecentTokens) else { return nil }
+        let (provider, name) = try resolve(target)
+        var req = ChatRequest(model: name, messages: [.system(Compaction.prompt), .user(Compaction.transcript(Array(messages[..<k])))],
+                              maxTokens: 2_000)
+        ReasoningPolicy.apply(&req, provider: String(target[..<target.firstIndex(of: "/")!]), model: name, level: "low")
+        let r = try await provider.complete(req)
+        record(r.usage, target)
+        guard !r.text.isEmpty else { return nil }
+        let out = [Message.user(Compaction.header + r.text)] + Array(messages[k...])
+        return (out, Compaction.estimate(messages), Compaction.estimate(out), r.text)
+    }
+
+    /// Detects tool-call markup written as plain text outside code fences. Such text never runs as a tool call.
+    static func hasUnexecutedToolMarkup(_ text: String) -> Bool {
+        var prose = ""
+        var inFence = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { inFence.toggle(); continue }
+            if !inFence { prose += line; prose += "\n" }
+        }
+        return ["<invoke_tool", "<invoke name=", "<function_calls>", "<tool_call>", "<parameter name="]
+            .contains { prose.contains($0) }
+    }
+
+    /// Recovers calls a provider wrote as text: `<tool_call>` blocks holding JSON, or a `<function=name>` block with
+    /// `<parameter=name>` values. Blocks that do not parse are skipped (Rust `recover_text_tool_calls`).
+    static func recoverTextToolCalls(_ text: String) -> [ToolCall] {
+        var blocks: [Substring] = []
+        var cursor = text.startIndex
+        while let open = text.range(of: "<tool_call>", range: cursor..<text.endIndex),
+              let close = text.range(of: "</tool_call>", range: open.upperBound..<text.endIndex) {
+            blocks.append(text[open.upperBound..<close.lowerBound])
+            cursor = close.upperBound
+        }
+        if blocks.isEmpty, text.contains("<function=") { blocks.append(text[...]) }
+        return blocks.compactMap(parseTextToolCallBlock)
+    }
+
+    private static func parseTextToolCallBlock(_ block: Substring) -> ToolCall? {
+        let spaces = CharacterSet.whitespacesAndNewlines
+        let trimmed = block.trimmingCharacters(in: spaces).trimmingCharacters(in: CharacterSet(charactersIn: "`"))
+            .trimmingCharacters(in: spaces)
+        if let value = parseJSONText(trimmed), let call = toolCallFromJSON(value) { return call }
+        guard let open = trimmed.range(of: "<function="),
+              let nameEnd = trimmed.range(of: ">", range: open.upperBound..<trimmed.endIndex) else { return nil }
+        let name = trimmed[open.upperBound..<nameEnd.lowerBound].trimmingCharacters(in: spaces)
+        guard !name.isEmpty else { return nil }
+        let bodyEnd = trimmed.range(of: "</function>", range: nameEnd.upperBound..<trimmed.endIndex)?.lowerBound ?? trimmed.endIndex
+        let body = trimmed[nameEnd.upperBound..<bodyEnd]
+        var arguments: [String: JSON] = [:]
+        var cursor = body.startIndex
+        while let open = body.range(of: "<parameter=", range: cursor..<body.endIndex),
+              let nameClose = body.range(of: ">", range: open.upperBound..<body.endIndex),
+              let valueEnd = body.range(of: "</parameter>", range: nameClose.upperBound..<body.endIndex) {
+            let parameter = body[open.upperBound..<nameClose.lowerBound].trimmingCharacters(in: spaces)
+            if parameter.isEmpty { break }
+            let raw = body[nameClose.upperBound..<valueEnd.lowerBound].trimmingCharacters(in: spaces)
+            arguments[parameter] = parseJSONText(raw) ?? .string(raw)
+            cursor = valueEnd.upperBound
+        }
+        if arguments.isEmpty, let object = parseJSONText(body.trimmingCharacters(in: spaces))?.object {
+            arguments = object
+        }
+        return ToolCall(id: recoveredID(), name: name, arguments: .object(arguments))
+    }
+
+    /// Converts a JSON call shape (`name` and `arguments` at the top, or under `function`) into a call.
+    private static func toolCallFromJSON(_ value: JSON) -> ToolCall? {
+        guard let object = value.object else { return nil }
+        let function = object["function"]?.object
+        guard let name = object["name"]?.string ?? function?["name"]?.string else { return nil }
+        let raw = object["arguments"] ?? function?["arguments"] ?? .object([:])
+        let arguments: JSON
+        if let text = raw.string {
+            guard let parsed = parseJSONText(text), parsed.object != nil else { return nil }
+            arguments = parsed
+        } else if raw.object != nil {
+            arguments = raw
+        } else {
+            return nil
+        }
+        return ToolCall(id: object["id"]?.string ?? recoveredID(), name: name, arguments: arguments)
+    }
+
+    private static func parseJSONText(_ text: String) -> JSON? {
+        JSON(parsing: text)
+    }
+
+    private static func recoveredID() -> String {
+        "recovered-" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    }
+
+    private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
+                      _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
+        let s = settings
+        guard let modelId = model ?? s.defaultModel else { throw HarnessError.noModel }
+        let hookCwd = s.workspaceRoot?.path ?? FileManager.default.currentDirectoryPath
+        let (provider, name) = try resolve(modelId)
+        // Capabilities disabled in the project settings drop their tools, read per run so a toggle applies next turn.
+        let projectCapabilities = s.workspaceRoot.flatMap { try? ProjectSettingsStore(workspaceRoot: $0).load().capabilities }
+        let disabled = projectCapabilities?.disabled ?? []
+        let enabled = { (tool: Tool) in ProjectCapabilities.toolEnabled(tool.name, disabled: disabled) }
+        var built = Toolbox(tools.filter(enabled)); built.add(extra.filter(enabled))
+        let box = built
+        var sys = system ?? s.systemPrompt
+        // Rust `attach_skill_to_session`: skills attached in the project settings send their instructions every turn.
+        if let skills = skillActivations {
+            for id in projectCapabilities?.attached ?? [] where id.hasPrefix("skill:") && !disabled.contains(id) {
+                let name = String(id.dropFirst("skill:".count))
+                guard let instructions = try? skills.activateExplicit(name) else { continue }
+                let note = "Attached Skill: \(name)\n\(instructions)\nThis Skill is attached to the current session. Follow it when relevant and use its support tools only as needed; normal sandbox/approval rules apply."
+                sys = [sys, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            }
+        }
+        // Rust `turn_setup`: a prompt starting with `$name` activates that skill explicitly and adds its instructions.
+        if let skills = skillActivations, let last = input.last(where: { $0.role == .user }),
+           let skill = SkillActivations.explicitName(last.text ?? "") {
+            let instructions = try skills.activateExplicit(skill)
+            let note = "User-invoked Skill: \(skill)\n\(instructions)\nUse its attached support tools only as needed; normal sandbox/approval rules apply."
+            sys = [sys, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+        var messages = input.filter { $0.role != .system }
+        var usage = Usage.zero
+        var finish: FinishReason = .stop
+        var lastInput = 0
+        let providerId = String(modelId[..<modelId.firstIndex(of: "/")!])
+        var turn = 0
+        var malformedRepairs = 0
+        var markupRepairs = 0
+        var stopContinuations = 0
+        var lengthContinuations = 0
+        // Request-only guidance (hook output, repair notes): sent with the next model call, not kept in `messages`.
+        var pendingNote: Message?
+        // Rust `run_turn`: UserPromptSubmit output goes with the first model call of the turn.
+        if let context = await runHooks(.userPromptSubmit, cwd: hookCwd) { pendingNote = .user(context) }
+        // Rollover: a compaction replaces the replayed window, so each one counts as a rollover. Budgets come from
+        // the settings this run started with.
+        var budget = LoopBudget()
+        let rolloverBudget = ContextBudget.rollover(capacity: s.contextWindows[modelId], policy: s.context)
+        while true {
+            try Task.checkCancellation()
+            turn += 1
+            var requestBytes = Compaction.requestBytes(messages)
+            budget.observeRequest(bytes: requestBytes)
+            let estimated = max(Compaction.estimate(messages), lastInput)
+            let rolloverDue = budget.proactiveRolloverReason(requestBytes: requestBytes,
+                                                             estimatedContextTokens: UInt64(estimated),
+                                                             rolloverBudget: rolloverBudget) != nil
+            if rolloverDue || (s.compactAtTokens.map { estimated > $0 } ?? false) {
+                if let c = try await compact(messages, model: modelId) {
+                    out.yield(.compacted(beforeTokens: c.before, afterTokens: c.after))
+                    messages = c.messages; lastInput = 0
+                    budget.recordRollover()
+                    requestBytes = Compaction.requestBytes(messages)
+                    budget.observeRequest(bytes: requestBytes)
+                }
+            }
+            var wire = messages
+            if let p = prepare { wire = await p(wire) }
+            if let note = pendingNote { wire.append(note); pendingNote = nil }
+            if let sys, !sys.isEmpty { wire.insert(.system(sys), at: 0) }
+            var req = ChatRequest(model: name, messages: wire, tools: box.tools, toolChoice: box.tools.isEmpty ? nil : choice,
+                                  maxTokens: s.maxTokens, temperature: s.temperature)
+            ReasoningPolicy.apply(&req, provider: providerId, model: name, level: level ?? s.reasoning)
+            if s.promptCache, providerId == "openai", let key = cacheKey {
+                req.extra["prompt_cache_key"] = .string(Self.cacheKeyHash(model: name, family: key))
+            }
+            var response: ChatResponse?
+            for try await e in provider.stream(req) {
+                switch e {
+                case .text(let t): out.yield(.text(t))
+                case .reasoning(let t): out.yield(.reasoning(t))
+                case .toolCall: break // Publish only calls accepted for execution below.
+                case .done(let r): response = r
+                }
+            }
+            guard let r = response else { throw GenericAIError.noResponse }
+            usage += r.usage; record(r.usage, modelId); lastInput = r.usage.inputTokens
+            budget.observeUsage(r.usage)
+            finish = r.finishReason
+            messages.append(r.message)
+            out.yield(.turn(turn, r))
+            // Arguments that are not a JSON object never run. The turn is reissued once, as Rust's coordinator does.
+            if r.message.toolCalls.contains(where: { $0.arguments.object == nil }) {
+                messages.removeLast()
+                out.yield(.discardText)
+                guard malformedRepairs < 1 else { throw HarnessError.malformedToolArguments }
+                malformedRepairs += 1
+                pendingNote = .user("The previous tool call had malformed or incomplete JSON arguments. Reissue it with one complete JSON object.")
+                continue
+            }
+            var calls = r.message.toolCalls
+            // Calls a provider wrote as text are recovered into structured calls, as Rust does.
+            if calls.isEmpty {
+                let recovered = Self.recoverTextToolCalls(r.message.text)
+                if !recovered.isEmpty {
+                    if !r.message.text.isEmpty { out.yield(.discardText) }
+                    messages[messages.count - 1] = Message(.assistant, parts: recovered.map(Part.toolCall))
+                    calls = recovered
+                }
+            }
+            if calls.isEmpty, Self.hasUnexecutedToolMarkup(r.message.text) {
+                // Tool calls written as text never ran, so the reply is dropped rather than kept as an answer.
+                messages.removeLast()
+                out.yield(.discardText)
+                guard markupRepairs < 1 else { throw HarnessError.toolMarkupAsText }
+                markupRepairs += 1
+                pendingNote = .user("Your previous reply wrote tool calls and their results as plain text. Nothing ran. Issue each tool call through the tool-calling interface, and do not write tool output yourself.")
+                continue
+            }
+            if calls.isEmpty {
+                // Output cut at the token limit continues once, keeping the partial reply (Rust `LENGTH_CONTINUATION_LIMIT`).
+                if case .length = finish, lengthContinuations < 1 {
+                    lengthContinuations += 1
+                    pendingNote = .user("Your previous response hit the output-token limit. Continue where it stopped without repeating it.")
+                    continue
+                }
+                // Replies stopped early (Rust `stopped_early`) finish without the Stop hook.
+                let stoppedEarly: Bool
+                switch finish {
+                case .length, .contentFilter: stoppedEarly = true
+                case .other(let reason): stoppedEarly = reason == "context_length" || reason == "unknown"
+                default: stoppedEarly = false
+                }
+                // A Stop hook's output keeps the turn going, up to the limit. Its output is not repeated while unchanged.
+                if !stoppedEarly, stopContinuations < HookEngine.stopContinuationLimit, let context = await runHooks(.stop, cwd: hookCwd) {
+                    stopContinuations += 1
+                    pendingNote = .user(context)
+                    continue
+                }
+                return Result(messages: messages, usage: usage, turns: turn, finishReason: finish)
+            }
+            for call in calls { out.yield(.toolCall(call)) }
+            let gate = toolGate
+            let results = await withTaskGroup(of: (Int, ToolResult).self) { g in
+                for (i, c) in calls.enumerated() {
+                    g.addTask {
+                        if let gate, case .deny(let why) = await gate(c) { return (i, ToolResult(call: c, why, isError: true)) }
+                        return (i, await box.run(c))
+                    }
+                }
+                var acc: [(Int, ToolResult)] = []
+                for await x in g {
+                    out.yield(.toolResult(x.1))
+                    acc.append(x)
+                }
+                return acc.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+            messages.append(.tool(results))
+            if let context = await runHooks(.postToolRound, cwd: hookCwd) { pendingNote = .user(context) }
+        }
+    }
+
+    /// Runs the hooks for `event` on a detached task, so a slow hook does not hold the other calls to this harness.
+    private func runHooks(_ event: HookEngine.Event, cwd: String) async -> String? {
+        guard let engine = hooks else { return nil }
+        let (output, updated) = await Task.detached { () -> (String?, HookEngine) in
+            var engine = engine
+            let output = engine.run(event, cwd: cwd)
+            return (output, engine)
+        }.value
+        hooks = updated
+        return output
+    }
+}

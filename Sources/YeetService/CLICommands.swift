@@ -1,0 +1,325 @@
+import Foundation
+import YeetCore
+
+/// A failure `yeet` prints as `<prefix>: <message>`. Rust prints a handled failure as `yeet: <message>`, but an unknown
+/// subcommand as `Error: <message>`, because it is returned to `main` rather than handled in `cli::run`.
+public struct CLIError: Error, Equatable, CustomStringConvertible {
+    public let message: String
+    public let prefix: String
+
+    init(_ message: String, prefix: String = "yeet") {
+        self.message = message
+        self.prefix = prefix
+    }
+
+    public var description: String { "\(prefix): \(message)" }
+}
+
+/// The subcommands of `src/cli.rs` that work on config, files and sessions: `theme`, `model`, `provider`, `skill` (list only),
+/// `extension`, `cache` and `memory`.
+/// Each returns the lines `yeet` prints, so the executable and the tests share one path. Other subcommands depend on
+/// modules that are not ported yet, so they are refused by name rather than guessed at.
+public struct CLICommands {
+    /// The crate version from Yeet's Cargo.toml, printed by `help` and `version`.
+    public static let version = "0.1.15"
+
+    /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
+    private static let unportedCommands: Set<String> = [
+        "doctor", "install", "uninstall", "update", "run", "agent", "auth",
+        "usage",
+        "mcp", "mcpserver", "search", "sandbox",
+    ]
+
+    public let config: ConfigStore
+    /// The directory `yeet` was started in. Project extensions, `.yeet` settings and sessions are read from here.
+    public let workspace: URL
+
+    public init(
+        config: ConfigStore,
+        workspace: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    ) {
+        self.config = config
+        self.workspace = workspace.resolvingSymlinksInPath()
+    }
+
+    /// Runs one subcommand. `arguments` are the words after the program name, as `cli::run` receives them.
+    public func run(_ arguments: [String]) async throws -> [String] {
+        let rest = Array(arguments.dropFirst())
+        switch arguments.first ?? "help" {
+        case "-h", "--help", "help":
+            return ["yeet \(Self.version)", ""] + CLIHelp.text.components(separatedBy: "\n")
+        case "-v", "--version", "version":
+            return [Self.version]
+        case "theme": return try theme(rest)
+        case "model": return try model(rest)
+        case "provider", "providers", "endpoint", "endpoints": return try provider(rest)
+        case "skill", "skills": return try skill(rest)
+        case "extension", "extensions":
+            return try ExtensionCLI(config: config, workspace: workspace).run(rest)
+        case "cache":
+            return try await cache(rest)
+        case "memory", "memories":
+            return try await memory(rest)
+        case let command where Self.unportedCommands.contains(command):
+            throw CLIError("'\(command)' is not ported to the Swift harness yet")
+        case let command:
+            throw CLIError("Unknown command: \(command)", prefix: "Error")
+        }
+    }
+
+    /// `yeet cache [latest|SESSION_ID]`: the prompt-cache report of one session of this workspace. The tasks log is
+    /// summarized first, and the debates log is used only when the tasks log holds no attempts, as `cache_report.rs` does.
+    private func cache(_ args: [String]) async throws -> [String] {
+        guard args.count <= 1 else { throw CLIError("Usage: yeet cache [latest|SESSION_ID]") }
+        let store = SessionStore(configDirectory: config.directory)
+        let sessions = try await store.list(workspace: workspace)
+        let requested = args.first ?? "latest"
+        let match = requested == "latest" ? sessions.first : sessions.first(where: { $0.id == requested })
+        guard let session = match else {
+            throw CLIError("No matching Yeet session for this workspace")
+        }
+
+        var report = CacheTelemetry.summarizeAgentEvents(
+            try await store.readEventLog(sessionId: session.id, stream: .tasks))
+        if Self.attemptCount(report) == 0 {
+            let debate = CacheTelemetry.summarizeDebateEvents(
+                try await store.readEventLog(sessionId: session.id, stream: .debates))
+            if Self.attemptCount(debate) > 0 {
+                report = debate
+            }
+        }
+        report = Self.withSessionFields(report, session)
+        return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
+    }
+
+    /// `yeet memory`: prints the usage for no arguments, `help` or `--help`. `reconcile` retries the eligible committed runs
+    /// of this workspace's sessions into the memory store and prints how many were captured. It never backfills history from
+    /// before whole-session capture was enabled. The other `memory` subcommands are not ported yet.
+    private func memory(_ args: [String]) async throws -> [String] {
+        if args.isEmpty || args == ["help"] || args == ["--help"] {
+            return MemoryHelp.text.components(separatedBy: "\n")
+        }
+        guard args == ["reconcile"] else {
+            throw CLIError("Usage: yeet memory reconcile (other memory subcommands are not ported yet)")
+        }
+        let sessions = SessionStore(configDirectory: config.directory)
+        let store = try MemoryStore(directory: config.directory.appendingPathComponent("memory", isDirectory: true))
+        let captured = try await store.reconcileWorkspace(sessions: sessions, workspace: workspace)
+        let report = JSONValue.object([
+            JSONMember("captured", .integer(Int64(captured))),
+            JSONMember("historicalBackfill", .bool(false)),
+        ])
+        return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
+    }
+
+    /// The `attempts` count of a cache report, or zero when the report has none.
+    private static func attemptCount(_ report: JSONValue) -> UInt64 {
+        switch report["attempts"] {
+        case .unsignedInteger(let value)?: return value
+        case .integer(let value)?: return UInt64(max(0, value))
+        default: return 0
+        }
+    }
+
+    /// Adds `sessionId`, `title` and `model` after the report's own members, replacing a member of the same name in place.
+    private static func withSessionFields(_ report: JSONValue, _ session: SessionSummary) -> JSONValue {
+        guard case .object(var members) = report else { return report }
+        let fields = [
+            JSONMember("sessionId", .string(session.id)),
+            JSONMember("title", .string(session.title)),
+            JSONMember("model", .string(session.model)),
+        ]
+        for field in fields {
+            if let index = members.firstIndex(where: { $0.key == field.key }) {
+                members[index] = field
+            } else {
+                members.append(field)
+            }
+        }
+        return .object(members)
+    }
+
+    /// `yeet provider [list|add|set|remove|delete]`: the custom OpenAI-compatible endpoints saved in `config.json`. The
+    /// output and usage text are those of `provider()` in `src/cli.rs`.
+    private func provider(_ args: [String]) throws -> [String] {
+        switch args.first ?? "list" {
+        case "list":
+            let providers = try config.providerConfigurations()
+            if providers.isEmpty {
+                return ["No custom API endpoints are configured."]
+            }
+            return providers.map { entry in
+                "\(entry.id)\t\(entry.baseUrl)\(entry.requireApiKey == true ? "\trequires-api-key" : "")"
+            }
+        case "add", "set":
+            guard args.count >= 3 else {
+                throw CLIError("Usage: yeet provider add id base-url [--require-api-key] [--header Name=Value]")
+            }
+            var requireApiKey = false
+            var headers: [String: String] = [:]
+            var index = 3
+            while index < args.count {
+                switch args[index] {
+                case "--require-api-key":
+                    requireApiKey = true
+                    index += 1
+                case "--header":
+                    guard index + 1 < args.count,
+                          let separator = args[index + 1].firstIndex(of: "=")
+                    else {
+                        throw CLIError("--header requires Name=Value")
+                    }
+                    let pair = args[index + 1]
+                    headers[String(pair[..<separator])] = String(pair[pair.index(after: separator)...])
+                    index += 2
+                case let other:
+                    throw CLIError("Unknown provider option: \(other)")
+                }
+            }
+            let saved: ProviderConfiguration
+            do {
+                saved = try config.setProviderConfiguration(ProviderConfiguration(
+                    id: args[1],
+                    baseUrl: args[2],
+                    headers: headers.isEmpty ? nil : headers,
+                    requireApiKey: requireApiKey
+                ))
+            } catch let error as ConfigError {
+                throw Self.harnessError(error)
+            }
+            return ["\(saved.id)\t\(saved.baseUrl)"]
+        case "remove", "delete":
+            guard args.count == 2 else { throw CLIError("Usage: yeet provider remove id") }
+            let removed: Bool
+            do {
+                removed = try config.removeProviderConfiguration(id: args[1])
+            } catch let error as ConfigError {
+                throw Self.harnessError(error)
+            }
+            return [removed ? "removed" : "not found"]
+        default:
+            throw CLIError("Usage: yeet provider [list|add id base-url|remove id]")
+        }
+    }
+
+    /// Rust prints a failure from the provider harness with an `Error:` prefix after `yeet:`, unlike its own usage errors.
+    private static func harnessError(_ error: ConfigError) -> CLIError {
+        CLIError("Error: \(error.description)")
+    }
+
+    /// `yeet skill [list]`: the skills visible from this workspace, one `name<TAB>description` line each. The subcommands that
+    /// read or change skill files still run in the sidecar, so they are refused by name.
+    private func skill(_ args: [String]) throws -> [String] {
+        let sub = args.first ?? "list"
+        switch sub {
+        case "list":
+            let registry = SkillRegistry.fromEnvironment(configDirectory: config.directory, projectRoot: workspace)
+            do {
+                return try registry.list().map { "\($0.name)\t\($0.description)" }
+            } catch let error as SkillError {
+                throw CLIError("Error: \(error.description)")
+            }
+        case "show", "read", "validate", "install", "remove", "uninstall":
+            throw CLIError("'skill \(sub)' is not ported to the Swift harness yet")
+        default:
+            throw CLIError("Usage: yeet skill [list|show|read|validate|install|remove] ...")
+        }
+    }
+
+    private func theme(_ args: [String]) throws -> [String] {
+        switch args.first ?? "get" {
+        case "get":
+            let settings = try config.themeSettings()
+            return [
+                "appearance: \(settings.appearance ?? "auto")",
+                "dark: \(settings.dark ?? "yeet")",
+                "light: \(settings.light ?? "adwaita")",
+            ]
+        case "list":
+            return ThemeResources.catalog.map { "\($0.appearance)\t\($0.id)\t\($0.label)" }
+        case "set":
+            // `set NAME` applies to both modes. `set MODE NAME` applies to one mode.
+            guard args.count == 2 || args.count == 3 else { throw CLIError(Self.themeSetUsage) }
+            let mode = args.count == 2 ? "both" : args[1]
+            let value = args.count == 2 ? args[1] : args[2]
+            if mode != "both" && (value == "dark" || value == "light") {
+                throw CLIError(Self.themeSetUsage)
+            }
+            try config.setTheme(mode: mode, value: value)
+            return ["\(mode): \(value)"]
+        case "appearance":
+            let appearance = args.dropFirst().first ?? "auto"
+            try config.setAppearance(appearance)
+            return [appearance]
+        default:
+            throw CLIError(
+                "Usage: yeet theme [get|list|set [dark|light|both] NAME_OR_PATH|appearance [auto|dark|light]]"
+            )
+        }
+    }
+
+    private static let themeSetUsage = "Usage: yeet theme set [dark|light|both] NAME_OR_PATH"
+
+    private func model(_ args: [String]) throws -> [String] {
+        switch args.first ?? "get" {
+        case "get":
+            let current = try config.model()
+            return [current ?? "<not set>"]
+        case "set":
+            guard args.count > 1 else { throw CLIError("Usage: yeet model set provider/model") }
+            return [try config.setModel(args[1])]
+        case "context":
+            return try modelContext(Array(args.dropFirst()))
+        default:
+            throw CLIError("Usage: yeet model [get|set provider/model|context ...]")
+        }
+    }
+
+    private func modelContext(_ args: [String]) throws -> [String] {
+        switch args.first ?? "get" {
+        case "get":
+            let model = try targetModel(args.dropFirst().first)
+            if let length = try config.contextLengthOverride(model: model) {
+                return ["\(model)\t\(length)\tmanual"]
+            }
+            if let length = try config.contextLength(model: model) {
+                return ["\(model)\t\(length)\tauto"]
+            }
+            return ["\(model)\tunknown\tauto"]
+        case "set":
+            let model: String
+            let value: String
+            if args.count >= 3 {
+                model = try ConfigStore.validateModelID(args[1])
+                value = args[2]
+            } else if args.count == 2 {
+                model = try targetModel(nil)
+                value = args[1]
+            } else {
+                throw CLIError("Usage: yeet model context set [provider/model] length")
+            }
+            let length = try ConfigStore.parseContextLength(value)
+            try config.setContextLengthOverride(model: model, length: length)
+            return ["\(model)\t\(length)\tmanual"]
+        case "auto", "reset":
+            let model = try targetModel(args.dropFirst().first)
+            try config.setContextLengthOverride(model: model, length: nil)
+            return ["\(model)\tauto"]
+        default:
+            throw CLIError(
+                "Usage: yeet model context [get [provider/model]|set [provider/model] length|auto [provider/model]]"
+            )
+        }
+    }
+
+    /// The model named on the command line, or the configured one when none is named.
+    private func targetModel(_ value: String?) throws -> String {
+        if let value {
+            return try ConfigStore.validateModelID(value)
+        }
+        guard let model = try config.model() else {
+            throw CLIError("No model is configured")
+        }
+        return model
+    }
+}

@@ -1,0 +1,168 @@
+import Foundation
+import GenericAI
+import Testing
+@testable import YeetCore
+@testable import YeetService
+
+/// Answers every request with one assistant message and no tool calls.
+struct Replying: Provider {
+    let reply: String
+
+    func stream(_ request: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield(.done(ChatResponse(message: .assistant(reply), finishReason: .stop)))
+            continuation.finish()
+        }
+    }
+
+    func models() async throws -> [ModelInfo] { [] }
+    func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
+}
+
+/// Answers with the number of messages it was sent, so a test can tell how much history a request carried.
+struct Counting: Provider {
+    func stream(_ request: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield(.done(ChatResponse(message: .assistant("\(request.messages.count)"), finishReason: .stop)))
+            continuation.finish()
+        }
+    }
+
+    func models() async throws -> [ModelInfo] { [] }
+    func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
+}
+
+private struct UsingTool: Provider {
+    func stream(_ request: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let finished = request.messages.last?.role == .tool
+            let message: Message = finished ? .assistant("Done") : Message(.assistant, parts: [
+                .text("Checking"), .toolCall(ToolCall(id: "call", name: "echo", arguments: ["text": "hello"])),
+            ])
+            continuation.yield(.done(ChatResponse(message: message, finishReason: finished ? .stop : .toolCalls)))
+            continuation.finish()
+        }
+    }
+}
+
+/// The text of one stored conversation entry.
+private func storedText(_ entry: JSONValue) -> String? {
+    guard case .string(let text)? = entry["kind"]?["content"] else { return nil }
+    return text
+}
+
+/// Starts a run and waits for it to settle. Nil only when the updates end without a settlement.
+private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: String? = nil) async throws -> RunOutcome? {
+    let (updates, continuation) = AsyncStream<RunUpdate>.makeStream()
+    _ = try await runner.start(prompt, in: sessionID) { continuation.yield($0) }
+    for await update in updates {
+        if case .settled(let outcome) = update { return outcome }
+    }
+    return nil
+}
+
+@Suite struct RunTests {
+    /// One run holds the slot at a time, a cancel reaches the run that holds it, and releasing the slot frees it.
+    @Test func oneRunAtATimeAndCancelReachesIt() {
+        let runs = RunManager()
+        guard let token = runs.admit("run-1") else {
+            Issue.record("the first run was refused")
+            return
+        }
+        #expect(runs.admit("run-2") == nil)
+        runs.cancelActive()
+        #expect(token.isCancelled)
+        runs.release(token)
+        #expect(!runs.isBusy)
+    }
+
+    /// A prompt becomes a saved session holding the user's message and the reply, and the caller hears the settlement.
+    @Test func promptIsSavedWithItsReply() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let harness = Harness(settings: .init())
+        await harness.register(Replying(reply: "pong"), as: "mock")
+        await harness.update { $0.defaultModel = "mock/m" }
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config", isDirectory: true))
+        let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
+
+        let (updates, continuation) = AsyncStream<RunUpdate>.makeStream()
+        let id = try await runner.start("ping") { continuation.yield($0) }
+        var outcome: RunOutcome?
+        for await update in updates {
+            if case .settled(let settled) = update {
+                outcome = settled
+                break
+            }
+        }
+        let settled = try #require(outcome)
+        #expect(settled.sessionID == id && settled.status == .completed)
+        #expect(!runner.isBusy)
+
+        let saved = try await store.load(id)
+        // The user's turn, the reply, then the run's activity entry.
+        #expect(saved.title == "ping" && saved.conversation.count == 3)
+        #expect(saved.conversation.last?["kind"]?["activity"]?["phase"] == .string("done"))
+        guard case .string(let reply)? = saved.conversation[1]["kind"]?["content"] else {
+            Issue.record("the reply was not saved")
+            return
+        }
+        #expect(reply == "pong")
+        // The run record is written as running, then settled as completed, and the model turn reaches the event log.
+        #expect(saved.runs.count == 1 && saved.runs[0]["status"] == .string("completed"))
+        let events = try await store.readEvents(sessionId: id)
+        #expect(events.contains { $0["type"] == .string("agent-model-turn") })
+    }
+
+    @Test func toolActivityStreamsAndSurvivesReload() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let harness = Harness(settings: .init())
+        await harness.register(UsingTool(), as: "mock")
+        await harness.update { $0.defaultModel = "mock/m" }
+        await harness.setTools([Tool("echo") { args in args["text"]?.string ?? "" }])
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config", isDirectory: true))
+        let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
+        let (updates, continuation) = AsyncStream<RunUpdate>.makeStream()
+        let id = try await runner.start("Try it") { continuation.yield($0) }
+        var calls: [JSONValue] = []
+        for await update in updates {
+            if case .settled = update { break }
+            if case .transcript(let entries) = update, let call = entries.last?["kind"]?["toolCall"] {
+                calls.append(call)
+            }
+        }
+        #expect(calls.map { $0["status"] } == [.string("running"), .string("completed")])
+        let saved = try await store.load(id)
+        #expect(saved.conversation.compactMap(storedText) == ["Try it", "Checking", "Done"])
+        #expect(saved.conversation.compactMap { $0["kind"]?["toolCall"] } == Array(calls.suffix(1)))
+        #expect(calls.last?["result"] == .string("hello"))
+    }
+
+    /// A follow-up writes into the same session, and the model reads the earlier turns before the new prompt.
+    @Test func followUpContinuesTheSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let harness = Harness(settings: .init())
+        await harness.register(Counting(), as: "mock")
+        await harness.update { $0.defaultModel = "mock/m" }
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config", isDirectory: true))
+        let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
+
+        let first = try #require(try await settle(runner, "one"))
+        let second = try #require(try await settle(runner, "two", in: first.sessionID))
+        #expect(second.sessionID == first.sessionID && second.status == .completed)
+
+        let saved = try await store.load(first.sessionID)
+        let turns = saved.conversation.filter { $0["kind"]?["type"] != .string("activity") }
+        #expect(turns.count == 4)
+        let firstCount = try #require(storedText(turns[1]).flatMap { Int($0) })
+        let secondCount = try #require(storedText(turns[3]).flatMap { Int($0) })
+        // The second request carries the first exchange: the user's turn and the reply, one more message each.
+        #expect(secondCount == firstCount + 2)
+    }
+}

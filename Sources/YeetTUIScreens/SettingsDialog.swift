@@ -1,0 +1,402 @@
+import Foundation
+import YeetCore
+
+/// The Settings dialog that `/settings` opens over the current tab. It draws the Rust `draw_settings` view: sections of controls,
+/// each with its value and a detail line, and a status line at the foot. The runtime controls it changes are the appearance, the
+/// dark and light themes, the reasoning level, OpenAI Flex and the current model's context window. It does not write anything:
+/// each change comes back as an `Outcome.apply` for the caller to persist, and the caller then reloads the snapshot or reports
+/// the failure.
+public struct SettingsDialog: Equatable, Sendable {
+    /// The values the dialog shows, read from the config and the project settings by the caller.
+    public struct Snapshot: Equatable, Sendable {
+        /// `auto`, `light` or `dark`.
+        public var appearance: String
+        public var themeDark: String
+        public var themeLight: String
+        /// Nil when no reasoning level is saved.
+        public var reasoning: String?
+        public var openAIFlex: Bool
+        /// Whether an OpenAI key is saved or in the environment. OpenAI Flex needs it, as Rust needs an authenticated OpenAI provider.
+        public var openAIKeyAvailable: Bool
+        /// Nil when no model is selected. The Model and Reasoning rows still show, and the context window row is hidden.
+        public var model: String?
+        public var contextLengthOverride: UInt64?
+
+        public init(
+            appearance: String, themeDark: String, themeLight: String, reasoning: String?, openAIFlex: Bool,
+            openAIKeyAvailable: Bool, model: String?, contextLengthOverride: UInt64?
+        ) {
+            self.appearance = appearance
+            self.themeDark = themeDark
+            self.themeLight = themeLight
+            self.reasoning = reasoning
+            self.openAIFlex = openAIFlex
+            self.openAIKeyAvailable = openAIKeyAvailable
+            self.model = model
+            self.contextLengthOverride = contextLengthOverride
+        }
+    }
+
+    /// One change the caller persists. `contextLength(nil)` returns the window to automatic.
+    public enum Change: Equatable, Sendable {
+        case appearance(String)
+        case theme(mode: String, value: String)
+        case openAIFlex(Bool)
+        case contextLength(UInt64?)
+    }
+
+    /// What the caller does once the dialog has taken a key.
+    public enum Outcome: Equatable, Sendable {
+        case keep
+        case close
+        case apply(Change)
+        /// Reads the snapshot again, as the `r` key does.
+        case refresh
+        case openPermissions
+        case openCapabilities
+        case openReasoning
+        case openModels
+        case openAuthentication
+        case openCustomProviders
+        case openMemories
+    }
+
+    /// One control row: its id, its label and value, the detail after the value, and how it reacts to Enter.
+    struct Control: Equatable {
+        enum Kind: Equatable {
+            case choice, toggle, editor, navigation
+        }
+
+        let id: String
+        let icon: String
+        let label: String
+        let value: String
+        let detail: String
+        let kind: Kind
+        let enabled: Bool
+    }
+
+    /// A labelled group of controls, drawn with its label as a muted heading row.
+    struct Section: Equatable {
+        let label: String
+        let controls: [Control]
+    }
+
+    /// A text edit in progress on a theme or the context window.
+    struct Editor: Equatable {
+        let id: String
+        var text: String
+    }
+
+    public private(set) var snapshot: Snapshot
+    /// The control the highlight is on. It is kept by id across a reload, as Rust keeps the selection.
+    public private(set) var selectedID: String = "appearance"
+    /// The status line: an error from the last change, or nil to show the subtitle.
+    public private(set) var notice: String?
+    private(set) var editor: Editor?
+
+    public init(snapshot: Snapshot) {
+        self.snapshot = snapshot
+    }
+
+    /// Every section the snapshot shows, in the Rust order: appearance, runtime, model and advanced.
+    var sections: [Section] {
+        var sections: [Section] = [
+            Section(label: "Appearance", controls: [
+                Control(id: "appearance", icon: "◐", label: "Appearance", value: Self.appearanceLabel(snapshot.appearance),
+                        detail: "Choose application appearance", kind: .choice, enabled: true),
+                Control(id: "theme_dark", icon: "◐", label: "Dark theme", value: snapshot.themeDark,
+                        detail: "Built-in name or JSON/Lua theme path", kind: .editor, enabled: true),
+                Control(id: "theme_light", icon: "◐", label: "Light theme", value: snapshot.themeLight,
+                        detail: "Built-in name or JSON/Lua theme path", kind: .editor, enabled: true),
+            ]),
+            Section(label: "Runtime", controls: [
+                Control(id: "openai_flex", icon: "⚙", label: "OpenAI Flex",
+                        value: snapshot.openAIFlex ? "on" : "off",
+                        detail: flexAvailable ? "Use flex processing when available"
+                            : "Requires OpenAI API billing authentication",
+                        kind: .toggle, enabled: flexAvailable),
+            ]),
+        ]
+        var model: [Control] = [
+            Control(id: "model", icon: "\u{f0e7}", label: "Model", value: snapshot.model ?? "not selected",
+                    detail: "Persistent default", kind: .navigation, enabled: true),
+            Control(id: "reasoning", icon: "\u{f0eb}", label: "Reasoning", value: snapshot.reasoning ?? "auto",
+                    detail: "Persistent default", kind: .navigation, enabled: true),
+        ]
+        if snapshot.model != nil {
+            model.append(Control(id: "context_length", icon: "\u{f15c}", label: "Context window",
+                                 value: snapshot.contextLengthOverride.map(String.init) ?? "auto",
+                                 detail: "Current-model override; auto uses the model default", kind: .editor, enabled: true))
+        }
+        sections.append(Section(label: "Model", controls: model))
+        sections.append(Section(label: "Advanced", controls: [
+            Control(id: "permissions", icon: "\u{f023}", label: "Sandbox & permissions", value: "open",
+                    detail: "Open detailed controls", kind: .navigation, enabled: true),
+            Control(id: "memories", icon: "\u{f02d}", label: "Manage memories", value: "open",
+                    detail: "Open detailed controls", kind: .navigation, enabled: true),
+            Control(id: "auth", icon: "\u{f084}", label: "Authentication", value: "open",
+                    detail: "Open detailed controls", kind: .navigation, enabled: true),
+            Control(id: "providers", icon: "\u{f0ac}", label: "Custom providers", value: "open",
+                    detail: "Open detailed controls", kind: .navigation, enabled: true),
+            Control(id: "capabilities", icon: "\u{f0e7}", label: "Manage capabilities", value: "open",
+                    detail: "Open detailed controls", kind: .navigation, enabled: true),
+        ]))
+        return sections
+    }
+
+    /// The controls the highlight moves over, in the order they are drawn.
+    var controls: [Control] { sections.flatMap(\.controls) }
+
+    /// OpenAI Flex is offered only for an OpenAI model with an OpenAI key, as the Rust view requires an authenticated OpenAI provider.
+    private var flexAvailable: Bool {
+        (snapshot.model?.hasPrefix("openai/") ?? false) && snapshot.openAIKeyAvailable
+    }
+
+    /// Replaces the snapshot after a change, closes any edit, and shows `notice` on the status line.
+    public mutating func reload(_ snapshot: Snapshot, notice: String? = nil) {
+        self.snapshot = snapshot
+        editor = nil
+        self.notice = notice
+        if !controls.contains(where: { $0.id == selectedID }) {
+            selectedID = controls.first?.id ?? ""
+        }
+    }
+
+    /// Shows an error for the last change. An edit stays open, so the value can be corrected.
+    public mutating func fail(_ message: String) {
+        notice = message
+    }
+
+    /// Reads one key. While an edit is open, typing changes its text and Enter submits it. Otherwise the arrows move, Enter or
+    /// Space changes or opens the highlighted control, and `r` asks for a fresh snapshot.
+    public mutating func handle(_ key: ScreenKey) -> Outcome {
+        if editor != nil {
+            return handleEdit(key)
+        }
+        let list = controls
+        let index = list.firstIndex { $0.id == selectedID } ?? 0
+        switch key {
+        case .escape:
+            return .close
+        case .up, .character("k"):
+            moveSelection(to: max(index - 1, 0))
+        case .down, .character("j"):
+            moveSelection(to: min(index + 1, list.count - 1))
+        case .enter, .character(" "):
+            guard index < list.count else { return .keep }
+            return activate(list[index])
+        case .character("r"):
+            return .refresh
+        default:
+            break
+        }
+        return .keep
+    }
+
+    private mutating func moveSelection(to index: Int) {
+        let list = controls
+        guard list.indices.contains(index) else { return }
+        selectedID = list[index].id
+    }
+
+    /// The effect of Enter or Space on one control: a choice steps to its next value, a toggle flips, an editor opens with its
+    /// current value, and a navigation row opens its dialog.
+    private mutating func activate(_ control: Control) -> Outcome {
+        guard control.enabled else { return .keep }
+        notice = nil
+        switch control.id {
+        case "appearance":
+            return .apply(.appearance(Self.next(snapshot.appearance, in: ["auto", "light", "dark"])))
+        case "reasoning":
+            return .openReasoning
+        case "model":
+            return .openModels
+        case "auth":
+            return .openAuthentication
+        case "providers":
+            return .openCustomProviders
+        case "memories":
+            return .openMemories
+        case "openai_flex":
+            return .apply(.openAIFlex(!snapshot.openAIFlex))
+        case "theme_dark":
+            editor = Editor(id: control.id, text: snapshot.themeDark)
+        case "theme_light":
+            editor = Editor(id: control.id, text: snapshot.themeLight)
+        case "context_length":
+            editor = Editor(id: control.id, text: snapshot.contextLengthOverride.map(String.init) ?? "auto")
+        case "permissions":
+            return .openPermissions
+        case "capabilities":
+            return .openCapabilities
+        default:
+            break
+        }
+        return .keep
+    }
+
+    /// Keys while an edit is open. Enter submits, Esc cancels, and the rest edit the text.
+    private mutating func handleEdit(_ key: ScreenKey) -> Outcome {
+        switch key {
+        case .escape:
+            editor = nil
+            notice = nil
+        case .enter:
+            return submit()
+        case .backspace:
+            if editor?.text.isEmpty == false { editor?.text.removeLast() }
+        case .clearLine:
+            editor?.text = ""
+        case .character(let character):
+            editor?.text.append(character)
+        default:
+            break
+        }
+        return .keep
+    }
+
+    /// Checks the edited value and returns the change, or shows why it cannot be saved and keeps the edit open.
+    private mutating func submit() -> Outcome {
+        guard let edit = editor else { return .keep }
+        let text = edit.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch edit.id {
+        case "theme_dark", "theme_light":
+            guard !text.isEmpty else {
+                notice = "Theme name or path cannot be empty"
+                return .keep
+            }
+            return .apply(.theme(mode: edit.id == "theme_dark" ? "dark" : "light", value: text))
+        case "context_length":
+            guard snapshot.model != nil else {
+                notice = "Select a model before setting its context window"
+                return .keep
+            }
+            if text.isEmpty || text.lowercased() == "auto" || text.lowercased() == "reset" {
+                return .apply(.contextLength(nil))
+            }
+            do {
+                return .apply(.contextLength(try ConfigStore.parseContextLength(text)))
+            } catch let error as ConfigError {
+                notice = error.message
+            } catch {
+                notice = String(describing: error)
+            }
+            return .keep
+        default:
+            return .keep
+        }
+    }
+
+    /// The value after `current` in `values`, wrapping to the first. A value not in the list starts at the first.
+    static func next(_ current: String, in values: [String]) -> String {
+        guard let index = values.firstIndex(of: current) else { return values[0] }
+        return values[(index + 1) % values.count]
+    }
+
+    static func appearanceLabel(_ value: String) -> String {
+        switch value {
+        case "light": "Light"
+        case "dark": "Dark"
+        default: "Auto"
+        }
+    }
+
+    /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.
+    public func draw(into canvas: inout ScreenCanvas) {
+        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 84, percentY: 72)
+        guard box.width >= 6, box.height >= 6 else { return }
+        let top = box.y
+        let bottom = box.y + box.height - 1
+        for row in top...bottom {
+            canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
+        }
+        SessionsDialog.drawFrame(
+            into: &canvas, box: box, heading: " Settings · Runtime controls ",
+            hint: " ↑/↓ navigate · Enter/Space change/open · r refresh · Esc close ")
+
+        // The content sits inside the border and one column of padding on each side. The status line is the row above the
+        // bottom border, and the list fills the rows above it.
+        let contentX = box.x + 2
+        let contentWidth = box.width - 4
+        let contentRight = contentX + contentWidth
+        let listTop = top + 1
+        let listBottom = bottom - 2
+        let listHeight = listBottom - listTop + 1
+
+        let rows = rowsForDrawing()
+        let selectedRow = rows.firstIndex { $0.selected } ?? 0
+        // The list scrolls the least it can to keep the highlighted row on screen.
+        var offset = 0
+        while offset < selectedRow, selectedRow - offset + 1 > listHeight {
+            offset += 1
+        }
+        var row = listTop
+        for entry in rows[offset...] {
+            guard row <= listBottom else { break }
+            if entry.selected {
+                canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
+            }
+            var column = contentX
+            for piece in entry.pieces {
+                column = Self.put(
+                    piece.text, row: row, column: column, style: entry.selected ? .selected : piece.style,
+                    limit: contentRight, into: &canvas)
+            }
+            row += 1
+        }
+
+        let status = notice ?? "Runtime controls"
+        canvas.write(
+            ScreenText.fit(status, contentWidth), row: bottom - 1, column: contentX,
+            style: notice == nil ? .muted : .bold, maxWidth: contentWidth)
+    }
+
+    /// One drawn row: its pieces, and whether the highlight is on it.
+    private struct Row {
+        let pieces: [Piece]
+        let selected: Bool
+    }
+
+    /// A styled run of text in a row.
+    private struct Piece {
+        let text: String
+        let style: ScreenLine.Style
+    }
+
+    /// The rows the list draws: each section's heading, then its controls, with the highlight on the selected control.
+    private func rowsForDrawing() -> [Row] {
+        var rows: [Row] = []
+        for section in sections {
+            rows.append(Row(pieces: [Piece(text: section.label, style: Style.muted)], selected: false))
+            for control in section.controls {
+                let selected = control.id == selectedID
+                let shownValue = editor?.id == control.id ? (editor?.text ?? "") + "▏" : control.value
+                let labelStyle = control.enabled ? ScreenLine.Style.bold : ScreenLine.Style(.muted, bold: true)
+                let valueStyle = control.enabled ? ScreenLine.Style(.accent) : ScreenLine.Style(.muted)
+                // The Rust row is `{icon} {label:<22}`, so the label column is 24 wide with the icon.
+                let label = (control.icon + " " + control.label).padding(toLength: 24, withPad: " ", startingAt: 0)
+                rows.append(Row(
+                    pieces: [
+                        Piece(text: selected ? "▸ " : "  ", style: .plain),
+                        Piece(text: label, style: labelStyle),
+                        Piece(text: shownValue, style: valueStyle),
+                        Piece(text: " · " + control.detail, style: Style.muted),
+                    ],
+                    selected: selected))
+            }
+        }
+        return rows
+    }
+
+    private typealias Style = ScreenLine.Style
+
+    /// Writes `text` at `column` clipped to `limit`, and returns the column after it.
+    @discardableResult
+    private static func put(
+        _ text: String, row: Int, column: Int, style: ScreenLine.Style, limit: Int, into canvas: inout ScreenCanvas
+    ) -> Int {
+        canvas.write(text, row: row, column: column, style: style, maxWidth: max(0, limit - column))
+        return column + ScreenText.columns(of: text)
+    }
+}

@@ -1,0 +1,36 @@
+version
+theme get
+theme list
+theme set dark nord
+theme get
+theme set solarized-light
+theme appearance dark
+theme appearance
+theme appearance sepia
+theme set bogus-theme
+theme set dark light
+model get
+model set openai/gpt-5.5
+model get
+model set not-a-model
+model context get
+model context set 128000
+model context get
+model context auto
+model context get
+provider add my-ep https://example.com/v1 --require-api-key
+provider add lan http://localhost:8080/ --header X-Team=core
+provider list
+provider add openai https://example.com
+provider add bad https://example.com/?q=1
+provider remove my-ep
+provider remove my-ep
+provider remove lan
+provider list
+extension list
+extension path
+cache
+memory reconcile
+memory help
+skill list
+bogus-command

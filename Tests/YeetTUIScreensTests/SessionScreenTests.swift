@@ -1,0 +1,263 @@
+import Foundation
+import Testing
+@testable import YeetCore
+@testable import YeetTUIScreens
+
+@Suite struct SessionScreenTests {
+    /// The transcript keeps messages and tool calls, and drops reasoning and assistant turns with no text.
+    @Test func transcriptKeepsMessagesAndToolCallsOnly() throws {
+        let json = """
+        [
+          {"id":"1","kind":{"type":"user","content":"Fix the bug"}},
+          {"id":"2","kind":{"type":"reasoning","content":"thinking"}},
+          {"id":"3","kind":{"type":"assistant","content":"","toolCalls":[]}},
+          {"id":"4","kind":{"type":"toolCall","toolCall":{"id":"t","name":"read","label":"Read Foo.swift"}}},
+          {"id":"5","kind":{"type":"assistant","content":"Done."}}
+        ]
+        """
+        guard case .array(let items) = try JSONValue(parsing: Data(json.utf8)) else {
+            Issue.record("the conversation is not an array")
+            return
+        }
+        #expect(TranscriptEntry.entries(from: items) == [
+            TranscriptEntry(.user, "Fix the bug"),
+            TranscriptEntry(.tool, "Read Foo.swift", icon: "\u{f013}", id: "tool:t"),
+            TranscriptEntry(.assistant, "Done."),
+        ])
+    }
+
+    /// The transcript rows of a 40 by 12 terminal, trimmed: five rows between the top margin and the composer, since a
+    /// terminal under 100 columns draws no model chip. The scrollbar's column, the last two columns of the text's margin, is
+    /// left out.
+    private func visible(_ screen: SessionScreen) -> [String] {
+        let canvas = screen.canvas(width: 40, height: 12, location: "", diffTitles: [])
+        return (2..<7).map { String(canvas.text(row: $0).prefix(38)).trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// With no tool rows, Up and Down scroll three lines, Home jumps to the oldest line and End returns to the newest. Esc
+    /// does nothing, and `q` quits.
+    @Test func sessionFollowsTheNewestLineAndQuits() {
+        var screen = SessionScreen(
+            sessionID: "s", title: "Demo", model: "", entries: (1...6).map { TranscriptEntry(.assistant, "line \($0)") })
+        #expect(visible(screen) == ["line 4", "", "line 5", "", "line 6"])
+
+        screen.handle(.up, width: 40, height: 12)
+        #expect(visible(screen) == ["", "line 3", "", "line 4", ""])
+
+        screen.handle(.home, width: 40, height: 12)
+        #expect(visible(screen) == ["line 1", "", "line 2", "", ""])
+
+        screen.handle(.end, width: 40, height: 12)
+        #expect(visible(screen) == ["line 4", "", "line 5", "", "line 6"])
+
+        #expect(screen.handle(.escape, width: 40, height: 12) == .stay)
+        #expect(screen.handle(.character("q"), width: 40, height: 12) == .quit)
+    }
+
+    /// A live reply draws after the stored entries. The composer takes text while it has focus, so `q` is typed rather than
+    /// quitting, and Enter requests the draft. Esc returns to the transcript, and a second Esc does nothing.
+    @Test func liveReplyDrawsAndTheComposerTakesText() {
+        var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [TranscriptEntry(.user, "hi")])
+        screen.setStreaming("partial")
+        #expect(visible(screen) == ["hi", "", "partial", "", ""])
+
+        screen.handle(.character("i"), width: 40, height: 12)
+        for character in "hiq" {
+            screen.handle(.character(character), width: 40, height: 12)
+        }
+        #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 9).hasPrefix("  +  hiq"))
+
+        screen.handle(.enter, width: 40, height: 12)
+        #expect(screen.takeSubmitRequest() == "hiq")
+        #expect(screen.takeSubmitRequest() == nil)
+        screen.clearDraft()
+        #expect(screen.draft.isEmpty)
+
+        screen.handle(.escape, width: 40, height: 12)
+        #expect(screen.focus == .transcript)
+        #expect(screen.handle(.escape, width: 40, height: 12) == .stay)
+    }
+
+    /// A session with no messages shows its invitation a third of the way down, and a live run with no text yet waits.
+    @Test func emptySessionInvitesTheFirstMessage() {
+        var screen = SessionScreen(sessionID: "s", title: "Empty session", model: "", entries: [])
+        let indent = String(repeating: " ", count: 14)
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 8).hasPrefix(indent + "New session"))
+        #expect(canvas.text(row: 10).hasPrefix(indent + "Write a message below to begin this conversation."))
+        screen.setStreaming("")
+        #expect(screen.canvas(width: 100, height: 28, location: "", diffTitles: []).text(row: 8).hasPrefix(indent + "Waiting for a response"))
+    }
+
+    /// A 100 by 28 session matches the Rust capture: the tab row, a user bubble shrink-wrapped to its text at the right with a
+    /// blank row above and below, the assistant's line at the left, the model chip at row 23 and the composer at row 25.
+    @Test func sessionMatchesTheRustLayoutAt100ByTwentyEight() {
+        let screen = SessionScreen(
+            sessionID: "s", title: "Refresh the index", model: "claude-sonnet-5-5",
+            entries: [TranscriptEntry(.user, "Refresh it"), TranscriptEntry(.assistant, "Done.")])
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        let nbsp = String(repeating: "\u{a0}", count: 14)
+        #expect(canvas.text(row: 2).hasPrefix(String(repeating: " ", count: 84) + nbsp))
+        #expect(canvas.text(row: 3).hasPrefix(String(repeating: " ", count: 86) + "Refresh it"))
+        #expect(canvas.text(row: 6).hasPrefix("  Done."))
+        #expect(canvas.text(row: 23).hasPrefix("  │  claude-sonnet-5-5 (auto)  │"))
+        #expect(canvas.text(row: 25).hasPrefix("  +"))
+        #expect(canvas.text(row: 25).trimmingCharacters(in: .whitespaces).hasSuffix("→"))
+        #expect(canvas.text(row: 0).hasPrefix(" "))
+    }
+
+    /// A transcript longer than the view shows a scrollbar past the text: a `│` track, and the `┃` thumb at the newest end.
+    @Test func longTranscriptShowsTheScrollbarAtTheNewestEnd() {
+        let screen = SessionScreen(
+            sessionID: "s", title: "Long", model: "", entries: (1...21).map { TranscriptEntry(.assistant, "line \($0)") })
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect((2...11).allSatisfy { Array(canvas.text(row: $0))[98] == "│" })
+        #expect((12...21).allSatisfy { Array(canvas.text(row: $0))[98] == "┃" })
+    }
+
+    /// Scrolled back, the transcript gives up its last row to a task row that reads the history, and the status row counts
+    /// the lines below the view in place of the location.
+    @Test func scrolledSessionShowsHistoryAndTheLinesBelow() {
+        var screen = SessionScreen(
+            sessionID: "s", title: "Long", model: "", entries: (1...21).map { TranscriptEntry(.assistant, "line \($0)") })
+        screen.handle(.up, width: 100, height: 28)
+        screen.handle(.up, width: 100, height: 28)
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 22).hasPrefix("   ○ Ready  · Reading history"))
+        #expect(canvas.text(row: 27).hasPrefix("7 lines below · Ctrl+End latest"))
+    }
+
+    /// A tool call's glyph follows its kind: a shell tool draws the terminal, a read draws the file, and an MCP call draws the gear.
+    @Test func toolRowsDrawTheGlyphOfTheirKind() {
+        #expect(TranscriptEntry.toolIcon(name: "functions.run_shell") == "\u{f120}")
+        #expect(TranscriptEntry.toolIcon(name: "read_file") == "\u{f15c}")
+        #expect(TranscriptEntry.toolIcon(name: "mcp_docs_search") == "\u{f013}")
+    }
+
+    /// A tool row shows its argument after its title: the command of a shell call, the shortened path of a read with the
+    /// count of the other files, and the query of a search, as the Rust view does.
+    @Test func toolRowsShowTheirArgumentSummary() throws {
+        let json = #"""
+        [
+          {"id":"1","kind":{"type":"toolCall","toolCall":{"id":"a","name":"run_shell","label":"Run swift test","arguments":"{\"command\":\"swift test\"}","status":"failed"}}},
+          {"id":"2","kind":{"type":"toolCall","toolCall":{"id":"b","name":"read_files","arguments":"{\"requests\":[{\"path\":\"Sources/YeetCore/Parser.swift\"},{\"path\":\"Tests/ParserTests.swift\"}]}","status":"completed"}}},
+          {"id":"3","kind":{"type":"toolCall","toolCall":{"id":"c","name":"mcp_docs_search","arguments":"{\"query\":\"tab stops\"}","status":"completed"}}},
+          {"id":"4","kind":{"type":"toolCall","toolCall":{"id":"d","name":"apply_file_edits","arguments":"{\"changes\":[{\"path\":\"Sources/YeetCore/Parser.swift\"},{\"path\":\"Tests/ParserTests.swift\"}]}","result":"{\"files\":[{\"path\":\"Sources/YeetCore/Parser.swift\",\"diff\":{\"hunks\":[{\"lines\":[\"+let a = 1\",\"-let a = 0\",\" context\",\"+let b = 2\"]}]}}]}","status":"completed"}}}
+        ]
+        """#
+        guard case .array(let items) = try JSONValue(parsing: Data(json.utf8)) else {
+            Issue.record("the conversation is not an array")
+            return
+        }
+        #expect(TranscriptEntry.entries(from: items).map { "\($0.icon ?? "") \($0.text) · \($0.status ?? "") · \($0.expandable)" } == [
+            "\u{f120} Command · swift test · Failed · true",
+            "\u{f15c} Read file · YeetCore/Parser.swift · +1 files · Completed · true",
+            "\u{f013} MCP · tab stops · Completed · true",
+            "\u{f040} Edit files · YeetCore/Parser.swift +2 −1 · +1 files · Completed · true",
+        ])
+    }
+
+    /// Assistant text that tool calls follow heads their narration group, as the Rust projection orders it.
+    @Test func assistantTextBeforeToolCallsHeadsANarrationGroup() throws {
+        let json = #"""
+        [
+          {"id":"1","kind":{"type":"user","content":"Fix it"}},
+          {"id":"2","kind":{"type":"assistant","content":"# Plan\n**Read** the parser.","toolCalls":[{"id":"a","name":"read_files","arguments":"{}","status":"completed"}]}},
+          {"id":"3","kind":{"type":"assistant","content":"Done."}}
+        ]
+        """#
+        guard case .array(let conversation) = try JSONValue(parsing: Data(json.utf8)) else {
+            Issue.record("the conversation is not an array")
+            return
+        }
+        let items = TranscriptItem.items(from: conversation)
+        #expect(items.count == 3)
+        guard case .narration(let id, let text, _, let tools) = items[1] else {
+            Issue.record("the second item is not a narration group")
+            return
+        }
+        #expect(id == "narration:2")
+        #expect(text == "# Plan\nRead the parser.")
+        #expect(tools.count == 1)
+    }
+
+    /// A tool row is titled by its kind, as the Rust view titles it, and consecutive tool calls stack with no blank row between.
+    @Test func consecutiveToolCallsStackUnderTheirKindTitles() {
+        let screen = SessionScreen(
+            sessionID: "s", title: "Tools", model: "",
+            entries: [
+                TranscriptEntry(.tool, "Command", status: "Failed", icon: "\u{f120}"),
+                TranscriptEntry(.tool, "MCP", status: "Completed", icon: "\u{f013}"),
+                TranscriptEntry(.assistant, "Done."),
+            ])
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 2).hasPrefix("  \u{f120} Command · Failed"))
+        #expect(canvas.text(row: 3).hasPrefix("  \u{f013} MCP · Completed"))
+        #expect(canvas.text(row: 4).trimmingCharacters(in: .whitespaces).isEmpty)
+        #expect(canvas.text(row: 5).hasPrefix("  Done."))
+    }
+
+    /// A stored session that has messages but no transcript says the conversation is unavailable, as the Rust view does.
+    @Test func storedSessionWithoutATranscriptIsUnavailable() {
+        let screen = SessionScreen(sessionID: "s", title: "Restored", model: "", entries: [], storedMessageCount: 3)
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 8).contains("Conversation unavailable"))
+        #expect(canvas.text(row: 10).contains("Choose the session again with Alt+S to reload it."))
+    }
+
+    /// Up selects the last tool row above the view and brings it to the top, with its status after a dot. The status row then
+    /// counts the lines below it, as the Rust view does.
+    @Test func upSelectsTheToolRowAndScrollsItToTheTop() {
+        let assistant = (1...10).map { TranscriptEntry(.assistant, "line \($0)") }
+        let later = (1...15).map { TranscriptEntry(.assistant, "later \($0)") }
+        var screen = SessionScreen(
+            sessionID: "s", title: "Long", model: "",
+            entries: assistant + [TranscriptEntry(.tool, "Read Parser.swift", status: "Completed")] + later)
+        screen.handle(.up, width: 100, height: 28)
+        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(canvas.text(row: 2).hasPrefix("  \u{f013} Read Parser.swift · Completed"))
+        #expect(canvas.text(row: 27).hasPrefix("12 lines below · Ctrl+End latest"))
+    }
+
+    /// Enter on the selected tool row opens its duration and details under it, with the expanded chevron, and Enter again
+    /// closes them.
+    @Test func enterTogglesTheSelectedToolRowDetails() {
+        var screen = SessionScreen(
+            sessionID: "s", title: "Tools", model: "",
+            entries: [
+                TranscriptEntry(
+                    .tool, "Read file", status: "Completed", icon: "\u{f15c}", id: "tool:1",
+                    details: [ToolDetail(title: "Result", content: "Parser.swift")], duration: "12 ms"),
+            ])
+        func rows(_ screen: SessionScreen) -> [String] {
+            let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+            return (0..<28).map { canvas.text(row: $0) }
+        }
+        screen.handle(.up, width: 100, height: 28)
+        screen.handle(.enter, width: 100, height: 28)
+        let opened = rows(screen)
+        #expect(opened.contains { $0.contains("Duration: 12 ms") })
+        #expect(opened.contains { $0.contains("Result:") })
+        #expect(opened.contains { $0.contains("\u{f078}") })
+        screen.handle(.enter, width: 100, height: 28)
+        #expect(!rows(screen).contains { $0.contains("Duration: 12 ms") })
+    }
+
+    @Test func wheelLocksTranscriptWhileComposingAndLatestResumesFollowing() {
+        var screen = SessionScreen(sessionID: "s", title: "Long", model: "", entries: (1...35).map {
+            TranscriptEntry(.assistant, "History \($0)")
+        })
+        screen.handle(.tab, width: 100, height: 28)
+        screen.handle(.character("x"), width: 100, height: 28)
+        screen.handle(.wheelUp, width: 100, height: 28)
+        let locked = screen.canvas(width: 100, height: 28, location: "").text(row: 2)
+        screen.setStreaming("Newest output")
+        #expect(screen.canvas(width: 100, height: 28, location: "").text(row: 2) == locked)
+        #expect(screen.draft.text == "x" && screen.focus == .composer)
+        screen.handle(.latest, width: 100, height: 28)
+        let canvas = screen.canvas(width: 100, height: 28, location: "")
+        #expect(canvas.text(row: 2) != locked)
+        #expect((2..<22).contains { canvas.text(row: $0).contains("Newest output") })
+    }
+
+}

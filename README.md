@@ -4,6 +4,16 @@ Yeet is a native agent CLI/TUI with a TypeScript runtime, Remote WebUI, MCP supp
 
 ## Install
 
+Yeet's harness is written in Swift (the `Package.swift` at the repository root), and the Web UI and the native app talk to
+it through the Remote protocol. Build and install `yeet` and the Web UI from a checkout with:
+
+```sh
+./install.sh            # yeet into ~/.local/bin, the Web UI into ~/.local/share/yeet/webui
+```
+
+It needs Swift 6 and the GenericAI package checked out next to this repository (`../GenericAI`). The release notes below
+describe the earlier Rust releases.
+
 Prebuilt macOS and Linux releases require Node.js 20 or newer at runtime, but they do not require Rust, npm, or a local Yeet source checkout.
 
 Install the latest signed-by-checksum GitHub release:
@@ -204,9 +214,8 @@ docker run --rm -it -v "$PWD:/workspace" yeet
 ## Development
 
 ```sh
-npm --prefix RuntimeSource ci
-npm --prefix RuntimeSource run build
-cargo test --all-targets
+swift build
+swift test
 ```
 
 ## Frontend development

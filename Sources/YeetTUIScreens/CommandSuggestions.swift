@@ -1,0 +1,106 @@
+/// Slash commands offered by both composers and listed in /help.
+public struct CommandSuggestions: Equatable, Sendable {
+    private struct Command: Sendable {
+        let usage: String
+        let description: String
+        var name: String { String(usage.prefix { !$0.isWhitespace }) }
+
+        init(_ usage: String, _ description: String) {
+            self.usage = usage
+            self.description = description
+        }
+    }
+
+    private static let commands = [
+        Command("/model [provider/model]", "Choose or set the active model"),
+        Command("/new", "Start a new conversation"),
+        Command("/sessions", "open the session picker"),
+        Command("/settings", "open settings"),
+        Command("/memories", "saved memories for this workspace"),
+        Command("/login", "provider authentication status"),
+        Command("/provider", "custom providers in config.json"),
+        Command("/providers", "custom providers in config.json"),
+        Command("/permissions", "sandbox preset"),
+        Command("/permission [allow|deny]", "answer the waiting permission request"),
+        Command("/allow", "allow the waiting permission request once"),
+        Command("/deny", "deny the waiting permission request"),
+        Command("/tasks", "scheduled agent runs"),
+        Command("/capabilities", "built-in capabilities and skills for this project"),
+        Command("/attach ID", "turn a built-in capability on for this project"),
+        Command("/detach ID", "turn a built-in capability off for this project"),
+        Command("/reasoning [auto|low|medium|high|xhigh|max]", "reasoning level for the model"),
+        Command("/image PATH|clear", "attach an image to the next prompt"),
+        Command("/compact", "summarize earlier conversation to free context"),
+        Command("/goal [on|off|infinite|toggle|status]", "keep working until a strict judge accepts the result"),
+        Command("/context [LENGTH|auto]", "context window for the model"),
+        Command("/status", "model, reasoning, context, permission and workspace"),
+        Command("/workspace [show|cd|add|remove|reset] PATH", "session working directory and context roots"),
+        Command("/cd PATH", "change the session working directory"),
+        Command("/files", "changed files"),
+        Command("/diff [PATH]", "diff of a file or the workspace"),
+        Command("/clear", "dismiss the notice"),
+        Command("/help", "this list"),
+    ]
+
+    public static var helpLines: [String] { commands.map { "\($0.usage)  \($0.description)" } }
+
+    // The first match is highlighted until the user moves the selection.
+    private var selected: Int?
+    private var dismissed = false
+
+    private func matches(_ draft: ComposerDraft) -> [Command] {
+        guard !dismissed, draft.text.hasPrefix("/"), !draft.text.contains(where: \.isWhitespace) else { return [] }
+        var matches = Self.commands.filter { $0.name.hasPrefix(draft.text) }
+        if let exact = matches.firstIndex(where: { $0.name == draft.text }), exact > 0 {
+            let command = matches.remove(at: exact)
+            matches.insert(command, at: 0)
+        }
+        return matches
+    }
+
+    /// Returns true when completion consumed the key. Otherwise the composer edits or submits the draft normally.
+    mutating func handle(_ key: ScreenKey, draft: inout ComposerDraft) -> Bool {
+        let matches = matches(draft)
+        if !matches.isEmpty {
+            switch key {
+            case .up, .down:
+                let next = selected.map { $0 + (key == .up ? -1 : 1) } ?? (key == .up ? matches.count - 1 : 0)
+                selected = min(max(0, next), matches.count - 1)
+                return true
+            case .tab, .enter:
+                let command = matches[selected ?? 0]
+                draft = ComposerDraft(key == .tab && command.usage != command.name ? command.name + " " : command.name)
+                selected = nil
+                dismissed = key == .tab
+                return key == .tab
+            case .escape:
+                dismissed = true
+                selected = nil
+                return true
+            default: break
+            }
+        }
+        if case .character = key { self = Self() }
+        if key == .backspace { self = Self() }
+        return false
+    }
+
+    func draw(into canvas: inout ScreenCanvas, above row: Int, column: Int, width: Int, draft: ComposerDraft) {
+        let matches = matches(draft)
+        let count = min(matches.count, 4, max(0, row - 2))
+        guard count > 0, width > 0 else { return }
+        let active = selected ?? 0
+        let start = max(0, active - count + 1)
+        for (offset, command) in matches[start..<(start + count)].enumerated() {
+            let y = row - count - 1 + offset
+            let highlighted = start + offset == active
+            let style: ScreenLine.Style = highlighted ? .selected : .plain
+            canvas.fill(row: y, column: column, width: width, style: style)
+            let marker = highlighted ? "▸ " : "  "
+            canvas.write(marker + command.usage + "  —  " + command.description,
+                         row: y, column: column, style: style, maxWidth: width)
+        }
+        canvas.fill(row: row - 1, column: column, width: width, style: .plain)
+        canvas.write("↑/↓ browse · Tab complete · Enter run · Esc hide", row: row - 1, column: column, style: .muted, maxWidth: width)
+    }
+}

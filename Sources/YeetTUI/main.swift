@@ -1,0 +1,1577 @@
+import CYeetTUI
+import Foundation
+import GenericAI
+import YeetCore
+import YeetRemote
+import YeetService
+import YeetTUIScreens
+
+// `yeet` with no arguments runs the TUI. `yeet remote` serves Yeet Remote over HTTP, `yeet gateway` the gateway over stdio
+// for the native app, and any other argument runs a CLI subcommand.
+if let command = CommandLine.arguments.dropFirst().first {
+    let rest = Array(CommandLine.arguments.dropFirst(2))
+    do {
+        switch command {
+        case "remote", "--remote": try await YeetHost.remote(rest)
+        case "gateway": try await YeetHost.stdio()
+        default:
+            for line in try await CLICommands(config: ConfigStore()).run(Array(CommandLine.arguments.dropFirst())) { print(line) }
+        }
+        exit(0)
+    } catch {
+        let text = (error as? CLIError)?.description ?? "yeet: \(error)"
+        FileHandle.standardError.write(Data("\(text)\n".utf8))
+        exit(1)
+    }
+}
+
+// The launcher runs before anything else starts a thread, so Ctrl-D can detach the TUI and leave a run going. See Detachment.
+Detachment.launch()
+
+// The workbench opens on the session tab, which shows the welcome until a conversation starts: the wordmark over the composer.
+// Enter sends the composer's prompt as a new conversation. `/sessions` opens the Sessions picker, `/files` opens the Files tab,
+// and `/diff [path]` opens a diff tab; these run from either composer rather than being sent. In a session, the arrows and
+// PageUp/PageDown scroll the transcript, and `i` or Tab writes a follow-up. Esc returns from a diff or the Files tab to the
+// session tab. Ctrl-N starts a new conversation, `≥` and `≤` cycle the tabs, `˘` and `¯` move a diff tab, and Ctrl-W closes the
+// tab shown, where the session tab stays. Ctrl-D detaches while a reply runs, which then carries on in the background, and quits otherwise. Ctrl-C asks before it stops a running reply, and quits otherwise. A resize redraws. A
+// failure to list the sessions shows as the notice of the welcome. A tool that needs leave to act outside the project, or to run
+// a restricted command, opens a permission prompt over the tab: `y` allows it once, `a` for the session, and `n` or Esc refuses.
+let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath()
+// The workspace shows as the shell reports it, as the Rust status row does, while the store keys sessions by the resolved path.
+let shownWorkspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+let location = WorkbenchChrome.displayPath(shownWorkspace.path)
+let configDirectory = ConfigStore().directory
+let store = SessionStore(configDirectory: configDirectory)
+// The same tools every host offers; this interface answers permission requests and `ask_user` questions.
+let harness = await HarnessSetup.make(configDirectory: configDirectory, workspace: workspace, interactive: true)
+let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
+let mailbox = RunMailbox()
+// Scheduled tasks run while the TUI is open (Rust runs them in its background daemon). Only one process owns the scheduler.
+let scheduler = TaskScheduler(configDirectory: configDirectory)
+scheduler.start()
+var sessions: [SessionSummary] = []
+var loadError: String?
+do {
+    sessions = try await store.list(workspace: workspace)
+} catch {
+    loadError = String(describing: error)
+}
+
+let started = yeet_tui_start()
+guard started == 0 else {
+    print(started == 2 ? "yeet-tui: run it in a terminal" : "yeet-tui: the terminal could not be started")
+    exit(1)
+}
+
+/// The colour pairs the screens draw with, from the Rust `yeet` dark palette, which the Rust TUI uses when the configured
+/// theme is not a built-in one with a file. Every foreground and background the screens use has a pair of its own, numbered
+/// from 1, since a pair fixes both colours. Pair 0 is the terminal's own colours.
+func colorPair(_ foreground: ScreenLine.Style.Foreground, _ background: ScreenLine.Style.Background) -> Int32 {
+    let foregrounds = ScreenLine.Style.Foreground.allCases
+    let backgrounds = ScreenLine.Style.Background.allCases
+    let fg = foregrounds.firstIndex(of: foreground) ?? 0
+    let bg = backgrounds.firstIndex(of: background) ?? 0
+    return Int32(1 + fg * backgrounds.count + bg)
+}
+
+func channels(_ foreground: ScreenLine.Style.Foreground) -> (Int32, Int32, Int32) {
+    switch foreground {
+    case .text: return (242, 242, 242)
+    case .muted: return (134, 134, 134)
+    case .dim: return (188, 188, 188)
+    case .accent: return (82, 156, 255)
+    case .accentHot: return (122, 182, 255)
+    case .border: return (54, 54, 54)
+    case .borderDim: return (34, 34, 34)
+    case .warning: return (250, 196, 82)
+    case .success: return (108, 210, 140)
+    case .error: return (255, 102, 102)
+    case .user: return (220, 220, 220)
+    }
+}
+
+func channels(_ background: ScreenLine.Style.Background) -> (Int32, Int32, Int32) {
+    switch background {
+    case .background: return (16, 16, 16)
+    case .surface: return (24, 24, 24)
+    case .raised: return (34, 34, 34)
+    case .code: return (12, 12, 12)
+    case .selected: return (44, 44, 44)
+    case .added: return (21, 31, 24)
+    case .removed: return (36, 21, 21)
+    case .user: return (30, 30, 30)
+    }
+}
+
+/// Whether the terminal takes colour. Without it every style draws plain, bold, or reverse for a highlighted row.
+let colorsOn = yeet_tui_start_colors() == 1
+if colorsOn {
+    for foreground in ScreenLine.Style.Foreground.allCases {
+        for background in ScreenLine.Style.Background.allCases {
+            let fg = channels(foreground)
+            let bg = channels(background)
+            yeet_tui_define_pair(colorPair(foreground, background), fg.0, fg.1, fg.2, bg.0, bg.1, bg.2)
+        }
+    }
+    yeet_tui_set_background(colorPair(.text, .background))
+}
+
+/// The key for a value from `yeet_tui_read_key`, or nil for a key the screens do not read.
+/// The keys the modal dialogs read: Ctrl-u clears a form or a search, as the Rust dialogs read it. Ctrl-d detaches the TUI
+/// everywhere, so it never reaches a dialog.
+func modalKey(_ code: Int32) -> ScreenKey? {
+    switch code {
+    case 21: return .clearLine
+    case 19: return .save
+    default: return screenKey(code)
+    }
+}
+
+func screenKey(_ code: Int32) -> ScreenKey? {
+    switch code {
+    case yeet_tui_named_key(YEET_TUI_KEY_UP): return .up
+    case yeet_tui_named_key(YEET_TUI_KEY_DOWN): return .down
+    case yeet_tui_named_key(YEET_TUI_KEY_LEFT): return .left
+    case yeet_tui_named_key(YEET_TUI_KEY_RIGHT): return .right
+    case yeet_tui_named_key(YEET_TUI_KEY_PAGE_UP): return .pageUp
+    case yeet_tui_named_key(YEET_TUI_KEY_PAGE_DOWN): return .pageDown
+    case yeet_tui_named_key(YEET_TUI_KEY_HOME): return .home
+    case yeet_tui_named_key(YEET_TUI_KEY_END): return .end
+    case yeet_tui_named_key(YEET_TUI_KEY_WHEEL_UP): return .wheelUp
+    case yeet_tui_named_key(YEET_TUI_KEY_WHEEL_DOWN): return .wheelDown
+    case yeet_tui_named_key(YEET_TUI_KEY_CTRL_END): return .latest
+    case yeet_tui_named_key(YEET_TUI_KEY_BACKSPACE), 8, 127: return .backspace
+    case 9: return .tab
+    case 10, 13: return .enter
+    case 27: return .escape
+    case 14: return .newConversation // Ctrl-N
+    case 32...126: return .character(Character(Unicode.Scalar(UInt8(code))))
+    default:
+        // Text outside ASCII arrives as its code point. Keys with no character sit above the code-point range.
+        guard code >= 160, code < YEET_TUI_KEY_CODE_BASE, let scalar = Unicode.Scalar(UInt32(code)) else { return nil }
+        return .character(Character(scalar))
+    }
+}
+
+/// A workbench tab key, read before the view takes the key, as the Rust workbench reads it first.
+enum TabKey {
+    case cycle(backwards: Bool)
+    case move(by: Int)
+    case close
+}
+
+/// The tab key for a value from `yeet_tui_read_key`: `≥` and `≤` cycle the tabs, `˘` and `¯` move the diff tab, and Ctrl+W
+/// closes the shown tab. The Rust app's Alt bindings cannot be told apart from Esc in a terminal, so they are not read.
+func tabKey(_ code: Int32) -> TabKey? {
+    switch code {
+    case 0x2265: return .cycle(backwards: false) // ≥
+    case 0x2264: return .cycle(backwards: true) // ≤
+    case 0x02D8: return .move(by: 1) // ˘
+    case 0x00AF: return .move(by: -1) // ¯
+    case 23: return .close // Ctrl-W
+    default: return nil
+    }
+}
+
+/// Whether the loop goes on after a key, or quits.
+enum LoopFlow: Equatable {
+    case keep
+    case quit
+}
+
+/// The view state the loop draws. `session` is the conversation the session tab shows, or nil for the welcome; `place` is the
+/// tab on screen; `live` holds the runs in flight, and `stopDialog` is the confirmation Ctrl-C opens over a running reply.
+var welcome = WelcomeScreen(location: location)
+var session: SessionScreen?
+var live = LiveRuns()
+/// The stop confirmation. It takes every key while it is open, and it sits above the prompts.
+var stopDialog: StopConfirmDialog?
+var diffs: [DiffScreen] = []
+var files: FilesScreen?
+var place: TabPlace = .session
+var picker: SessionsDialog?
+/// The session manager that `e` opens over the picker. While it is open it takes the keys the picker would.
+var manager: SessionManagerDialog?
+/// The Settings dialog that `/settings` opens. While it is open it takes the keys first, as the Rust settings view does.
+var settings: SettingsDialog?
+/// The Permissions dialog that `/permissions` opens, over the Settings dialog when Settings opened it.
+var permissions: PermissionsDialog?
+/// The Capabilities dialog that `/capabilities` opens, over the Settings dialog when Settings opened it.
+var capabilities: CapabilitiesDialog?
+/// The Reasoning dialog that `/reasoning` and the Settings row open. It takes the keys above Settings.
+var reasoning: ReasoningDialog?
+/// The Goal dialog a bare `/goal` opens.
+var goalDialog: GoalDialog?
+/// The Tasks dialog `/tasks` opens.
+var tasksDialog: TasksDialog?
+/// The read-only info dialog that `/help`, `/status` and `/workspace` open. It takes the keys above the other dialogs.
+var info: InfoDialog?
+/// The searchable Model dialog opened by /model and Settings.
+var models: ModelPickerDialog?
+var modelRefresh: Task<Void, Never>?
+/// The Memories dialog that `/memories` and the Settings row open. It lists this workspace's memories and deletes them.
+var memories: MemoriesDialog?
+/// The permission prompt for the oldest request the tools wait on. The loop shows it as the request arrives.
+var permissionPrompt: PermissionPromptDialog?
+/// The question prompt for the oldest `ask_user` question still waiting. The model waits on it, so it shows above the tabs.
+var questionPrompt: QuestionDialog?
+var notice: String? = loadError.map { "Sessions did not load: \($0)" }
+var lastTickSecond = 0
+
+/// Shows the oldest request still waiting as the permission prompt, or clears the prompt when none waits. Returns true when the
+/// prompt changed, so the caller redraws.
+@MainActor func syncPermissionPrompt() -> Bool {
+    let pending = harness.permissions.pending
+    guard pending?.id != permissionPrompt?.request.id else { return false }
+    permissionPrompt = pending.map { PermissionPromptDialog(request: $0) }
+    return true
+}
+
+/// Shows the oldest question still waiting as the question prompt, or clears it when none waits. Returns true when it changed.
+@MainActor func syncQuestionPrompt() -> Bool {
+    let pending = harness.questions.pending
+    guard pending?.id != questionPrompt?.question.id else { return false }
+    questionPrompt = pending.map { QuestionDialog(question: $0) }
+    return true
+}
+
+/// Syncs both prompts the tools wait on. Returns true when either changed, so the caller redraws.
+@MainActor func syncPrompts() -> Bool {
+    let permissionChanged = syncPermissionPrompt()
+    let questionChanged = syncQuestionPrompt()
+    return permissionChanged || questionChanged
+}
+
+/// The sessions the sidebar lists beside session `id`: the others, most recently updated first, up to four. Each says whether
+/// a run is writing it.
+@MainActor func sidebarEntries(excluding id: String) async -> [SidebarSession] {
+    var entries: [SidebarSession] = []
+    for summary in sessions.filter({ $0.id != id }).prefix(4) {
+        let running = await isSessionRunning(summary.id)
+        entries.append(SidebarSession(title: summary.title, updatedAt: summary.updatedAt, running: running))
+    }
+    return entries
+}
+
+/// Whether a run writes session `id`: one of this process's runs, or one detached in another process.
+@MainActor func isSessionRunning(_ id: String) async -> Bool {
+    if live.isLive(id) { return true }
+    return await store.isRunInProgress(id)
+}
+
+/// The transcript of session `id`, with the reply a live run in this process has streamed drawn after it. The live run's
+/// transcript stands in for the stored one while the run is in flight. A session that cannot be read shows its load error in
+/// place of the transcript. The screen is marked while a run writes the session.
+@MainActor func openSession(_ id: String, title: String, model: String, storedMessageCount: Int,
+                            updatedAt: SessionTimestamp?) async -> SessionScreen {
+    let sidebar = await sidebarEntries(excluding: id)
+    let streaming = live.streamingText(for: id)
+    let running = await isSessionRunning(id)
+    var screen: SessionScreen
+    do {
+        let stored = try await store.load(id)
+        // A session outside this workspace's list is named by its first prompt in the tab row and the header, as the Rust
+        // conversation title names it. A listed session keeps its title.
+        let listed = sessions.contains { $0.id == id }
+        let shown = listed ? stored.title : (firstUserPrompt(stored.conversation) ?? stored.title)
+        let conversation = live.conversation(for: id) ?? stored.conversation
+        screen = SessionScreen(
+            sessionID: id, title: shown, model: stored.model,
+            items: TranscriptItem.items(from: conversation),
+            turnPhase: TranscriptItem.turnPhase(from: conversation), streamingText: streaming,
+            storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
+    } catch {
+        screen = SessionScreen(
+            sessionID: id, title: title, model: model, entries: [], loadError: String(describing: error),
+            streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
+    }
+    screen.setRunning(running)
+    screen.setGoal((try? await store.goalMode(id)) ?? false)
+    return screen
+}
+
+/// Keeps the shown session's running mark current. A run in another process can start or finish while the session is on
+/// screen. When that happens and this process is not driving the run, the transcript reloads to show what was saved. Returns
+/// true when the screen changed.
+@MainActor func followRunState() async -> Bool {
+    guard var shown = session else { return false }
+    let running = await isSessionRunning(shown.sessionID)
+    guard running != shown.isRunning else { return false }
+    if !live.isLive(shown.sessionID), let stored = try? await store.load(shown.sessionID) {
+        shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                            turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
+        shown.setStreaming(nil)
+    }
+    shown.setRunning(running)
+    // A goal the judge accepted turns itself off when the run ends.
+    shown.setGoal((try? await store.goalMode(shown.sessionID)) ?? false)
+    session = shown
+    return true
+}
+
+/// The workspace paths the store knows, the current workspace first: the ones the move form's Tab cycles through.
+func knownWorkspacePaths() async -> [String] {
+    guard let catalog = try? await store.listWorkspaceCatalog(current: workspace) else { return [] }
+    return catalog.workspaces.map(\.path)
+}
+
+/// Renames, moves or deletes a session through the store, as the Rust Harness does for the session manager. Returns the
+/// failure to show, or nil when the change was made. A deleted session is kept as a verified archive first.
+func applySessionChange(_ outcome: SessionManagerDialog.Outcome) async -> String? {
+    do {
+        switch outcome {
+        case .rename(let id, let title):
+            try await store.rename(id, title: title)
+        case .move(let id, let path):
+            try await store.moveToWorkspace(id, to: URL(fileURLWithPath: path))
+        case .delete(let id):
+            _ = try await store.exportSession(id, deleteSource: true)
+        case .keep, .close:
+            break
+        }
+        return nil
+    } catch {
+        return String(describing: error)
+    }
+}
+
+/// The sessions of every workspace the store knows, the current workspace first, as the Rust `/sessions` picker lists them.
+/// Each row says whether a run is writing its session.
+@MainActor func sessionPickerItems() async -> [SessionsDialog.Item] {
+    guard let catalog = try? await store.listWorkspaceCatalog(current: workspace) else { return [] }
+    let owners = Dictionary(uniqueKeysWithValues: catalog.workspaces.map { ($0.id, $0) })
+    var items: [SessionsDialog.Item] = []
+    for group in catalog.sessionGroups {
+        let owner = owners[group.workspaceId]
+        for summary in group.sessions {
+            items.append(SessionsDialog.Item(
+                id: summary.id, title: summary.title, model: summary.model, updatedAt: summary.updatedAt,
+                messageCount: summary.messageCount, workspaceName: owner?.displayName ?? "",
+                workspaceCurrent: owner?.isCurrent ?? false, running: await isSessionRunning(summary.id)))
+        }
+    }
+    return items
+}
+
+/// The text of the first user entry in a conversation, or nil when there is none.
+func firstUserPrompt(_ conversation: [JSONValue]) -> String? {
+    for entry in conversation {
+        guard case .string("user")? = entry["kind"]?["type"],
+              case .string(let content)? = entry["kind"]?["content"]
+        else { continue }
+        return content
+    }
+    return nil
+}
+
+/// Cancels a live run and waits up to two seconds for it to save its partial reply, so quitting keeps what streamed.
+func stopLiveRun(_ runner: SessionRunner) async {
+    guard runner.isBusy else { return }
+    runner.cancel()
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while runner.isBusy, ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+}
+
+/// Detaches the TUI while a reply keeps running: the terminal is restored and the shell released, and this process carries on
+/// with no window. Nobody can answer a permission or question from here, so the run's requests are refused, including any
+/// already waiting. The process ends once the run has settled and been saved.
+@MainActor func detachRun() async {
+    harness.permissions.isAnswerable = false
+    while let pending = harness.permissions.pending {
+        harness.permissions.resolve(pending.id, .deny)
+    }
+    harness.questions.isAnswerable = false
+    while let pending = harness.questions.pending {
+        harness.questions.resolve(pending.id, nil)
+    }
+    yeet_tui_stop()
+    Detachment.detach(message: "yeet-tui: detached. The reply keeps running in the background and is saved to its session when it finishes.")
+    while runner.isBusy {
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+}
+
+/// Writes every span of a canvas to the terminal, row by row.
+func paint(_ canvas: ScreenCanvas, rows: Int) {
+    for row in 0..<rows {
+        for span in canvas.spans(row: row) {
+            yeet_tui_put(Int32(row), Int32(span.column), span.text, terminalStyle(span.style))
+        }
+    }
+}
+
+/// The terminal attribute for a screen style: its colour pair, and its bold or reverse bits. With colour, a highlighted row is
+/// the highlight's background, and without it the row is drawn in reverse video.
+func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
+    var bits: Int32 = YEET_TUI_STYLE_PLAIN
+    if style.isBold {
+        bits |= YEET_TUI_STYLE_BOLD
+    }
+    guard colorsOn else {
+        if style.isHighlighted {
+            bits |= YEET_TUI_STYLE_REVERSE
+        }
+        return bits
+    }
+    return (colorPair(style.foreground, style.background ?? .background) << YEET_TUI_STYLE_PAIR_SHIFT) | bits
+}
+
+/// The session tab's name: the conversation's title, or "New conversation" while there is none. It is marked while a run writes it.
+@MainActor func sessionTabTitle() -> String {
+    guard let session, !session.title.isEmpty else { return "New conversation" }
+    return WorkbenchChrome.sessionTitle(session.title, running: session.isRunning)
+}
+
+/// Starts a new conversation on the session tab: the welcome with its composer cleared. Ctrl-N and `/new` both do this.
+@MainActor func startNewConversation() {
+    session = nil
+    welcome.clearDraft()
+    notice = nil
+    place = .session
+}
+
+/// The settings the Settings dialog shows, read from the config and the project settings. A value that cannot be read takes its
+/// default, as the Rust view does for an unset key.
+@MainActor func settingsSnapshot() async -> SettingsDialog.Snapshot {
+    let config = ConfigStore(directory: configDirectory)
+    let themes = try? config.themeSettings()
+    let model = try? config.model()
+    return SettingsDialog.Snapshot(
+        appearance: themes?.appearance ?? "auto",
+        themeDark: themes?.dark ?? "yeet",
+        themeLight: themes?.light ?? "adwaita",
+        reasoning: try? config.reasoningLevel(),
+        openAIFlex: (try? ProjectSettingsStore(workspaceRoot: workspace).load())?.openaiFlex ?? true,
+        openAIKeyAvailable: await harness.hasAPIKey("openai"),
+        model: model,
+        contextLengthOverride: model.flatMap { try? config.contextLengthOverride(model: $0) })
+}
+
+/// A settings change the store refused, with the message the status line shows.
+struct SettingsFailure: Error, CustomStringConvertible {
+    let description: String
+}
+
+/// Saves one settings change through the config or the project settings, and returns the notice the status line shows.
+@MainActor func applySettingsChange(_ change: SettingsDialog.Change) throws -> String {
+    let config = ConfigStore(directory: configDirectory)
+    switch change {
+    case .appearance(let value):
+        try config.setAppearance(value)
+        return "Appearance updated."
+    case .theme(let mode, let value):
+        try config.setTheme(mode: mode, value: value)
+        return "Theme updated."
+    case .openAIFlex(let enabled):
+        try ProjectSettingsStore(workspaceRoot: workspace).saveOpenAIFlex(enabled)
+        return "OpenAI Flex \(enabled ? "enabled" : "disabled")."
+    case .contextLength(let length):
+        guard let model = try config.model() else {
+            throw SettingsFailure(description: "Select a model before setting its context window")
+        }
+        try config.setContextLengthOverride(model: model, length: length)
+        return length == nil ? "Context override returned to automatic." : "Context override updated."
+    }
+}
+
+/// The Permissions dialog over the saved sandbox policy. A policy that cannot be read is shown with its error and no preset.
+@MainActor func openPermissions() -> PermissionsDialog {
+    do {
+        return PermissionsDialog(policy: try SandboxPolicyStore(workspaceRoot: workspace).load())
+    } catch {
+        var dialog = PermissionsDialog(policy: .unlimited)
+        dialog.fail("\(error)")
+        return dialog
+    }
+}
+
+/// Saves a permissions preset as the whole sandbox policy, and returns the notice the dialog shows.
+@MainActor func applyPermissions(_ preset: SandboxPolicy.Preset) throws -> String {
+    try SandboxPolicyStore(workspaceRoot: workspace).save(preset.policy)
+    return "Permissions set to \(preset.rawValue)."
+}
+
+/// The Reasoning dialog for the saved model and level. A config that cannot be read opens with its error.
+@MainActor func openReasoning() -> ReasoningDialog {
+    let config = ConfigStore(directory: configDirectory)
+    do {
+        return ReasoningDialog(model: try config.model(), current: try config.reasoningLevel())
+    } catch {
+        var dialog = ReasoningDialog(model: nil, current: nil)
+        dialog.fail("\(error)")
+        return dialog
+    }
+}
+
+/// Saves a reasoning level, or clears it for `auto` when `level` is nil, and returns the notice. A level the model does not
+/// support is refused, as the Rust `select_reasoning` refuses it.
+@MainActor func applyReasoning(_ level: String?) throws -> String {
+    let config = ConfigStore(directory: configDirectory)
+    guard let level else {
+        try config.clearReasoningLevel()
+        return "Reasoning: auto"
+    }
+    let model = try config.model() ?? ""
+    if !model.isEmpty, !ReasoningPolicy.choices(for: model).contains(level) {
+        throw ReasoningRefusal(message: "Reasoning level \(level) is not supported for \(model)")
+    }
+    try config.setReasoningLevel(level)
+    return "Reasoning: \(level)"
+}
+
+/// A reasoning level the current model does not accept. Its message is the notice text.
+struct ReasoningRefusal: Error, CustomStringConvertible {
+    let message: String
+    var description: String { message }
+}
+
+/// Runs `/reasoning ARG` and returns the notice: `auto` clears the level, any other word must be a known level.
+@MainActor func reasoningCommandNotice(_ argument: String) -> String {
+    let word = argument.trimmingCharacters(in: .whitespaces)
+    if word.lowercased() == "auto" {
+        return (try? applyReasoning(nil)) ?? "Could not save the reasoning level."
+    }
+    guard let level = ConfigStore.normalizeReasoningLevel(word) else {
+        return "Unsupported reasoning level: \(word). Use auto, low, medium, high, xhigh or max."
+    }
+    do {
+        return try applyReasoning(level)
+    } catch {
+        return "\(error)"
+    }
+}
+
+/// The memory store in the app directory, the same one the memory tools use.
+@MainActor func memoryStore() throws -> MemoryStore {
+    try MemoryStore(directory: configDirectory.appendingPathComponent("memory", isDirectory: true))
+}
+
+/// Management access to this workspace's memories, which the TUI owns as the local user.
+@MainActor func memoryAccess() throws -> MemoryAccess {
+    try MemoryAccess.localManagement(workspaceId: SessionWorkspace.ensureId(at: workspace))
+}
+
+/// The Memories dialog over the workspace's memories. A store that cannot be read opens with its error.
+@MainActor func openMemories(notice: String? = nil) async -> MemoriesDialog {
+    do {
+        let store = try memoryStore()
+        let access = try memoryAccess()
+        let page = try await store.list(access, MemoryFilter(limit: 100))
+        let items = page.records.map {
+            MemoriesDialog.Item(id: $0.id, revision: $0.revision, kind: $0.kind.rawValue, privacy: $0.privacy.rawValue, text: $0.text)
+        }
+        var dialog = MemoriesDialog(items: items)
+        dialog.reload(items, notice: notice)
+        return dialog
+    } catch {
+        var dialog = MemoriesDialog(items: [])
+        dialog.fail("\(error)")
+        return dialog
+    }
+}
+
+/// Deletes one memory the store has at `revision`, and returns the notice the dialog shows.
+@MainActor func deleteMemory(id: String, revision: UInt64) async throws -> String {
+    let store = try memoryStore()
+    let access = try memoryAccess()
+    try await store.delete(access, id: id, revision: revision)
+    return "Memory deleted."
+}
+
+@MainActor func activeModel() -> String? {
+    if let session, !session.model.isEmpty { return session.model }
+    return try? ConfigStore(directory: configDirectory).model()
+}
+
+/// Open immediately from the cache; provider discovery must not block typing in the picker.
+@MainActor func openModelPicker() async {
+    let config = ConfigStore(directory: configDirectory)
+    let current = await availableCurrentModel()
+    let cached = await harness.availableModels((try? config.modelCatalogCache()) ?? [])
+    let initial = modelPickerItems(cached, current: current)
+    models = ModelPickerDialog(items: initial, current: current)
+    models?.isLoading = true
+    modelRefresh?.cancel()
+    modelRefresh = Task { @MainActor in
+        let discovered = await harness.discoverModels()
+        guard !Task.isCancelled else { return }
+        if !discovered.isEmpty {
+            var merged = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for model in discovered {
+                if model.contextLength != nil || merged[model.id] == nil { merged[model.id] = model }
+            }
+            let catalog = merged.values.sorted { $0.id < $1.id }
+            try? config.setModelCatalogCache(catalog)
+            models?.reload(modelPickerItems(catalog, current: current))
+        } else {
+            models?.isLoading = false
+        }
+        modelRefresh = nil
+        redraw()
+    }
+}
+
+/// The model in use, when its provider resolves with the current configuration. A model whose provider was removed or has no
+/// key is not offered, so the picker does not highlight it either. A hidden provider (`anthropic`) is not offered.
+@MainActor func availableCurrentModel() async -> String? {
+    guard let model = activeModel(), let provider = model.split(separator: "/").first,
+          !Harness.pickerHiddenProviders.contains(String(provider)),
+          await harness.canResolve(model) else { return nil }
+    return model
+}
+
+func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [ModelPickerDialog.Item] {
+    var items = catalog.map { ModelPickerDialog.Item(id: $0.id, contextLength: $0.contextLength) }
+    if let current, !items.contains(where: { $0.id == current }) {
+        items.insert(ModelPickerDialog.Item(id: current, contextLength: nil), at: 0)
+    }
+    return items
+}
+
+@MainActor func closeModelPicker() {
+    modelRefresh?.cancel()
+    modelRefresh = nil
+    models = nil
+}
+
+/// Selects the default and, if a conversation is open, its model for subsequent turns.
+@MainActor func applyModel(_ id: String) async throws -> String {
+    let config = ConfigStore(directory: configDirectory)
+    let id = try ConfigStore.validateModelID(id)
+    guard !runner.isBusy else { throw SessionRunnerError.busy }
+    let stored: StoredSession?
+    if let session { stored = try await store.load(session.sessionID) }
+    else { stored = nil }
+    try config.setModel(id)
+    try await harness.reload()
+    if stored?.model != id, var changed = stored {
+        changed.model = id
+        try await store.save(changed)
+        session?.model = id
+    }
+    return "Model set to \(id)."
+}
+
+/// The status of each provider's API key. The key itself is never shown.
+@MainActor func authenticationLines() async -> [String] {
+    var lines = ["Keys are read from the environment. Login and logout are not available in this TUI."]
+    for (provider, variable) in [
+        ("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY"),
+        ("gemini", "GEMINI_API_KEY"), ("openrouter", "OPENROUTER_API_KEY"),
+    ] {
+        let status = await harness.hasAPIKey(provider) ? "key set" : "no key"
+        lines.append("\(provider): \(status) (\(variable))")
+    }
+    return lines
+}
+
+/// The custom OpenAI-compatible providers in config.json, sorted by id. Adding or editing them is not ported.
+@MainActor func customProviderLines() async -> [String] {
+    let providers = await harness.settings.providers
+    guard !providers.isEmpty else { return ["No custom providers are configured in config.json."] }
+    return providers.sorted { $0.key < $1.key }.map { entry in
+        let key = entry.value.requireApiKey == true ? "  API key required" : ""
+        return "\(entry.key)  \(entry.value.baseUrl)\(key)"
+    }
+}
+
+/// The workspace a change command cannot make from the TUI: the tools are fixed to the directory yeet started in.
+/// The shown session's environment for the Workspace dialog, or the primary workspace when no session is open.
+@MainActor func workspaceLines() async -> [String] {
+    guard let id = session?.sessionID, let report = try? await runner.environmentReport(id) else {
+        return ["Primary workspace: \(shownWorkspace.path)", "Session cwd: \(shownWorkspace.path)", "Context roots:", "  (none)",
+                "Start a conversation to change its working directory or context roots."]
+    }
+    return report.components(separatedBy: "\n")
+}
+
+/// Runs `/cd PATH` or `/workspace cd|set|add|remove|reset ...` for the shown session and returns the notice.
+@MainActor func environmentNotice(_ change: SessionRunner.EnvironmentChange) async -> String {
+    guard let id = session?.sessionID else { return "Start a conversation first; the working directory belongs to a session." }
+    do { return try await runner.changeEnvironment(id, change) } catch { return String(describing: error) }
+}
+
+/// The context window of `model` for display: a manual override, the automatic length, or unknown. Matches `yeet model context`.
+@MainActor func contextSummary(model: String) -> String {
+    let config = ConfigStore(directory: configDirectory)
+    if let length = try? config.contextLengthOverride(model: model) {
+        return "\(length) tokens (manual override)"
+    }
+    if let length = try? config.contextLength(model: model) {
+        return "\(length) tokens (automatic)"
+    }
+    return "unknown"
+}
+
+/// The lines `/status` shows. Each value comes from the saved config or project settings, and reads as unknown when it cannot be read.
+@MainActor func statusLines() -> [String] {
+    let config = ConfigStore(directory: configDirectory)
+    let model = activeModel()
+    let reasoningLevel = try? config.reasoningLevel()
+    let policy = try? SandboxPolicyStore(workspaceRoot: workspace).load()
+    let disabled = (try? ProjectSettingsStore(workspaceRoot: workspace).load().capabilities.disabled) ?? []
+    return [
+        "Model: \(model ?? "not selected")",
+        "Reasoning: \(reasoningLevel ?? "auto")",
+        "Context: \(model.map(contextSummary(model:)) ?? "no model selected")",
+        "Permission: \(policy.map { $0.preset?.rawValue ?? "custom" } ?? "unknown")",
+        "Capabilities: \(disabled.count) turned off for this project",
+        "Workspace: \(shownWorkspace.path)",
+        "Runtime: \(runner.isBusy ? "executing" : "idle")",
+        "Permission request: \(harness.permissions.pending == nil ? "none" : "waiting for an answer")",
+    ]
+}
+
+/// Runs `/context [LENGTH|auto]` and returns the notice. With no argument it shows the window, `auto` clears the override,
+/// and a number sets it, as the Rust `/context` does.
+@MainActor func contextNotice(_ argument: String) -> String {
+    let config = ConfigStore(directory: configDirectory)
+    guard let model = activeModel() else { return "No model is selected." }
+    let word = argument.trimmingCharacters(in: .whitespaces)
+    do {
+        switch word.lowercased() {
+        case "":
+            return "Context length for \(model): \(contextSummary(model: model))."
+        case "auto", "reset":
+            try config.setContextLengthOverride(model: model, length: nil)
+            return "Context length override cleared for \(model)."
+        default:
+            let length = try ConfigStore.parseContextLength(word)
+            try config.setContextLengthOverride(model: model, length: length)
+            return "Context length for \(model) set to \(length) tokens."
+        }
+    } catch {
+        return "\(error)"
+    }
+}
+
+/// Answers the waiting permission request with `decision` and returns the notice. With none waiting it says so.
+@MainActor func answerPermission(_ decision: PermissionDecision) -> String {
+    guard let pending = harness.permissions.pending else { return "No permission request is waiting." }
+    harness.permissions.resolve(pending.id, decision)
+    _ = syncPrompts()
+    return decision == .deny ? "Pending permission denied." : "Pending permission allowed once."
+}
+
+/// Turns a built-in capability on or off for this project, as the Capabilities dialog does, and returns the notice.
+@MainActor func capabilityNotice(_ argument: String, enable: Bool) -> String {
+    let id = argument.trimmingCharacters(in: .whitespaces)
+    let verb = enable ? "/attach" : "/detach"
+    guard !id.isEmpty else { return "Usage: \(verb) capability-id" }
+    if id == "vision" { return "Vision is handled automatically when an image is present." }
+    guard let entry = CapabilitiesDialog.catalog.first(where: { $0.id == id }) else {
+        return "Unknown capability: \(id)"
+    }
+    if ProjectCapabilities.isPermanentCore(id) { return "\(entry.name) is always on." }
+    do {
+        _ = try applyCapabilities(id: id, enabled: enable)
+        return "\(entry.name) is \(enable ? "on" : "off") for this project."
+    } catch {
+        return "\(error)"
+    }
+}
+
+/// The Capabilities dialog over the saved project capabilities. Settings that cannot be read are shown with their error and no rows.
+@MainActor func openCapabilities() -> CapabilitiesDialog {
+    do {
+        let saved = try ProjectSettingsStore(workspaceRoot: workspace).load()
+        let skills = (try? SkillRegistry.fromEnvironment(configDirectory: configDirectory, projectRoot: workspace).list()) ?? []
+        return CapabilitiesDialog(disabled: saved.capabilities.disabled, attached: saved.capabilities.attached ?? [],
+                                  skills: skills.map { ($0.name, $0.description) })
+    } catch {
+        var dialog = CapabilitiesDialog(disabled: [])
+        dialog.fail("\(error)")
+        return dialog
+    }
+}
+
+/// Turns one built-in capability on or off for this project, or attaches or detaches a skill, and returns what was saved.
+@MainActor @discardableResult func applyCapabilities(id: String, enabled: Bool) throws -> ProjectCapabilities {
+    let store = try ProjectSettingsStore(workspaceRoot: workspace)
+    let saved = try store.load().capabilities
+    var disabled = saved.disabled
+    if id.hasPrefix("skill:") {
+        var attached = saved.attached ?? []
+        attached.removeAll { $0 == id }
+        if enabled { attached.append(id) }
+        try store.saveCapabilities(attached: attached, disabled: disabled)
+        return try store.load().capabilities
+    }
+    if enabled {
+        disabled.removeAll { $0 == id }
+    } else if !disabled.contains(id) {
+        disabled.append(id)
+    }
+    try store.saveCapabilities(attached: saved.attached, disabled: disabled)
+    return try store.load().capabilities
+}
+
+/// Reads the sessions again after a change, keeping the list it had when the store fails.
+@MainActor func refreshSessions() async {
+    if let refreshed = try? await store.list(workspace: workspace) {
+        sessions = refreshed
+    }
+}
+
+/// Runs a composer line that names a local command rather than a prompt: `/sessions` opens the picker, `/files` opens the
+/// Files tab, and `/diff [path]` opens a diff tab. Returns false for any other line, which is sent as a prompt.
+@MainActor func runCommand(_ prompt: String) async -> Bool {
+    let parts = prompt.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
+    let argument = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+    switch parts.first ?? "" {
+    case "/model":
+        if argument.isEmpty {
+            await openModelPicker()
+        } else {
+            do { notice = try await applyModel(argument) }
+            catch { notice = String(describing: error) }
+            return true
+        }
+    case "/sessions":
+        picker = SessionsDialog(items: await sessionPickerItems(), currentSessionID: session?.sessionID)
+    case "/settings":
+        settings = SettingsDialog(snapshot: await settingsSnapshot())
+    case "/permissions":
+        permissions = openPermissions()
+    case "/tasks":
+        tasksDialog = openTasks()
+    case "/capabilities":
+        capabilities = openCapabilities()
+    case "/reasoning":
+        if argument.isEmpty {
+            reasoning = openReasoning()
+        } else {
+            notice = reasoningCommandNotice(argument)
+            return true
+        }
+    case "/memories":
+        memories = await openMemories()
+    case "/login":
+        info = InfoDialog(title: "Authentication", lines: await authenticationLines())
+    case "/provider", "/providers":
+        info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
+    case "/help":
+        info = InfoDialog(title: "Commands", lines: CommandSuggestions.helpLines)
+    case "/status":
+        info = InfoDialog(title: "Status", lines: statusLines())
+    case "/workspace":
+        let words = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
+        let path = words.count > 1 ? words[1].trimmingCharacters(in: .whitespaces) : ""
+        switch words.first ?? "" {
+        case "", "list", "show":
+            info = InfoDialog(title: "Workspace", lines: await workspaceLines())
+        case "cd", "set":
+            notice = path.isEmpty ? "Usage: /workspace cd PATH" : await environmentNotice(.workingDirectory(path))
+            return true
+        case "add":
+            notice = path.isEmpty ? "Usage: /workspace add PATH" : await environmentNotice(.addRoot(path))
+            return true
+        case "remove":
+            notice = path.isEmpty ? "Usage: /workspace remove PATH" : await environmentNotice(.removeRoot(path))
+            return true
+        case "reset":
+            notice = await environmentNotice(.reset)
+            return true
+        default:
+            notice = "Usage: /workspace [show|cd|add|remove|reset] PATH"
+            return true
+        }
+    case "/cd":
+        guard argument.isEmpty else {
+            notice = await environmentNotice(.workingDirectory(argument))
+            return true
+        }
+        info = InfoDialog(title: "Workspace", lines: await workspaceLines())
+    case "/context":
+        notice = contextNotice(argument)
+        return true
+    case "/allow":
+        notice = answerPermission(.once)
+        return true
+    case "/deny":
+        notice = answerPermission(.deny)
+        return true
+    case "/permission":
+        switch argument {
+        case "allow": notice = answerPermission(.once)
+        case "deny": notice = answerPermission(.deny)
+        default: notice = "Usage: /permission [allow|deny]"
+        }
+        return true
+    case "/image":
+        notice = imageNotice(argument)
+        return true
+    case "/goal":
+        notice = await goalNotice(argument)
+        return true
+    case "/compact":
+        guard let id = session?.sessionID else {
+            notice = "Nothing to compact yet."
+            return true
+        }
+        do { notice = try await runner.compact(id) }
+        catch { notice = String(describing: error) }
+        if var shown = session, let stored = try? await store.load(id) {
+            shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                                turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
+            session = shown
+        }
+        return true
+    case "/attach":
+        notice = capabilityNotice(argument, enable: true)
+        return true
+    case "/detach":
+        notice = capabilityNotice(argument, enable: false)
+        return true
+    case "/clear":
+        break
+    case "/files":
+        files = FilesScreen(workspace: shownWorkspace.path, git: GitSnapshot.load(workspace: shownWorkspace))
+        place = .files
+    case "/diff":
+        diffs.append(DiffScreen.open(workspace: shownWorkspace, selecting: argument.isEmpty ? nil : argument))
+        place = .diff(diffs.count - 1)
+    default:
+        return false
+    }
+    notice = nil
+    return true
+}
+
+/// The scheduler line of the Tasks dialog.
+@MainActor func schedulerHost() -> String {
+    if scheduler.isOwner { return "Scheduler running in this TUI · tasks run only while a Yeet TUI is open" }
+    if scheduler.isRunningAnywhere { return "Scheduler running in another Yeet process" }
+    return "Scheduler unavailable"
+}
+
+/// The Tasks dialog over the saved tasks, with new tasks defaulting to this workspace and the current model.
+@MainActor func openTasks() -> TasksDialog {
+    let model = ((try? ConfigStore(directory: configDirectory).model()) ?? nil) ?? ""
+    var dialog = TasksDialog(tasks: [], folder: workspace.path, model: model, host: schedulerHost())
+    do { dialog.reload(try TaskStore(directory: configDirectory).list()) } catch { dialog.fail(String(describing: error)) }
+    return dialog
+}
+
+/// Images `/image` queued for the next prompt.
+var pendingImages: [Media] = []
+
+/// Runs `/image [PATH|clear]` and returns the notice. A relative path is read from the workspace.
+@MainActor func imageNotice(_ argument: String) -> String {
+    if argument.isEmpty {
+        let count = pendingImages.count
+        return "\(count) image\(count == 1 ? "" : "s") queued for the next turn. Use /image PATH to add one or /image clear to remove them."
+    }
+    if argument == "clear" {
+        pendingImages = []
+        return "Cleared queued images."
+    }
+    let expanded = (argument as NSString).expandingTildeInPath
+    let url = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : workspace.appendingPathComponent(expanded)
+    do {
+        let media = try Media(contentsOf: url)
+        guard media.isImage else { return "Not an image: \(argument)" }
+        pendingImages.append(media)
+        return "Queued \(url.lastPathComponent) for the next turn (\(pendingImages.count) total)."
+    } catch {
+        return "Could not read \(argument): \(error.localizedDescription)"
+    }
+}
+
+/// Goal mode for the next new conversation, set by `/goal` before any session is open.
+var goalForNewSession: GoalDialog.Mode = .off
+
+/// The Goal mode of the shown session, or of the next new conversation.
+@MainActor func currentGoalMode() async -> GoalDialog.Mode {
+    guard let id = session?.sessionID else { return goalForNewSession }
+    guard (try? await store.goalMode(id)) == true else { return .off }
+    return (try? await store.load(id).autonomyMode) == .infinite ? .infinite : .on
+}
+
+/// Saves Goal mode for the shown session, or for the next new conversation, and returns the notice.
+@MainActor func applyGoal(_ mode: GoalDialog.Mode) async throws -> String {
+    if let id = session?.sessionID {
+        let saved = try await runner.setGoal(id, enabled: mode != .off, infinite: mode == .infinite)
+        if !saved, mode != .off {
+            session?.setGoal(true)
+            return "Goal: ON. Switching between On and Infinite applies once the running reply ends."
+        }
+    } else {
+        goalForNewSession = mode
+    }
+    session?.setGoal(mode != .off)
+    switch mode {
+    case .off: return "Goal: OFF"
+    case .on: return "Goal: ON. The next reply keeps going until a strict judge accepts it."
+    case .infinite: return "Goal: INFINITE. The next reply keeps going, past blockers, until a strict judge accepts it."
+    }
+}
+
+/// Runs `/goal [on|off|infinite|toggle|status]` and returns the notice. A bare `/goal` opens the dialog instead.
+@MainActor func goalNotice(_ argument: String) async -> String? {
+    let current = await currentGoalMode()
+    let mode: GoalDialog.Mode
+    switch argument.lowercased() {
+    case "":
+        goalDialog = GoalDialog(current: current)
+        return nil
+    case "status": return "Goal: \(current.rawValue.uppercased())"
+    case "on", "enable": mode = .on
+    case "off", "disable": mode = .off
+    case "infinite": mode = .infinite
+    case "toggle": mode = current == .off ? .on : .off
+    default: return "Usage: /goal [on|off|infinite|toggle|status]"
+    }
+    do { return try await applyGoal(mode) } catch { return String(describing: error) }
+}
+
+/// Starts a run for `prompt`, into session `id` when one is given, and returns the id it writes to. A refused start shows
+/// as the notice and returns nil.
+@MainActor func startRun(_ prompt: String, in id: String?) async -> String? {
+    // The serial is known before the run starts, so every update of the run carries it, even one that arrives first.
+    let serial = live.makeSerial()
+    let sink = mailbox
+    do {
+        // A new conversation takes the Goal mode `/goal` set on the welcome screen.
+        let fresh = id == nil && goalForNewSession != .off
+        let started = try await runner.start(prompt, in: id, goalMode: fresh ? true : nil,
+                                             infiniteGoal: goalForNewSession == .infinite, images: pendingImages) {
+            sink.post($0, serial: serial)
+        }
+        if id == nil { goalForNewSession = .off }
+        pendingImages = []
+        live.track(serial, sessionID: started)
+        notice = nil
+        return started
+    } catch {
+        notice = String(describing: error)
+        return nil
+    }
+}
+
+/// Sends a line from the welcome composer: a command, or the first prompt of a new conversation, which the session tab then shows.
+@MainActor func submitWelcome(_ prompt: String) async {
+    if await runCommand(prompt) {
+        welcome.clearDraft()
+        return
+    }
+    guard let started = await startRun(prompt, in: nil) else { return }
+    welcome.clearDraft()
+    await refreshSessions()
+    session = await openSession(
+        started, title: prompt, model: "",
+        storedMessageCount: sessions.first { $0.id == started }?.messageCount ?? 0,
+        updatedAt: sessions.first { $0.id == started }?.updatedAt)
+    place = .session
+}
+
+/// Sends a line from the session composer: a command, or the next turn of the conversation, which then shows its reply.
+@MainActor func submit(_ prompt: String, into current: inout SessionScreen) async {
+    if await runCommand(prompt) {
+        current.model = session?.model ?? current.model
+        current.clearDraft()
+        return
+    }
+    guard await startRun(prompt, in: current.sessionID) != nil else { return }
+    current.clearDraft()
+    if let stored = try? await store.load(current.sessionID) {
+        current.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                              turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
+    }
+    current.setStreaming("")
+    current.setRunning(true)
+}
+
+/// Applies one update of the run with `serial`. The update lands in the shown session only when that session is the run's own, so
+/// a reply reaches its session whichever session is on screen. A settlement ends the run.
+@MainActor func apply(_ update: RunUpdate, serial: Int) async {
+    let owner = live.sessionID(of: serial)
+    if let outcome = live.apply(update, serial: serial) {
+        await finishRun(outcome)
+        return
+    }
+    guard let owner, var shown = session, shown.sessionID == owner else { return }
+    if case .transcript(let conversation) = update {
+        shown.setTranscript(items: TranscriptItem.items(from: conversation),
+                            turnPhase: TranscriptItem.turnPhase(from: conversation))
+    }
+    shown.setStreaming(live.streamingText(for: owner))
+    session = shown
+}
+
+/// Settles a run: the session list is read again, and the shown session, if the run wrote it, reloads what the run saved. When
+/// that reload fails, the reply on screen stays, and a notice says so.
+@MainActor func finishRun(_ outcome: RunOutcome) async {
+    await refreshSessions()
+    guard var shown = session, shown.sessionID == outcome.sessionID else {
+        if case .failed(let message) = outcome.status { notice = "Run failed: \(message)" }
+        return
+    }
+    shown.setRunning(false)
+    if let stored = try? await store.load(outcome.sessionID) {
+        shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                            turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
+        shown.setStreaming(nil)
+    } else {
+        notice = "Could not reload the session; the reply shown is what streamed."
+    }
+    session = shown
+}
+
+/// Moves between the tabs, moves the diff tab shown, or closes the tab shown. The session tab never closes.
+@MainActor func moveTab(_ tab: TabKey) {
+    switch tab {
+    case .cycle(let backwards):
+        place = TabOrder.cycled(from: place, diffCount: diffs.count, backwards: backwards, hasFiles: files != nil)
+    case .move(let delta):
+        guard case .diff(let index) = place else { return }
+        let to = TabOrder.moved(diff: index, by: delta, diffCount: diffs.count)
+        diffs.insert(diffs.remove(at: index), at: to)
+        place = .diff(to)
+    case .close:
+        switch place {
+        case .session:
+            return
+        case .files:
+            place = TabOrder.focusAfterClosing(.files, diffCount: diffs.count, hasFiles: true)
+            files = nil
+        case .diff(let index):
+            place = TabOrder.focusAfterClosing(place, diffCount: diffs.count, hasFiles: files != nil)
+            diffs.remove(at: index)
+        }
+    }
+}
+
+/// Paints the tab shown with the picker and the manager over it, and places the cursor where the view takes text.
+@MainActor func redraw() {
+    let rows = Int(yeet_tui_rows())
+    let cols = Int(yeet_tui_cols())
+    yeet_tui_clear()
+    let tabs = WorkbenchChrome.tabs(
+        sessionTitle: sessionTabTitle(), diffTitles: diffs.map(\.title), active: place, hasFiles: files != nil)
+    var canvas: ScreenCanvas
+    var caret: Caret?
+    if case .diff(let index) = place, diffs.indices.contains(index) {
+        canvas = diffs[index].canvas(width: cols, height: rows, now: Date(), tabs: tabs)
+    } else if case .files = place, let files {
+        canvas = files.canvas(width: cols, height: rows, now: Date(), tabs: tabs, location: location)
+    } else if var shown = session {
+        shown.notice = notice
+        canvas = shown.canvas(width: cols, height: rows, location: location, diffTitles: diffs.map(\.title),
+                              hasFiles: files != nil)
+        caret = shown.caret(width: cols, height: rows)
+    } else {
+        welcome.notice = notice
+        canvas = welcome.canvas(width: cols, height: rows, tabs: tabs)
+        caret = welcome.caret(width: cols, height: rows)
+    }
+    // The Sessions picker, when open, is drawn over the tab and takes the cursor away. The manager draws over the picker.
+    picker?.draw(into: &canvas, now: Date())
+    manager?.draw(into: &canvas)
+    settings?.draw(into: &canvas)
+    memories?.draw(into: &canvas)
+    permissions?.draw(into: &canvas)
+    capabilities?.draw(into: &canvas)
+    models?.draw(into: &canvas)
+    reasoning?.draw(into: &canvas)
+    goalDialog?.draw(into: &canvas)
+    tasksDialog?.draw(into: &canvas)
+    info?.draw(into: &canvas)
+    // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
+    permissionPrompt?.draw(into: &canvas)
+    questionPrompt?.draw(into: &canvas)
+    stopDialog?.draw(into: &canvas)
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || goalDialog != nil || tasksDialog != nil || info != nil || permissionPrompt != nil || questionPrompt != nil || stopDialog != nil {
+        caret = nil
+    }
+    if let models, reasoning == nil, info == nil, permissionPrompt == nil, questionPrompt == nil {
+        caret = models.caret(width: cols, height: rows)
+    }
+    paint(canvas, rows: rows)
+    if let caret {
+        yeet_tui_show_cursor(Int32(caret.row), Int32(caret.column))
+    } else {
+        yeet_tui_hide_cursor()
+    }
+    yeet_tui_refresh()
+}
+
+/// Quits the TUI, or asks first when a reply is running: quitting stops that reply, so the stop confirmation opens instead.
+@MainActor func requestQuit() -> LoopFlow {
+    guard runner.isBusy else { return .quit }
+    stopDialog = StopConfirmDialog()
+    return .keep
+}
+
+/// Handles one key that the loop did not take as a run update, a tick or a resize. Modal dialogs take the keys first, then the
+/// tab keys, then the tab shown.
+@MainActor func handleKey(_ code: Int32) async -> LoopFlow {
+    // The stop confirmation takes every key while it is open. Its yes ends the TUI, and its no closes it and the reply goes on.
+    if let dialog = stopDialog {
+        if let key = modalKey(code), let answer = dialog.handle(key) {
+            stopDialog = nil
+            if answer == .stop { return .quit }
+        }
+        return .keep
+    }
+    // The permission prompt takes every key while a tool waits on it.
+    if let prompt = permissionPrompt {
+        if let key = modalKey(code), let decision = prompt.handle(key) {
+            harness.permissions.resolve(prompt.request.id, decision)
+        }
+        _ = syncPrompts()
+        return .keep
+    }
+    // The question prompt takes the keys next: Esc dismisses it, and the answer goes back to the asking tool.
+    if let question = questionPrompt {
+        if let key = modalKey(code), let outcome = questionPrompt?.handle(key) {
+            switch outcome {
+            case .answer(let answer): harness.questions.resolve(question.question.id, answer)
+            case .dismiss: harness.questions.resolve(question.question.id, nil)
+            }
+        }
+        _ = syncPrompts()
+        return .keep
+    }
+    if var open = manager {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key, currentSessionID: session?.sessionID)
+        manager = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            manager = nil
+        case .rename, .move, .delete:
+            manager = nil
+            notice = await applySessionChange(outcome)
+            await refreshSessions()
+            picker?.reload(await sessionPickerItems())
+            if case .rename(let id, let title) = outcome, session?.sessionID == id {
+                session = await openSession(
+                    id, title: title, model: "",
+                    storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
+                    updatedAt: sessions.first { $0.id == id }?.updatedAt)
+            }
+        }
+        return .keep
+    }
+    if var open = info {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        info = outcome == .close ? nil : open
+        return .keep
+    }
+    if var open = memories {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        memories = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            memories = nil
+        case .delete(let id, let revision):
+            do {
+                let message = try await deleteMemory(id: id, revision: revision)
+                memories = await openMemories(notice: message)
+            } catch {
+                memories?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
+    if var open = models {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        models = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            closeModelPicker()
+        case .choose(let id):
+            do {
+                let message = try await applyModel(id)
+                closeModelPicker()
+                notice = message
+                settings?.reload(await settingsSnapshot(), notice: message)
+            } catch {
+                models?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
+    if var open = tasksDialog {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        tasksDialog = open
+        switch outcome {
+        case .keep: break
+        case .close: tasksDialog = nil
+        case .refresh:
+            if let tasks = try? TaskStore(directory: configDirectory).list() { tasksDialog?.reload(tasks) }
+        case .apply(let action):
+            do {
+                let store = try TaskStore(directory: configDirectory)
+                try store.apply(action)
+                tasksDialog?.reload(try store.list(), notice: "Task updated", saved: true)
+            } catch {
+                tasksDialog?.fail(String(describing: error))
+            }
+        }
+        return .keep
+    }
+    if var open = goalDialog {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        goalDialog = open
+        switch outcome {
+        case .keep: break
+        case .close: goalDialog = nil
+        case .apply(let mode):
+            do {
+                notice = try await applyGoal(mode)
+                goalDialog = nil
+            } catch {
+                goalDialog?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
+    if var open = reasoning {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        reasoning = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            reasoning = nil
+        case .apply(let level):
+            do {
+                let message = try applyReasoning(level)
+                reasoning = nil
+                notice = message
+                settings?.reload(await settingsSnapshot(), notice: message)
+            } catch {
+                reasoning?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
+    if var open = capabilities {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        capabilities = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            capabilities = nil
+        case .refresh:
+            capabilities = openCapabilities()
+        case .toggle(let id, let enabled):
+            do {
+                let saved = try applyCapabilities(id: id, enabled: enabled)
+                let state = id.hasPrefix("skill:") ? (enabled ? "attached" : "lazy") : (enabled ? "on" : "off")
+                capabilities?.reload(disabled: saved.disabled, attached: saved.attached ?? [],
+                                     notice: "\(id) is \(state) for this project.")
+            } catch {
+                capabilities?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
+    if var open = permissions {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        permissions = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            permissions = nil
+        case .refresh:
+            permissions = openPermissions()
+        case .apply(let preset):
+            do {
+                let message = try applyPermissions(preset)
+                permissions?.reload(preset.policy, notice: message)
+            } catch {
+                permissions?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
+    if var open = settings {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        settings = open
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            settings = nil
+        case .refresh:
+            settings?.reload(await settingsSnapshot())
+        case .apply(let change):
+            do {
+                let message = try applySettingsChange(change)
+                settings?.reload(await settingsSnapshot(), notice: message)
+            } catch {
+                settings?.fail("\(error)")
+            }
+        case .openPermissions:
+            permissions = openPermissions()
+        case .openCapabilities:
+            capabilities = openCapabilities()
+        case .openReasoning:
+            reasoning = openReasoning()
+        case .openModels:
+            await openModelPicker()
+        case .openAuthentication:
+            info = InfoDialog(title: "Authentication", lines: await authenticationLines())
+        case .openCustomProviders:
+            info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
+        case .openMemories:
+            memories = await openMemories()
+        }
+        return .keep
+    }
+    if var dialog = picker {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = dialog.handle(key)
+        picker = dialog
+        switch outcome {
+        case .keep:
+            break
+        case .close:
+            picker = nil
+        case .newSession:
+            picker = nil
+            session = nil
+            place = .session
+        case .manage(let id):
+            if let item = dialog.items.first(where: { $0.id == id }) {
+                manager = SessionManagerDialog(
+                    id: id, title: SessionsDialog.displayTitle(item.title), workspaces: await knownWorkspacePaths())
+            }
+        case .open(let id):
+            picker = nil
+            let item = dialog.items.first { $0.id == id }
+            session = await openSession(
+                id, title: item?.title ?? "", model: item?.model ?? "",
+                storedMessageCount: item?.messageCount ?? 0, updatedAt: item?.updatedAt)
+            place = .session
+        }
+        return .keep
+    }
+    if let tab = tabKey(code) {
+        moveTab(tab)
+        return .keep
+    }
+    guard let key = screenKey(code) else { return .keep }
+    if key == .newConversation {
+        startNewConversation()
+        return .keep
+    }
+    switch place {
+    case .session:
+        if var current = session {
+            if current.handle(key, width: Int(yeet_tui_cols()), height: Int(yeet_tui_rows())) == .quit {
+                session = current
+                return requestQuit()
+            }
+            if let prompt = current.takeSubmitRequest() {
+                // `/new` is handled here, before the write-back below, so it is not undone by it.
+                if prompt == "/new" {
+                    startNewConversation()
+                    return .keep
+                }
+                await submit(prompt, into: &current)
+            }
+            session = current
+        } else {
+            welcome.handle(key)
+            if let prompt = welcome.takeSubmitRequest() {
+                if prompt == "/new" {
+                    startNewConversation()
+                } else {
+                    await submitWelcome(prompt)
+                }
+            }
+        }
+    case .diff(let index):
+        if diffs.indices.contains(index), diffs[index].handle(key) {
+            place = .session
+        }
+    case .files:
+        // Esc returns to the session tab from the Files browser, as it does from a diff; the other keys move through the folders.
+        if key == .escape {
+            place = .session
+        } else {
+            files?.handle(key)
+        }
+    }
+    return .keep
+}
+
+redraw()
+/// Set when Ctrl-D leaves the loop while a reply runs, so the run is detached rather than stopped.
+var detach = false
+loop: while true {
+    await Task.yield() // Let background UI work publish results even when no keys arrive.
+    let updates = mailbox.drain()
+    for update in updates {
+        await apply(update.update, serial: update.serial)
+    }
+    let promptsChanged = syncPrompts()
+    // The stop confirmation has nothing to confirm once its reply has ended.
+    let confirmationEnded = stopDialog != nil && !runner.isBusy
+    if confirmationEnded { stopDialog = nil }
+    if !updates.isEmpty || promptsChanged || confirmationEnded {
+        redraw()
+    }
+    // A read with no key in time returns -1, so the loop comes back here to pick up run updates.
+    let code = yeet_tui_read_key(50)
+    switch code {
+    case -1:
+        // The ages on the screen count up while it is idle, so it redraws once a second. The shown session's run is checked then too.
+        let second = Int(Date().timeIntervalSince1970)
+        if second != lastTickSecond {
+            lastTickSecond = second
+            _ = await followRunState()
+            // An open Tasks dialog follows the scheduler: states, last results and next runs change as tasks run.
+            if second % 2 == 0, tasksDialog?.stage == .browse, let tasks = try? TaskStore(directory: configDirectory).list() {
+                let kept = tasksDialog?.notice
+                tasksDialog?.reload(tasks, notice: kept)
+                tasksDialog?.host = schedulerHost()
+            }
+            redraw()
+        }
+    case 3:
+        // Ctrl-C stops a running reply after a confirmation, and quits when nothing runs. A second Ctrl-C confirms the stop.
+        if stopDialog != nil || !runner.isBusy { break loop }
+        stopDialog = StopConfirmDialog()
+        redraw()
+    case 4:
+        // Ctrl-D detaches while a reply runs, which then carries on in the background, and quits when nothing runs.
+        detach = runner.isBusy
+        break loop
+    case yeet_tui_named_key(YEET_TUI_KEY_RESIZE):
+        redraw()
+    default:
+        if await handleKey(code) == .quit { break loop }
+        redraw()
+    }
+}
+if detach {
+    await detachRun()
+} else {
+    // Quitting stops a reply that is still running. The stop saves what it streamed before the terminal is restored.
+    await stopLiveRun(runner)
+    yeet_tui_stop()
+}
