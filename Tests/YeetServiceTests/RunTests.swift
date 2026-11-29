@@ -101,8 +101,10 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
         #expect(!runner.isBusy)
 
         let saved = try await store.load(id)
-        #expect(saved.title == "ping" && saved.conversation.count == 2)
-        guard case .string(let reply)? = saved.conversation.last?["kind"]?["content"] else {
+        // The user's turn, the reply, then the run's activity entry.
+        #expect(saved.title == "ping" && saved.conversation.count == 3)
+        #expect(saved.conversation.last?["kind"]?["activity"]?["phase"] == .string("done"))
+        guard case .string(let reply)? = saved.conversation[1]["kind"]?["content"] else {
             Issue.record("the reply was not saved")
             return
         }
@@ -156,9 +158,10 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
         #expect(second.sessionID == first.sessionID && second.status == .completed)
 
         let saved = try await store.load(first.sessionID)
-        #expect(saved.conversation.count == 4)
-        let firstCount = try #require(storedText(saved.conversation[1]).flatMap { Int($0) })
-        let secondCount = try #require(storedText(saved.conversation[3]).flatMap { Int($0) })
+        let turns = saved.conversation.filter { $0["kind"]?["type"] != .string("activity") }
+        #expect(turns.count == 4)
+        let firstCount = try #require(storedText(turns[1]).flatMap { Int($0) })
+        let secondCount = try #require(storedText(turns[3]).flatMap { Int($0) })
         // The second request carries the first exchange: the user's turn and the reply, one more message each.
         #expect(secondCount == firstCount + 2)
     }

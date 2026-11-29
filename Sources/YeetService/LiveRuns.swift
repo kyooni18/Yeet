@@ -47,6 +47,8 @@ public struct LiveRuns: Sendable {
     @discardableResult
     public mutating func apply(_ update: RunUpdate, serial: Int) -> RunOutcome? {
         switch update {
+        case .assistantStarted:
+            break
         case .text(let chunk):
             runs[serial, default: Run(sessionID: nil)].text += chunk
         case .discardText:

@@ -4,6 +4,8 @@ import YeetCore
 
 /// Live text and tool activity, followed by the run outcome.
 public enum RunUpdate: Sendable, Equatable {
+    /// The id the assistant entry streaming next will be saved under, sent before its first text chunk.
+    case assistantStarted(String)
     case text(String)
     /// The streamed reply was dropped, so the text shown so far is cleared.
     case discardText
@@ -239,7 +241,21 @@ public actor SessionRunner {
         var streamed = ""
         var finalText: String?
         var roundText = ""
+        // The streamed reply of each round is saved under this id, announced before its first chunk.
+        var roundID = UUID().uuidString.lowercased()
         var toolCalls: [String: ToolActivity] = [:]
+        // Rust's per-run activity entry: what the run is doing now, kept in the session (thinking, responding, tool, done).
+        let activityID = UUID().uuidString.lowercased()
+        var activityIndex: Int?
+        func setActivity(_ phase: String, _ title: String, _ detail: String? = nil) {
+            let entry = Self.activityEntry(id: activityID, runID: token.id, phase: phase, title: title, detail: detail)
+            if let index = activityIndex { session.conversation[index] = entry } else {
+                activityIndex = session.conversation.count
+                session.conversation.append(entry)
+            }
+        }
+        setActivity("thinking", "Thinking")
+        onUpdate(.transcript(session.conversation))
         var failure: String?
         var logFailure: String?
         do {
@@ -286,6 +302,10 @@ public actor SessionRunner {
                     if token.isCancelled { break }
                     switch event {
                     case .text(let chunk):
+                        if streamed.isEmpty {
+                            onUpdate(.assistantStarted(roundID))
+                            setActivity("responding", "Responding")
+                        }
                         streamed += chunk
                         onUpdate(.text(chunk))
                     case .discardText:
@@ -294,11 +314,16 @@ public actor SessionRunner {
                         onUpdate(.discardText)
                         await logEvent("agent-text-discarded", session.id, token.id, [], failure: &logFailure)
                     case .toolCall(let call):
-                        if !roundText.isEmpty { session.conversation.append(Self.assistantEntry(roundText)) }
+                        if !roundText.isEmpty {
+                            session.conversation.append(Self.assistantEntry(roundText, id: roundID))
+                            roundID = UUID().uuidString.lowercased()
+                        }
                         roundText = ""
                         streamed = ""
-                        let activity = ToolActivity(index: session.conversation.count, name: call.name,
+                        let activity = ToolActivity(index: session.conversation.count, callID: call.id, name: call.name,
                                                     arguments: call.arguments.jsonString)
+                        let labels = Self.toolLabels(call.name)
+                        setActivity("tool", labels.active, Self.toolDetail(call.arguments))
                         toolCalls[call.id] = activity
                         session.conversation.append(activity.entry(status: "running"))
                         onUpdate(.transcript(session.conversation))
@@ -310,6 +335,7 @@ public actor SessionRunner {
                         if let activity = toolCalls.removeValue(forKey: result.callID) {
                             session.conversation[activity.index] = activity.entry(
                                 status: result.isError ? "failed" : "completed", output: result.text)
+                            setActivity("thinking", "Thinking")
                             onUpdate(.transcript(session.conversation))
                         }
                         await logEvent("agent-tool-finished", session.id, token.id, [
@@ -334,7 +360,10 @@ public actor SessionRunner {
                 guard let run = goal, let result = finished, !token.isCancelled else { break epochs }
                 // The checkpoint's reply is kept before the verdict, so the transcript reads in order.
                 let reply = finalText ?? streamed
-                if !reply.isEmpty { session.conversation.append(Self.assistantEntry(reply)) }
+                if !reply.isEmpty {
+                    session.conversation.append(Self.assistantEntry(reply, id: roundID))
+                    roundID = UUID().uuidString.lowercased()
+                }
                 finalText = nil
                 streamed = ""
                 roundText = ""
@@ -374,7 +403,12 @@ public actor SessionRunner {
             session.conversation[activity.index] = activity.entry(status: token.isCancelled ? "cancelled" : "interrupted")
         }
         let reply = finalText ?? streamed
-        if !reply.isEmpty { session.conversation.append(Self.assistantEntry(reply)) }
+        if !reply.isEmpty { session.conversation.append(Self.assistantEntry(reply, id: roundID)) }
+        // The activity entry ends the run's entries, as in Rust, with how the run ended.
+        if token.isCancelled { setActivity("interrupted", "Interrupted") }
+        else if let failure { setActivity("failed", "Failed", failure) }
+        else { setActivity("done", "Done") }
+        if let index = activityIndex { session.conversation.append(session.conversation.remove(at: index)) }
         if let failure {
             session.conversation.append(Self.entry("system", [JSONMember("content", .string("Run failed: \(failure)"))]))
         }
@@ -408,13 +442,15 @@ public actor SessionRunner {
 
     private struct ToolActivity {
         let index: Int
+        let callID: String
         let name: String
         let arguments: String
         let entryID = UUID().uuidString.lowercased()
         let started = ContinuousClock.now
 
         func entry(status: String, output: String? = nil) -> JSONValue {
-            var fields = [JSONMember("id", .string(entryID)), JSONMember("name", .string(name)),
+            var fields = [JSONMember("id", .string(entryID)), JSONMember("index", .integer(0)),
+                          JSONMember("callID", .string(callID)), JSONMember("name", .string(name)),
                           JSONMember("arguments", .string(arguments)), JSONMember("status", .string(status))]
             if status != "running" {
                 let duration = started.duration(to: .now).components
@@ -428,8 +464,38 @@ public actor SessionRunner {
         }
     }
 
-    private static func assistantEntry(_ text: String) -> JSONValue {
-        entry("assistant", [JSONMember("content", .string(text)), JSONMember("toolCalls", .array([]))])
+    private static func assistantEntry(_ text: String, id: String = UUID().uuidString.lowercased()) -> JSONValue {
+        entry("assistant", id: id, [JSONMember("content", .string(text)), JSONMember("toolCalls", .array([]))])
+    }
+
+    static func activityEntry(id: String, runID: String, phase: String, title: String, detail: String?) -> JSONValue {
+        entry("activity", id: id, [JSONMember("activity", .object([
+            JSONMember("phase", .string(phase)), JSONMember("title", .string(title)),
+            JSONMember("detail", detail.map { .string($0) } ?? .null), JSONMember("run_id", .string(runID)),
+        ]))])
+    }
+
+    /// The activity title while a tool runs, as Rust's tool labels read.
+    static func toolLabels(_ name: String) -> (active: String, done: String) {
+        switch name {
+        case "read_file", "read_files": ("Reading file", "Read file")
+        case "run_shell": ("Running command", "Ran command")
+        case "shell_job": ("Checking command", "Checked command")
+        case "apply_file_edits": ("Editing files", "Edited files")
+        case "search_workspace": ("Searching workspace", "Searched workspace")
+        case "outline", "find_symbol": ("Reading symbols", "Read symbols")
+        case "web_search": ("Searching the web", "Searched the web")
+        case "web_read": ("Reading page", "Read page")
+        default: ("Running \(name)", "Ran \(name)")
+        }
+    }
+
+    /// The one-line subject of a tool call: its path, command or query.
+    static func toolDetail(_ arguments: JSON) -> String? {
+        for key in ["path", "command", "query", "url", "executable"] {
+            if let value = arguments[key]?.string, !value.isEmpty { return value }
+        }
+        return nil
     }
 
     /// Appends one event to the session's log. A write failure is kept in `failure`, and the run goes on, as in Rust.
