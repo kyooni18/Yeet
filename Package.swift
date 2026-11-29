@@ -17,6 +17,7 @@ let package = Package(
         .library(name: "YeetService", targets: ["YeetService"]),
         .executable(name: "yeet-tui", targets: ["YeetTUI"]),
         .executable(name: "yeet", targets: ["YeetCLI"]),
+        .executable(name: "yeet-gateway", targets: ["YeetGatewayHost"]),
     ],
     dependencies: [
         .package(path: "../GenericAI"),
@@ -69,6 +70,13 @@ let package = Package(
         .target(name: "YeetService", dependencies: ["YeetCore", .product(name: "GenericAI", package: "GenericAI")]),
         // The `yeet` command line for the subcommands ported so far; the Rust `yeet` binary is the parity oracle.
         .executableTarget(name: "YeetCLI", dependencies: ["YeetCore", "YeetService"]),
+        // The Remote semantic protocol (docs/REMOTE_PROTOCOL.md in Rust Yeet) and the UI projections the Web and Native
+        // clients render, over the Swift harness.
+        .target(name: "YeetGateway", dependencies: ["YeetCore", "YeetService", .product(name: "GenericAI", package: "GenericAI")]),
+        // The gateway over stdin/stdout, for the native app's host.
+        .executableTarget(name: "YeetGatewayHost", dependencies: ["YeetGateway", "YeetCore"]),
+        .testTarget(name: "YeetGatewayTests", dependencies: ["YeetGateway", "YeetCore", .product(name: "GenericAI", package: "GenericAI")],
+                    resources: [.copy("Fixtures")]),
         .testTarget(name: "YeetCoreTests", dependencies: ["YeetCore"]),
         .testTarget(name: "YeetServiceTests", dependencies: ["YeetService", "YeetCore"]),
         .testTarget(name: "YeetTUIScreensTests", dependencies: ["YeetTUIScreens", "YeetCore"]),

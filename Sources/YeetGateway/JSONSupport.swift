@@ -1,0 +1,40 @@
+import Foundation
+import GenericAI
+
+/// Helpers for building protocol and projection JSON. Key order never matters to the clients.
+extension JSON {
+    /// An optional string as JSON: `null` when nil.
+    static func optional(_ value: String?) -> JSON { value.map { .string($0) } ?? .null }
+    static func optional(_ value: Int?) -> JSON { value.map { .number(Double($0)) } ?? .null }
+    static func optional(_ value: UInt64?) -> JSON { value.map { .number(Double($0)) } ?? .null }
+    static func optional(_ value: Bool?) -> JSON { value.map { .bool($0) } ?? .null }
+    static func int(_ value: Int) -> JSON { .number(Double(value)) }
+    static func uint(_ value: UInt64) -> JSON { .number(Double(value)) }
+
+    var int: Int? { if case .number(let v) = self { return Int(v) }; return nil }
+    var isNull: Bool { if case .null = self { return true }; return false }
+
+    /// Compact JSON text for the wire.
+    var wireText: String { jsonString }
+}
+
+/// The first difference between two JSON values, as a path and both sides, or nil when they are equal. Tests use it to
+/// compare Swift projections with the Rust captures.
+public func firstJSONDifference(_ lhs: JSON, _ rhs: JSON, path: String = "$") -> String? {
+    switch (lhs, rhs) {
+    case (.object(let a), .object(let b)):
+        for key in Set(a.keys).union(b.keys).sorted() {
+            guard let x = a[key] else { return "\(path).\(key): missing on the left, right = \(b[key]!.jsonString.prefix(200))" }
+            guard let y = b[key] else { return "\(path).\(key): missing on the right, left = \(x.jsonString.prefix(200))" }
+            if let difference = firstJSONDifference(x, y, path: "\(path).\(key)") { return difference }
+        }
+        return nil
+    case (.array(let a), .array(let b)):
+        for index in 0..<min(a.count, b.count) {
+            if let difference = firstJSONDifference(a[index], b[index], path: "\(path)[\(index)]") { return difference }
+        }
+        return a.count == b.count ? nil : "\(path): \(a.count) items on the left, \(b.count) on the right"
+    default:
+        return lhs == rhs ? nil : "\(path): left = \(lhs.jsonString.prefix(300)), right = \(rhs.jsonString.prefix(300))"
+    }
+}
