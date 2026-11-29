@@ -1,4 +1,5 @@
 import Foundation
+import GenericAI
 import YeetCore
 
 /// Live text and tool activity, followed by the run outcome.
@@ -71,7 +72,9 @@ public actor SessionRunner {
     /// run holds the slot or the session (possibly from another process), no model is configured, or the session cannot be
     /// loaded.
     /// `goalMode`, when given, sets the session's Goal mode before the run starts, so a new conversation can start as a goal.
+    /// `images` go with this prompt to the model. They are not kept in the conversation, so later turns do not resend them.
     public func start(_ prompt: String, in sessionID: String? = nil, goalMode: Bool? = nil, infiniteGoal: Bool = false,
+                      images: [Media] = [],
                       onUpdate: @escaping @Sendable (RunUpdate) -> Void) async throws -> String {
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SessionRunnerError.emptyPrompt }
         guard let token = runs.admit(UUID().uuidString.lowercased()) else { throw SessionRunnerError.busy }
@@ -110,7 +113,7 @@ public actor SessionRunner {
             try await store.save(session)
             if let goalMode { try await store.setGoalMode(session.id, enabled: goalMode) }
             let saved = session
-            Task { await self.execute(token, claim: claim, session: saved, onUpdate: onUpdate) }
+            Task { await self.execute(token, claim: claim, session: saved, images: images, onUpdate: onUpdate) }
             return saved.id
         } catch {
             runs.release(token)
@@ -157,7 +160,7 @@ public actor SessionRunner {
     /// Streams the reply, saves it, and then settles the run. The slot is released before the settlement is reported, so a
     /// caller that starts a run on receiving it finds the slot free. The conversation already ends with the prompt, so its
     /// messages are the whole request.
-    private func execute(_ token: RunToken, claim: SessionRunClaim, session start: StoredSession,
+    private func execute(_ token: RunToken, claim: SessionRunClaim, session start: StoredSession, images: [Media] = [],
                          onUpdate: @escaping @Sendable (RunUpdate) -> Void) async {
         var session = start
         var streamed = ""
@@ -193,6 +196,9 @@ public actor SessionRunner {
                 ? GoalRun(objective: session.messages.last(where: { $0.role == .user })?.text ?? "") : nil
             let infinite = session.autonomyMode == .infinite
             var input = session.messages
+            if !images.isEmpty, let last = input.indices.last, input[last].role == .user {
+                input[last] = Message(.user, parts: input[last].parts + images.map { .media($0) })
+            }
             epochs: while true {
                 var finished: Harness.Result?
                 let events = await harness.run(input, model: session.model)

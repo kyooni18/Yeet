@@ -1,5 +1,6 @@
 import CYeetTUI
 import Foundation
+import GenericAI
 import YeetCore
 import YeetService
 import YeetTUIScreens
@@ -877,6 +878,9 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         default: notice = "Usage: /permission [allow|deny]"
         }
         return true
+    case "/image":
+        notice = imageNotice(argument)
+        return true
     case "/goal":
         notice = await goalNotice(argument)
         return true
@@ -912,6 +916,31 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     }
     notice = nil
     return true
+}
+
+/// Images `/image` queued for the next prompt.
+var pendingImages: [Media] = []
+
+/// Runs `/image [PATH|clear]` and returns the notice. A relative path is read from the workspace.
+@MainActor func imageNotice(_ argument: String) -> String {
+    if argument.isEmpty {
+        let count = pendingImages.count
+        return "\(count) image\(count == 1 ? "" : "s") queued for the next turn. Use /image PATH to add one or /image clear to remove them."
+    }
+    if argument == "clear" {
+        pendingImages = []
+        return "Cleared queued images."
+    }
+    let expanded = (argument as NSString).expandingTildeInPath
+    let url = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : workspace.appendingPathComponent(expanded)
+    do {
+        let media = try Media(contentsOf: url)
+        guard media.isImage else { return "Not an image: \(argument)" }
+        pendingImages.append(media)
+        return "Queued \(url.lastPathComponent) for the next turn (\(pendingImages.count) total)."
+    } catch {
+        return "Could not read \(argument): \(error.localizedDescription)"
+    }
 }
 
 /// Goal mode for the next new conversation, set by `/goal` before any session is open.
@@ -971,10 +1000,11 @@ var goalForNewSession: GoalDialog.Mode = .off
         // A new conversation takes the Goal mode `/goal` set on the welcome screen.
         let fresh = id == nil && goalForNewSession != .off
         let started = try await runner.start(prompt, in: id, goalMode: fresh ? true : nil,
-                                             infiniteGoal: goalForNewSession == .infinite) {
+                                             infiniteGoal: goalForNewSession == .infinite, images: pendingImages) {
             sink.post($0, serial: serial)
         }
         if id == nil { goalForNewSession = .off }
+        pendingImages = []
         live.track(serial, sessionID: started)
         notice = nil
         return started

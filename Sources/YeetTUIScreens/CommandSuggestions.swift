@@ -28,6 +28,7 @@ public struct CommandSuggestions: Equatable, Sendable {
         Command("/attach ID", "turn a built-in capability on for this project"),
         Command("/detach ID", "turn a built-in capability off for this project"),
         Command("/reasoning [auto|low|medium|high|xhigh|max]", "reasoning level for the model"),
+        Command("/image PATH|clear", "attach an image to the next prompt"),
         Command("/compact", "summarize earlier conversation to free context"),
         Command("/goal [on|off|infinite|toggle|status]", "keep working until a strict judge accepts the result"),
         Command("/context [LENGTH|auto]", "context window for the model"),

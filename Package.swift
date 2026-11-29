@@ -59,14 +59,14 @@ let package = Package(
         ),
         // The screens' state and lines, free of terminal calls so they can be tested.
         .target(name: "YeetTUIScreens", dependencies: ["YeetCore"]),
-        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore", "YeetService"]),
+        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore", "YeetService", .product(name: "GenericAI", package: "GenericAI")]),
         .target(name: "YeetCore", dependencies: [
             .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
             .target(name: "CSQLite", condition: .when(platforms: [.macOS, .iOS, .linux])),
         ]),
         // The service layer turns CLI words into core calls and formats the results. It holds no harness rules.
-        .target(name: "YeetService", dependencies: ["YeetCore"]),
+        .target(name: "YeetService", dependencies: ["YeetCore", .product(name: "GenericAI", package: "GenericAI")]),
         // The `yeet` command line for the subcommands ported so far; the Rust `yeet` binary is the parity oracle.
         .executableTarget(name: "YeetCLI", dependencies: ["YeetCore", "YeetService"]),
         .testTarget(name: "YeetCoreTests", dependencies: ["YeetCore"]),
