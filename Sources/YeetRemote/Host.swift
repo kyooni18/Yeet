@@ -24,6 +24,27 @@ public enum YeetHost {
     /// `yeet remote [--bind host:port] [--origin https://host] [--set-key [key]] [--enroll]`.
     public static func remote(_ arguments: [String]) async throws {
         let configDirectory = Self.configDirectory
+        switch arguments.first {
+        case "status":
+            if let pid = RemoteBackground.runningPID(configDirectory) { print("Yeet Remote is running (pid \(pid)).") }
+            else { print("Yeet Remote is not running in the background.") }
+            return
+        case "stop":
+            guard let pid = RemoteBackground.runningPID(configDirectory) else {
+                print("Yeet Remote is not running in the background.")
+                return
+            }
+            kill(pid, SIGTERM)
+            try? FileManager.default.removeItem(at: RemoteBackground.pidFile(configDirectory))
+            print("Stopped Yeet Remote (pid \(pid)).")
+            return
+        default:
+            break
+        }
+        if arguments.contains("--background") {
+            try RemoteBackground.start(configDirectory, arguments: arguments.filter { $0 != "--background" })
+            return
+        }
         let gateway = Gateway(configDirectory: configDirectory)
         // A long-running host runs the scheduled tasks too; the scheduler's lease keeps them in one process.
         let scheduler = TaskScheduler(configDirectory: configDirectory)
@@ -39,6 +60,7 @@ public enum YeetHost {
             case "--origin": origin = value; index += 1
             case "--set-key": setKey = true; key = value; if value != nil { index += 1 }
             case "--enroll": enroll = true
+            case "--background": break
             default: FileHandle.standardError.write(Data("unknown argument \(argument)\n".utf8)); exit(2)
             }
             index += 1
@@ -133,5 +155,99 @@ func stdinLines() -> AsyncStream<String> {
             continuation.finish()
         }
         thread.start()
+    }
+}
+
+/// `yeet remote --background`: one detached Remote process, its pid in `<config>/remote/remote.pid` and its output in
+/// `<config>/remote/remote.log`.
+enum RemoteBackground {
+    static func pidFile(_ config: URL) -> URL { config.appendingPathComponent("remote/remote.pid") }
+    static func logFile(_ config: URL) -> URL { config.appendingPathComponent("remote/remote.log") }
+
+    /// The pid of the background Remote when that process is alive.
+    static func runningPID(_ config: URL) -> pid_t? {
+        guard let text = try? String(contentsOf: pidFile(config), encoding: .utf8),
+              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0, kill(pid, 0) == 0 else { return nil }
+        return pid
+    }
+
+    static func start(_ config: URL, arguments: [String]) throws {
+        if let pid = runningPID(config) { throw MCPError("Yeet Remote is already running (pid \(pid)); stop it with `yeet remote stop`") }
+        try FileManager.default.createDirectory(at: logFile(config).deletingLastPathComponent(), withIntermediateDirectories: true)
+        let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
+        let argv = [executable, "remote"] + arguments
+        var actions: posix_spawn_file_actions_t? = nil
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, logFile(config).path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        posix_spawn_file_actions_adddup2(&actions, 1, 2)
+        var attributes: posix_spawnattr_t? = nil
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        // A session of its own: closing the terminal does not hang it up.
+        // Default signal handling and an empty mask, whatever the launching shell ignored, so `yeet remote stop` works.
+        var defaults = sigset_t()
+        sigemptyset(&defaults)
+        for signal in [SIGTERM, SIGINT, SIGHUP, SIGQUIT] { sigaddset(&defaults, signal) }
+        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        var mask = sigset_t()
+        sigemptyset(&mask)
+        posix_spawnattr_setsigmask(&attributes, &mask)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        var pid: pid_t = 0
+        let cArguments = argv.map { strdup($0) } + [nil]
+        defer { cArguments.forEach { free($0) } }
+        let status = posix_spawn(&pid, executable, &actions, &attributes, cArguments, environ)
+        guard status == 0 else { throw MCPError("could not start Yeet Remote: \(String(cString: strerror(status)))") }
+        try "\(pid)\n".write(to: pidFile(config), atomically: true, encoding: .utf8)
+        // A server that fails at once (a taken port, a refused bind) shows its error here instead of only in the log.
+        Thread.sleep(forTimeInterval: 1)
+        var exitStatus: Int32 = 0
+        if waitpid(pid, &exitStatus, WNOHANG) == pid {
+            try? FileManager.default.removeItem(at: pidFile(config))
+            let log = (try? String(contentsOf: logFile(config), encoding: .utf8)) ?? ""
+            throw MCPError("Yeet Remote exited at start:\n" + log.split(separator: "\n").suffix(5).joined(separator: "\n"))
+        }
+        print("Yeet Remote is running in the background (pid \(pid)). Log: \(logFile(config).path)")
+        let log = (try? String(contentsOf: logFile(config), encoding: .utf8)) ?? ""
+        if let line = log.split(separator: "\n").last(where: { $0.contains("listening") || $0.contains("access key") || $0.contains("enrollment") }) {
+            print(line)
+        }
+    }
+}
+
+/// `yeet kill [--dry-run]`: stops every other `yeet` process (TUIs, detached replies, Remote, gateways) with SIGTERM, then
+/// SIGKILL for any still running after two seconds.
+public enum YeetKill {
+    public static func run(_ arguments: [String]) -> [String] {
+        let me = getpid()
+        let targets = processes().filter { $0.pid != me }
+        guard !targets.isEmpty else { return ["No other yeet processes are running."] }
+        var lines = targets.map { "\($0.pid)  \($0.command)" }
+        if arguments.contains("--dry-run") { return ["Would stop:"] + lines }
+        for target in targets { kill(target.pid, SIGTERM) }
+        for _ in 0..<20 where targets.contains(where: { kill($0.pid, 0) == 0 }) { Thread.sleep(forTimeInterval: 0.1) }
+        let stubborn = targets.filter { kill($0.pid, 0) == 0 }
+        for target in stubborn { kill(target.pid, SIGKILL) }
+        lines.insert("Stopped \(targets.count) yeet process\(targets.count == 1 ? "" : "es")\(stubborn.isEmpty ? "" : " (\(stubborn.count) forced)"):", at: 0)
+        return lines
+    }
+
+    /// Processes whose executable is named `yeet`.
+    static func processes() -> [(pid: pid_t, command: String)] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-axo", "pid=,ucomm=,args="]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        guard (try? process.run()) != nil else { return [] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            guard fields.count >= 2, let pid = pid_t(fields[0]), fields[1] == "yeet" else { return nil }
+            return (pid, fields.count > 2 ? fields[2].trimmingCharacters(in: .whitespaces) : String(fields[1]))
+        }
     }
 }

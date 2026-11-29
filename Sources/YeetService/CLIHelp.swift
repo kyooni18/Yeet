@@ -7,6 +7,7 @@ Usage:
   yeet remote [--background] [--bind ADDRESS] [--size COLSxROWS] [--origin URL]
   yeet remote status
   yeet remote stop
+  yeet kill [--dry-run]
   yeet remote auth status
   yeet remote auth key generate|set|clear
   yeet remote auth passkey add|clear

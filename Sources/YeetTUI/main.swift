@@ -14,6 +14,7 @@ if let command = CommandLine.arguments.dropFirst().first {
         switch command {
         case "remote", "--remote": try await YeetHost.remote(rest)
         case "gateway": try await YeetHost.stdio()
+        case "kill": YeetKill.run(rest).forEach { print($0) }
         default:
             for line in try await CLICommands(config: ConfigStore()).run(Array(CommandLine.arguments.dropFirst())) { print(line) }
         }
