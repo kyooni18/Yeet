@@ -16,244 +16,35 @@ jobs:
           node-version: lts/*
       - run: node Scripts/verify-release-version.mjs
 
-  rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  swift-macos:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: maxim-lobanov/setup-xcode@v1
         with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: RuntimeSource/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy,rustfmt
-      - uses: Swatinem/rust-cache@v2
-      - run: npm --prefix RuntimeSource ci
-      - run: npm --prefix RuntimeSource run build
-      - run: cargo fmt --all -- --check
-      - run: cargo check --all-targets
-      - run: cargo build --bin yeet
-      - run: cargo test --all-targets -- --test-threads=1
-      - run: cargo clippy --all-targets -- -D warnings
+          xcode-version: latest-stable
+      - run: swift test
+      # Yeet Remote is optional; the build without it must keep working.
+      - run: YEET_WITHOUT_REMOTE=1 swift build --build-path .build-noremote
 
-  runtime-source:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: RuntimeSource
+  swift-linux:
+    runs-on: ubuntu-latest
+    container: swift:6.4-noble
     steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: RuntimeSource/package-lock.json
-      - run: npm ci
-      - run: npm run check
-
-  cli-smoke:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: RuntimeSource/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: npm --prefix RuntimeSource ci
-      - run: npm --prefix RuntimeSource run build
-      - name: Native CLI/runtime smoke
-        shell: pwsh
-        run: |
-          $env:YEET_RUNTIME_DIR = (Resolve-Path "RuntimeSource").Path
-          $env:YEET_CONFIG_DIR = Join-Path $env:RUNNER_TEMP "yeet-ci-config"
-          if (Test-Path $env:YEET_CONFIG_DIR) { Remove-Item -Recurse -Force $env:YEET_CONFIG_DIR }
-          New-Item -ItemType Directory -Force $env:YEET_CONFIG_DIR | Out-Null
-          cargo run --quiet -- doctor
-          cargo run --quiet -- model set openai/test-model | Out-Null
-          $model = (cargo run --quiet -- model get).Trim()
-          if ($model -ne "openai/test-model") { throw "model round trip failed: $model" }
-      - name: Windows installer scripts parse
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          foreach ($script in @("install.ps1", "Scripts/package-release.ps1", "serve.ps1")) {
-            $tokens = $null; $parseErrors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$tokens, [ref]$parseErrors)
-            foreach ($parseError in $parseErrors) { Write-Error ("{0}: {1}" -f $script, $parseError) }
-            if ($parseErrors.Count -gt 0) { exit 1 }
-          }
-          Write-Host "PowerShell scripts parse cleanly"
-      - name: Windows installer bundle smoke
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $Stage = Join-Path $env:RUNNER_TEMP "yeet-bundle"
-          if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
-          New-Item -ItemType Directory -Force (Join-Path $Stage "bin") | Out-Null
-          New-Item -ItemType Directory -Force (Join-Path $Stage "share\yeet\runtime") | Out-Null
-          Copy-Item "target\debug\yeet.exe" (Join-Path $Stage "bin\yeet.exe")
-          Copy-Item -Recurse "RuntimeSource\dist" (Join-Path $Stage "share\yeet\runtime\dist")
-          Copy-Item -Recurse "RuntimeSource\skills" (Join-Path $Stage "share\yeet\runtime\skills")
-          Copy-Item "RuntimeSource\package.json" (Join-Path $Stage "share\yeet\runtime\package.json")
-          Copy-Item "install.ps1" (Join-Path $Stage "install.ps1")
-          $env:YEET_PREFIX = Join-Path $env:RUNNER_TEMP "yeet-install-prefix"
-          $env:YEET_NO_PATH_UPDATE = "1"
-          & (Join-Path $Stage "install.ps1")
-          $Installed = & (Join-Path $env:YEET_PREFIX "bin\yeet.exe") --version
-          if (-not $Installed) { throw "installed yeet.exe did not report a version" }
-          Write-Host "Installed $Installed through install.ps1"
+      - run: swift test
 
   remote-web-build:
-    env:
-      YEET_EXPERIMENTAL_WEBUI: "1"
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: ./.github/actions/setup-mun
-      - run: npm --prefix web ci
-      - run: npm --prefix RuntimeSource ci
-      - run: npm --prefix RuntimeSource run build
-      - run: npm --prefix web run build
-      - run: cargo build --release
-
-  arm64-native:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04-arm, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: RuntimeSource/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: npm --prefix RuntimeSource ci
-      - run: npm --prefix RuntimeSource run check
-      - run: cargo check --all-targets
-      - run: cargo build --bin yeet
-      - run: cargo test --all-targets -- --test-threads=1
-      - run: cargo clippy --all-targets -- -D warnings
-      - name: Native ARM64 CLI/runtime smoke
-        shell: pwsh
-        run: |
-          $env:YEET_RUNTIME_DIR = (Resolve-Path "RuntimeSource").Path
-          $env:YEET_CONFIG_DIR = Join-Path $env:RUNNER_TEMP "yeet-arm64-config"
-          if (Test-Path $env:YEET_CONFIG_DIR) { Remove-Item -Recurse -Force $env:YEET_CONFIG_DIR }
-          New-Item -ItemType Directory -Force $env:YEET_CONFIG_DIR | Out-Null
-          cargo run --quiet -- doctor
-          cargo run --quiet -- model set openai/test-model | Out-Null
-          $model = (cargo run --quiet -- model get).Trim()
-          if ($model -ne "openai/test-model") { throw "ARM64 model round trip failed: $model" }
-
-  remote-web-e2e:
-    env:
-      YEET_EXPERIMENTAL_WEBUI: "1"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: ./.github/actions/setup-mun
-      - run: npm --prefix web ci
-      - run: npm --prefix RuntimeSource ci
-      - run: npm --prefix RuntimeSource run build
-      - run: npm --prefix web run build
-      - run: cargo build --release
-      - run: npm --prefix web exec -- playwright install --with-deps chromium webkit
-      - run: npm --prefix web run test:e2e
-
-
-  linux-container:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build and smoke Docker image
-        run: sh ./Scripts/test-linux-container.sh
-
-  bun-runtime:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            host: bun-darwin-arm64
-          - os: ubuntu-latest
-            host: bun-linux-x64
-          - os: windows-latest
-            host: bun-windows-x64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: RuntimeSource/package-lock.json
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.4.5"
-      - run: npm --prefix RuntimeSource ci
-      - run: npm --prefix RuntimeSource run build
-      - name: Compile bridge and edit daemon for every release target
-        shell: bash
-        run: |
-          mkdir -p runtime-bin
-          for target in bun-darwin-arm64 bun-darwin-x64 bun-linux-x64 bun-linux-arm64 bun-windows-x64 bun-windows-arm64; do
-            ext=""
-            if [[ "$target" == *windows* ]]; then ext=".exe"; fi
-            bun build --compile --target="$target" RuntimeSource/dist/bridge.js --outfile "runtime-bin/yeet-bridge-$target$ext"
-            bun build --compile --target="$target" RuntimeSource/dist/edit-backend/daemon.js --outfile "runtime-bin/yeet-editd-$target$ext"
-          done
-      - name: Smoke the native bridge and edit daemon with no Node on PATH
-        shell: bash
-        env:
-          HOST_TARGET: ${{ matrix.host }}
-        run: |
-          ext=""
-          if [[ "$HOST_TARGET" == *windows* ]]; then ext=".exe"; fi
-          bridge="runtime-bin/yeet-bridge-$HOST_TARGET$ext"
-          editd="runtime-bin/yeet-editd-$HOST_TARGET$ext"
-          export YEET_BUNDLED_SKILLS_DIR="$PWD/RuntimeSource/skills"
-          printf '%s\n' '{"v":1,"id":"1","op":"ping"}' '{"v":1,"id":"2","op":"skill-list"}' '{"v":1,"id":"3","op":"shutdown"}' > bridge-in.txt
-          "$bridge" < bridge-in.txt > bridge-out.txt
-          grep -q '"type":"pong"' bridge-out.txt
-          grep -q '"type":"skills"' bridge-out.txt
-          mkdir -p ws && printf 'hello\n' > ws/a.txt
-          printf '%s\n' '{"id":1,"method":"health"}' '{"id":2,"method":"read","params":{"path":"a.txt"}}' \
-            | "$editd" --root "$PWD/ws" > editd-out.txt
-          grep -q '"ok":true' editd-out.txt
-          grep -q '"anchored"' editd-out.txt
+      - uses: ./.github/actions/setup-mun
+      - run: bun install
+        working-directory: web
+      - run: bun run build
+        working-directory: web

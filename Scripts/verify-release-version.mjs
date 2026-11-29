@@ -1,48 +1,31 @@
 #!/usr/bin/env node
-
+// Every place that carries the Yeet version must agree, and match the release tag when one is given.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const cargoText = readFileSync(join(root, "Cargo.toml"), "utf8");
-const packageStart = cargoText.indexOf("[package]");
-if (packageStart < 0) throw new Error("Cargo.toml does not contain a [package] section");
-const afterPackage = cargoText.slice(packageStart + "[package]".length);
-const nextSection = afterPackage.search(/^\[/m);
-const packageBlock = nextSection >= 0 ? afterPackage.slice(0, nextSection) : afterPackage;
-const cargoVersion = /^version\s*=\s*"([^"]+)"\s*$/m.exec(packageBlock)?.[1];
-if (!cargoVersion) {
-  throw new Error("Unable to determine [package] version from Cargo.toml");
-}
+const read = (path) => readFileSync(join(root, path), "utf8");
+const swiftVersion = /static let version = "([^"]+)"/.exec(read("Sources/YeetService/CLICommands.swift"))?.[1];
+if (!swiftVersion) throw new Error("Unable to read CLICommands.version from Sources/YeetService/CLICommands.swift");
 
-const runtimeVersion = JSON.parse(readFileSync(join(root, "RuntimeSource", "package.json"), "utf8")).version;
-const webVersion = JSON.parse(readFileSync(join(root, "web", "package.json"), "utf8")).version;
 const versions = new Map([
-  ["Cargo.toml", cargoVersion],
-  ["RuntimeSource/package.json", runtimeVersion],
-  ["web/package.json", webVersion],
+  ["Sources/YeetService/CLICommands.swift", swiftVersion],
+  ["web/package.json", JSON.parse(read("web/package.json")).version],
+  ["native/package.json", JSON.parse(read("native/package.json")).version],
+  ["native/src-tauri/tauri.conf.json", JSON.parse(read("native/src-tauri/tauri.conf.json")).version],
+  ["native/src-tauri/Cargo.toml", /^version\s*=\s*"([^"]+)"/m.exec(read("native/src-tauri/Cargo.toml"))?.[1]],
 ]);
 
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 for (const [source, version] of versions) {
-  if (typeof version !== "string" || !semver.test(version)) {
-    throw new Error(`${source} has an invalid release version: ${String(version)}`);
-  }
-  if (version !== cargoVersion) {
-    throw new Error(`${source} version ${version} does not match Cargo.toml version ${cargoVersion}`);
-  }
+  if (typeof version !== "string" || !semver.test(version)) throw new Error(`${source} has an invalid version: ${String(version)}`);
+  if (version !== swiftVersion) throw new Error(`${source} version ${version} does not match ${swiftVersion}`);
 }
 
 const requested = process.argv[2] ?? process.env.YEET_VERSION;
 if (requested) {
   const expected = requested.trim().replace(/^v/, "");
-  if (!semver.test(expected)) {
-    throw new Error(`Invalid requested release version: ${requested}`);
-  }
-  if (expected !== cargoVersion) {
-    throw new Error(`Requested release ${requested} does not match repository version ${cargoVersion}`);
-  }
+  if (expected !== swiftVersion) throw new Error(`Release ${requested} does not match source version ${swiftVersion}`);
 }
-
-console.log(`Release versions are synchronized at ${cargoVersion}.`);
+console.log(`Yeet version ${swiftVersion}`);

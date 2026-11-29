@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+- Yeet is rewritten in Swift. One `yeet` binary runs the TUI, the CLI subcommands, `yeet gateway` for the native app, and `yeet remote`.
+- Yeet Remote is optional at build time: `YEET_WITHOUT_REMOTE=1 swift build` leaves it (and swift-nio) out. Release archives include it, with the web UI built by bun in `share/yeet/webui`.
+- GenericAI, the provider layer, is now fetched from GitHub instead of a local checkout.
+- Release archives cover macOS (arm64, x64) and Linux (x64, arm64); Windows and i686 packages are paused for this release.
+
 ## [0.1.15] - 2026-11-23
 
 - Add Infinite goal mode (`/goal infinite`, the Goal toggle's INFINITE option, and Autonomy → Infinite goal in the Remote WebUI). It is a strict Goal that never gives up: transient API errors retry indefinitely and judge-reported blockers keep the agent working instead of pausing. It still ends on judge success, a non-retryable error, or interrupt.

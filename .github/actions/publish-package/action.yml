@@ -1,0 +1,24 @@
+name: Publish release package
+description: Attest, upload and publish the archives in .build/packages.
+inputs:
+  label:
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/attest@v4
+      with:
+        subject-path: .build/packages/*
+    - uses: actions/upload-artifact@v4
+      with:
+        name: yeet-${{ inputs.label }}
+        path: .build/packages/*
+        if-no-files-found: error
+    - name: Publish this platform as soon as it is ready
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release upload "$GITHUB_REF_NAME" .build/packages/* --clobber --repo "$GITHUB_REPOSITORY"
+        # The prerelease becomes visible only after one platform is complete.
+        gh release edit "$GITHUB_REF_NAME" --draft=false --repo "$GITHUB_REPOSITORY"

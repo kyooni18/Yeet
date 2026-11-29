@@ -55,12 +55,10 @@ LINUX_X64_SHA=$(checksum "$LINUX_X64")
 mkdir -p "$(dirname "$OUTPUT")"
 cat > "$OUTPUT" <<FORMULA
 class Yeet < Formula
-  desc "Native multiplatform agent CLI/TUI with a provider-neutral runtime and remote UI"
+  desc "Native multiplatform agent CLI/TUI with a built-in Remote web UI"
   homepage "https://github.com/kyooni18/Yeet"
   version "$VERSION"
   license "Apache-2.0"
-
-  depends_on "node"
 
   on_macos do
     on_arm do
@@ -86,7 +84,7 @@ class Yeet < Formula
 
   def install
     bin.install "bin/yeet"
-    (share/"yeet").install "share/yeet/runtime"
+    (share/"yeet").install "share/yeet/webui" if File.directory?("share/yeet/webui")
   end
 
   test do
