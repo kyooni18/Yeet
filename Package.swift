@@ -76,7 +76,7 @@ let package = Package(
         .target(name: "YeetGateway", dependencies: ["YeetCore", "YeetService", .product(name: "GenericAI", package: "GenericAI")]),
         // Yeet Remote: HTTP + WebSocket server with access-key and passkey auth.
         .target(name: "YeetRemote", dependencies: [
-            "YeetGateway", "YeetCore", .product(name: "GenericAI", package: "GenericAI"),
+            "YeetGateway", "YeetCore", "YeetService", .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
             .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOHTTP1", package: "swift-nio"), .product(name: "NIOWebSocket", package: "swift-nio"),

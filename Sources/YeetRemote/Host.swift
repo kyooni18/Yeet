@@ -2,6 +2,7 @@ import Foundation
 import GenericAI
 import YeetCore
 import YeetGateway
+import YeetService
 
 /// The `yeet remote` and `yeet gateway` commands.
 ///
@@ -24,6 +25,9 @@ public enum YeetHost {
     public static func remote(_ arguments: [String]) async throws {
         let configDirectory = Self.configDirectory
         let gateway = Gateway(configDirectory: configDirectory)
+        // A long-running host runs the scheduled tasks too; the scheduler's lease keeps them in one process.
+        let scheduler = TaskScheduler(configDirectory: configDirectory)
+        scheduler.start()
         setvbuf(stdout, nil, _IOLBF, 0)
         var bind = "127.0.0.1:7331", origin: String?, setKey = false, key: String?, enroll = false
         var index = 0
@@ -57,6 +61,8 @@ public enum YeetHost {
     public static func stdio() async throws {
         let output = OutputLine()
         let gateway = Gateway(configDirectory: configDirectory)
+        let scheduler = TaskScheduler(configDirectory: configDirectory)
+        scheduler.start()
         var queues: [Int: AsyncStream<String>.Continuation] = [:]
         func open(_ conn: Int) async {
             guard queues[conn] == nil else { return }
@@ -74,7 +80,7 @@ public enum YeetHost {
                 await gateway.close(conn)
             }
         }
-    for try await line in FileHandle.standardInput.bytes.lines {
+    for await line in stdinLines() {
         guard let request = JSON(parsing: line), let op = request["op"]?.string else { continue }
         let conn = request["conn"]?.double.map { Int($0) } ?? 0
         switch op {
@@ -106,6 +112,7 @@ public enum YeetHost {
         }
     }
     for queue in queues.values { queue.finish() }
+        _ = scheduler
     }
 }
 
@@ -114,5 +121,17 @@ final class OutputLine: @unchecked Sendable {
     func write(_ value: JSON) {
         let line = value.wireText + "\n"
         lock.withLock { FileHandle.standardOutput.write(Data(line.utf8)) }
+    }
+}
+
+/// Standard input as lines, read on a thread of its own. Not `FileHandle.bytes`: its readers share one serial queue with
+/// blocking reads, so another reader (an MCP server's output) could stall it.
+func stdinLines() -> AsyncStream<String> {
+    AsyncStream { continuation in
+        let thread = Thread {
+            while let line = readLine(strippingNewline: true) { continuation.yield(line) }
+            continuation.finish()
+        }
+        thread.start()
     }
 }

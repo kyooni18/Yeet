@@ -103,6 +103,10 @@ public actor Harness {
     public private(set) var settings: Settings
     /// Tools offered to the model on every run (merged with per-run tools). Set with `setTools(_:)`.
     public internal(set) var tools: [Tool] = []
+    /// The connected external MCP servers (`useMCPServers`).
+    public let mcp = MCPConnections()
+    /// MCP tool name → its server, for the `mcp:<server>` capability.
+    var mcpToolServers: [String: String] = [:]
     /// Called before each tool executes; return `.deny(reason)` to feed an error result to the model instead. Set with `setToolGate(_:)`.
     public private(set) var toolGate: (@Sendable (ToolCall) async -> ToolDecision)?
     /// Called with the request messages before every model call (compaction, request-only guidance…). Set with `setPrepare(_:)`.
@@ -491,7 +495,11 @@ public actor Harness {
         // Capabilities disabled in the project settings drop their tools, read per run so a toggle applies next turn.
         let projectCapabilities = s.workspaceRoot.flatMap { try? ProjectSettingsStore(workspaceRoot: $0).load().capabilities }
         let disabled = projectCapabilities?.disabled ?? []
-        let enabled = { (tool: Tool) in ProjectCapabilities.toolEnabled(tool.name, disabled: disabled) }
+        let mcpServers = mcpToolServers
+        let enabled = { (tool: Tool) in
+            if let server = mcpServers[tool.name] { return !disabled.contains("mcp:\(server)") }
+            return ProjectCapabilities.toolEnabled(tool.name, disabled: disabled)
+        }
         var built = Toolbox(tools.filter(enabled)); built.add(extra.filter(enabled))
         let box = built
         var sys = system ?? s.systemPrompt

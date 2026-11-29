@@ -27,7 +27,7 @@ public struct CLICommands {
     private static let unportedCommands: Set<String> = [
         "doctor", "install", "uninstall", "update", "run", "agent", "auth",
         "usage",
-        "mcp", "mcpserver", "search", "sandbox",
+        "mcpserver", "search", "sandbox",
     ]
 
     public let config: ConfigStore
@@ -40,6 +40,62 @@ public struct CLICommands {
     ) {
         self.config = config
         self.workspace = workspace.resolvingSymlinksInPath()
+    }
+
+    /// `yeet mcp list|add-stdio|add-http|remove|tools`, on `<config>/mcp.json`. OAuth login is not ported.
+    func mcp(_ arguments: [String]) async throws -> [String] {
+        let store = MCPConfigStore(configDirectory: config.directory)
+        let rest = Array(arguments.dropFirst())
+        switch arguments.first ?? "list" {
+        case "list":
+            let servers = store.load()
+            guard !servers.isEmpty else { return ["No MCP servers are configured."] }
+            return servers.map { server in
+                switch server.transport {
+                case .stdio(let command, let args, _, _): "\(server.name)  stdio  \(([command] + args).joined(separator: " "))"
+                case .http(let url, _): "\(server.name)  http  \(url.absoluteString)"
+                }
+            }
+        case "add-stdio":
+            guard rest.count >= 2 else { throw CLIError("Usage: yeet mcp add-stdio name command [args...]") }
+            try store.set(MCPServerConfiguration(name: rest[0], transport: .stdio(
+                command: rest[1], arguments: Array(rest.dropFirst(2)), environment: [:], directory: nil)))
+            return ["Added MCP server \(rest[0])."]
+        case "add-http":
+            guard rest.count >= 2, let url = URL(string: rest[1]), ["http", "https"].contains(url.scheme ?? "") else {
+                throw CLIError("Usage: yeet mcp add-http name url [--header Name=Value]...")
+            }
+            var headers: [String: String] = [:]
+            var index = 2
+            while index < rest.count {
+                guard rest[index] == "--header", index + 1 < rest.count, let eq = rest[index + 1].firstIndex(of: "=") else {
+                    throw CLIError("Usage: yeet mcp add-http name url [--header Name=Value]...")
+                }
+                headers[String(rest[index + 1][..<eq])] = String(rest[index + 1][rest[index + 1].index(after: eq)...])
+                index += 2
+            }
+            try store.set(MCPServerConfiguration(name: rest[0], transport: .http(url: url, headers: headers)))
+            return ["Added MCP server \(rest[0])."]
+        case "remove":
+            guard let name = rest.first else { throw CLIError("Usage: yeet mcp remove name") }
+            return try store.remove(name) ? ["Removed MCP server \(name)."] : ["No MCP server named \(name)."]
+        case "tools":
+            let servers = store.load().filter { rest.first == nil || $0.name == rest.first }
+            guard !servers.isEmpty else { return ["No MCP servers are configured."] }
+            let connections = MCPConnections()
+            let tools = await connections.connect(servers)
+            var lines: [String] = []
+            for status in await connections.statuses {
+                lines.append(status.connected ? "\(status.name): \(status.toolCount) tools" : "\(status.name): \(status.error ?? "not connected")")
+            }
+            lines += tools.map { "  \($0.name)  \($0.description)" }
+            await connections.closeAll()
+            return lines
+        case "login", "logout":
+            throw CLIError("'mcp \(arguments[0])' is not ported to the Swift harness yet")
+        case let other:
+            throw CLIError("Unknown mcp command: \(other)")
+        }
     }
 
     /// Runs one subcommand. `arguments` are the words after the program name, as `cli::run` receives them.
@@ -60,6 +116,8 @@ public struct CLICommands {
             return try await cache(rest)
         case "memory", "memories":
             return try await memory(rest)
+        case "mcp":
+            return try await mcp(rest)
         case let command where Self.unportedCommands.contains(command):
             throw CLIError("'\(command)' is not ported to the Swift harness yet")
         case let command:

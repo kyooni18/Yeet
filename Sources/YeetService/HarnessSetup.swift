@@ -30,6 +30,9 @@ public enum HarnessSetup {
         // Skills are found and activated through find_capabilities and activate_capability (after the built-ins).
         await harness.useSkillCapabilities(
             SkillRegistry.fromEnvironment(configDirectory: configDirectory, projectRoot: workspace), workspaceRoot: workspace)
+        // External MCP servers connect in the background, so a slow server does not hold up the host; their tools join
+        // the next run once connected.
+        Task { await harness.useMCPServers(configDirectory: configDirectory) }
         if interactive {
             harness.permissions.isAnswerable = true
             await harness.useUserQuestions()

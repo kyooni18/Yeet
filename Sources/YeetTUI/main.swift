@@ -949,7 +949,7 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
 
 /// The scheduler line of the Tasks dialog.
 @MainActor func schedulerHost() -> String {
-    if scheduler.isOwner { return "Scheduler running in this TUI · tasks run only while a Yeet TUI is open" }
+    if scheduler.isOwner { return "Scheduler running in this TUI · tasks run while a Yeet TUI, yeet remote or the app is open" }
     if scheduler.isRunningAnywhere { return "Scheduler running in another Yeet process" }
     return "Scheduler unavailable"
 }
