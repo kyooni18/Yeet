@@ -197,7 +197,8 @@ struct MalformedThenAnswer: Provider {
         #expect(Harness.cacheKeyHash(model: "gpt-5.6", family: "s1").count == 8 + 48)
         let p = Pricing(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75)
         let u = Usage(inputTokens: 1000, outputTokens: 100, cachedInputTokens: 600, cacheWriteTokens: 100)
-        #expect(abs(p.cost(u) - (300 * 3 + 600 * 0.3 + 100 * 3.75 + 100 * 15) / 1e6) < 1e-12)
+        let expected = 0.0029550 // (300×3 + 600×0.3 + 100×3.75 + 100×15) / 1e6
+        #expect(abs(p.cost(u) - expected) < 1e-12)
     }
 
     @Test func compactionAndUsage() async throws {

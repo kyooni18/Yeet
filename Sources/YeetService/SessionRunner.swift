@@ -257,7 +257,7 @@ public actor SessionRunner {
         // The model transcript so far, saved with the session at each step, so a run that crashes keeps its tool work.
         var running: [Message] = []
         // The session is saved at each step, so a client that switches back or reattaches mid-run sees the work so far.
-        func persist() async { try? await store.save(session) }
+        func persist(_ snapshot: StoredSession) async { try? await store.save(snapshot) }
         setActivity("thinking", "Thinking")
         onUpdate(.transcript(session.conversation))
         var failure: String?
@@ -336,7 +336,7 @@ public actor SessionRunner {
                         session.conversation.append(activity.entry(status: "running"))
                         onUpdate(.transcript(session.conversation))
                         if !running.isEmpty { session.modelHistory = ModelHistory.encode(running) }
-                        await persist()
+                        await persist(session)
                         let fields = [JSONMember("id", .string(call.id)), JSONMember("name", .string(call.name))]
                         await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
                                        failure: &logFailure)
@@ -350,7 +350,7 @@ public actor SessionRunner {
                             setActivity("thinking", "Thinking")
                             onUpdate(.transcript(session.conversation))
                             if !running.isEmpty { session.modelHistory = ModelHistory.encode(running) }
-                        await persist()
+                        await persist(session)
                         }
                         await logEvent("agent-tool-finished", session.id, token.id, [
                             JSONMember("callId", .string(result.callID)), JSONMember("succeeded", .bool(!result.isError)),
@@ -394,7 +394,7 @@ public actor SessionRunner {
                 session.conversation.append(Self.entry("system", [JSONMember("content", .string(notice))]))
                 onUpdate(.transcript(session.conversation))
                 session.modelHistory = ModelHistory.encode(result.messages)
-                await persist()
+                await persist(session)
                 await logEvent("agent-goal-checkpoint", session.id, token.id, [
                     JSONMember("epoch", .unsignedInteger(next.epoch)), JSONMember("notice", .string(notice)),
                 ], failure: &logFailure)

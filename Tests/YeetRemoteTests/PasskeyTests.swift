@@ -27,10 +27,16 @@ import Testing
     let token = String(link.split(separator: "=").last!)
     let registration = try auth.beginRegistration(token)
     let raw = key.publicKey.x963Representation
-    let cose: [UInt8] = [0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21] + cborBytes(Array(raw[1..<33])) + [0x22] + cborBytes(Array(raw[33..<65]))
-    let authData = rpHash + [0x45, 0, 0, 0, 0] + [UInt8](repeating: 0, count: 16) + [0, 16] + credentialID + cose
-    let attestation: [UInt8] = [0xa3, 0x63] + Array("fmt".utf8) + [0x64] + Array("none".utf8) + [0x67] + Array("attStmt".utf8) + [0xa0]
-        + [0x68] + Array("authData".utf8) + [0x59, UInt8(authData.count >> 8), UInt8(authData.count & 0xff)] + authData
+    let coseParts: [[UInt8]] = [[0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21], cborBytes(Array(raw[1..<33])), [0x22], cborBytes(Array(raw[33..<65]))]
+    let cose: [UInt8] = coseParts.flatMap { $0 }
+    // Concatenated piece by piece: one long `+` chain is too slow for older type checkers.
+    let flags: [UInt8] = [0x45, 0, 0, 0, 0]
+    let aaguid = [UInt8](repeating: 0, count: 16)
+    let idLength: [UInt8] = [0, 16]
+    let authData: [UInt8] = [rpHash, flags, aaguid, idLength, credentialID, cose].flatMap { $0 }
+    let header: [[UInt8]] = [[0xa3, 0x63], Array("fmt".utf8), [0x64], Array("none".utf8), [0x67], Array("attStmt".utf8), [0xa0],
+                             [0x68], Array("authData".utf8), [0x59, UInt8(authData.count >> 8), UInt8(authData.count & 0xff)]]
+    let attestation: [UInt8] = header.flatMap { $0 } + authData
     _ = try auth.finishRegistration(transaction: registration["transaction"] as! String, credential: ["response": [
         "clientDataJSON": Base64URL.encode(clientData("webauthn.create", registration)), "attestationObject": Base64URL.encode(attestation),
     ]])

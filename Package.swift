@@ -23,7 +23,7 @@ let package = Package(
         .executable(name: "yeet", targets: ["YeetTUI"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/kyooni18/GenericAI.git", from: "0.1.0"),
+        .package(url: "https://github.com/kyooni18/GenericAI.git", from: "0.1.1"),
         // CryptoKit is Apple-only; swift-crypto supplies the same SHA-256 API on Linux and Windows.
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
