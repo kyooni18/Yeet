@@ -45,7 +45,7 @@ enum WorkspaceViews {
             throw CommandError("not a directory")
         }
         let relative = relativePath(directory, root: root)
-        let git = GitSnapshot.load(workspace: directory)
+        let git = YeetCore.GitSnapshot.load(workspace: directory)
         let gitRoot = URL(fileURLWithPath: git.root).resolvingSymlinksInPath().standardizedFileURL
         // Changes keyed by path relative to `directory`.
         var changes: [String: String] = [:]
@@ -116,7 +116,7 @@ enum WorkspaceViews {
     }
 
     static func changes(workspace: URL, file: String?, full: Bool) -> JSON {
-        let snapshot = GitSnapshot.load(workspace: workspace)
+        let snapshot = YeetCore.GitSnapshot.load(workspace: workspace)
         let rows: [JSON] = snapshot.changes.map {
             ["path": .string($0.path), "status": .string($0.status), "added": .optional($0.stats?.added),
              "removed": .optional($0.stats?.removed)]
