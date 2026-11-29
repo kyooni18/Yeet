@@ -8,10 +8,10 @@ import Testing
     @Test func frontmatterAndLegacyFilesParse() throws {
         let quoted = try SkillMarkdown.parse(
             "---\nname: \"PDF Tools\"\ndescription: |\n  Reads PDFs\n  and forms  # comment\n---\nBody\n", fallbackName: "x")
-        #expect(quoted == SkillMarkdown.Frontmatter(name: "pdf-tools", description: "Reads PDFs\nand forms"))
+        #expect(quoted.name == "pdf-tools" && quoted.description == "Reads PDFs\nand forms")
 
         let legacy = try SkillMarkdown.parse("<!-- note -->\n# Deploy Helper\nSteps", fallbackName: "Deploy_Helper")
-        #expect(legacy == SkillMarkdown.Frontmatter(name: "deploy-helper", description: "Deploy Helper"))
+        #expect(legacy.name == "deploy-helper" && legacy.description == "Deploy Helper")
 
         #expect(throws: SkillError("Skill pdf frontmatter requires description")) {
             _ = try SkillMarkdown.parse("---\nname: pdf\n---\n", fallbackName: nil)
