@@ -24,6 +24,7 @@ public struct CommandSuggestions: Equatable, Sendable {
         Command("/permission [allow|deny]", "answer the waiting permission request"),
         Command("/allow", "allow the waiting permission request once"),
         Command("/deny", "deny the waiting permission request"),
+        Command("/tasks", "scheduled agent runs"),
         Command("/capabilities", "built-in capabilities and skills for this project"),
         Command("/attach ID", "turn a built-in capability on for this project"),
         Command("/detach ID", "turn a built-in capability off for this project"),

@@ -22,40 +22,13 @@ let shownWorkspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPa
 let location = WorkbenchChrome.displayPath(shownWorkspace.path)
 let configDirectory = ConfigStore().directory
 let store = SessionStore(configDirectory: configDirectory)
-let harness = Harness(settingsDirectory: configDirectory)
-// User hooks come only from the global config folder (hooks.json), never from the workspace. Their working directory is the workspace.
-await harness.setHooks(HookEngine.load(from: configDirectory))
-await harness.update { $0.workspaceRoot = workspace }
-// The built-in tools run in the workspace, as the Rust service offers them. The shell reads the saved sandbox policy per call.
-await harness.useBuiltinTools(Workspace(root: workspace))
-// The memory tools use the shared stores under the config folder, scoped to this workspace by the host.
-await harness.useMemoryTools(directory: configDirectory.appendingPathComponent("memory", isDirectory: true), workspaceRoot: workspace)
-// The document and data tools read local files in the workspace, and keep their full output in artifacts the artifact tools read back.
-await harness.useDocumentTools(Workspace(root: workspace))
-// Web search and read run in-process (Exa by default, or SearXNG if configured in project settings).
-let projectSettings = try? ProjectSettingsStore(workspaceRoot: workspace).load()
-let webBackend: any WebSearchBackend = {
-    let searxng = projectSettings?.web.searxngURL.flatMap { URL(string: $0) }.map { SearXNGSearch(baseURL: $0) }
-    switch projectSettings?.web.backend {
-    case .searxng: return searxng ?? ExaSearch()
-    case .agentReach: return ExaSearch()
-    default: return searxng.map { ChainedSearch([ExaSearch(), $0]) } ?? ExaSearch()
-    }
-}()
-await harness.useWebTools(webBackend)
-// Skills are found and activated by the model through find_capabilities and activate_capability.
-await harness.useSkillCapabilities(SkillRegistry.fromEnvironment(configDirectory: configDirectory, projectRoot: workspace), workspaceRoot: workspace)
-// The interface answers the permission requests the tools make; a headless run refuses them at once.
-harness.permissions.isAnswerable = true
-// `ask_user` belongs to the interactive main agent: this interface answers its questions, so it is offered here only.
-await harness.useUserQuestions()
-harness.questions.isAnswerable = true
+// The same tools every host offers; this interface answers permission requests and `ask_user` questions.
+let harness = await HarnessSetup.make(configDirectory: configDirectory, workspace: workspace, interactive: true)
 let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
 let mailbox = RunMailbox()
-// The harness creates the workspace's project settings when it starts, as the Rust service does.
-if let projectSettings = try? ProjectSettingsStore(workspaceRoot: workspace) {
-    try? projectSettings.ensure()
-}
+// Scheduled tasks run while the TUI is open (Rust runs them in its background daemon). Only one process owns the scheduler.
+let scheduler = TaskScheduler(configDirectory: configDirectory)
+scheduler.start()
 var sessions: [SessionSummary] = []
 var loadError: String?
 do {
@@ -129,6 +102,7 @@ if colorsOn {
 func modalKey(_ code: Int32) -> ScreenKey? {
     switch code {
     case 21: return .clearLine
+    case 19: return .save
     default: return screenKey(code)
     }
 }
@@ -208,6 +182,8 @@ var capabilities: CapabilitiesDialog?
 var reasoning: ReasoningDialog?
 /// The Goal dialog a bare `/goal` opens.
 var goalDialog: GoalDialog?
+/// The Tasks dialog `/tasks` opens.
+var tasksDialog: TasksDialog?
 /// The read-only info dialog that `/help`, `/status` and `/workspace` open. It takes the keys above the other dialogs.
 var info: InfoDialog?
 /// The searchable Model dialog opened by /model and Settings.
@@ -839,6 +815,8 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
         settings = SettingsDialog(snapshot: await settingsSnapshot())
     case "/permissions":
         permissions = openPermissions()
+    case "/tasks":
+        tasksDialog = openTasks()
     case "/capabilities":
         capabilities = openCapabilities()
     case "/reasoning":
@@ -940,6 +918,21 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     }
     notice = nil
     return true
+}
+
+/// The scheduler line of the Tasks dialog.
+@MainActor func schedulerHost() -> String {
+    if scheduler.isOwner { return "Scheduler running in this TUI · tasks run only while a Yeet TUI is open" }
+    if scheduler.isRunningAnywhere { return "Scheduler running in another Yeet process" }
+    return "Scheduler unavailable"
+}
+
+/// The Tasks dialog over the saved tasks, with new tasks defaulting to this workspace and the current model.
+@MainActor func openTasks() -> TasksDialog {
+    let model = ((try? ConfigStore(directory: configDirectory).model()) ?? nil) ?? ""
+    var dialog = TasksDialog(tasks: [], folder: workspace.path, model: model, host: schedulerHost())
+    do { dialog.reload(try TaskStore(directory: configDirectory).list()) } catch { dialog.fail(String(describing: error)) }
+    return dialog
 }
 
 /// Images `/image` queued for the next prompt.
@@ -1164,12 +1157,13 @@ var goalForNewSession: GoalDialog.Mode = .off
     models?.draw(into: &canvas)
     reasoning?.draw(into: &canvas)
     goalDialog?.draw(into: &canvas)
+    tasksDialog?.draw(into: &canvas)
     info?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
     questionPrompt?.draw(into: &canvas)
     stopDialog?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || goalDialog != nil || info != nil || permissionPrompt != nil || questionPrompt != nil || stopDialog != nil {
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || goalDialog != nil || tasksDialog != nil || info != nil || permissionPrompt != nil || questionPrompt != nil || stopDialog != nil {
         caret = nil
     }
     if let models, reasoning == nil, info == nil, permissionPrompt == nil, questionPrompt == nil {
@@ -1286,6 +1280,26 @@ var goalForNewSession: GoalDialog.Mode = .off
                 settings?.reload(await settingsSnapshot(), notice: message)
             } catch {
                 models?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
+    if var open = tasksDialog {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        tasksDialog = open
+        switch outcome {
+        case .keep: break
+        case .close: tasksDialog = nil
+        case .refresh:
+            if let tasks = try? TaskStore(directory: configDirectory).list() { tasksDialog?.reload(tasks) }
+        case .apply(let action):
+            do {
+                let store = try TaskStore(directory: configDirectory)
+                try store.apply(action)
+                tasksDialog?.reload(try store.list(), notice: "Task updated", saved: true)
+            } catch {
+                tasksDialog?.fail(String(describing: error))
             }
         }
         return .keep
@@ -1510,6 +1524,12 @@ loop: while true {
         if second != lastTickSecond {
             lastTickSecond = second
             _ = await followRunState()
+            // An open Tasks dialog follows the scheduler: states, last results and next runs change as tasks run.
+            if second % 2 == 0, tasksDialog?.stage == .browse, let tasks = try? TaskStore(directory: configDirectory).list() {
+                let kept = tasksDialog?.notice
+                tasksDialog?.reload(tasks, notice: kept)
+                tasksDialog?.host = schedulerHost()
+            }
             redraw()
         }
     case 3:

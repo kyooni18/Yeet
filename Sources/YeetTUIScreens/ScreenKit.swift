@@ -54,6 +54,8 @@ public enum ScreenKey: Equatable, Sendable {
     case enter, tab, escape, backspace
     /// Ctrl-u: a modal clears its form text or its search.
     case clearLine
+    /// Ctrl-s: a modal form saves.
+    case save
     /// Ctrl-n: a new conversation.
     case newConversation
 }
