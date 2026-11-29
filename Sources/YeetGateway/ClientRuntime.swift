@@ -16,6 +16,8 @@ public actor ClientRuntime {
 
     /// The client's mirror of `BridgeState`, as one JSON object.
     private(set) var state: JSON
+    var application: ApplicationSession
+    var fullState: JSON { state }
     private(set) var sequence: UInt64 = 0
     private var revision: UInt64 { UInt64(state["conversation_revision"]?.double ?? 0) }
     /// The last events, for resume: (sequence, revision, wire text).
@@ -43,6 +45,7 @@ public actor ClientRuntime {
         store = SessionStore(configDirectory: configDirectory)
         runner = SessionRunner(harness: harness, store: store, workspace: workspace)
         state = BridgeStateBuilder.initial(configDirectory: configDirectory, workspace: workspace)
+        application = ApplicationSession(state: state, workspace: workspace)
         let (stream, continuation) = AsyncStream<RunUpdate>.makeStream()
         updates = continuation
         Task { [weak self] in
@@ -87,6 +90,8 @@ public actor ClientRuntime {
         } else {
             send(snapshotMessage().wireText)
         }
+        _ = application.refresh(state)
+        for message in application.messages(state, requestID: nil) { send(message.wireText) }
         subscribers[connection] = send
     }
 
@@ -122,6 +127,13 @@ public actor ClientRuntime {
         retained.append((sequence, revision, text))
         if retained.count > RemoteProtocol.retainedEvents { retained.removeFirst(retained.count - RemoteProtocol.retainedEvents) }
         for send in subscribers.values { send(text) }
+        publishUI()
+    }
+
+    /// Sends the seven `ui_*` messages when a state change changed any projection.
+    func publishUI() {
+        guard application.refresh(state) else { return }
+        for message in application.messages(state, requestID: nil) { broadcast(message) }
     }
 
     // MARK: State
@@ -245,6 +257,7 @@ public actor ClientRuntime {
                 $0["error_message"] = .optional(error)
             }
             await refreshSessions(publish: true)
+            if application.refreshHome(state) { for message in application.messages(state, requestID: nil) { broadcast(message) } }
         }
     }
 

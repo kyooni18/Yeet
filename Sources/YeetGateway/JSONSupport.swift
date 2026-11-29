@@ -8,14 +8,14 @@ extension JSON {
     static func optional(_ value: Int?) -> JSON { value.map { .number(Double($0)) } ?? .null }
     static func optional(_ value: UInt64?) -> JSON { value.map { .number(Double($0)) } ?? .null }
     static func optional(_ value: Bool?) -> JSON { value.map { .bool($0) } ?? .null }
-    static func int(_ value: Int) -> JSON { .number(Double(value)) }
-    static func uint(_ value: UInt64) -> JSON { .number(Double(value)) }
+    public static func int(_ value: Int) -> JSON { .number(Double(value)) }
+    public static func uint(_ value: UInt64) -> JSON { .number(Double(value)) }
 
-    var int: Int? { if case .number(let v) = self { return Int(v) }; return nil }
-    var isNull: Bool { if case .null = self { return true }; return false }
+    public var int: Int? { if case .number(let v) = self { return Int(v) }; return nil }
+    public var isNull: Bool { if case .null = self { return true }; return false }
 
     /// Compact JSON text for the wire.
-    var wireText: String { jsonString }
+    public var wireText: String { jsonString }
 }
 
 /// The first difference between two JSON values, as a path and both sides, or nil when they are equal. Tests use it to

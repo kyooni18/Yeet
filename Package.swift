@@ -74,7 +74,7 @@ let package = Package(
         // clients render, over the Swift harness.
         .target(name: "YeetGateway", dependencies: ["YeetCore", "YeetService", .product(name: "GenericAI", package: "GenericAI")]),
         // The gateway over stdin/stdout, for the native app's host.
-        .executableTarget(name: "YeetGatewayHost", dependencies: ["YeetGateway", "YeetCore"]),
+        .executableTarget(name: "YeetGatewayHost", dependencies: ["YeetGateway", "YeetCore", .product(name: "GenericAI", package: "GenericAI")]),
         .testTarget(name: "YeetGatewayTests", dependencies: ["YeetGateway", "YeetCore", .product(name: "GenericAI", package: "GenericAI")],
                     resources: [.copy("Fixtures")]),
         .testTarget(name: "YeetCoreTests", dependencies: ["YeetCore"]),
