@@ -70,7 +70,8 @@ public actor SessionRunner {
     /// chunk, then the settlement, goes to `onUpdate`. Throws before anything is written when the prompt is empty, another
     /// run holds the slot or the session (possibly from another process), no model is configured, or the session cannot be
     /// loaded.
-    public func start(_ prompt: String, in sessionID: String? = nil,
+    /// `goalMode`, when given, sets the session's Goal mode before the run starts, so a new conversation can start as a goal.
+    public func start(_ prompt: String, in sessionID: String? = nil, goalMode: Bool? = nil,
                       onUpdate: @escaping @Sendable (RunUpdate) -> Void) async throws -> String {
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SessionRunnerError.emptyPrompt }
         guard let token = runs.admit(UUID().uuidString.lowercased()) else { throw SessionRunnerError.busy }
@@ -106,6 +107,7 @@ public actor SessionRunner {
             // The run record is saved before the reply starts, so a run that never settles is still on disk.
             session.startRun(id: token.id, model: model, conversationStart: conversationStart, userEntryID: userID, now: now)
             try await store.save(session)
+            if let goalMode { try await store.setGoalMode(session.id, enabled: goalMode) }
             let saved = session
             Task { await self.execute(token, claim: claim, session: saved, onUpdate: onUpdate) }
             return saved.id
@@ -165,53 +167,90 @@ public actor SessionRunner {
                     ], failure: &logFailure)
                 }
             }
-            let events = await harness.run(session.messages, model: session.model)
-            for try await event in events {
-                // A cancelled stream can end without throwing, so the flag is checked at every event.
-                if token.isCancelled { break }
-                switch event {
-                case .text(let chunk):
-                    streamed += chunk
-                    onUpdate(.text(chunk))
-                case .discardText:
-                    streamed = ""
-                    roundText = ""
-                    onUpdate(.discardText)
-                    await logEvent("agent-text-discarded", session.id, token.id, [], failure: &logFailure)
-                case .toolCall(let call):
-                    if !roundText.isEmpty { session.conversation.append(Self.assistantEntry(roundText)) }
-                    roundText = ""
-                    streamed = ""
-                    let activity = ToolActivity(index: session.conversation.count, name: call.name,
-                                                arguments: call.arguments.jsonString)
-                    toolCalls[call.id] = activity
-                    session.conversation.append(activity.entry(status: "running"))
-                    onUpdate(.transcript(session.conversation))
-                    let fields = [JSONMember("id", .string(call.id)), JSONMember("name", .string(call.name))]
-                    await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
-                                   failure: &logFailure)
-                case .toolResult(let result):
-                    if let activity = toolCalls.removeValue(forKey: result.callID) {
-                        session.conversation[activity.index] = activity.entry(
-                            status: result.isError ? "failed" : "completed", output: result.text)
+            // Goal mode (Rust `goal_mode`): each finished reply is a checkpoint. A strict judge reads the run's tool
+            // observations; until it accepts, the run goes on with its feedback, and two blocked verdicts pause it.
+            var goal = (try? await store.goalMode(session.id)) == true
+                ? GoalRun(objective: session.messages.last(where: { $0.role == .user })?.text ?? "") : nil
+            var input = session.messages
+            epochs: while true {
+                var finished: Harness.Result?
+                let events = await harness.run(input, model: session.model)
+                for try await event in events {
+                    // A cancelled stream can end without throwing, so the flag is checked at every event.
+                    if token.isCancelled { break }
+                    switch event {
+                    case .text(let chunk):
+                        streamed += chunk
+                        onUpdate(.text(chunk))
+                    case .discardText:
+                        streamed = ""
+                        roundText = ""
+                        onUpdate(.discardText)
+                        await logEvent("agent-text-discarded", session.id, token.id, [], failure: &logFailure)
+                    case .toolCall(let call):
+                        if !roundText.isEmpty { session.conversation.append(Self.assistantEntry(roundText)) }
+                        roundText = ""
+                        streamed = ""
+                        let activity = ToolActivity(index: session.conversation.count, name: call.name,
+                                                    arguments: call.arguments.jsonString)
+                        toolCalls[call.id] = activity
+                        session.conversation.append(activity.entry(status: "running"))
                         onUpdate(.transcript(session.conversation))
+                        let fields = [JSONMember("id", .string(call.id)), JSONMember("name", .string(call.name))]
+                        await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
+                                       failure: &logFailure)
+                    case .toolResult(let result):
+                        if let activity = toolCalls.removeValue(forKey: result.callID) {
+                            session.conversation[activity.index] = activity.entry(
+                                status: result.isError ? "failed" : "completed", output: result.text)
+                            onUpdate(.transcript(session.conversation))
+                        }
+                        await logEvent("agent-tool-finished", session.id, token.id, [
+                            JSONMember("callId", .string(result.callID)), JSONMember("succeeded", .bool(!result.isError)),
+                        ], failure: &logFailure)
+                    case .turn(let number, let response):
+                        roundText = response.message.text
+                        await logEvent("agent-model-turn", session.id, token.id, [JSONMember("turn", .integer(Int64(number)))],
+                                       failure: &logFailure)
+                    case .compacted(let before, let after):
+                        await logEvent("agent-compacted", session.id, token.id, [
+                            JSONMember("beforeTokens", .integer(Int64(before))), JSONMember("afterTokens", .integer(Int64(after))),
+                        ], failure: &logFailure)
+                    case .finished(let result):
+                        finalText = result.messages.last(where: { $0.role == .assistant })?.text
+                    finished = result
+                    default:
+                        break
                     }
-                    await logEvent("agent-tool-finished", session.id, token.id, [
-                        JSONMember("callId", .string(result.callID)), JSONMember("succeeded", .bool(!result.isError)),
-                    ], failure: &logFailure)
-                case .turn(let number, let response):
-                    roundText = response.message.text
-                    await logEvent("agent-model-turn", session.id, token.id, [JSONMember("turn", .integer(Int64(number)))],
-                                   failure: &logFailure)
-                case .compacted(let before, let after):
-                    await logEvent("agent-compacted", session.id, token.id, [
-                        JSONMember("beforeTokens", .integer(Int64(before))), JSONMember("afterTokens", .integer(Int64(after))),
-                    ], failure: &logFailure)
-                case .finished(let result):
-                    finalText = result.messages.last(where: { $0.role == .assistant })?.text
-                default:
-                    break
                 }
+
+                guard let run = goal, let result = finished, !token.isCancelled else { break epochs }
+                // The checkpoint's reply is kept before the verdict, so the transcript reads in order.
+                let reply = finalText ?? streamed
+                if !reply.isEmpty { session.conversation.append(Self.assistantEntry(reply)) }
+                finalText = nil
+                streamed = ""
+                roundText = ""
+                let (next, step) = try await harness.goalCheckpoint(run, history: result.messages, model: session.model)
+                goal = next
+                let notice: String
+                switch step {
+                case .done(let text), .paused(let text): notice = text
+                case .proceed(let text, _): notice = text
+                }
+                session.conversation.append(Self.entry("system", [JSONMember("content", .string(notice))]))
+                onUpdate(.transcript(session.conversation))
+                await logEvent("agent-goal-checkpoint", session.id, token.id, [
+                    JSONMember("epoch", .unsignedInteger(next.epoch)), JSONMember("notice", .string(notice)),
+                ], failure: &logFailure)
+                guard case .proceed(_, let instruction) = step else {
+                    if case .done = step { try? await store.setGoalMode(session.id, enabled: false) }
+                    break epochs
+                }
+                try await Task.sleep(for: .seconds(1))
+                let stillOn = (try? await store.goalMode(session.id)) == true
+                if token.isCancelled || !stillOn { break epochs }
+                input = result.messages + [.user(instruction)]
             }
         } catch {
             failure = String(describing: error)

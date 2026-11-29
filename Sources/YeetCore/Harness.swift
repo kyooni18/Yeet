@@ -221,7 +221,7 @@ public actor Harness {
         return priced.isEmpty ? nil : priced.reduce(0, +)
     }
     public func resetUsage() { usage = .zero; usageByModel = [:] }
-    private func record(_ u: Usage, _ model: String) {
+    func record(_ u: Usage, _ model: String) {
         usage += u; usageByModel[model, default: .zero] += u
     }
 

@@ -42,6 +42,8 @@ public enum WorkbenchChrome {
     public static let runningMark = "●"
     /// The status row's line while a run writes the session, which names the two keys that end the view's run.
     public static let runningStatus = "● Running · Ctrl+D detach · Ctrl+C stop"
+    /// Leads the status row while Goal mode is on for the shown session.
+    public static let goalStatus = "◎ Goal"
 
 
     /// Below this width the tab row keeps only the active tab and the session tab.
@@ -112,14 +114,14 @@ public enum WorkbenchChrome {
     /// While a run writes the session, the left side names the run and the keys that end it in place of the location.
     public static func drawStatus(
         into canvas: inout ScreenCanvas, row: Int, width: Int, location: String, now: Date, notice: String? = nil,
-        running: Bool = false
+        running: Bool = false, goal: Bool = false
     ) {
         canvas.fill(row: row, column: 0, width: width, style: .plain)
         if let notice {
             canvas.write(ScreenText.fit(notice, max(0, width - 1)), row: row, column: 1, maxWidth: max(0, width - 1))
             return
         }
-        let left = running ? runningStatus : location
+        let left = (goal ? goalStatus + " · " : "") + (running ? runningStatus : location)
         // Below 100 columns the Rust status row drops the clock and keeps only the location, so the location gets the room.
         guard width >= 100 else {
             canvas.write(" " + ScreenText.fit(left, max(0, width - 3)), row: row, column: 0)
@@ -128,7 +130,7 @@ public enum WorkbenchChrome {
         let clock = clock(now)
         let clockWidth = ScreenText.columns(of: clock)
         canvas.write(" " + ScreenText.fit(left, max(0, width - clockWidth - 3)), row: row, column: 0,
-                     style: running ? .bold : .plain)
+                     style: running || goal ? .bold : .plain)
         canvas.write(clock, row: row, column: max(0, width - clockWidth - 1), style: .muted)
     }
 

@@ -287,6 +287,7 @@ var lastTickSecond = 0
             streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     }
     screen.setRunning(running)
+    screen.setGoal((try? await store.goalMode(id)) ?? false)
     return screen
 }
 
@@ -303,6 +304,8 @@ var lastTickSecond = 0
         shown.setStreaming(nil)
     }
     shown.setRunning(running)
+    // A goal the judge accepted turns itself off when the run ends.
+    shown.setGoal((try? await store.goalMode(shown.sessionID)) ?? false)
     session = shown
     return true
 }
@@ -872,6 +875,9 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         default: notice = "Usage: /permission [allow|deny]"
         }
         return true
+    case "/goal":
+        notice = await goalNotice(argument)
+        return true
     case "/compact":
         guard let id = session?.sessionID else {
             notice = "Nothing to compact yet."
@@ -906,6 +912,34 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     return true
 }
 
+/// Goal mode for the next new conversation, set by `/goal` before any session is open.
+var goalForNewSession = false
+
+/// Runs `/goal [on|off|toggle|status]` for the shown session, or for the next new conversation, and returns the notice.
+@MainActor func goalNotice(_ argument: String) async -> String {
+    let id = session?.sessionID
+    let current: Bool
+    if let id { current = (try? await store.goalMode(id)) ?? false } else { current = goalForNewSession }
+    let wanted: Bool
+    switch argument.lowercased() {
+    case "", "status":
+        return current
+            ? "Goal is on: each reply is checked by a strict judge, and work continues until it accepts. /goal off stops it."
+            : "Goal is off. /goal on keeps working until a strict judge accepts the result."
+    case "on": wanted = true
+    case "off": wanted = false
+    case "toggle": wanted = !current
+    default: return "Usage: /goal [on|off|toggle|status]"
+    }
+    if let id {
+        do { try await store.setGoalMode(id, enabled: wanted) } catch { return String(describing: error) }
+    } else {
+        goalForNewSession = wanted
+    }
+    session?.setGoal(wanted)
+    return wanted ? "Goal is on. The next reply keeps going until a strict judge accepts it." : "Goal is off."
+}
+
 /// Starts a run for `prompt`, into session `id` when one is given, and returns the id it writes to. A refused start shows
 /// as the notice and returns nil.
 @MainActor func startRun(_ prompt: String, in id: String?) async -> String? {
@@ -913,7 +947,11 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     let serial = live.makeSerial()
     let sink = mailbox
     do {
-        let started = try await runner.start(prompt, in: id) { sink.post($0, serial: serial) }
+        // A new conversation takes the Goal mode `/goal` set on the welcome screen.
+        let started = try await runner.start(prompt, in: id, goalMode: id == nil && goalForNewSession ? true : nil) {
+            sink.post($0, serial: serial)
+        }
+        if id == nil { goalForNewSession = false }
         live.track(serial, sessionID: started)
         notice = nil
         return started

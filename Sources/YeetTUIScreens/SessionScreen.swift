@@ -60,6 +60,8 @@ public struct SessionScreen: Equatable, Sendable {
     public private(set) var streamingText: String?
     /// Whether a run is writing this session now, in this process or another. The tab and the status row mark it while it does.
     public private(set) var isRunning = false
+    /// Goal mode is on for this session (or for the next new one), shown on the status row.
+    public private(set) var isGoal = false
     /// The transcript row the view starts at while it is scrolled back, as the Rust view keeps it. Nil follows the newest line.
     private var scrollY: Int?
     /// The tool row that Up and Down selected, as an index into the transcript's tool rows. Nil when none is selected.
@@ -129,6 +131,10 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// Marks the session as written by a run now, or as idle. The status row and the tab show the mark while it is running.
+    public mutating func setGoal(_ goal: Bool) {
+        isGoal = goal
+    }
+
     public mutating func setRunning(_ running: Bool) {
         isRunning = running
     }
@@ -253,7 +259,7 @@ public struct SessionScreen: Equatable, Sendable {
                 Self.drawLinesBelow(into: &canvas, row: height - 1, width: width, remaining: view.maxTop - view.top)
             } else {
                 WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice,
-                                           running: isRunning)
+                                           running: isRunning, goal: isGoal)
             }
         }
         return canvas
