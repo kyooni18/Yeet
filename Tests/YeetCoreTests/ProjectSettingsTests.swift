@@ -3,6 +3,13 @@ import Testing
 @testable import YeetCore
 
 @Suite struct ProjectSettingsTests {
+    @Test func disabledCapabilitiesGateTheirToolsOnly() {
+        let disabled = ["builtin:memory", "builtin:shell"]
+        #expect(!ProjectCapabilities.toolEnabled("memory_save", disabled: disabled))
+        #expect(ProjectCapabilities.toolEnabled("read_document", disabled: disabled))
+        #expect(ProjectCapabilities.toolEnabled("run_shell", disabled: disabled))
+    }
+
     /// A new workspace writes exactly the bytes `serde_json::to_vec_pretty` writes for Rust's default settings.
     @Test func defaultFileMatchesSerdeBytes() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -460,7 +460,10 @@ public actor Harness {
         guard let modelId = model ?? s.defaultModel else { throw HarnessError.noModel }
         let hookCwd = s.workspaceRoot?.path ?? FileManager.default.currentDirectoryPath
         let (provider, name) = try resolve(modelId)
-        var built = Toolbox(tools); built.add(extra)
+        // Capabilities disabled in the project settings drop their tools, read per run so a toggle applies next turn.
+        let disabled = s.workspaceRoot.flatMap { try? ProjectSettingsStore(workspaceRoot: $0).load().capabilities.disabled } ?? []
+        let enabled = { (tool: Tool) in ProjectCapabilities.toolEnabled(tool.name, disabled: disabled) }
+        var built = Toolbox(tools.filter(enabled)); built.add(extra.filter(enabled))
         let box = built
         let sys = system ?? s.systemPrompt
         var messages = input.filter { $0.role != .system }

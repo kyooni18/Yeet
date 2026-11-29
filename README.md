@@ -48,3 +48,4 @@ All of these are also readable from `config.json` (`promptCache`, `compactAtToke
 - Ctrl+C asks before it stops a running reply. Confirming stops the reply, keeps what it has streamed, and quits the TUI; declining keeps the reply running. With nothing running, Ctrl+C quits. `q` asks the same way while a reply runs.
 - A session with a run in progress is marked: a ● on its tab, a Running line in the status row, and "running" in the Sessions picker and the sidebar. This includes a run detached from another TUI. A session with a run in progress refuses new turns until that run finishes.
 
+- `/capabilities` toggles optional built-in capabilities (Memory, Computer Use, Document Read, Data Analysis) for the project. A disabled capability's tools are no longer offered to the model from the next turn.

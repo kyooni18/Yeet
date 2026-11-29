@@ -70,6 +70,23 @@ public struct ProjectCapabilities: Equatable, Sendable {
             .contains(value)
     }
 
+    /// The optional built-in capability that owns `tool`, as in Rust `tools/spec.rs`. Core-owned tools are left out.
+    public static func capability(forTool tool: String) -> String? {
+        switch tool {
+        case "memory_save", "memory_search", "memory_get", "memory_forget": "builtin:memory"
+        case "computer_use", "computer_use_reset": "builtin:computer-use"
+        case "read_document": "builtin:document-read"
+        case "analyze_data": "builtin:data-analysis"
+        default: nil
+        }
+    }
+
+    /// Whether `tool` may be offered and run with `disabled` capabilities, as Rust `ToolCatalog::tool_enabled`.
+    public static func toolEnabled(_ tool: String, disabled: [String]) -> Bool {
+        guard let id = capability(forTool: tool), !isPermanentCore(id) else { return true }
+        return !disabled.contains(id)
+    }
+
     /// Removed from Yeet. Dropped on load and on save.
     static func isRetired(_ value: String) -> Bool {
         ["lead", "context-mode", "builtin:artifacts"].contains(value)
