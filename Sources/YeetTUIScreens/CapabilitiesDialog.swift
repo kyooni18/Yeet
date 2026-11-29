@@ -2,7 +2,8 @@ import Foundation
 import YeetCore
 
 /// The Capabilities dialog that `/capabilities` and the Settings row open over the current tab. It lists the built-in
-/// capabilities of the Rust catalog. The core ones are always on; the optional ones toggle. It does not write anything:
+/// capabilities of the Rust catalog, then the skills. The core ones are always on; the optional ones toggle on and off, and a
+/// skill toggles between lazy (found on demand) and attached (its instructions sent every turn). It does not write anything:
 /// Enter returns `Outcome.toggle` for the caller to save into the project settings, then reloads the dialog.
 public struct CapabilitiesDialog: Equatable, Sendable {
     /// What the caller does once the dialog has taken a key.
@@ -21,7 +22,9 @@ public struct CapabilitiesDialog: Equatable, Sendable {
         public let detail: String
         /// Core capabilities are always on, so they cannot be toggled.
         public let isCore: Bool
+        /// On for a built-in; attached for a skill.
         public let enabled: Bool
+        public var isSkill: Bool { id.hasPrefix("skill:") }
     }
 
     /// The built-in capabilities in the Rust catalog order, with a short description for each row.
@@ -43,22 +46,34 @@ public struct CapabilitiesDialog: Equatable, Sendable {
     /// The status line: the result of the last change, or nil to show the default line.
     public private(set) var notice: String?
 
-    public init(disabled: [String]) {
-        items = Self.items(disabled: disabled)
+    /// The skills shown below the built-ins, as name and description.
+    public private(set) var skills: [(name: String, description: String)] = []
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.items == rhs.items && lhs.selected == rhs.selected && lhs.notice == rhs.notice
     }
 
-    static func items(disabled: [String]) -> [Item] {
-        catalog.map { entry in
+    public init(disabled: [String], attached: [String] = [], skills: [(name: String, description: String)] = []) {
+        self.skills = skills
+        items = Self.items(disabled: disabled, attached: attached, skills: skills)
+    }
+
+    static func items(disabled: [String], attached: [String], skills: [(name: String, description: String)]) -> [Item] {
+        let builtins = catalog.map { entry in
             let isCore = ProjectCapabilities.isPermanentCore(entry.id)
             return Item(
                 id: entry.id, name: entry.name, detail: entry.detail, isCore: isCore,
                 enabled: isCore || !disabled.contains(entry.id))
         }
+        return builtins + skills.map { skill in
+            Item(id: "skill:\(skill.name)", name: skill.name, detail: skill.description, isCore: false,
+                 enabled: attached.contains("skill:\(skill.name)"))
+        }
     }
 
     /// Replaces the rows after a change, and shows `notice` on the status line.
-    public mutating func reload(disabled: [String], notice: String? = nil) {
-        items = Self.items(disabled: disabled)
+    public mutating func reload(disabled: [String], attached: [String] = [], notice: String? = nil) {
+        items = Self.items(disabled: disabled, attached: attached, skills: skills)
         self.notice = notice
     }
 
@@ -102,30 +117,36 @@ public struct CapabilitiesDialog: Equatable, Sendable {
             canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
         }
         SessionsDialog.drawFrame(
-            into: &canvas, box: box, heading: " Capabilities · built-in ",
+            into: &canvas, box: box, heading: " Capabilities ",
             hint: " ↑/↓ navigate · Enter toggle · r refresh · Esc close ")
 
         let contentX = box.x + 2
         let contentWidth = box.width - 4
         var row = top + 2
         Self.write(
-            "Built-in capabilities for this project", row: top + 1, column: contentX, width: contentWidth,
+            "Built-in capabilities and skills for this project", row: top + 1, column: contentX, width: contentWidth,
             style: ScreenLine.Style(.accent, bold: true), into: &canvas)
-        for (index, item) in items.enumerated() where row < bottom - 1 {
+        // Scrolls so the highlighted row stays visible when the skills overflow the frame.
+        let visible = max(bottom - 1 - row, 1)
+        let first = max(0, selected - visible + 1)
+        for (index, item) in items.enumerated() where index >= first && row < bottom - 1 {
             let isSelected = index == selected
             if isSelected {
                 canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
             }
             let marker = isSelected ? "▸ " : "  "
-            let name = item.name.padding(toLength: 20, withPad: " ", startingAt: 0)
-            let state = item.isCore ? "always on" : (item.enabled ? "on" : "off")
+            let name = ScreenText.fit(item.name, 19).padding(toLength: 20, withPad: " ", startingAt: 0)
+            let state = item.isCore ? "always on"
+                : item.isSkill ? (item.enabled ? "attached" : "lazy") : (item.enabled ? "on" : "off")
             let line = marker + name + state.padding(toLength: 10, withPad: " ", startingAt: 0) + " · " + item.detail
             let style = isSelected ? ScreenLine.Style.selected : ScreenLine.Style.plain
             Self.write(line, row: row, column: contentX, width: contentWidth, style: style, into: &canvas)
             row += 1
         }
 
-        let status = notice ?? "Toggles save to project settings. Swift tools do not enforce them yet."
+        let status = notice ?? (items.indices.contains(selected) && items[selected].isSkill
+            ? "Attached skills send their instructions every turn; lazy ones are found on demand."
+            : "Toggles save to project settings and apply from the next turn.")
         Self.write(
             status, row: bottom - 1, column: contentX, width: contentWidth,
             style: notice == nil ? .muted : .bold, into: &canvas)

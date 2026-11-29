@@ -20,4 +20,14 @@ import YeetCore
         #expect(dialog.items[dialog.selected].id == "builtin:memory")
         #expect(dialog.handle(.enter) == .toggle(id: "builtin:memory", enabled: true))
     }
+
+    /// A skill row follows the built-ins and toggles between lazy and attached.
+    @Test func skillRowTogglesAttachment() {
+        var dialog = CapabilitiesDialog(disabled: [], attached: ["skill:pdf"], skills: [("pdf", "PDF help"), ("deploy", "Ship it")])
+        for _ in 0..<CapabilitiesDialog.catalog.count { dialog.handle(.down) }
+        #expect(dialog.items[dialog.selected].id == "skill:pdf" && dialog.items[dialog.selected].enabled)
+        #expect(dialog.handle(.enter) == .toggle(id: "skill:pdf", enabled: false))
+        dialog.handle(.down)
+        #expect(dialog.handle(.enter) == .toggle(id: "skill:deploy", enabled: true))
+    }
 }

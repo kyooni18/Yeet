@@ -767,7 +767,9 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
 @MainActor func openCapabilities() -> CapabilitiesDialog {
     do {
         let saved = try ProjectSettingsStore(workspaceRoot: workspace).load()
-        return CapabilitiesDialog(disabled: saved.capabilities.disabled)
+        let skills = (try? SkillRegistry.fromEnvironment(configDirectory: configDirectory, projectRoot: workspace).list()) ?? []
+        return CapabilitiesDialog(disabled: saved.capabilities.disabled, attached: saved.capabilities.attached ?? [],
+                                  skills: skills.map { ($0.name, $0.description) })
     } catch {
         var dialog = CapabilitiesDialog(disabled: [])
         dialog.fail("\(error)")
@@ -775,18 +777,25 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     }
 }
 
-/// Turns one built-in capability on or off for this project, and returns the disabled list that was saved.
-@MainActor func applyCapabilities(id: String, enabled: Bool) throws -> [String] {
+/// Turns one built-in capability on or off for this project, or attaches or detaches a skill, and returns what was saved.
+@MainActor @discardableResult func applyCapabilities(id: String, enabled: Bool) throws -> ProjectCapabilities {
     let store = try ProjectSettingsStore(workspaceRoot: workspace)
     let saved = try store.load().capabilities
     var disabled = saved.disabled
+    if id.hasPrefix("skill:") {
+        var attached = saved.attached ?? []
+        attached.removeAll { $0 == id }
+        if enabled { attached.append(id) }
+        try store.saveCapabilities(attached: attached, disabled: disabled)
+        return try store.load().capabilities
+    }
     if enabled {
         disabled.removeAll { $0 == id }
     } else if !disabled.contains(id) {
         disabled.append(id)
     }
     try store.saveCapabilities(attached: saved.attached, disabled: disabled)
-    return disabled
+    return try store.load().capabilities
 }
 
 /// Reads the sessions again after a change, keeping the list it had when the store fails.
@@ -1186,8 +1195,10 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
             capabilities = openCapabilities()
         case .toggle(let id, let enabled):
             do {
-                let disabled = try applyCapabilities(id: id, enabled: enabled)
-                capabilities?.reload(disabled: disabled, notice: "\(id) is \(enabled ? "on" : "off") for this project.")
+                let saved = try applyCapabilities(id: id, enabled: enabled)
+                let state = id.hasPrefix("skill:") ? (enabled ? "attached" : "lazy") : (enabled ? "on" : "off")
+                capabilities?.reload(disabled: saved.disabled, attached: saved.attached ?? [],
+                                     notice: "\(id) is \(state) for this project.")
             } catch {
                 capabilities?.fail("\(error)")
             }

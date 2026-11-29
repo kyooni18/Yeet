@@ -463,11 +463,21 @@ public actor Harness {
         let hookCwd = s.workspaceRoot?.path ?? FileManager.default.currentDirectoryPath
         let (provider, name) = try resolve(modelId)
         // Capabilities disabled in the project settings drop their tools, read per run so a toggle applies next turn.
-        let disabled = s.workspaceRoot.flatMap { try? ProjectSettingsStore(workspaceRoot: $0).load().capabilities.disabled } ?? []
+        let projectCapabilities = s.workspaceRoot.flatMap { try? ProjectSettingsStore(workspaceRoot: $0).load().capabilities }
+        let disabled = projectCapabilities?.disabled ?? []
         let enabled = { (tool: Tool) in ProjectCapabilities.toolEnabled(tool.name, disabled: disabled) }
         var built = Toolbox(tools.filter(enabled)); built.add(extra.filter(enabled))
         let box = built
         var sys = system ?? s.systemPrompt
+        // Rust `attach_skill_to_session`: skills attached in the project settings send their instructions every turn.
+        if let skills = skillActivations {
+            for id in projectCapabilities?.attached ?? [] where id.hasPrefix("skill:") && !disabled.contains(id) {
+                let name = String(id.dropFirst("skill:".count))
+                guard let instructions = try? skills.activateExplicit(name) else { continue }
+                let note = "Attached Skill: \(name)\n\(instructions)\nThis Skill is attached to the current session. Follow it when relevant and use its support tools only as needed; normal sandbox/approval rules apply."
+                sys = [sys, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            }
+        }
         // Rust `turn_setup`: a prompt starting with `$name` activates that skill explicitly and adds its instructions.
         if let skills = skillActivations, let last = input.last(where: { $0.role == .user }),
            let skill = SkillActivations.explicitName(last.text ?? "") {
