@@ -24,7 +24,8 @@ public enum GoalStep: Equatable, Sendable {
 extension Harness {
     /// Judges a Goal checkpoint against the tool observations in `history`, as Rust `judge_goal` does, and decides the
     /// next step. An invalid judge reply is asked to repair its format up to twice; after that it counts as a failure.
-    public func goalCheckpoint(_ run: GoalRun, history: [Message], model: String) async throws -> (GoalRun, GoalStep) {
+    /// An `infinite` goal never pauses for a blocker: it is told to find a way around it and keep working.
+    public func goalCheckpoint(_ run: GoalRun, history: [Message], model: String, infinite: Bool = false) async throws -> (GoalRun, GoalStep) {
         var run = run
         let (provider, name) = try resolve(model)
         let evidence = "CURRENT TOOL OBSERVATIONS (tool messages only; no assistant claims):\n" + GoalJudge.renderEvidence(history)
@@ -46,9 +47,11 @@ extension Harness {
         }
         run.job.checkpoint(verdict)
         if verdict.passed { return (run, .done("Goal met: \(verdict.reason)")) }
-        if run.job.needsUser { return (run, .paused("Goal needs user input: \(verdict.reason)")) }
+        if !infinite, run.job.needsUser { return (run, .paused("Goal needs user input: \(verdict.reason)")) }
         let epoch = run.job.epoch
-        let instruction = verdict.blocked
+        let instruction = verdict.blocked && infinite
+            ? "Goal checkpoint \(epoch): the judge reports a blocker (\(verdict.reason)). Infinite Goal does not pause for it: find a way around it, or wait and retry, then keep working toward the goal."
+            : verdict.blocked
             ? "Goal checkpoint \(epoch): the judge reports an external blocker (\(verdict.reason)). If you can resolve or work around it yourself, do so now. Otherwise stop and state exactly what you need from the user; the goal will pause."
             : "Goal not yet met (checkpoint \(epoch)): \(verdict.reason). Keep working."
         return (run, .proceed(notice: "Goal checkpoint \(epoch): \(verdict.reason)", instruction: instruction))

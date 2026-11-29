@@ -29,7 +29,7 @@ public struct CommandSuggestions: Equatable, Sendable {
         Command("/detach ID", "turn a built-in capability off for this project"),
         Command("/reasoning [auto|low|medium|high|xhigh|max]", "reasoning level for the model"),
         Command("/compact", "summarize earlier conversation to free context"),
-        Command("/goal [on|off|toggle|status]", "keep working until a strict judge accepts the result"),
+        Command("/goal [on|off|infinite|toggle|status]", "keep working until a strict judge accepts the result"),
         Command("/context [LENGTH|auto]", "context window for the model"),
         Command("/status", "model, reasoning, context, permission and workspace"),
         Command("/workspace", "show the workspace"),

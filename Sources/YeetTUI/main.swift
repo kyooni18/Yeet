@@ -205,6 +205,8 @@ var permissions: PermissionsDialog?
 var capabilities: CapabilitiesDialog?
 /// The Reasoning dialog that `/reasoning` and the Settings row open. It takes the keys above Settings.
 var reasoning: ReasoningDialog?
+/// The Goal dialog a bare `/goal` opens.
+var goalDialog: GoalDialog?
 /// The read-only info dialog that `/help`, `/status` and `/workspace` open. It takes the keys above the other dialogs.
 var info: InfoDialog?
 /// The searchable Model dialog opened by /model and Settings.
@@ -913,31 +915,46 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
 }
 
 /// Goal mode for the next new conversation, set by `/goal` before any session is open.
-var goalForNewSession = false
+var goalForNewSession: GoalDialog.Mode = .off
 
-/// Runs `/goal [on|off|toggle|status]` for the shown session, or for the next new conversation, and returns the notice.
-@MainActor func goalNotice(_ argument: String) async -> String {
-    let id = session?.sessionID
-    let current: Bool
-    if let id { current = (try? await store.goalMode(id)) ?? false } else { current = goalForNewSession }
-    let wanted: Bool
-    switch argument.lowercased() {
-    case "", "status":
-        return current
-            ? "Goal is on: each reply is checked by a strict judge, and work continues until it accepts. /goal off stops it."
-            : "Goal is off. /goal on keeps working until a strict judge accepts the result."
-    case "on": wanted = true
-    case "off": wanted = false
-    case "toggle": wanted = !current
-    default: return "Usage: /goal [on|off|toggle|status]"
-    }
-    if let id {
-        do { try await store.setGoalMode(id, enabled: wanted) } catch { return String(describing: error) }
+/// The Goal mode of the shown session, or of the next new conversation.
+@MainActor func currentGoalMode() async -> GoalDialog.Mode {
+    guard let id = session?.sessionID else { return goalForNewSession }
+    guard (try? await store.goalMode(id)) == true else { return .off }
+    return (try? await store.load(id).autonomyMode) == .infinite ? .infinite : .on
+}
+
+/// Saves Goal mode for the shown session, or for the next new conversation, and returns the notice.
+@MainActor func applyGoal(_ mode: GoalDialog.Mode) async throws -> String {
+    if let id = session?.sessionID {
+        try await runner.setGoal(id, enabled: mode != .off, infinite: mode == .infinite)
     } else {
-        goalForNewSession = wanted
+        goalForNewSession = mode
     }
-    session?.setGoal(wanted)
-    return wanted ? "Goal is on. The next reply keeps going until a strict judge accepts it." : "Goal is off."
+    session?.setGoal(mode != .off)
+    switch mode {
+    case .off: return "Goal: OFF"
+    case .on: return "Goal: ON. The next reply keeps going until a strict judge accepts it."
+    case .infinite: return "Goal: INFINITE. The next reply keeps going, past blockers, until a strict judge accepts it."
+    }
+}
+
+/// Runs `/goal [on|off|infinite|toggle|status]` and returns the notice. A bare `/goal` opens the dialog instead.
+@MainActor func goalNotice(_ argument: String) async -> String? {
+    let current = await currentGoalMode()
+    let mode: GoalDialog.Mode
+    switch argument.lowercased() {
+    case "":
+        goalDialog = GoalDialog(current: current)
+        return nil
+    case "status": return "Goal: \(current.rawValue.uppercased())"
+    case "on", "enable": mode = .on
+    case "off", "disable": mode = .off
+    case "infinite": mode = .infinite
+    case "toggle": mode = current == .off ? .on : .off
+    default: return "Usage: /goal [on|off|infinite|toggle|status]"
+    }
+    do { return try await applyGoal(mode) } catch { return String(describing: error) }
 }
 
 /// Starts a run for `prompt`, into session `id` when one is given, and returns the id it writes to. A refused start shows
@@ -948,10 +965,12 @@ var goalForNewSession = false
     let sink = mailbox
     do {
         // A new conversation takes the Goal mode `/goal` set on the welcome screen.
-        let started = try await runner.start(prompt, in: id, goalMode: id == nil && goalForNewSession ? true : nil) {
+        let fresh = id == nil && goalForNewSession != .off
+        let started = try await runner.start(prompt, in: id, goalMode: fresh ? true : nil,
+                                             infiniteGoal: goalForNewSession == .infinite) {
             sink.post($0, serial: serial)
         }
-        if id == nil { goalForNewSession = false }
+        if id == nil { goalForNewSession = .off }
         live.track(serial, sessionID: started)
         notice = nil
         return started
@@ -1086,12 +1105,13 @@ var goalForNewSession = false
     capabilities?.draw(into: &canvas)
     models?.draw(into: &canvas)
     reasoning?.draw(into: &canvas)
+    goalDialog?.draw(into: &canvas)
     info?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
     questionPrompt?.draw(into: &canvas)
     stopDialog?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || info != nil || permissionPrompt != nil || questionPrompt != nil || stopDialog != nil {
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || goalDialog != nil || info != nil || permissionPrompt != nil || questionPrompt != nil || stopDialog != nil {
         caret = nil
     }
     if let models, reasoning == nil, info == nil, permissionPrompt == nil, questionPrompt == nil {
@@ -1208,6 +1228,23 @@ var goalForNewSession = false
                 settings?.reload(await settingsSnapshot(), notice: message)
             } catch {
                 models?.fail("\(error)")
+            }
+        }
+        return .keep
+    }
+    if var open = goalDialog {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        goalDialog = open
+        switch outcome {
+        case .keep: break
+        case .close: goalDialog = nil
+        case .apply(let mode):
+            do {
+                notice = try await applyGoal(mode)
+                goalDialog = nil
+            } catch {
+                goalDialog?.fail("\(error)")
             }
         }
         return .keep

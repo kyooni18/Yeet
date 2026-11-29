@@ -71,7 +71,7 @@ public actor SessionRunner {
     /// run holds the slot or the session (possibly from another process), no model is configured, or the session cannot be
     /// loaded.
     /// `goalMode`, when given, sets the session's Goal mode before the run starts, so a new conversation can start as a goal.
-    public func start(_ prompt: String, in sessionID: String? = nil, goalMode: Bool? = nil,
+    public func start(_ prompt: String, in sessionID: String? = nil, goalMode: Bool? = nil, infiniteGoal: Bool = false,
                       onUpdate: @escaping @Sendable (RunUpdate) -> Void) async throws -> String {
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SessionRunnerError.emptyPrompt }
         guard let token = runs.admit(UUID().uuidString.lowercased()) else { throw SessionRunnerError.busy }
@@ -101,6 +101,7 @@ public actor SessionRunner {
                     workspaceRoot: workspace.path, model: model, workspaceId: workspaceId)
             }
             session.updatedAt = now
+            if let goalMode { session.autonomyMode = goalMode ? (infiniteGoal ? .infinite : .goal) : .manual }
             let userID = UUID().uuidString.lowercased()
             let conversationStart = session.conversation.count
             session.conversation.append(Self.entry("user", id: userID, [JSONMember("content", .string(prompt))]))
@@ -115,6 +116,22 @@ public actor SessionRunner {
             runs.release(token)
             throw error
         }
+    }
+
+    /// Sets a saved session's Goal flag and autonomy mode together (`/goal on|off|infinite`). Refused while a run holds the
+    /// session, since that run saves the session when it ends.
+    public func setGoal(_ sessionID: String, enabled: Bool, infinite: Bool) async throws {
+        guard let token = runs.admit(UUID().uuidString.lowercased()) else { throw SessionRunnerError.busy }
+        defer { runs.release(token) }
+        let claim = try await store.claimRun(sessionID, retrying: false)
+        defer { claim.release() }
+        var session = try await store.load(sessionID)
+        let mode: AutonomyMode = enabled ? (infinite ? .infinite : .goal) : .manual
+        if session.autonomyMode != mode {
+            session.autonomyMode = mode
+            try await store.save(session)
+        }
+        try await store.setGoalMode(sessionID, enabled: enabled)
     }
 
     /// Compacts a saved session now, as `/compact` asks, and returns the notice to show. Refused while a run holds the
@@ -171,6 +188,7 @@ public actor SessionRunner {
             // observations; until it accepts, the run goes on with its feedback, and two blocked verdicts pause it.
             var goal = (try? await store.goalMode(session.id)) == true
                 ? GoalRun(objective: session.messages.last(where: { $0.role == .user })?.text ?? "") : nil
+            let infinite = session.autonomyMode == .infinite
             var input = session.messages
             epochs: while true {
                 var finished: Harness.Result?
@@ -231,7 +249,8 @@ public actor SessionRunner {
                 finalText = nil
                 streamed = ""
                 roundText = ""
-                let (next, step) = try await harness.goalCheckpoint(run, history: result.messages, model: session.model)
+                let (next, step) = try await harness.goalCheckpoint(run, history: result.messages, model: session.model,
+                                                                 infinite: infinite)
                 goal = next
                 let notice: String
                 switch step {
