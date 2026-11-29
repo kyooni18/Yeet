@@ -99,6 +99,18 @@ enum BridgeStateBuilder {
          "model": .string(summary.model), "message_count": .int(summary.messageCount)]
     }
 
+    /// Rust `WorkspaceSummary`: one known workspace, as the catalog reports it.
+    static func workspaceSummary(_ summary: WorkspaceSummary) -> JSON {
+        ["id": .string(summary.id), "path": .string(summary.path), "display_name": .string(summary.displayName),
+         "updated_at": summary.updatedAt.map { JSON.string($0.rfc3339Text) } ?? .null,
+         "session_count": .int(summary.sessionCount), "is_current": .bool(summary.isCurrent)]
+    }
+
+    /// Rust `WorkspaceSessionGroup`: one workspace's sessions, newest first.
+    static func workspaceSessionGroup(_ group: WorkspaceSessionGroup) -> JSON {
+        ["workspace_id": .string(group.workspaceId), "sessions": .array(group.sessions.map(sessionSummary))]
+    }
+
     /// A stored conversation entry as Rust `ConversationEntry`: tool calls carry `index` and `callID`, and assistant turns
     /// `toolCalls`, as Rust writes them.
     static func normalizedEntry(_ value: JSONValue) -> JSON {

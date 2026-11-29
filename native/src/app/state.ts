@@ -204,6 +204,7 @@ export function navigateDestination(destination: string) {
 /** Run clock: one tick per second while work is running, read by `elapsed()`. */
 export const tick = State(0)
 let runStartedAt = 0
+let tickTimer: number | undefined
 
 function busyIn(snapshot: typeof remote.value): boolean {
   return snapshot.state.is_streaming || !!snapshot.conversation?.preparing || (snapshot.agents?.active_count ?? 0) > 0
@@ -219,19 +220,59 @@ const reasoningOnly = State(!!remote.value.conversation?.thinking)
 export function isWorking(): boolean { return busy.value }
 export function isThinking(): boolean { return reasoningOnly.value }
 
-export function elapsed(): string {
-  void tick.value // re-render the label each second, and only the label
-  if (!runStartedAt) return ''
-  const seconds = Math.max(0, Math.floor((Date.now() - runStartedAt) / 1000))
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+export function formatElapsed(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const secs = seconds % 60
+  if (hours > 0) return `${hours}h ${minutes}m ${String(secs).padStart(2, '0')}s`
+  if (minutes > 0) return `${minutes}m ${String(secs).padStart(2, '0')}s`
+  return `${secs}s`
 }
 
-window.setInterval(() => {
-  const working = isWorking()
-  if (working && !runStartedAt) runStartedAt = Date.now()
-  if (!working) runStartedAt = 0
-  if (working) tick.value += 1
-}, 1000)
+function clearRunTimer() {
+  if (tickTimer !== undefined) {
+    window.clearTimeout(tickTimer)
+    tickTimer = undefined
+  }
+}
+
+function scheduleRunTick() {
+  clearRunTimer()
+  if (!runStartedAt) return
+  const elapsedMs = Math.max(0, Date.now() - runStartedAt)
+  const delay = 1000 - (elapsedMs % 1000) + 10
+  tickTimer = window.setTimeout(() => {
+    if (!runStartedAt || !isWorking()) {
+      clearRunTimer()
+      return
+    }
+    tick.value += 1
+    scheduleRunTick()
+  }, delay)
+}
+
+function syncRunClock(working: boolean, reset = false) {
+  if (working) {
+    if (!runStartedAt || reset) {
+      runStartedAt = Date.now()
+      tick.value += 1
+      scheduleRunTick()
+    }
+  } else {
+    runStartedAt = 0
+    clearRunTimer()
+  }
+}
+
+export function elapsed(): string {
+  void tick.value // re-render the clock label each second, and only the label
+  if (!runStartedAt) return ''
+  const seconds = Math.max(0, Math.floor((Date.now() - runStartedAt) / 1000))
+  return formatElapsed(seconds)
+}
+
+syncRunClock(busy.value)
 
 
 export const connected = () => connection.value === 'connected'
@@ -472,9 +513,8 @@ const threadFacts = (snapshot: typeof remote.value) => {
   return {
     content: !!(view?.items.length || view?.streaming_text),
     replying: !!view?.streaming_text,
-    // The reply in progress, an active tool or reasoning row, or thinking already shows the work.
-    workingRow: !view?.thinking && (!!view?.preparing || !!(snapshot.state.is_streaming && !view?.streaming_text && !view?.items.some(item =>
-      item.type === 'activity' ? item.group.active || item.group.awaits_permission : item.type === 'reasoning' && item.trace.active))),
+    // Keep the working row mounted throughout the run instead of blinking across phases.
+    workingRow: !!(snapshot.state.is_streaming || view?.preparing),
     error: view?.error ?? '',
   }
 }
@@ -714,7 +754,10 @@ export function startRemote(onEditDraft: (text: string) => void) {
     currentSessions.value = snapshot.currentWorkspaceSessions
     activeAgents.value = snapshot.agents?.active_count ?? 0
     streaming.value = snapshot.state.is_streaming
-    busy.value = busyIn(snapshot)
+    const nextBusy = busyIn(snapshot)
+    const sessionChanged = previous.state.current_session_id !== snapshot.state.current_session_id
+    busy.value = nextBusy
+    syncRunClock(nextBusy, sessionChanged)
     newChat.value = newChatIn(snapshot)
     composerView.value = snapshot.composer
     const facts = threadFacts(snapshot)

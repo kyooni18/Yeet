@@ -75,7 +75,7 @@ extension SessionStore {
                 workingDirectory: session.workingDirectory.map { rebasePath($0, storedRoot: storedRoot, workspace: root) },
                 contextRoots: session.contextRoots.map { rebasePath($0, storedRoot: storedRoot, workspace: root) },
                 attachedHarnessCapabilities: session.attachedHarnessCapabilities,
-                disabledCapabilities: session.disabledCapabilities.filter { !ProjectCapabilities.isPermanentCore($0) },
+                disabledCapabilities: session.disabledCapabilities,
                 permissionGrants: session.permissionGrants)
             let changed: StoredSession? = reconciled ? session : nil
             return (view, changed)

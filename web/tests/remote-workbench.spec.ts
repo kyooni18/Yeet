@@ -189,3 +189,44 @@ test('working indicator is hollow and respects reduced motion', async ({ page })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await expect.poll(() => spinner.evaluate(el => getComputedStyle(el).rotate)).not.toBe('none')
 })
+
+test('working row shows Working... and elapsed clock without flickering across phases', async ({ page }) => {
+  await page.clock.install()
+  await page.goto('/')
+  await expect(page.getByText('Interface ready')).toBeVisible()
+
+  await emit(page, { is_streaming: true }, 2)
+  const working = page.locator('.working-status')
+  await expect(working).toBeVisible()
+  await expect(working.locator('.activity-spinner')).toBeVisible()
+  await expect(working.locator('.working-label')).toHaveText('Working...')
+  await expect(working.locator('.working-elapsed')).toContainText('0s')
+
+  await page.evaluate(() => {
+    const el = document.querySelector('.working-status') as HTMLElement & { __marker?: boolean }
+    const spin = document.querySelector('.working-status .activity-spinner') as HTMLElement & { __marker?: boolean }
+    el.__marker = true
+    spin.__marker = true
+  })
+
+  // Advance clock across minutes and hours while transitioning through tool and streaming phases.
+  await page.clock.runFor(65_000)
+  await expect(working.locator('.working-elapsed')).toContainText('1m 05s')
+  await emit(page, {
+    conversation: [{ id: 't1', kind: { type: 'toolCall', toolCall: { id: 't1', name: 'read_file', arguments: '{"path":"a.ts"}', status: 'running' } } }],
+    active_assistant_entry_id: 'a2',
+    active_assistant_text: 'Streaming reply...',
+  }, 3)
+  await page.clock.runFor(3_600_000)
+  await expect(working.locator('.working-elapsed')).toContainText('1h 1m 05s')
+
+  const preserved = await page.evaluate(() => {
+    const el = document.querySelector('.working-status') as (HTMLElement & { __marker?: boolean }) | null
+    const spin = document.querySelector('.working-status .activity-spinner') as (HTMLElement & { __marker?: boolean }) | null
+    return Boolean(el?.__marker && spin?.__marker)
+  })
+  expect(preserved).toBe(true)
+
+  await emit(page, { is_streaming: false, active_assistant_entry_id: null, active_assistant_text: '' }, 4)
+  await expect(working).toHaveCount(0)
+})

@@ -772,7 +772,6 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     guard let entry = CapabilitiesDialog.catalog.first(where: { $0.id == id }) else {
         return "Unknown capability: \(id)"
     }
-    if ProjectCapabilities.isPermanentCore(id) { return "\(entry.name) is always on." }
     do {
         _ = try applyCapabilities(id: id, enabled: enable)
         return "\(entry.name) is \(enable ? "on" : "off") for this project."

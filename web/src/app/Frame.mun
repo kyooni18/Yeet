@@ -82,6 +82,18 @@ struct WorkspaceChooser: View {
   }
 }
 
+function runElapsedLabel(): string {
+  const value = elapsed()
+  return value ? "· " + value : ""
+}
+
+struct RunClock: View {
+  var body: some View {
+    Text(runElapsedLabel())
+      .withProps({ className: "titlebar-run-elapsed" })
+  }
+}
+
 /** Window title bar: navigation toggle, location, run and connection state when they matter, inspector toggle. */
 export struct TitleBar: View {
   var body: some View {
@@ -112,7 +124,8 @@ export struct TitleBar: View {
         Button(action: { openPage("chat") }, label: {
           HStack(spacing: 6) {
             Spinner()
-            Text(["Working", elapsed()].filter(Boolean).join(" · ")).withProps({ className: "titlebar-run-label" })
+            Text("Working...").withProps({ className: "titlebar-run-label" })
+            RunClock()
           }
           .frame(minHeight: 28)
         })

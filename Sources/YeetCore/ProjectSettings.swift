@@ -64,15 +64,16 @@ public struct ProjectCapabilities: Equatable, Sendable {
     public var attached: [String]?
     public var disabled: [String] = []
 
-    /// Always enabled, so a disable for one of these is dropped.
-    public static func isPermanentCore(_ value: String) -> Bool {
-        ["builtin:file-read", "builtin:file-write", "builtin:workspace-search", "builtin:code-symbols", "builtin:shell"]
-            .contains(value)
-    }
-
-    /// The optional built-in capability that owns `tool`, as in Rust `tools/spec.rs`. Core-owned tools are left out.
+    /// The built-in capability that owns `tool`, as in Rust `tools/spec.rs`. The core file, search, symbol and shell tools
+    /// map to their capabilities too, so disabling one hides its tools. Tools no capability owns are always offered.
+    /// `skill_run_script` runs through the shell, so it follows `builtin:shell`.
     public static func capability(forTool tool: String) -> String? {
         switch tool {
+        case "read_file", "list_files": "builtin:file-read"
+        case "apply_file_edits": "builtin:file-write"
+        case "search_workspace": "builtin:workspace-search"
+        case "outline", "find_symbol": "builtin:code-symbols"
+        case "run_shell", "shell_job", "skill_run_script": "builtin:shell"
         case "memory_save", "memory_search", "memory_get", "memory_forget": "builtin:memory"
         case "computer_use", "computer_use_reset": "builtin:computer-use"
         case "read_document": "builtin:document-read"
@@ -83,7 +84,7 @@ public struct ProjectCapabilities: Equatable, Sendable {
 
     /// Whether `tool` may be offered and run with `disabled` capabilities, as Rust `ToolCatalog::tool_enabled`.
     public static func toolEnabled(_ tool: String, disabled: [String]) -> Bool {
-        guard let id = capability(forTool: tool), !isPermanentCore(id) else { return true }
+        guard let id = capability(forTool: tool) else { return true }
         return !disabled.contains(id)
     }
 
@@ -94,7 +95,7 @@ public struct ProjectCapabilities: Equatable, Sendable {
 
     mutating func normalize() {
         attached = attached.map { values in uniqueSorted(values.filter { !Self.isRetired($0) }) }
-        disabled = uniqueSorted(disabled.filter { !Self.isRetired($0) && !Self.isPermanentCore($0) })
+        disabled = uniqueSorted(disabled.filter { !Self.isRetired($0) })
     }
 }
 

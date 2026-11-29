@@ -7,7 +7,20 @@ import Testing
         let disabled = ["builtin:memory", "builtin:shell"]
         #expect(!ProjectCapabilities.toolEnabled("memory_save", disabled: disabled))
         #expect(ProjectCapabilities.toolEnabled("read_document", disabled: disabled))
-        #expect(ProjectCapabilities.toolEnabled("run_shell", disabled: disabled))
+        #expect(!ProjectCapabilities.toolEnabled("run_shell", disabled: disabled))
+        #expect(!ProjectCapabilities.toolEnabled("skill_run_script", disabled: disabled))
+        #expect(ProjectCapabilities.toolEnabled("read_file", disabled: disabled))
+    }
+
+    /// Each core built-in tool follows its own capability.
+    @Test func coreToolsFollowTheirCapabilities() {
+        #expect(!ProjectCapabilities.toolEnabled("read_file", disabled: ["builtin:file-read"]))
+        #expect(!ProjectCapabilities.toolEnabled("list_files", disabled: ["builtin:file-read"]))
+        #expect(!ProjectCapabilities.toolEnabled("apply_file_edits", disabled: ["builtin:file-write"]))
+        #expect(!ProjectCapabilities.toolEnabled("search_workspace", disabled: ["builtin:workspace-search"]))
+        #expect(!ProjectCapabilities.toolEnabled("find_symbol", disabled: ["builtin:code-symbols"]))
+        #expect(!ProjectCapabilities.toolEnabled("shell_job", disabled: ["builtin:shell"]))
+        #expect(ProjectCapabilities.toolEnabled("apply_file_edits", disabled: ["builtin:shell"]))
     }
 
     /// A new workspace writes exactly the bytes `serde_json::to_vec_pretty` writes for Rust's default settings.
@@ -54,7 +67,7 @@ import Testing
         try Data(legacy.utf8).write(to: store.settingsURL)
 
         let loaded = try store.load()
-        #expect(loaded.capabilities == ProjectCapabilities(attached: ["skill:example"], disabled: ["builtin:computer-use", "mcp:docs"]))
+        #expect(loaded.capabilities == ProjectCapabilities(attached: ["skill:example"], disabled: ["builtin:computer-use", "builtin:shell", "mcp:docs"]))
         #expect(!loaded.openaiFlex)
         #expect(loaded.web.backend == .builtin)
         #expect(Set(loaded.extra.keys) == ["customFeature"])
@@ -76,6 +89,7 @@ import Testing
             ],
             "disabled": [
               "builtin:computer-use",
+              "builtin:shell",
               "mcp:docs"
             ]
           },

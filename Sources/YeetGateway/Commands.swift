@@ -78,12 +78,16 @@ extension ClientRuntime {
             try await store.moveToWorkspace(try string("session_id"), to: URL(fileURLWithPath: try string("workspace_path")))
             await refreshSessions(publish: true)
         case "request_capabilities":
-            update { $0["available_capabilities"] = self.capabilityItems() }
+            let items = await capabilityItems()
+            update { $0["available_capabilities"] = items }
         case "toggle_capability":
             try toggleCapability(try string("id"))
-            update { $0["available_capabilities"] = self.capabilityItems() }
+            let items = await capabilityItems()
+            update { $0["available_capabilities"] = items }
         case "request_settings", "request_auth", "request_providers", "request_tasks", "request_sandbox", "request_web_search_status":
             refreshSettings()
+            let servers = await webSearchMCPServers()
+            update { $0["web_mcp_servers"] = .array(servers.map { .string($0) }) }
         case "set_open_ai_flex":
             let enabled = command["enabled"]?.bool ?? true
             try ProjectSettingsStore(workspaceRoot: workspace).saveOpenAIFlex(enabled)
@@ -213,12 +217,12 @@ extension ClientRuntime {
 
     // MARK: Capabilities
 
-    func capabilityItems() -> JSON {
+    func capabilityItems() async -> JSON {
         let disabled = (try? ProjectSettingsStore(workspaceRoot: workspace).load().capabilities.disabled) ?? []
         let attached = (try? ProjectSettingsStore(workspaceRoot: workspace).load().capabilities.attached) ?? nil
         var items: [JSON] = BuiltinCapabilities.catalog.map { entry in
             ["id": .string(entry.id), "kind": "builtin", "name": .string(entry.name), "description": .string(entry.detail),
-             "enabled": .bool(ProjectCapabilities.isPermanentCore(entry.id) || !disabled.contains(entry.id))]
+             "enabled": .bool(!disabled.contains(entry.id))]
         }
         let skills = (try? SkillRegistry.fromEnvironment(configDirectory: configDirectory, projectRoot: workspace).list()) ?? []
         items += skills.map { skill in
@@ -226,8 +230,36 @@ extension ClientRuntime {
             return ["id": .string(id), "kind": "skill", "name": .string(skill.name), "description": .string(skill.description),
                     "enabled": .bool(attached?.contains(id) ?? false)]
         }
+        // External MCP servers from mcp.json. They connect in the background, so a server not yet in the statuses reads as connecting.
+        let statuses = await harness.mcp.statuses
+        items += MCPConfigStore(configDirectory: configDirectory).load().map { server in
+            let id = "mcp:\(server.name)"
+            let status = statuses.first { $0.name == server.name }
+            let description: String
+            if let status, status.connected {
+                description = "Connected, \(status.toolCount) tools"
+            } else if let error = status?.error {
+                description = "Not connected: \(error)"
+            } else {
+                description = "Connecting"
+            }
+            return ["id": .string(id), "kind": "mcp", "name": .string(server.name), "description": .string(description),
+                    "enabled": .bool(!disabled.contains(id))]
+        }
         return .array(items)
     }
+
+    /// MCP servers that offer both `web_search` and `web_read`, read from the connected servers' tools.
+    func webSearchMCPServers() async -> [String] {
+        var toolsByServer: [String: Set<String>] = [:]
+        for entry in await harness.mcp.toolServers.values {
+            toolsByServer[entry.server, default: []].insert(entry.tool)
+        }
+        return toolsByServer.compactMap { server, names in
+            names.contains("web_search") && names.contains("web_read") ? server : nil
+        }.sorted()
+    }
+
 
     func toggleCapability(_ id: String) throws {
         let store = try ProjectSettingsStore(workspaceRoot: workspace)
@@ -237,7 +269,6 @@ extension ClientRuntime {
             if attached.contains(id) { attached.removeAll { $0 == id } } else { attached.append(id) }
             try store.saveCapabilities(attached: attached, disabled: saved.disabled)
         } else {
-            guard !ProjectCapabilities.isPermanentCore(id) else { throw CommandError("\(id) is always on") }
             var disabled = saved.disabled
             if disabled.contains(id) { disabled.removeAll { $0 == id } } else { disabled.append(id) }
             try store.saveCapabilities(attached: saved.attached, disabled: disabled)

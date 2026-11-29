@@ -328,16 +328,36 @@ struct Item: View {
   }
 }
 
-/** Working status in the TUI's shape: `/ label · 18s`. */
+function workingElapsedLabel(): string {
+  const value = elapsed()
+  return value ? "· " + value : ""
+}
+
+/** Isolated 1s run clock so only the elapsed digits update each second, never the spinner. */
+struct WorkingClock: View {
+  var body: some View {
+    Text(workingElapsedLabel())
+      .fontSize(13)
+      .foregroundStyle(color.faint)
+      .style({ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" })
+      .withProps({ className: "working-elapsed" })
+  }
+}
+
+/** Working status: steady spinner, "Working..." label, and elapsed time since start. */
 struct Working: View {
   var body: some View {
     HStack(spacing: 8) {
       Spinner()
-      Text([conversationView.value?.preparing_label || "Working", elapsed()].filter(Boolean).join(" · "))
+      Text("Working...")
         .fontSize(13)
         .foregroundStyle(color.faint)
+        .style({ whiteSpace: "nowrap" })
+        .withProps({ className: "working-label" })
+      WorkingClock()
       Spacer()
     }
+    .withProps({ className: "working-status" })
     .transition(Transition.opacity.animation(snappy))
   }
 }

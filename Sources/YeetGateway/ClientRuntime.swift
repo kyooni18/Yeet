@@ -325,18 +325,16 @@ public actor ClientRuntime {
     }
 
     func refreshSessions(publish: Bool) async {
-        let summaries = (try? await store.list(workspace: workspace)) ?? []
-        let sessions = summaries.map(BridgeStateBuilder.sessionSummary)
-        let workspaceID = (try? SessionWorkspace.ensureId(at: workspace)) ?? workspace.path
-        let known: JSON = [[
-            "id": .string(workspaceID), "path": .string(workspace.path), "display_name": .string(workspace.lastPathComponent),
-            "updated_at": summaries.map(\.updatedAt).max().map { .string($0.rfc3339Text) } ?? .null,
-            "session_count": .int(summaries.count), "is_current": true,
-        ]]
+        // The catalog covers every workspace the store knows, not only this one. Listing just this workspace hid the rest.
+        let catalog = try? await store.listWorkspaceCatalog(current: workspace)
+        let workspaces = catalog?.workspaces ?? []
+        let groups = catalog?.sessionGroups ?? []
+        let currentID = workspaces.first { $0.isCurrent }?.id
+        let currentSessions = groups.first { $0.workspaceId == currentID }?.sessions ?? []
         let change: (inout JSON) -> Void = {
-            $0["saved_sessions"] = .array(sessions)
-            $0["known_workspaces"] = known
-            $0["workspace_session_groups"] = [["workspace_id": .string(workspaceID), "sessions": .array(sessions)]]
+            $0["saved_sessions"] = .array(currentSessions.map(BridgeStateBuilder.sessionSummary))
+            $0["known_workspaces"] = .array(workspaces.map(BridgeStateBuilder.workspaceSummary))
+            $0["workspace_session_groups"] = .array(groups.map(BridgeStateBuilder.workspaceSessionGroup))
         }
         if publish { update(change) } else { change(&state) }
     }

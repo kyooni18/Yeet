@@ -2,7 +2,7 @@ import Foundation
 import YeetCore
 
 /// The Capabilities dialog that `/capabilities` and the Settings row open over the current tab. It lists the built-in
-/// capabilities of the Rust catalog, then the skills. The core ones are always on; the optional ones toggle on and off, and a
+/// capabilities of the Rust catalog, then the skills. Each one toggles on and off, and a
 /// skill toggles between lazy (found on demand) and attached (its instructions sent every turn). It does not write anything:
 /// Enter returns `Outcome.toggle` for the caller to save into the project settings, then reloads the dialog.
 public struct CapabilitiesDialog: Equatable, Sendable {
@@ -20,8 +20,6 @@ public struct CapabilitiesDialog: Equatable, Sendable {
         public let id: String
         public let name: String
         public let detail: String
-        /// Core capabilities are always on, so they cannot be toggled.
-        public let isCore: Bool
         /// On for a built-in; attached for a skill.
         public let enabled: Bool
         public var isSkill: Bool { id.hasPrefix("skill:") }
@@ -60,13 +58,10 @@ public struct CapabilitiesDialog: Equatable, Sendable {
 
     static func items(disabled: [String], attached: [String], skills: [(name: String, description: String)]) -> [Item] {
         let builtins = catalog.map { entry in
-            let isCore = ProjectCapabilities.isPermanentCore(entry.id)
-            return Item(
-                id: entry.id, name: entry.name, detail: entry.detail, isCore: isCore,
-                enabled: isCore || !disabled.contains(entry.id))
+            Item(id: entry.id, name: entry.name, detail: entry.detail, enabled: !disabled.contains(entry.id))
         }
         return builtins + skills.map { skill in
-            Item(id: "skill:\(skill.name)", name: skill.name, detail: skill.description, isCore: false,
+            Item(id: "skill:\(skill.name)", name: skill.name, detail: skill.description,
                  enabled: attached.contains("skill:\(skill.name)"))
         }
     }
@@ -82,7 +77,7 @@ public struct CapabilitiesDialog: Equatable, Sendable {
         notice = message
     }
 
-    /// Reads one key. The arrows move, Enter or Space toggles the highlighted optional row, and `r` asks for a fresh list.
+    /// Reads one key. The arrows move, Enter or Space toggles the highlighted row, and `r` asks for a fresh list.
     public mutating func handle(_ key: ScreenKey) -> Outcome {
         switch key {
         case .escape:
@@ -93,10 +88,6 @@ public struct CapabilitiesDialog: Equatable, Sendable {
             selected = min(selected + 1, items.count - 1)
         case .enter, .character(" "):
             let item = items[selected]
-            if item.isCore {
-                notice = "\(item.name) is always on."
-                return .keep
-            }
             notice = nil
             return .toggle(id: item.id, enabled: !item.enabled)
         case .character("r"):
@@ -136,8 +127,7 @@ public struct CapabilitiesDialog: Equatable, Sendable {
             }
             let marker = isSelected ? "▸ " : "  "
             let name = ScreenText.fit(item.name, 19).padding(toLength: 20, withPad: " ", startingAt: 0)
-            let state = item.isCore ? "always on"
-                : item.isSkill ? (item.enabled ? "attached" : "lazy") : (item.enabled ? "on" : "off")
+            let state = item.isSkill ? (item.enabled ? "attached" : "lazy") : (item.enabled ? "on" : "off")
             let line = marker + name + state.padding(toLength: 10, withPad: " ", startingAt: 0) + " · " + item.detail
             let style = isSelected ? ScreenLine.Style.selected : ScreenLine.Style.plain
             Self.write(line, row: row, column: contentX, width: contentWidth, style: style, into: &canvas)
