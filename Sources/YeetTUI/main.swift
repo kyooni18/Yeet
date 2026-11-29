@@ -872,6 +872,19 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         default: notice = "Usage: /permission [allow|deny]"
         }
         return true
+    case "/compact":
+        guard let id = session?.sessionID else {
+            notice = "Nothing to compact yet."
+            return true
+        }
+        do { notice = try await runner.compact(id) }
+        catch { notice = String(describing: error) }
+        if var shown = session, let stored = try? await store.load(id) {
+            shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                                turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
+            session = shown
+        }
+        return true
     case "/attach":
         notice = capabilityNotice(argument, enable: true)
         return true

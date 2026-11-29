@@ -115,6 +115,23 @@ public actor SessionRunner {
         }
     }
 
+    /// Compacts a saved session now, as `/compact` asks, and returns the notice to show. Refused while a run holds the
+    /// session. Nothing is written when there is too little conversation to compact.
+    public func compact(_ sessionID: String) async throws -> String {
+        guard let token = runs.admit(UUID().uuidString.lowercased()) else { throw SessionRunnerError.busy }
+        defer { runs.release(token) }
+        let claim = try await store.claimRun(sessionID, retrying: false)
+        defer { claim.release() }
+        var session = try await store.load(sessionID)
+        guard let checkpoint = try await harness.compactionCheckpoint(session.messages, model: session.model) else {
+            return "Nothing to compact yet."
+        }
+        session.conversation.append(Self.compactionEntry(checkpoint))
+        session.updatedAt = SessionTimestamp.now()
+        try await store.save(session)
+        return "Compacted earlier conversation (~\(checkpoint.beforeTokens) → ~\(checkpoint.afterTokens) tokens)."
+    }
+
     /// Streams the reply, saves it, and then settles the run. The slot is released before the settlement is reported, so a
     /// caller that starts a run on receiving it finds the slot free. The conversation already ends with the prompt, so its
     /// messages are the whole request.
@@ -128,6 +145,26 @@ public actor SessionRunner {
         var failure: String?
         var logFailure: String?
         do {
+            // A conversation over its budget is compacted before the turn, and the checkpoint is saved with the session,
+            // so later turns replay the summary instead of compacting the whole conversation again.
+            let model = session.model
+            if await harness.needsCompaction(session.messages, model: model) {
+                do {
+                    if let checkpoint = try await harness.compactionCheckpoint(session.messages, model: model) {
+                        session.conversation.append(Self.compactionEntry(checkpoint))
+                        onUpdate(.transcript(session.conversation))
+                        await logEvent("agent-compacted", session.id, token.id, [
+                            JSONMember("beforeTokens", .integer(Int64(checkpoint.beforeTokens))),
+                            JSONMember("afterTokens", .integer(Int64(checkpoint.afterTokens))),
+                        ], failure: &logFailure)
+                    }
+                } catch {
+                    // The run's own rollover still bounds the request, so a failed compaction does not fail the turn.
+                    await logEvent("agent-compaction-failed", session.id, token.id, [
+                        JSONMember("error", .string(String(describing: error))),
+                    ], failure: &logFailure)
+                }
+            }
             let events = await harness.run(session.messages, model: session.model)
             for try await event in events {
                 // A cancelled stream can end without throwing, so the flag is checked at every event.
@@ -254,6 +291,17 @@ public actor SessionRunner {
     }
 
     /// A conversation entry in the layout Rust writes: a random id, and a `kind` object tagged by `type`.
+    /// The system entry that holds a compaction checkpoint. `StoredSession.messages` replays from the latest one.
+    static func compactionEntry(_ checkpoint: Harness.CompactionCheckpoint) -> JSONValue {
+        entry("system", [
+            JSONMember("content", .string("Compacted earlier conversation (~\(checkpoint.beforeTokens) → ~\(checkpoint.afterTokens) tokens).")),
+            JSONMember("compaction", .object([
+                JSONMember("summary", .string(checkpoint.summary)),
+                JSONMember("keptMessages", .unsignedInteger(UInt64(checkpoint.keptMessages))),
+            ])),
+        ])
+    }
+
     private static func entry(_ type: String, id: String = UUID().uuidString.lowercased(), _ fields: [JSONMember]) -> JSONValue {
         .object([
             JSONMember("id", .string(id)),

@@ -360,8 +360,32 @@ public actor Harness {
         return "yeet-v2-" + Hashing.sha256(Data(json.utf8)).map { String(format: "%02x", $0) }.joined().prefix(48)
     }
 
+    /// A compaction a host can save: the summary, how many trailing messages it keeps verbatim, and the token estimates.
+    public struct CompactionCheckpoint: Equatable, Sendable {
+        public let summary: String
+        public let keptMessages: Int
+        public let beforeTokens: Int
+        public let afterTokens: Int
+    }
+
+    /// Whether `messages` have reached the point where a turn should compact them first: the proactive rollover
+    /// threshold for `model`'s context, or `compactAtTokens` when that is lower.
+    public func needsCompaction(_ messages: [Message], model: String) -> Bool {
+        let s = settings
+        let estimated = UInt64(Compaction.estimate(messages))
+        let rollover = ContextBudget.rollover(capacity: s.contextWindows[model], policy: s.context)
+        if estimated >= ContextBudget.proactiveThreshold(rolloverBudget: rollover) { return true }
+        return s.compactAtTokens.map { estimated > UInt64($0) } ?? false
+    }
+
+    /// Summarizes the messages before the kept tail, for a host to save as a checkpoint. Nil when nothing can be compacted.
+    public func compactionCheckpoint(_ messages: [Message], model: String? = nil) async throws -> CompactionCheckpoint? {
+        guard let c = try await compact(messages, model: model) else { return nil }
+        return CompactionCheckpoint(summary: c.summary, keptMessages: c.messages.count - 1, beforeTokens: c.before, afterTokens: c.after)
+    }
+
     /// Summarizes everything before the kept tail. Returns nil when there is nothing safe to compact.
-    public func compact(_ messages: [Message], model: String? = nil) async throws -> (messages: [Message], before: Int, after: Int)? {
+    public func compact(_ messages: [Message], model: String? = nil) async throws -> (messages: [Message], before: Int, after: Int, summary: String)? {
         let s = settings
         guard let target = s.compactModel ?? model ?? s.defaultModel else { throw HarnessError.noModel }
         guard let k = Compaction.splitIndex(messages, keepRecent: s.keepRecentTokens) else { return nil }
@@ -373,7 +397,7 @@ public actor Harness {
         record(r.usage, target)
         guard !r.text.isEmpty else { return nil }
         let out = [Message.user(Compaction.header + r.text)] + Array(messages[k...])
-        return (out, Compaction.estimate(messages), Compaction.estimate(out))
+        return (out, Compaction.estimate(messages), Compaction.estimate(out), r.text)
     }
 
     /// Detects tool-call markup written as plain text outside code fences. Such text never runs as a tool call.
