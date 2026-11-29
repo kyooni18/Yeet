@@ -30,6 +30,12 @@ public struct RunOutcome: Sendable, Equatable {
 }
 
 /// Why a run did not start. Nothing is written when a run is refused.
+/// A `/cd` or `/workspace` path that cannot be used. Its message is the notice text.
+public struct EnvironmentError: Error, CustomStringConvertible {
+    public let description: String
+    init(_ description: String) { self.description = description }
+}
+
 public enum SessionRunnerError: Error, CustomStringConvertible {
     case busy
     case emptyPrompt
@@ -140,6 +146,73 @@ public actor SessionRunner {
         return true
     }
 
+    /// A change `/cd` or `/workspace` makes to a session's environment.
+    public enum EnvironmentChange: Sendable {
+        case workingDirectory(String)
+        case addRoot(String)
+        case removeRoot(String)
+        case reset
+    }
+
+    /// The session's environment as `/workspace` reports it (Rust `session_environment_report`).
+    public func environmentReport(_ sessionID: String) async throws -> String {
+        let session = try await store.load(sessionID)
+        let roots = session.contextRoots.isEmpty ? "  (none)" : session.contextRoots.map { "  " + $0 }.joined(separator: "\n")
+        return "Primary workspace: \(workspace.path)\nSession cwd: \(session.workingDirectory ?? workspace.path)\nContext roots:\n\(roots)"
+    }
+
+    /// Changes a saved session's working directory or context roots, as Rust `set_working_directory` and `add_context_root`
+    /// do: a relative path resolves from the session's working directory, and a new working directory outside every root
+    /// becomes a root. Refused while a run holds the session. Returns the notice.
+    public func changeEnvironment(_ sessionID: String, _ change: EnvironmentChange) async throws -> String {
+        guard let token = runs.admit(UUID().uuidString.lowercased()) else { throw SessionRunnerError.busy }
+        defer { runs.release(token) }
+        let claim = try await store.claimRun(sessionID, retrying: false)
+        defer { claim.release() }
+        var session = try await store.load(sessionID)
+        let base = URL(fileURLWithPath: session.workingDirectory ?? workspace.path)
+        func resolve(_ path: String) throws -> URL {
+            let expanded = (path as NSString).expandingTildeInPath
+            let url = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : base.appendingPathComponent(expanded)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                throw EnvironmentError("Not a directory: \(url.path)")
+            }
+            return url.resolvingSymlinksInPath().standardizedFileURL
+        }
+        func covered(_ url: URL) -> Bool {
+            ([workspace.resolvingSymlinksInPath().path] + session.contextRoots).contains { url.path == $0 || url.path.hasPrefix($0 + "/") }
+        }
+        let notice: String
+        switch change {
+        case .workingDirectory(let path):
+            let url = try resolve(path)
+            if !covered(url) { session.contextRoots.append(url.path) }
+            session.workingDirectory = url.path
+            notice = "Session cwd: \(url.path)"
+        case .addRoot(let path):
+            let url = try resolve(path)
+            if !session.contextRoots.contains(url.path) { session.contextRoots.append(url.path) }
+            notice = "Added context root: \(url.path)"
+        case .removeRoot(let path):
+            let expanded = (path as NSString).expandingTildeInPath
+            let target = expanded.hasPrefix("/") ? expanded : base.appendingPathComponent(expanded).standardizedFileURL.path
+            let resolved = URL(fileURLWithPath: target).resolvingSymlinksInPath().path
+            guard let index = session.contextRoots.firstIndex(where: { $0 == target || $0 == resolved }) else {
+                return "Not a context root: \(path)"
+            }
+            let removed = session.contextRoots.remove(at: index)
+            if let cwd = session.workingDirectory, cwd == removed || cwd.hasPrefix(removed + "/") { session.workingDirectory = nil }
+            notice = "Removed context root: \(removed)"
+        case .reset:
+            session.workingDirectory = nil
+            session.contextRoots = []
+            notice = "Session cwd: \(workspace.path) (context roots cleared)"
+        }
+        try await store.save(session)
+        return notice
+    }
+
     /// Compacts a saved session now, as `/compact` asks, and returns the notice to show. Refused while a run holds the
     /// session. Nothing is written when there is too little conversation to compact.
     public func compact(_ sessionID: String) async throws -> String {
@@ -194,6 +267,7 @@ public actor SessionRunner {
             // observations; until it accepts, the run goes on with its feedback, and two blocked verdicts pause it.
             var goal = (try? await store.goalMode(session.id)) == true
                 ? GoalRun(objective: session.messages.last(where: { $0.role == .user })?.text ?? "") : nil
+            await harness.setSessionEnvironment(workingDirectory: session.workingDirectory, contextRoots: session.contextRoots)
             let infinite = session.autonomyMode == .infinite
             var input = session.messages
             if !images.isEmpty, let last = input.indices.last, input[last].role == .user {

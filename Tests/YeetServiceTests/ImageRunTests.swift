@@ -43,4 +43,31 @@ private struct CountingMedia: Provider {
         }
         #expect(replies == ["media:1", "media:0"])
     }
+
+    /// `/cd` outside the workspace makes that directory a context root, and reset clears both.
+    @Test func changingTheWorkingDirectoryAddsARoot() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        let other = root.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let harness = Harness(settings: .init())
+        await harness.register(CountingMedia(), as: "mock")
+        await harness.update { $0.defaultModel = "mock/m" }
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config", isDirectory: true))
+        let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
+        let (updates, continuation) = AsyncStream<RunUpdate>.makeStream()
+        let id = try await runner.start("hi") { continuation.yield($0) }
+        for await update in updates { if case .settled = update { break } }
+
+        _ = try await runner.changeEnvironment(id, .workingDirectory("../other"))
+        let changed = try await store.load(id)
+        let resolved = other.resolvingSymlinksInPath().path
+        #expect(changed.workingDirectory == resolved && changed.contextRoots == [resolved])
+        await #expect(throws: EnvironmentError.self) { try await runner.changeEnvironment(id, .workingDirectory("missing")) }
+        _ = try await runner.changeEnvironment(id, .reset)
+        let reset = try await store.load(id)
+        #expect(reset.workingDirectory == nil && reset.contextRoots.isEmpty)
+    }
 }

@@ -123,6 +123,8 @@ public actor Harness {
     var skillActivations: SkillActivations?
     /// Asks the user about outside-workspace paths and restricted commands from the built-in tools; the interface answers `pending`.
     public nonisolated let permissions = PermissionBroker()
+    /// The running session's working directory and context roots, which the built-in tools read (see `useBuiltinTools`).
+    public nonisolated let environment = SessionEnvironment()
     /// Holds the questions `ask_user` puts to the user; the interface answers `pending` (see `useUserQuestions`).
     public nonisolated let questions = UserQuestionBroker()
     /// Cumulative usage of every model call made through this harness (including compaction calls).

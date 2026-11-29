@@ -2,8 +2,37 @@ import Foundation
 import GenericAI
 
 /// Where built-in tools may operate and how shell commands are confined.
+/// A session's working directory and extra context roots (Rust `session_environment`), shared by the built-in tools and
+/// read on every call. The host sets it from the session before each run.
+public final class SessionEnvironment: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cwd: URL?
+    private var roots: [URL] = []
+
+    public init() {}
+
+    public var workingDirectory: URL? { lock.lock(); defer { lock.unlock() }; return cwd }
+    public var contextRoots: [URL] { lock.lock(); defer { lock.unlock() }; return roots }
+
+    public func set(workingDirectory: String?, contextRoots: [String]) {
+        lock.lock(); defer { lock.unlock() }
+        cwd = workingDirectory.map { Workspace.canonical(URL(fileURLWithPath: $0)) }
+        roots = contextRoots.map { Workspace.canonical(URL(fileURLWithPath: $0)) }
+    }
+}
+
 public struct Workspace: Sendable {
     public var root: URL
+    /// The session's working directory and extra roots. Relative paths resolve from its working directory, and paths in
+    /// its roots are used without asking, as paths in the workspace are.
+    public var environment: SessionEnvironment?
+    /// Where relative paths and the shell start: the session's working directory, or the root.
+    var base: URL { environment?.workingDirectory ?? root }
+    /// The workspace root followed by the session's context roots.
+    var accessRoots: [URL] { [root] + (environment?.contextRoots ?? []).filter { $0.path != root.path } }
+    func isAccessible(_ url: URL) -> Bool {
+        accessRoots.contains { PathRules.isInside(url.path, root: $0.path, style: PathRules.native) }
+    }
     /// false ⇒ write/edit tools are not offered and the shell sandbox is read-only.
     public var allowWrites = true
     /// Run shell commands under macOS Seatbelt: writes only inside the workspace (+tmp), `.git`/`.yeet` read-only, no network.
@@ -49,7 +78,7 @@ public struct Workspace: Sendable {
     /// Resolves a model-supplied path (absolute or workspace-relative); symlinks are resolved so they cannot escape.
     func resolve(_ path: String, forWrite: Bool = false) throws -> URL {
         let url = resolvedLocation(path)
-        guard PathRules.isInside(url.path, root: root.path, style: PathRules.native) else { throw Denied(description: "Path escapes workspace root: \(path)") }
+        guard isAccessible(url) else { throw Denied(description: "Path escapes workspace root: \(path)") }
         try checkWritable(url, path: path, forWrite: forWrite)
         return url
     }
@@ -58,7 +87,7 @@ public struct Workspace: Sendable {
     /// outside-context access. An unlimited or auto-approving sandbox policy allows it without asking.
     func resolveAccess(_ path: String, forWrite: Bool = false, reason: String = "The model requested access outside the workspace.") async throws -> URL {
         let url = resolvedLocation(path)
-        if PathRules.isInside(url.path, root: root.path, style: PathRules.native) {
+        if isAccessible(url) {
             try checkWritable(url, path: path, forWrite: forWrite)
             return url
         }
@@ -74,7 +103,7 @@ public struct Workspace: Sendable {
 
     /// The path as the filesystem names it, with symlinks resolved on the existing part; no containment check.
     private func resolvedLocation(_ path: String) -> URL {
-        let raw = PathRules.isAbsolute(path, style: PathRules.native) ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
+        let raw = PathRules.isAbsolute(path, style: PathRules.native) ? URL(fileURLWithPath: path) : base.appendingPathComponent(path)
         var existing = raw.standardizedFileURL
         var tail: [String] = []
         while !FileManager.default.fileExists(atPath: existing.path), existing.path != "/" {
@@ -126,12 +155,12 @@ public enum BuiltinTools {
         p.append("(allow file-read-metadata file-test-existence (path-ancestors \"\(sp)\"))")
         p.append("(allow file-read* file-write* file-test-existence (subpath \"\(sp)\"))")
         let root = e(ws.root.path)
-        p.append("(allow file-read-metadata file-test-existence (path-ancestors \"\(root)\"))")
+for extra in ws.accessRoots { p.append("(allow file-read-metadata file-test-existence (path-ancestors \"\(e(extra.path))\"))") }
         // The policy's workspace access: `none` reads and writes nothing, `all` the whole root, `paths` only those paths.
         let scopes: [String]
         switch read {
         case .none: scopes = []
-        case .all: scopes = [root]
+        case .all: scopes = ws.accessRoots.map { e($0.path) }
         case .paths(let paths): scopes = paths.sorted().map { e(ws.root.appendingPathComponent($0).path) }
         }
         for scope in scopes {
@@ -163,7 +192,7 @@ public enum BuiltinTools {
             else if r == "/opt/homebrew" || r == "/usr/local" { path += [r + "/bin", r + "/sbin"] }
         }
         var e = ["HOME": scratch.path, "TMPDIR": scratch.path + "/", "PATH": path.joined(separator: Platform.pathListSeparator), "LANG": "en_US.UTF-8",
-                 "TERM": "dumb", "YEET_SANDBOX": "1", "PWD": (cwd ?? ws.root).path]
+                 "TERM": "dumb", "YEET_SANDBOX": "1", "PWD": (cwd ?? ws.base).path]
         for (k, d) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] where FileManager.default.fileExists(atPath: NSHomeDirectory() + "/" + d) {
             e[k] = NSHomeDirectory() + "/" + d
         }
@@ -206,6 +235,7 @@ extension Harness {
         shellJobs?.shutdown()
         var workspace = workspace
         workspace.permissions = workspace.permissions ?? permissions
+        workspace.environment = workspace.environment ?? environment
         let jobs = ShellJobs(workspace: workspace)
         shellJobs = jobs
         let built = BuiltinTools.all(workspace, jobs: jobs)
@@ -213,4 +243,12 @@ extension Harness {
         tools = tools.filter { !names.contains($0.name) } + built
     }
     public func shutdownShellJobs() { shellJobs?.shutdown() }
+
+    /// Points the built-in tools at a session's working directory and context roots. A change also resets the directory the
+    /// shell kept from earlier commands, so the next command starts in the new working directory.
+    public func setSessionEnvironment(workingDirectory: String?, contextRoots: [String]) {
+        let before = (environment.workingDirectory, environment.contextRoots)
+        environment.set(workingDirectory: workingDirectory, contextRoots: contextRoots)
+        if before.0 != environment.workingDirectory || before.1 != environment.contextRoots { shellJobs?.setCwd(nil) }
+    }
 }

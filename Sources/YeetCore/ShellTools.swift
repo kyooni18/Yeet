@@ -86,7 +86,7 @@ extension BuiltinTools {
             // Working directory + leading-cd rewrite.
             var cwd: URL
             if let wd = a["workingDirectory"]?.string { cwd = try await ws.resolveAccess(wd, reason: "The model wants to run a command in \(wd), which is outside the workspace.") }
-            else { cwd = jobs.shellCwd ?? ws.root }
+            else { cwd = jobs.shellCwd ?? ws.base }
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: cwd.path, isDirectory: &isDir), isDir.boolValue else { throw err("Invalid shell working directory: \(cwd.path)") }
             var cdNote: String?
@@ -130,7 +130,7 @@ extension BuiltinTools {
             }
             if let ex = d["exitCode"] as? Int, ex == 1, (d["stdout"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                (d["stderr"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, ShellPolicy.isSearchCommand(command) { d["noMatches"] = true }
-            d["waitOutcome"] = "finished"; d["workingDirectory"] = cwd.path; d["shellCwd"] = (jobs.shellCwd ?? ws.root).path
+            d["waitOutcome"] = "finished"; d["workingDirectory"] = cwd.path; d["shellCwd"] = (jobs.shellCwd ?? ws.base).path
             if let note { d["cwdNote"] = note }
             if let cdNote { d["cdNote"] = cdNote }
             return result(d)

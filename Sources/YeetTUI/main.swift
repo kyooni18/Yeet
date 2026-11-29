@@ -682,11 +682,19 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
 }
 
 /// The workspace a change command cannot make from the TUI: the tools are fixed to the directory yeet started in.
-let workspaceChangeNotice = "Changing the workspace is not available in the TUI; start yeet in that directory."
+/// The shown session's environment for the Workspace dialog, or the primary workspace when no session is open.
+@MainActor func workspaceLines() async -> [String] {
+    guard let id = session?.sessionID, let report = try? await runner.environmentReport(id) else {
+        return ["Primary workspace: \(shownWorkspace.path)", "Session cwd: \(shownWorkspace.path)", "Context roots:", "  (none)",
+                "Start a conversation to change its working directory or context roots."]
+    }
+    return report.components(separatedBy: "\n")
+}
 
-/// The lines `/workspace` and `/cd` without a change show.
-@MainActor func workspaceLines() -> [String] {
-    ["Workspace: \(shownWorkspace.path)", "Context roots: none", workspaceChangeNotice]
+/// Runs `/cd PATH` or `/workspace cd|set|add|remove|reset ...` for the shown session and returns the notice.
+@MainActor func environmentNotice(_ change: SessionRunner.EnvironmentChange) async -> String {
+    guard let id = session?.sessionID else { return "Start a conversation first; the working directory belongs to a session." }
+    do { return try await runner.changeEnvironment(id, change) } catch { return String(describing: error) }
 }
 
 /// The context window of `model` for display: a manual override, the automatic length, or unknown. Matches `yeet model context`.
@@ -851,17 +859,33 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     case "/status":
         info = InfoDialog(title: "Status", lines: statusLines())
     case "/workspace":
-        guard argument.isEmpty || argument == "list" || argument == "show" else {
-            notice = workspaceChangeNotice
+        let words = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
+        let path = words.count > 1 ? words[1].trimmingCharacters(in: .whitespaces) : ""
+        switch words.first ?? "" {
+        case "", "list", "show":
+            info = InfoDialog(title: "Workspace", lines: await workspaceLines())
+        case "cd", "set":
+            notice = path.isEmpty ? "Usage: /workspace cd PATH" : await environmentNotice(.workingDirectory(path))
+            return true
+        case "add":
+            notice = path.isEmpty ? "Usage: /workspace add PATH" : await environmentNotice(.addRoot(path))
+            return true
+        case "remove":
+            notice = path.isEmpty ? "Usage: /workspace remove PATH" : await environmentNotice(.removeRoot(path))
+            return true
+        case "reset":
+            notice = await environmentNotice(.reset)
+            return true
+        default:
+            notice = "Usage: /workspace [show|cd|add|remove|reset] PATH"
             return true
         }
-        info = InfoDialog(title: "Workspace", lines: workspaceLines())
     case "/cd":
         guard argument.isEmpty else {
-            notice = workspaceChangeNotice
+            notice = await environmentNotice(.workingDirectory(argument))
             return true
         }
-        info = InfoDialog(title: "Workspace", lines: workspaceLines())
+        info = InfoDialog(title: "Workspace", lines: await workspaceLines())
     case "/context":
         notice = contextNotice(argument)
         return true
