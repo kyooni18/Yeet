@@ -53,5 +53,9 @@ private final class GoalScript: Provider, @unchecked Sendable {
         }
         #expect(texts == ["add tests", "worked", "Goal checkpoint 1: write tests", "worked", "Goal met: strict judge accepted: tests pass"])
         #expect(try await store.goalMode(id) == false)
+        // The job is saved with the session; a later goal prompt to a finished job starts fresh.
+        let saved = try #require(await store.goalJob(id))
+        #expect(saved.epoch == 2)
+        #expect(GoalRun.start(previous: saved, input: "next").epoch == 0)
     }
 }

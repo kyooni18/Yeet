@@ -265,8 +265,13 @@ public actor SessionRunner {
             }
             // Goal mode (Rust `goal_mode`): each finished reply is a checkpoint. A strict judge reads the run's tool
             // observations; until it accepts, the run goes on with its feedback, and two blocked verdicts pause it.
-            var goal = (try? await store.goalMode(session.id)) == true
-                ? GoalRun(objective: session.messages.last(where: { $0.role == .user })?.text ?? "") : nil
+            // The job resumes across runs: a new prompt to a live goal amends it instead of starting over.
+            var goal: GoalRun? = nil
+            if (try? await store.goalMode(session.id)) == true {
+                let prompt = session.messages.last(where: { $0.role == .user })?.text ?? ""
+                goal = GoalRun.start(previous: await store.goalJob(session.id), input: prompt)
+                try? await store.saveGoalJob(session.id, goal!)
+            }
             await harness.setSessionEnvironment(workingDirectory: session.workingDirectory, contextRoots: session.contextRoots)
             let infinite = session.autonomyMode == .infinite
             var input = session.messages
@@ -301,6 +306,7 @@ public actor SessionRunner {
                         await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
                                        failure: &logFailure)
                     case .toolResult(let result):
+                        if !result.isError { goal?.recordProgress() }
                         if let activity = toolCalls.removeValue(forKey: result.callID) {
                             session.conversation[activity.index] = activity.entry(
                                 status: result.isError ? "failed" : "completed", output: result.text)
@@ -338,21 +344,27 @@ public actor SessionRunner {
                 let notice: String
                 switch step {
                 case .done(let text), .paused(let text): notice = text
-                case .proceed(let text, _): notice = text
+                case .proceed(let text, _, _): notice = text
                 }
                 session.conversation.append(Self.entry("system", [JSONMember("content", .string(notice))]))
                 onUpdate(.transcript(session.conversation))
                 await logEvent("agent-goal-checkpoint", session.id, token.id, [
                     JSONMember("epoch", .unsignedInteger(next.epoch)), JSONMember("notice", .string(notice)),
                 ], failure: &logFailure)
-                guard case .proceed(_, let instruction) = step else {
+                try? await store.saveGoalJob(session.id, next)
+                guard case .proceed(_, let instruction, let recover) = step else {
                     if case .done = step { try? await store.setGoalMode(session.id, enabled: false) }
                     break epochs
                 }
                 try await Task.sleep(for: .seconds(1))
                 let stillOn = (try? await store.goalMode(session.id)) == true
                 if token.isCancelled || !stillOn { break epochs }
-                input = result.messages + [.user(instruction)]
+                var history = result.messages
+                // A stalled goal starts over from a compacted window (Rust requests a rollover on recovery).
+                if recover, let compacted = try? await harness.compact(history, model: session.model) {
+                    history = compacted.messages
+                }
+                input = history + [.user(instruction)]
             }
         } catch {
             failure = String(describing: error)
