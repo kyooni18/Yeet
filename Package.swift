@@ -9,6 +9,10 @@ let cursesBackend = "wincon"
 let cursesBackend = "vt"
 #endif
 
+// Yeet Remote (`yeet remote`: HTTP + WebSocket server, swift-nio) is built in by default.
+// `YEET_WITHOUT_REMOTE=1 swift build` leaves it out; `yeet gateway` and the CLI are unaffected.
+let withRemote = Context.environment["YEET_WITHOUT_REMOTE"].map { $0.isEmpty || $0 == "0" } ?? true
+
 let package = Package(
     name: "YeetCore",
     platforms: [.macOS(.v13), .iOS(.v16)],
@@ -19,7 +23,7 @@ let package = Package(
         .executable(name: "yeet", targets: ["YeetTUI"]),
     ],
     dependencies: [
-        .package(path: "../GenericAI"),
+        .package(url: "https://github.com/kyooni18/GenericAI.git", from: "0.1.0"),
         // CryptoKit is Apple-only; swift-crypto supplies the same SHA-256 API on Linux and Windows.
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
@@ -62,7 +66,12 @@ let package = Package(
         ),
         // The screens' state and lines, free of terminal calls so they can be tested.
         .target(name: "YeetTUIScreens", dependencies: ["YeetCore"]),
-        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore", "YeetService", "YeetRemote", .product(name: "GenericAI", package: "GenericAI")]),
+        .executableTarget(
+            name: "YeetTUI",
+            dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore", "YeetService", "YeetGateway", .product(name: "GenericAI", package: "GenericAI")]
+                + (withRemote ? ["YeetRemote"] : []),
+            swiftSettings: withRemote ? [.define("YEET_REMOTE")] : []
+        ),
         .target(name: "YeetCore", dependencies: [
             .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),

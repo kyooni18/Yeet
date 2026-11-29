@@ -1,5 +1,6 @@
 target/
 .build/
+.build-*/
 .swiftpm/
 RuntimeSource/node_modules/
 RuntimeSource/dist/

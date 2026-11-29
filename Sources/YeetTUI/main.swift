@@ -2,7 +2,10 @@ import CYeetTUI
 import Foundation
 import GenericAI
 import YeetCore
+import YeetGateway
+#if YEET_REMOTE
 import YeetRemote
+#endif
 import YeetService
 import YeetTUIScreens
 
@@ -12,7 +15,12 @@ if let command = CommandLine.arguments.dropFirst().first {
     let rest = Array(CommandLine.arguments.dropFirst(2))
     do {
         switch command {
-        case "remote", "--remote": try await YeetHost.remote(rest)
+        case "remote", "--remote":
+            #if YEET_REMOTE
+            try await YeetHost.remote(rest)
+            #else
+            FileHandle.standardError.write(Data("yeet: this build does not include Yeet Remote\n".utf8)); exit(2)
+            #endif
         case "gateway": try await YeetHost.stdio()
         case "kill": YeetKill.run(rest).forEach { print($0) }
         default:
