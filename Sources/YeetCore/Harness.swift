@@ -119,6 +119,8 @@ public actor Harness {
     public private(set) var settingsError: Error?
     /// Registry of shell jobs started by the built-in `run_shell` tool (set by `useBuiltinTools`).
     public internal(set) var shellJobs: ShellJobs?
+    /// Activated skills, shared by the skill capability tools and `$skill` prompts (set by `useSkillCapabilities`).
+    var skillActivations: SkillActivations?
     /// Asks the user about outside-workspace paths and restricted commands from the built-in tools; the interface answers `pending`.
     public nonisolated let permissions = PermissionBroker()
     /// Holds the questions `ask_user` puts to the user; the interface answers `pending` (see `useUserQuestions`).
@@ -465,7 +467,14 @@ public actor Harness {
         let enabled = { (tool: Tool) in ProjectCapabilities.toolEnabled(tool.name, disabled: disabled) }
         var built = Toolbox(tools.filter(enabled)); built.add(extra.filter(enabled))
         let box = built
-        let sys = system ?? s.systemPrompt
+        var sys = system ?? s.systemPrompt
+        // Rust `turn_setup`: a prompt starting with `$name` activates that skill explicitly and adds its instructions.
+        if let skills = skillActivations, let last = input.last(where: { $0.role == .user }),
+           let skill = SkillActivations.explicitName(last.text ?? "") {
+            let instructions = try skills.activateExplicit(skill)
+            let note = "User-invoked Skill: \(skill)\n\(instructions)\nUse its attached support tools only as needed; normal sandbox/approval rules apply."
+            sys = [sys, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
         var messages = input.filter { $0.role != .system }
         var usage = Usage.zero
         var finish: FinishReason = .stop

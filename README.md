@@ -50,3 +50,4 @@ All of these are also readable from `config.json` (`promptCache`, `compactAtToke
 
 - `/capabilities` toggles optional built-in capabilities (Memory, Computer Use, Document Read, Data Analysis) for the project. A disabled capability's tools are no longer offered to the model from the next turn.
 - The model finds and activates skills (project `.yeet/skills`, the user's skills folder, and `YEET_BUNDLED_SKILLS_DIR`/`YEET_CODEX_SKILLS`) with `find_capabilities` and `activate_capability`, then reads their supporting files with `skill_read_file`. A skill listed as `skill:<name>` in the project's disabled capabilities, or marked explicit-only, is not offered.
+- Start a prompt with `$<skill-name>` to invoke a skill yourself: its instructions join that turn's system prompt, including skills marked explicit-only. An activated skill with a `scripts/` folder can run those helpers through `skill_run_script`, which goes through `run_shell`'s sandbox and approval rules.
