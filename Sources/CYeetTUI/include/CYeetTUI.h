@@ -12,6 +12,10 @@ int yeet_tui_start(void);
 /* Restores the terminal. Call once after `yeet_tui_start` returned 0. */
 void yeet_tui_stop(void);
 
+/* Starts `path` as a new process with `argv` and the current environment, with `notify_fd` as its descriptor 3. Returns the
+ * child's pid, or -1 on failure. The launcher uses this instead of fork, which is unsafe once the process has threads. */
+int yeet_tui_spawn_child(const char *path, char *const argv[], int notify_fd);
+
 int yeet_tui_rows(void);
 int yeet_tui_cols(void);
 

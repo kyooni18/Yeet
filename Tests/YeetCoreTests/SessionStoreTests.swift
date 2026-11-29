@@ -78,6 +78,43 @@ struct SessionStoreTests {
         }
     }
 
+    /// A run claims its session across processes. A second claim is refused while the first holds it, and releasing the
+    /// first lets the next run claim it.
+    @Test func runClaimRefusesASecondRunUntilReleased() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config"))
+        try await store.prepare()
+
+        let first = try await store.claimRun("delta")
+        await Self.expectStoreError(.sessionRunning("delta")) {
+            _ = try await store.claimRun("delta")
+        }
+        // Another session is not held by this claim.
+        _ = try await store.claimRun("epsilon")
+
+        first.release()
+        _ = try await store.claimRun("delta")
+    }
+
+    /// The probe that the picker and the session tab use sees a claim held by a run, and it takes no claim of its own, so a
+    /// run can start the moment the claim is released.
+    @Test func runProbeSeesAClaimWithoutTakingIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config"))
+        try await store.prepare()
+
+        #expect(await store.isRunInProgress("delta") == false)
+        let claim = try await store.claimRun("delta")
+        #expect(await store.isRunInProgress("delta"))
+        claim.release()
+        #expect(await store.isRunInProgress("delta") == false)
+        _ = try await store.claimRun("delta")
+    }
+
+
+
     /// A workspace keeps its sessions when its folder moves. While the folder is away, its sessions are not listed under
     /// the new location. Opening the folder from its new place brings them back under the same identity.
     @Test func catalogFollowsMovedWorkspaceByIdentity() async throws {

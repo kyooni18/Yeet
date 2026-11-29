@@ -38,6 +38,11 @@ public enum WorkbenchChrome {
     public static let sessionIcon = "\u{f27a}"
     public static let filesIcon = "\u{f07b}"
     public static let diffIcon = "\u{f407}"
+    /// The mark a session carries while a run is writing it, on its tab and in the picker and sidebar.
+    public static let runningMark = "●"
+    /// The status row's line while a run writes the session, which names the two keys that end the view's run.
+    public static let runningStatus = "● Running · Ctrl+D detach · Ctrl+C stop"
+
 
     /// Below this width the tab row keeps only the active tab and the session tab.
     static let narrowWidth = 70
@@ -98,25 +103,35 @@ public enum WorkbenchChrome {
         canvas.write(launcher, row: 0, column: column)
     }
 
+    /// The title a session tab shows: the title, marked while a run writes the session.
+    public static func sessionTitle(_ title: String, running: Bool) -> String {
+        running ? "\(runningMark) \(title)" : title
+    }
+
     /// Draws the status row: the notice when there is one, and otherwise the location on the left and the clock on the right.
+    /// While a run writes the session, the left side names the run and the keys that end it in place of the location.
     public static func drawStatus(
-        into canvas: inout ScreenCanvas, row: Int, width: Int, location: String, now: Date, notice: String? = nil
+        into canvas: inout ScreenCanvas, row: Int, width: Int, location: String, now: Date, notice: String? = nil,
+        running: Bool = false
     ) {
         canvas.fill(row: row, column: 0, width: width, style: .plain)
         if let notice {
             canvas.write(ScreenText.fit(notice, max(0, width - 1)), row: row, column: 1, maxWidth: max(0, width - 1))
             return
         }
+        let left = running ? runningStatus : location
         // Below 100 columns the Rust status row drops the clock and keeps only the location, so the location gets the room.
         guard width >= 100 else {
-            canvas.write(" " + ScreenText.fit(location, max(0, width - 3)), row: row, column: 0)
+            canvas.write(" " + ScreenText.fit(left, max(0, width - 3)), row: row, column: 0)
             return
         }
         let clock = clock(now)
         let clockWidth = ScreenText.columns(of: clock)
-        canvas.write(" " + ScreenText.fit(location, max(0, width - clockWidth - 3)), row: row, column: 0)
+        canvas.write(" " + ScreenText.fit(left, max(0, width - clockWidth - 3)), row: row, column: 0,
+                     style: running ? .bold : .plain)
         canvas.write(clock, row: row, column: max(0, width - clockWidth - 1), style: .muted)
     }
+
 
     /// The workspace path with the home folder written as `~`, as the status row shows it.
     public static func displayPath(_ path: String) -> String {

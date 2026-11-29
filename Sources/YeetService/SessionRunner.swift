@@ -68,12 +68,16 @@ public actor SessionRunner {
     /// Starts a run for `prompt` and returns the id of the session it writes to. With `sessionID`, the prompt is the next turn
     /// of that session, and the model reads its earlier turns first; without it, the prompt starts a new session. Each text
     /// chunk, then the settlement, goes to `onUpdate`. Throws before anything is written when the prompt is empty, another
-    /// run holds the slot, no model is configured, or the session cannot be loaded.
+    /// run holds the slot or the session (possibly from another process), no model is configured, or the session cannot be
+    /// loaded.
     public func start(_ prompt: String, in sessionID: String? = nil,
                       onUpdate: @escaping @Sendable (RunUpdate) -> Void) async throws -> String {
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SessionRunnerError.emptyPrompt }
         guard let token = runs.admit(UUID().uuidString.lowercased()) else { throw SessionRunnerError.busy }
         do {
+            let newID = UUID().uuidString.lowercased()
+            // The claim comes before the session is read: while another process holds it, that run is still writing the session.
+            let claim = try await store.claimRun(sessionID ?? newID)
             var previous: StoredSession?
             if let sessionID {
                 previous = try await store.load(sessionID)
@@ -92,7 +96,7 @@ public actor SessionRunner {
             } else {
                 let workspaceId = try SessionWorkspace.ensureId(at: workspace)
                 session = StoredSession(
-                    id: UUID().uuidString.lowercased(), title: Self.title(for: prompt), createdAt: now, updatedAt: now,
+                    id: newID, title: Self.title(for: prompt), createdAt: now, updatedAt: now,
                     workspaceRoot: workspace.path, model: model, workspaceId: workspaceId)
             }
             session.updatedAt = now
@@ -103,7 +107,7 @@ public actor SessionRunner {
             session.startRun(id: token.id, model: model, conversationStart: conversationStart, userEntryID: userID, now: now)
             try await store.save(session)
             let saved = session
-            Task { await self.execute(token, session: saved, onUpdate: onUpdate) }
+            Task { await self.execute(token, claim: claim, session: saved, onUpdate: onUpdate) }
             return saved.id
         } catch {
             runs.release(token)
@@ -114,7 +118,7 @@ public actor SessionRunner {
     /// Streams the reply, saves it, and then settles the run. The slot is released before the settlement is reported, so a
     /// caller that starts a run on receiving it finds the slot free. The conversation already ends with the prompt, so its
     /// messages are the whole request.
-    private func execute(_ token: RunToken, session start: StoredSession,
+    private func execute(_ token: RunToken, claim: SessionRunClaim, session start: StoredSession,
                          onUpdate: @escaping @Sendable (RunUpdate) -> Void) async {
         var session = start
         var streamed = ""
@@ -206,6 +210,8 @@ public actor SessionRunner {
         } catch {
             status = .failed(String(describing: error))
         }
+        // The session is saved and this run no longer writes it, so another run may claim it.
+        claim.release()
         runs.release(token)
         onUpdate(.settled(RunOutcome(sessionID: session.id, status: status)))
     }

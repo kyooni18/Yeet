@@ -59,6 +59,44 @@ void yeet_tui_stop(void) {
     endwin();
 }
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <spawn.h>
+
+extern char **environ;
+
+int yeet_tui_spawn_child(const char *path, char *const argv[], int notify_fd) {
+    /* Descriptor 3 is the child's target, so a pipe that already sits there moves out of the way first. */
+    int source = notify_fd;
+    int moved = -1;
+    if (notify_fd == 3) {
+        moved = fcntl(notify_fd, F_DUPFD_CLOEXEC, 4);
+        if (moved < 0) {
+            return -1;
+        }
+        source = moved;
+    }
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        if (moved >= 0) close(moved);
+        return -1;
+    }
+    posix_spawn_file_actions_adddup2(&actions, source, 3);
+    pid_t pid = -1;
+    int rc = posix_spawn(&pid, path, &actions, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (moved >= 0) close(moved);
+    return rc == 0 ? (int)pid : -1;
+}
+#else
+int yeet_tui_spawn_child(const char *path, char *const argv[], int notify_fd) {
+    (void)path;
+    (void)argv;
+    (void)notify_fd;
+    return -1;
+}
+#endif
+
 int yeet_tui_rows(void) {
     return getmaxy(stdscr);
 }

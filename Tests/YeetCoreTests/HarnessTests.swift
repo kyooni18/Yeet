@@ -127,6 +127,40 @@ struct MalformedThenAnswer: Provider {
         let s = await h.settings
         #expect(recovered == nil && s.defaultModel == "x/y")
     }
+
+    /// A model whose provider resolves is offered, and one whose provider is removed or has no key is not.
+    @Test func canResolveFollowsTheConfiguredKeys() async throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let h = Harness(settingsDirectory: d, apiKeys: ["openai": "k"])
+        #expect(await h.canResolve("openai/gpt"))
+        #expect(await h.canResolve("deleted/m") == false)
+        #expect(await h.canResolve("not-a-model") == false)
+    }
+
+    @Test func availableModelsDropsProvidersThatDoNotResolve() async throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let h = Harness(settingsDirectory: d, apiKeys: ["openai": "k"])
+        let catalog = [
+            ModelCatalogItem(id: "openai/gpt", provider: "openai", model: "gpt", contextLength: nil),
+            ModelCatalogItem(id: "deleted/m", provider: "deleted", model: "m", contextLength: 8192),
+        ]
+        #expect(await h.availableModels(catalog).map(\.id) == ["openai/gpt"])
+    }
+
+    /// `anthropic` is an alias of `claude-api`, so the picker lists only `claude-api`, even with an `anthropic` key and a stale cache.
+    @Test func availableModelsHidesTheAnthropicAlias() async throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let h = Harness(settingsDirectory: d, apiKeys: ["anthropic": "k", "claude-api": "k"])
+        let catalog = [
+            ModelCatalogItem(id: "anthropic/claude-haiku-5-5", provider: "anthropic", model: "claude-haiku-5-5", contextLength: nil),
+            ModelCatalogItem(id: "claude-api/claude-haiku-5-5", provider: "claude-api", model: "claude-haiku-5-5", contextLength: nil),
+        ]
+        #expect(await h.availableModels(catalog).map(\.id) == ["claude-api/claude-haiku-5-5"])
+        #expect(await h.canResolve("anthropic/claude-haiku-5-5"))
+    }
 }
 
 @Suite struct LiveTests {

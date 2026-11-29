@@ -273,10 +273,16 @@ public actor Harness {
         }
     }
 
+    /// Providers that stay out of the model picker. `anthropic` is an alias of `claude-api`: both reach the same endpoint
+    /// with the same key and list the same models, so only `claude-api` is offered. `resolve` still accepts `anthropic/…`,
+    /// so saved sessions that name it keep running.
+    public static let pickerHiddenProviders: Set<String> = ["anthropic"]
+
     /// Lists models from providers that can be resolved with the current configuration. A provider that
     /// does not support listing, or fails to respond, does not prevent the other catalogs from loading.
     public func discoverModels() async -> [ModelCatalogItem] {
-        let ids = Set(["openai", "anthropic", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
+        let ids = Set(["openai", "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
+            .subtracting(Self.pickerHiddenProviders)
         return await withTaskGroup(of: [ModelCatalogItem].self, returning: [ModelCatalogItem].self) { group in
             for id in ids {
                 guard let resolved = try? resolve("\(id)/_") else { continue }
@@ -293,6 +299,25 @@ public actor Harness {
             var models: [ModelCatalogItem] = []
             for await batch in group { models += batch }
             return models
+        }
+    }
+
+    /// Whether `model` (`provider/model`) resolves with the current configuration, so a run on it can start.
+    public func canResolve(_ model: String) -> Bool {
+        (try? resolve(model)) != nil
+    }
+
+    /// The entries of `catalog` whose provider resolves with the current configuration. Cached models from a provider
+    /// whose key was removed, or whose custom provider was deleted, are dropped, as `discoverModels` drops them. Entries
+    /// from `pickerHiddenProviders` are dropped too, so an old cache cannot bring them back.
+    public func availableModels(_ catalog: [ModelCatalogItem]) -> [ModelCatalogItem] {
+        var resolvable: [String: Bool] = [:]
+        return catalog.filter { item in
+            if Self.pickerHiddenProviders.contains(item.provider) { return false }
+            if let known = resolvable[item.provider] { return known }
+            let ok = (try? resolve("\(item.provider)/_")) != nil
+            resolvable[item.provider] = ok
+            return ok
         }
     }
 

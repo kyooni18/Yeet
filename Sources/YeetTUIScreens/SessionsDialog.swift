@@ -14,10 +14,12 @@ public struct SessionsDialog: Equatable, Sendable {
         public let messageCount: Int
         public let workspaceName: String
         public let workspaceCurrent: Bool
+        /// Whether a run is writing the session now, in this process or another.
+        public let running: Bool
 
         public init(
             id: String, title: String, model: String, updatedAt: SessionTimestamp, messageCount: Int,
-            workspaceName: String, workspaceCurrent: Bool
+            workspaceName: String, workspaceCurrent: Bool, running: Bool = false
         ) {
             self.id = id
             self.title = title
@@ -26,6 +28,7 @@ public struct SessionsDialog: Equatable, Sendable {
             self.messageCount = messageCount
             self.workspaceName = workspaceName
             self.workspaceCurrent = workspaceCurrent
+            self.running = running
         }
     }
 
@@ -200,14 +203,17 @@ public struct SessionsDialog: Equatable, Sendable {
     private func titleLine(_ item: Item, rowWidth: Int, selected: Bool) -> [Piece] {
         let current = item.id == currentSessionID
         let badge = current && rowWidth >= 20 ? " · current" : ""
-        let budget = max(0, rowWidth - (2 + ScreenText.columns(of: badge)))
+        let running = item.running && rowWidth >= 20 ? " · running" : ""
+        let budget = max(0, rowWidth - (2 + ScreenText.columns(of: badge) + ScreenText.columns(of: running)))
         return [
             Piece(text: selected ? "▸ " : "  ", style: .plain),
             Piece(text: (current ? "\u{f111}" : "\u{f10c}") + " ", style: current ? .bold : .muted),
             Piece(text: ScreenText.fit(Self.displayTitle(item.title), budget), style: .bold),
+            Piece(text: running, style: .bold),
             Piece(text: badge, style: .bold),
         ]
     }
+
 
     /// The second line of a session row: the workspace with its icon, then the age, message count and model. Only the
     /// title line carries the highlight marker, as the Rust picker draws it.

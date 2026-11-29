@@ -327,22 +327,44 @@ enum SessionFiles {
     #endif
 }
 
+/// Thrown by a `SessionFileLock` that was asked not to wait and found the lock held elsewhere.
+struct SessionFileLockBusy: Error {}
+
+/// A run's claim on its session, held across processes. Release it once the run has saved. The lock also ends with the
+/// process that holds it, so a run that was cut off cannot keep its session claimed.
+public final class SessionRunClaim: @unchecked Sendable {
+    // Only the run that took the claim releases it, so the lock needs no guard.
+    private var lock: SessionFileLock?
+
+    init(_ lock: SessionFileLock) {
+        self.lock = lock
+    }
+
+    /// Lets go of the claim, so another run can start in the session.
+    public func release() {
+        lock = nil
+    }
+}
+
 /// An advisory lock held for the lifetime of this object: `flock` on POSIX, `LockFileEx` on Windows. Releasing the last
-/// reference unlocks and closes the file.
+/// reference unlocks and closes the file. A lock taken without waiting throws `SessionFileLockBusy` when it is held.
 final class SessionFileLock {
     #if os(Windows)
 
     private let handle: UnsafeMutableRawPointer
 
     /// Locks the whole file, the range the Rust store's `fs2` lock takes, so the two implementations exclude each other.
-    init(_ url: URL, exclusive: Bool) throws {
+    init(_ url: URL, exclusive: Bool, waiting: Bool = true) throws {
         let handle = try SessionFiles.openHandle(
             url, access: dword(GENERIC_READ) | dword(GENERIC_WRITE), disposition: dword(OPEN_ALWAYS))
         var overlapped = OVERLAPPED()
-        let flags = exclusive ? dword(LOCKFILE_EXCLUSIVE_LOCK) : 0
+        var flags = exclusive ? dword(LOCKFILE_EXCLUSIVE_LOCK) : 0
+        if !waiting { flags |= dword(LOCKFILE_FAIL_IMMEDIATELY) }
         guard LockFileEx(handle, flags, 0, DWORD.max, DWORD.max, &overlapped) else {
             let code = GetLastError()
             CloseHandle(handle)
+            // ERROR_LOCK_VIOLATION: the range is locked by another handle.
+            if !waiting, code == 33 { throw SessionFileLockBusy() }
             throw SessionFiles.windowsError(url.path, code: code)
         }
         self.handle = handle
@@ -358,11 +380,15 @@ final class SessionFileLock {
 
     private let descriptor: Int32
 
-    init(_ url: URL, exclusive: Bool) throws {
+    init(_ url: URL, exclusive: Bool, waiting: Bool = true) throws {
         let descriptor = try SessionFiles.openDescriptor(url, flags: O_RDWR | O_CREAT | O_CLOEXEC, mode: 0o600)
-        let operation: Int32 = exclusive ? LOCK_EX : LOCK_SH
+        let operation: Int32 = (exclusive ? LOCK_EX : LOCK_SH) | (waiting ? 0 : LOCK_NB)
         while flock(descriptor, operation) != 0 {
             if errno == EINTR { continue }
+            if !waiting, errno == EWOULDBLOCK {
+                close(descriptor)
+                throw SessionFileLockBusy()
+            }
             let error = SessionFiles.ioError(url.path)
             close(descriptor)
             throw error

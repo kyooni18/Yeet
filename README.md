@@ -44,3 +44,7 @@ All of these are also readable from `config.json` (`promptCache`, `compactAtToke
 - Use `/model` to search cached and available provider models, or `/model provider/model` to set one directly. This updates the default and the open conversation's model for its next turn.
 - Use the mouse wheel or Page Up/Page Down to read history, even while composing. The transcript stays put as new output arrives; Ctrl+End resumes following it.
 - Tool calls appear as they run and are kept in the session transcript. In transcript focus, use ↑/↓ to select a tool row and Enter to inspect its details.
+- Ctrl+D detaches the TUI while a reply runs: the shell returns, and the reply keeps running in the background and is saved to its session when it finishes. Permission and question prompts from a detached run are refused, since nothing can answer them. Ctrl+D with nothing running quits.
+- Ctrl+C asks before it stops a running reply. Confirming stops the reply, keeps what it has streamed, and quits the TUI; declining keeps the reply running. With nothing running, Ctrl+C quits. `q` asks the same way while a reply runs.
+- A session with a run in progress is marked: a ● on its tab, a Running line in the status row, and "running" in the Sessions picker and the sidebar. This includes a run detached from another TUI. A session with a run in progress refuses new turns until that run finishes.
+

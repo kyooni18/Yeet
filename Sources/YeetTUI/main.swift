@@ -4,12 +4,15 @@ import YeetCore
 import YeetService
 import YeetTUIScreens
 
+// The launcher runs before anything else starts a thread, so Ctrl-D can detach the TUI and leave a run going. See Detachment.
+Detachment.launch()
+
 // The workbench opens on the session tab, which shows the welcome until a conversation starts: the wordmark over the composer.
 // Enter sends the composer's prompt as a new conversation. `/sessions` opens the Sessions picker, `/files` opens the Files tab,
 // and `/diff [path]` opens a diff tab; these run from either composer rather than being sent. In a session, the arrows and
 // PageUp/PageDown scroll the transcript, and `i` or Tab writes a follow-up. Esc returns from a diff or the Files tab to the
 // session tab. Ctrl-N starts a new conversation, `≥` and `≤` cycle the tabs, `˘` and `¯` move a diff tab, and Ctrl-W closes the
-// tab shown, where the session tab stays. Ctrl-C stops a reply that is streaming and quits otherwise, and a resize redraws. A
+// tab shown, where the session tab stays. Ctrl-D detaches while a reply runs, which then carries on in the background, and quits otherwise. Ctrl-C asks before it stops a running reply, and quits otherwise. A resize redraws. A
 // failure to list the sessions shows as the notice of the welcome. A tool that needs leave to act outside the project, or to run
 // a restricted command, opens a permission prompt over the tab: `y` allows it once, `a` for the session, and `n` or Esc refuses.
 let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath()
@@ -117,19 +120,12 @@ if colorsOn {
     yeet_tui_set_background(colorPair(.text, .background))
 }
 
-/// The run in flight: the session it writes to, and the reply streamed so far.
-struct LiveRun {
-    let sessionID: String
-    var text: String
-    var conversation: [JSONValue]?
-}
-
 /// The key for a value from `yeet_tui_read_key`, or nil for a key the screens do not read.
-/// The keys the modal dialogs read: Ctrl-u clears a form or a search, and Ctrl-d pages down, as the Rust dialogs read them.
+/// The keys the modal dialogs read: Ctrl-u clears a form or a search, as the Rust dialogs read it. Ctrl-d detaches the TUI
+/// everywhere, so it never reaches a dialog.
 func modalKey(_ code: Int32) -> ScreenKey? {
     switch code {
     case 21: return .clearLine
-    case 4: return .pageDown
     default: return screenKey(code)
     }
 }
@@ -187,10 +183,12 @@ enum LoopFlow: Equatable {
 }
 
 /// The view state the loop draws. `session` is the conversation the session tab shows, or nil for the welcome; `place` is the
-/// tab on screen; `live` is the run in flight.
+/// tab on screen; `live` holds the runs in flight, and `stopDialog` is the confirmation Ctrl-C opens over a running reply.
 var welcome = WelcomeScreen(location: location)
 var session: SessionScreen?
-var live: LiveRun?
+var live = LiveRuns()
+/// The stop confirmation. It takes every key while it is open, and it sits above the prompts.
+var stopDialog: StopConfirmDialog?
 var diffs: [DiffScreen] = []
 var files: FilesScreen?
 var place: TabPlace = .session
@@ -243,32 +241,68 @@ var lastTickSecond = 0
     return permissionChanged || questionChanged
 }
 
-/// The sessions the sidebar lists beside session `id`: the others, most recently updated first, up to four.
-@MainActor func sidebarEntries(excluding id: String) -> [SidebarSession] {
-    sessions.filter { $0.id != id }.prefix(4).map { SidebarSession(title: $0.title, updatedAt: $0.updatedAt) }
+/// The sessions the sidebar lists beside session `id`: the others, most recently updated first, up to four. Each says whether
+/// a run is writing it.
+@MainActor func sidebarEntries(excluding id: String) async -> [SidebarSession] {
+    var entries: [SidebarSession] = []
+    for summary in sessions.filter({ $0.id != id }).prefix(4) {
+        let running = await isSessionRunning(summary.id)
+        entries.append(SidebarSession(title: summary.title, updatedAt: summary.updatedAt, running: running))
+    }
+    return entries
 }
 
-/// The transcript of session `id`, with `streaming` drawn after it while its run is live. A session that cannot be read
-/// shows its load error in place of the transcript.
-@MainActor func openSession(_ id: String, title: String, model: String, store: SessionStore, streaming: String?,
-                 storedMessageCount: Int, updatedAt: SessionTimestamp?, sidebar: [SidebarSession]) async -> SessionScreen {
+/// Whether a run writes session `id`: one of this process's runs, or one detached in another process.
+@MainActor func isSessionRunning(_ id: String) async -> Bool {
+    if live.isLive(id) { return true }
+    return await store.isRunInProgress(id)
+}
+
+/// The transcript of session `id`, with the reply a live run in this process has streamed drawn after it. The live run's
+/// transcript stands in for the stored one while the run is in flight. A session that cannot be read shows its load error in
+/// place of the transcript. The screen is marked while a run writes the session.
+@MainActor func openSession(_ id: String, title: String, model: String, storedMessageCount: Int,
+                            updatedAt: SessionTimestamp?) async -> SessionScreen {
+    let sidebar = await sidebarEntries(excluding: id)
+    let streaming = live.streamingText(for: id)
+    let running = await isSessionRunning(id)
+    var screen: SessionScreen
     do {
         let stored = try await store.load(id)
         // A session outside this workspace's list is named by its first prompt in the tab row and the header, as the Rust
         // conversation title names it. A listed session keeps its title.
         let listed = sessions.contains { $0.id == id }
         let shown = listed ? stored.title : (firstUserPrompt(stored.conversation) ?? stored.title)
-        let conversation = (live?.sessionID == id ? live?.conversation : nil) ?? stored.conversation
-        return SessionScreen(
+        let conversation = live.conversation(for: id) ?? stored.conversation
+        screen = SessionScreen(
             sessionID: id, title: shown, model: stored.model,
             items: TranscriptItem.items(from: conversation),
             turnPhase: TranscriptItem.turnPhase(from: conversation), streamingText: streaming,
             storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     } catch {
-        return SessionScreen(
+        screen = SessionScreen(
             sessionID: id, title: title, model: model, entries: [], loadError: String(describing: error),
             streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     }
+    screen.setRunning(running)
+    return screen
+}
+
+/// Keeps the shown session's running mark current. A run in another process can start or finish while the session is on
+/// screen. When that happens and this process is not driving the run, the transcript reloads to show what was saved. Returns
+/// true when the screen changed.
+@MainActor func followRunState() async -> Bool {
+    guard var shown = session else { return false }
+    let running = await isSessionRunning(shown.sessionID)
+    guard running != shown.isRunning else { return false }
+    if !live.isLive(shown.sessionID), let stored = try? await store.load(shown.sessionID) {
+        shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                            turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
+        shown.setStreaming(nil)
+    }
+    shown.setRunning(running)
+    session = shown
+    return true
 }
 
 /// The workspace paths the store knows, the current workspace first: the ones the move form's Tab cycles through.
@@ -298,18 +332,21 @@ func applySessionChange(_ outcome: SessionManagerDialog.Outcome) async -> String
 }
 
 /// The sessions of every workspace the store knows, the current workspace first, as the Rust `/sessions` picker lists them.
-func sessionPickerItems() async -> [SessionsDialog.Item] {
+/// Each row says whether a run is writing its session.
+@MainActor func sessionPickerItems() async -> [SessionsDialog.Item] {
     guard let catalog = try? await store.listWorkspaceCatalog(current: workspace) else { return [] }
     let owners = Dictionary(uniqueKeysWithValues: catalog.workspaces.map { ($0.id, $0) })
-    return catalog.sessionGroups.flatMap { group -> [SessionsDialog.Item] in
+    var items: [SessionsDialog.Item] = []
+    for group in catalog.sessionGroups {
         let owner = owners[group.workspaceId]
-        return group.sessions.map { summary in
-            SessionsDialog.Item(
+        for summary in group.sessions {
+            items.append(SessionsDialog.Item(
                 id: summary.id, title: summary.title, model: summary.model, updatedAt: summary.updatedAt,
                 messageCount: summary.messageCount, workspaceName: owner?.displayName ?? "",
-                workspaceCurrent: owner?.isCurrent ?? false)
+                workspaceCurrent: owner?.isCurrent ?? false, running: await isSessionRunning(summary.id)))
         }
     }
+    return items
 }
 
 /// The text of the first user entry in a conversation, or nil when there is none.
@@ -330,6 +367,25 @@ func stopLiveRun(_ runner: SessionRunner) async {
     let deadline = ContinuousClock.now.advanced(by: .seconds(2))
     while runner.isBusy, ContinuousClock.now < deadline {
         try? await Task.sleep(for: .milliseconds(50))
+    }
+}
+
+/// Detaches the TUI while a reply keeps running: the terminal is restored and the shell released, and this process carries on
+/// with no window. Nobody can answer a permission or question from here, so the run's requests are refused, including any
+/// already waiting. The process ends once the run has settled and been saved.
+@MainActor func detachRun() async {
+    harness.permissions.isAnswerable = false
+    while let pending = harness.permissions.pending {
+        harness.permissions.resolve(pending.id, .deny)
+    }
+    harness.questions.isAnswerable = false
+    while let pending = harness.questions.pending {
+        harness.questions.resolve(pending.id, nil)
+    }
+    yeet_tui_stop()
+    Detachment.detach(message: "yeet-tui: detached. The reply keeps running in the background and is saved to its session when it finishes.")
+    while runner.isBusy {
+        try? await Task.sleep(for: .milliseconds(100))
     }
 }
 
@@ -358,10 +414,10 @@ func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
     return (colorPair(style.foreground, style.background ?? .background) << YEET_TUI_STYLE_PAIR_SHIFT) | bits
 }
 
-/// The session tab's name: the conversation's title, or "New conversation" while there is none.
+/// The session tab's name: the conversation's title, or "New conversation" while there is none. It is marked while a run writes it.
 @MainActor func sessionTabTitle() -> String {
     guard let session, !session.title.isEmpty else { return "New conversation" }
-    return session.title
+    return WorkbenchChrome.sessionTitle(session.title, running: session.isRunning)
 }
 
 /// Starts a new conversation on the session tab: the welcome with its composer cleared. Ctrl-N and `/new` both do this.
@@ -526,10 +582,10 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
 }
 
 /// Open immediately from the cache; provider discovery must not block typing in the picker.
-@MainActor func openModelPicker() {
+@MainActor func openModelPicker() async {
     let config = ConfigStore(directory: configDirectory)
-    let current = activeModel()
-    let cached = (try? config.modelCatalogCache()) ?? []
+    let current = await availableCurrentModel()
+    let cached = await harness.availableModels((try? config.modelCatalogCache()) ?? [])
     let initial = modelPickerItems(cached, current: current)
     models = ModelPickerDialog(items: initial, current: current)
     models?.isLoading = true
@@ -551,6 +607,15 @@ struct ReasoningRefusal: Error, CustomStringConvertible {
         modelRefresh = nil
         redraw()
     }
+}
+
+/// The model in use, when its provider resolves with the current configuration. A model whose provider was removed or has no
+/// key is not offered, so the picker does not highlight it either. A hidden provider (`anthropic`) is not offered.
+@MainActor func availableCurrentModel() async -> String? {
+    guard let model = activeModel(), let provider = model.split(separator: "/").first,
+          !Harness.pickerHiddenProviders.contains(String(provider)),
+          await harness.canResolve(model) else { return nil }
+    return model
 }
 
 func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [ModelPickerDialog.Item] {
@@ -642,7 +707,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         "Permission: \(policy.map { $0.preset?.rawValue ?? "custom" } ?? "unknown")",
         "Capabilities: \(disabled.count) turned off for this project",
         "Workspace: \(shownWorkspace.path)",
-        "Runtime: \(live == nil ? "idle" : "executing")",
+        "Runtime: \(runner.isBusy ? "executing" : "idle")",
         "Permission request: \(harness.permissions.pending == nil ? "none" : "waiting for an answer")",
     ]
 }
@@ -737,7 +802,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     switch parts.first ?? "" {
     case "/model":
         if argument.isEmpty {
-            openModelPicker()
+            await openModelPicker()
         } else {
             do { notice = try await applyModel(argument) }
             catch { notice = String(describing: error) }
@@ -820,10 +885,12 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
 /// Starts a run for `prompt`, into session `id` when one is given, and returns the id it writes to. A refused start shows
 /// as the notice and returns nil.
 @MainActor func startRun(_ prompt: String, in id: String?) async -> String? {
+    // The serial is known before the run starts, so every update of the run carries it, even one that arrives first.
+    let serial = live.makeSerial()
     let sink = mailbox
     do {
-        let started = try await runner.start(prompt, in: id) { sink.post($0) }
-        live = LiveRun(sessionID: started, text: "")
+        let started = try await runner.start(prompt, in: id) { sink.post($0, serial: serial) }
+        live.track(serial, sessionID: started)
         notice = nil
         return started
     } catch {
@@ -842,9 +909,9 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     welcome.clearDraft()
     await refreshSessions()
     session = await openSession(
-        started, title: prompt, model: "", store: store, streaming: "",
+        started, title: prompt, model: "",
         storedMessageCount: sessions.first { $0.id == started }?.messageCount ?? 0,
-        updatedAt: sessions.first { $0.id == started }?.updatedAt, sidebar: sidebarEntries(excluding: started))
+        updatedAt: sessions.first { $0.id == started }?.updatedAt)
     place = .session
 }
 
@@ -862,42 +929,43 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
                               turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
     }
     current.setStreaming("")
+    current.setRunning(true)
 }
 
-/// Applies one update from the run in flight to the session it writes to.
-@MainActor func apply(_ update: RunUpdate) async {
-    switch update {
-    case .text(let chunk):
-        live?.text += chunk
-        if let run = live, session?.sessionID == run.sessionID {
-            session?.setStreaming(run.text)
-        }
-    case .discardText:
-        live?.text = ""
-        if session?.sessionID == live?.sessionID {
-            session?.setStreaming(nil)
-        }
-    case .transcript(let conversation):
-        live?.conversation = conversation
-        live?.text = ""
-        if session?.sessionID == live?.sessionID {
-            session?.setTranscript(items: TranscriptItem.items(from: conversation),
-                                   turnPhase: TranscriptItem.turnPhase(from: conversation))
-            session?.setStreaming("")
-        }
-    case .settled(let outcome):
-        live = nil
-        await refreshSessions()
-        if session?.sessionID == outcome.sessionID {
-            if let stored = try? await store.load(outcome.sessionID) {
-                session?.setTranscript(items: TranscriptItem.items(from: stored.conversation),
-                                       turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
-            }
-            session?.setStreaming(nil)
-        } else if case .failed(let message) = outcome.status {
-            notice = "Run failed: \(message)"
-        }
+/// Applies one update of the run with `serial`. The update lands in the shown session only when that session is the run's own, so
+/// a reply reaches its session whichever session is on screen. A settlement ends the run.
+@MainActor func apply(_ update: RunUpdate, serial: Int) async {
+    let owner = live.sessionID(of: serial)
+    if let outcome = live.apply(update, serial: serial) {
+        await finishRun(outcome)
+        return
     }
+    guard let owner, var shown = session, shown.sessionID == owner else { return }
+    if case .transcript(let conversation) = update {
+        shown.setTranscript(items: TranscriptItem.items(from: conversation),
+                            turnPhase: TranscriptItem.turnPhase(from: conversation))
+    }
+    shown.setStreaming(live.streamingText(for: owner))
+    session = shown
+}
+
+/// Settles a run: the session list is read again, and the shown session, if the run wrote it, reloads what the run saved. When
+/// that reload fails, the reply on screen stays, and a notice says so.
+@MainActor func finishRun(_ outcome: RunOutcome) async {
+    await refreshSessions()
+    guard var shown = session, shown.sessionID == outcome.sessionID else {
+        if case .failed(let message) = outcome.status { notice = "Run failed: \(message)" }
+        return
+    }
+    shown.setRunning(false)
+    if let stored = try? await store.load(outcome.sessionID) {
+        shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                            turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
+        shown.setStreaming(nil)
+    } else {
+        notice = "Could not reload the session; the reply shown is what streamed."
+    }
+    session = shown
 }
 
 /// Moves between the tabs, moves the diff tab shown, or closes the tab shown. The session tab never closes.
@@ -960,7 +1028,8 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
     questionPrompt?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || info != nil || permissionPrompt != nil || questionPrompt != nil {
+    stopDialog?.draw(into: &canvas)
+    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || info != nil || permissionPrompt != nil || questionPrompt != nil || stopDialog != nil {
         caret = nil
     }
     if let models, reasoning == nil, info == nil, permissionPrompt == nil, questionPrompt == nil {
@@ -975,9 +1044,24 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     yeet_tui_refresh()
 }
 
+/// Quits the TUI, or asks first when a reply is running: quitting stops that reply, so the stop confirmation opens instead.
+@MainActor func requestQuit() -> LoopFlow {
+    guard runner.isBusy else { return .quit }
+    stopDialog = StopConfirmDialog()
+    return .keep
+}
+
 /// Handles one key that the loop did not take as a run update, a tick or a resize. Modal dialogs take the keys first, then the
 /// tab keys, then the tab shown.
 @MainActor func handleKey(_ code: Int32) async -> LoopFlow {
+    // The stop confirmation takes every key while it is open. Its yes ends the TUI, and its no closes it and the reply goes on.
+    if let dialog = stopDialog {
+        if let key = modalKey(code), let answer = dialog.handle(key) {
+            stopDialog = nil
+            if answer == .stop { return .quit }
+        }
+        return .keep
+    }
     // The permission prompt takes every key while a tool waits on it.
     if let prompt = permissionPrompt {
         if let key = modalKey(code), let decision = prompt.handle(key) {
@@ -1013,9 +1097,9 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
             picker?.reload(await sessionPickerItems())
             if case .rename(let id, let title) = outcome, session?.sessionID == id {
                 session = await openSession(
-                    id, title: title, model: "", store: store, streaming: live?.sessionID == id ? live?.text : nil,
+                    id, title: title, model: "",
                     storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
-                    updatedAt: sessions.first { $0.id == id }?.updatedAt, sidebar: sidebarEntries(excluding: id))
+                    updatedAt: sessions.first { $0.id == id }?.updatedAt)
             }
         }
         return .keep
@@ -1154,7 +1238,7 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
         case .openReasoning:
             reasoning = openReasoning()
         case .openModels:
-            openModelPicker()
+            await openModelPicker()
         case .openAuthentication:
             info = InfoDialog(title: "Authentication", lines: await authenticationLines())
         case .openCustomProviders:
@@ -1186,10 +1270,8 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
             picker = nil
             let item = dialog.items.first { $0.id == id }
             session = await openSession(
-                id, title: item?.title ?? "", model: item?.model ?? "", store: store,
-                streaming: live?.sessionID == id ? live?.text : nil,
-                storedMessageCount: item?.messageCount ?? 0, updatedAt: item?.updatedAt,
-                sidebar: sidebarEntries(excluding: id))
+                id, title: item?.title ?? "", model: item?.model ?? "",
+                storedMessageCount: item?.messageCount ?? 0, updatedAt: item?.updatedAt)
             place = .session
         }
         return .keep
@@ -1207,7 +1289,8 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
     case .session:
         if var current = session {
             if current.handle(key, width: Int(yeet_tui_cols()), height: Int(yeet_tui_rows())) == .quit {
-                return .quit
+                session = current
+                return requestQuit()
             }
             if let prompt = current.takeSubmitRequest() {
                 // `/new` is handled here, before the write-back below, so it is not undone by it.
@@ -1244,40 +1327,52 @@ let workspaceChangeNotice = "Changing the workspace is not available in the TUI;
 }
 
 redraw()
+/// Set when Ctrl-D leaves the loop while a reply runs, so the run is detached rather than stopped.
+var detach = false
 loop: while true {
     await Task.yield() // Let background UI work publish results even when no keys arrive.
     let updates = mailbox.drain()
     for update in updates {
-        await apply(update)
+        await apply(update.update, serial: update.serial)
     }
     let promptsChanged = syncPrompts()
-    if !updates.isEmpty || promptsChanged {
+    // The stop confirmation has nothing to confirm once its reply has ended.
+    let confirmationEnded = stopDialog != nil && !runner.isBusy
+    if confirmationEnded { stopDialog = nil }
+    if !updates.isEmpty || promptsChanged || confirmationEnded {
         redraw()
     }
     // A read with no key in time returns -1, so the loop comes back here to pick up run updates.
     let code = yeet_tui_read_key(50)
     switch code {
     case -1:
-        // The ages on the screen count up while it is idle, so it redraws once a second.
+        // The ages on the screen count up while it is idle, so it redraws once a second. The shown session's run is checked then too.
         let second = Int(Date().timeIntervalSince1970)
         if second != lastTickSecond {
             lastTickSecond = second
+            _ = await followRunState()
             redraw()
         }
-    case 3: // Ctrl-C stops a live reply, and quits when nothing is running.
-        if runner.isBusy {
-            runner.cancel()
-        } else {
-            break loop
-        }
+    case 3:
+        // Ctrl-C stops a running reply after a confirmation, and quits when nothing runs. A second Ctrl-C confirms the stop.
+        if stopDialog != nil || !runner.isBusy { break loop }
+        stopDialog = StopConfirmDialog()
+        redraw()
+    case 4:
+        // Ctrl-D detaches while a reply runs, which then carries on in the background, and quits when nothing runs.
+        detach = runner.isBusy
+        break loop
     case yeet_tui_named_key(YEET_TUI_KEY_RESIZE):
         redraw()
     default:
-        if await handleKey(code) == .quit {
-            await stopLiveRun(runner)
-            break loop
-        }
+        if await handleKey(code) == .quit { break loop }
         redraw()
     }
 }
-yeet_tui_stop()
+if detach {
+    await detachRun()
+} else {
+    // Quitting stops a reply that is still running. The stop saves what it streamed before the terminal is restored.
+    await stopLiveRun(runner)
+    yeet_tui_stop()
+}

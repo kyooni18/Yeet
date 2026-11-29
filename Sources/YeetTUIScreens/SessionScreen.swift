@@ -17,16 +17,19 @@ public enum SessionFocus: Equatable, Sendable {
 /// the newest line until the reader scrolls. The view starts no run itself: the caller takes a sent prompt with
 /// `takeSubmitRequest` and starts it, streams the reply in through `setStreaming`, and replaces the transcript through
 /// `setTranscript` once the run settles.
-/// One session the sidebar lists beside the current one: its title and when it was last updated.
+/// One session the sidebar lists beside the current one: its title, when it was last updated, and whether a run is writing it.
 public struct SidebarSession: Equatable, Sendable {
     public let title: String
     public let updatedAt: SessionTimestamp
+    public let running: Bool
 
-    public init(title: String, updatedAt: SessionTimestamp) {
+    public init(title: String, updatedAt: SessionTimestamp, running: Bool = false) {
         self.title = title
         self.updatedAt = updatedAt
+        self.running = running
     }
 }
+
 
 public struct SessionScreen: Equatable, Sendable {
     private static let pageLines = 10
@@ -55,6 +58,8 @@ public struct SessionScreen: Equatable, Sendable {
     public let loadError: String?
     /// The reply a live run has streamed so far, drawn after the stored entries. Nil when no run is live for this session.
     public private(set) var streamingText: String?
+    /// Whether a run is writing this session now, in this process or another. The tab and the status row mark it while it does.
+    public private(set) var isRunning = false
     /// The transcript row the view starts at while it is scrolled back, as the Rust view keeps it. Nil follows the newest line.
     private var scrollY: Int?
     /// The tool row that Up and Down selected, as an index into the transcript's tool rows. Nil when none is selected.
@@ -123,6 +128,12 @@ public struct SessionScreen: Equatable, Sendable {
         streamingText = text
     }
 
+    /// Marks the session as written by a run now, or as idle. The status row and the tab show the mark while it is running.
+    public mutating func setRunning(_ running: Bool) {
+        isRunning = running
+    }
+
+
     /// The prompt to send, once. Nil when no send is pending.
     public mutating func takeSubmitRequest() -> String? {
         defer { submitRequest = nil }
@@ -184,7 +195,8 @@ public struct SessionScreen: Equatable, Sendable {
             drawTitleRow(into: &canvas, width: width, now: now)
         } else {
             let tabs = WorkbenchChrome.tabs(
-                sessionTitle: tabTitle, diffTitles: diffTitles, active: .session, hasFiles: hasFiles)
+                sessionTitle: WorkbenchChrome.sessionTitle(tabTitle, running: isRunning), diffTitles: diffTitles,
+                active: .session, hasFiles: hasFiles)
             WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
         }
 
@@ -240,7 +252,8 @@ public struct SessionScreen: Equatable, Sendable {
             if notice == nil, scrolled, view.maxTop > view.top {
                 Self.drawLinesBelow(into: &canvas, row: height - 1, width: width, remaining: view.maxTop - view.top)
             } else {
-                WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
+                WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice,
+                                           running: isRunning)
             }
         }
         return canvas
@@ -466,7 +479,7 @@ public struct SessionScreen: Equatable, Sendable {
         ]
         for other in sidebar.prefix(4) {
             let age = RelativeAge.label(for: other.updatedAt, now: now).replacingOccurrences(of: " ago", with: "")
-            rows.append((" · ", other.title.isEmpty ? "New conversation" : other.title, age, false))
+            rows.append((other.running ? " \(WorkbenchChrome.runningMark) " : " · ", other.title.isEmpty ? "New conversation" : other.title, age, false))
         }
         let visible = max(0, height - 6)
         for (index, row) in rows.prefix(visible).enumerated() {

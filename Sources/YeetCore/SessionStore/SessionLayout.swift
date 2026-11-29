@@ -17,6 +17,11 @@ enum SessionLayout {
         ".session-\(id).lock"
     }
 
+    /// The file a run claims its session with, so no other process writes the session while the run is in flight.
+    static func runLockFile(_ id: String) -> String {
+        ".run-\(id).lock"
+    }
+
     /// Identifiers are non-empty and use only ASCII letters, digits, `-`, and `_`, so they are safe as directory names.
     static func validateId(_ id: String) throws {
         let allowed = !id.isEmpty && id.utf8.allSatisfy { byte in
@@ -111,6 +116,8 @@ public enum SessionStoreError: Error, Equatable, CustomStringConvertible {
     case symlinkedWorkspace(String)
     case workspaceMarkerUnreadable
     case invalidEventLog(String)
+    /// Another run holds the session, such as one detached from its window and still running.
+    case sessionRunning(String)
     case activeSessionDeletion(String)
     case exportDestinationExists(String)
     case exportInsideSession
@@ -142,6 +149,7 @@ public enum SessionStoreError: Error, Equatable, CustomStringConvertible {
         case .symlinkedWorkspace(let path): return "Refusing to use symlinked workspace directory \(path)"
         case .workspaceMarkerUnreadable: return "workspace marker is unreadable"
         case .invalidEventLog(let path): return "event log is not valid UTF-8: \(path)"
+        case .sessionRunning(let id): return "Session \(id) has a run still in progress; wait for it to finish"
         case .activeSessionDeletion(let id): return "Refusing to delete the active session \(id)"
         case .exportDestinationExists(let path): return "Export destination already exists: \(path)"
         case .exportInsideSession: return "Session exports must be written outside the source session directory"

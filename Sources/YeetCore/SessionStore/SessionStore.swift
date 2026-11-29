@@ -88,6 +88,41 @@ public actor SessionStore {
         }
     }
 
+    /// Claims session `id` for a run, in this process or another. The claim is an exclusive lock on a file beside the
+    /// session, so it is held until released or until the process holding it ends. A detached run keeps its claim while its
+    /// window is gone. Throws `SessionStoreError.sessionRunning` while another run holds the claim.
+    ///
+    /// A busy lock is retried for a moment, because `isRunInProgress` holds the lock for an instant while it looks. A probe
+    /// that is not retried passes `retrying: false`.
+    public func claimRun(_ id: String, retrying: Bool = true) async throws -> SessionRunClaim {
+        try SessionLayout.validateId(id)
+        try PrivateFiles.prepareDirectory(directory)
+        let url = directory.appendingPathComponent(SessionLayout.runLockFile(id))
+        var attempts = 0
+        while true {
+            do {
+                return SessionRunClaim(try SessionFileLock(url, exclusive: true, waiting: false))
+            } catch is SessionFileLockBusy {
+                attempts += 1
+                guard retrying, attempts < 10 else { throw SessionStoreError.sessionRunning(id) }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+    }
+
+    /// Whether a run holds session `id`, in this process or another. The probe takes the claim and lets it go at once.
+    public func isRunInProgress(_ id: String) async -> Bool {
+        do {
+            _ = try await claimRun(id, retrying: false)
+            return false
+        } catch SessionStoreError.sessionRunning {
+            return true
+        } catch {
+            return false
+        }
+    }
+
+
     // MARK: - Commit
 
     /// Writes every component as a content-addressed object, points each component's view at it, and then commits
