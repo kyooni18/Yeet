@@ -254,6 +254,8 @@ public actor SessionRunner {
                 session.conversation.append(entry)
             }
         }
+        // The model transcript so far, saved with the session at each step, so a run that crashes keeps its tool work.
+        var running: [Message] = []
         // The session is saved at each step, so a client that switches back or reattaches mid-run sees the work so far.
         func persist() async { try? await store.save(session) }
         setActivity("thinking", "Thinking")
@@ -266,9 +268,9 @@ public actor SessionRunner {
             // A conversation over its budget is compacted before the turn, and the checkpoint is saved with the session,
             // so later turns replay the summary instead of compacting the whole conversation again.
             let model = session.model
-            if await harness.needsCompaction(session.messages, model: model) {
+            if await harness.needsCompaction(session.messages(excludingEntry: activityID), model: model) {
                 do {
-                    if let checkpoint = try await harness.compactionCheckpoint(session.messages, model: model) {
+                    if let checkpoint = try await harness.compactionCheckpoint(session.messages(excludingEntry: activityID), model: model) {
                         session.conversation.append(Self.compactionEntry(checkpoint))
                         onUpdate(.transcript(session.conversation))
                         await logEvent("agent-compacted", session.id, token.id, [
@@ -288,19 +290,20 @@ public actor SessionRunner {
             // The job resumes across runs: a new prompt to a live goal amends it instead of starting over.
             var goal: GoalRun? = nil
             if (try? await store.goalMode(session.id)) == true {
-                let prompt = session.messages.last(where: { $0.role == .user })?.text ?? ""
+                let prompt = session.messages(excludingEntry: activityID).last(where: { $0.role == .user })?.text ?? ""
                 goal = GoalRun.start(previous: await store.goalJob(session.id), input: prompt)
                 try? await store.saveGoalJob(session.id, goal!)
             }
             await harness.setSessionEnvironment(workingDirectory: session.workingDirectory, contextRoots: session.contextRoots)
             let infinite = session.autonomyMode == .infinite
-            var input = session.messages
+            var input = session.messages(excludingEntry: activityID)
             inputHistory = input
             if !images.isEmpty, let last = input.indices.last, input[last].role == .user {
                 input[last] = Message(.user, parts: input[last].parts + images.map { .media($0) })
             }
             epochs: while true {
                 var finished: Harness.Result?
+                running = input
                 let events = await harness.run(input, model: session.model)
                 for try await event in events {
                     // A cancelled stream can end without throwing, so the flag is checked at every event.
@@ -332,24 +335,29 @@ public actor SessionRunner {
                         toolCalls[call.id] = activity
                         session.conversation.append(activity.entry(status: "running"))
                         onUpdate(.transcript(session.conversation))
+                        if !running.isEmpty { session.modelHistory = ModelHistory.encode(running) }
                         await persist()
                         let fields = [JSONMember("id", .string(call.id)), JSONMember("name", .string(call.name))]
                         await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
                                        failure: &logFailure)
                     case .toolResult(let result):
                         if !result.isError { goal?.recordProgress() }
+                        if let last = running.last, last.role == .tool { running[running.count - 1].parts.append(.toolResult(result)) }
+                        else { running.append(.tool(result)) }
                         if let activity = toolCalls.removeValue(forKey: result.callID) {
                             session.conversation[activity.index] = activity.entry(
                                 status: result.isError ? "failed" : "completed", output: result.text)
                             setActivity("thinking", "Thinking")
                             onUpdate(.transcript(session.conversation))
-                            await persist()
+                            if !running.isEmpty { session.modelHistory = ModelHistory.encode(running) }
+                        await persist()
                         }
                         await logEvent("agent-tool-finished", session.id, token.id, [
                             JSONMember("callId", .string(result.callID)), JSONMember("succeeded", .bool(!result.isError)),
                         ], failure: &logFailure)
                     case .turn(let number, let response):
                         roundText = response.message.text
+                        running.append(response.message)
                         await logEvent("agent-model-turn", session.id, token.id, [JSONMember("turn", .integer(Int64(number)))],
                                        failure: &logFailure)
                     case .compacted(let before, let after):
@@ -418,6 +426,10 @@ public actor SessionRunner {
         // and the text it produced, so the prompt is not lost.
         if let lastHistory {
             session.modelHistory = ModelHistory.encode(lastHistory)
+        } else if !running.isEmpty {
+            let last = running.last
+            let pending = !reply.isEmpty && !(last?.role == .assistant && last?.text == reply)
+            session.modelHistory = ModelHistory.encode(running + (pending ? [.assistant(reply)] : []))
         } else if !inputHistory.isEmpty {
             session.modelHistory = ModelHistory.encode(inputHistory + (reply.isEmpty ? [] : [.assistant(reply)]))
         }

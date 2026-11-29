@@ -2,15 +2,24 @@ import Foundation
 import GenericAI
 
 extension StoredSession {
-    /// The conversation as the model reads it. The model history (`model-history.json`, saved after each run with every
-    /// tool call and result) comes first; the turns after the last run's activity entry (the new prompt) follow it. A session
-    /// with no model history replays its user and assistant text turns. A compaction checkpoint (a system entry with a
-    /// `compaction` object) replaces everything before it with its summary, keeping its last `keptMessages` messages.
-    public var messages: [Message] {
+    /// The conversation as the model reads it. The model history (`model-history.json`, saved at every step of a run with
+    /// each tool call and result) comes first; after the last run's activity entry only the new prompts follow, since the
+    /// history already holds that run's replies, even a run that crashed. A session with no model history replays its user
+    /// and assistant text turns. A compaction checkpoint (a system entry with a `compaction` object) replaces everything
+    /// before it with its summary, keeping its last `keptMessages` messages.
+    public var messages: [Message] { messages(excludingEntry: nil) }
+
+    /// `messages`, ignoring the entry `excludingEntry`: the activity entry of the run that is reading them.
+    public func messages(excludingEntry excluded: String?) -> [Message] {
         var result = ModelHistory.decode(modelHistory)
+        let covered = !result.isEmpty
         var entries = conversation[...]
-        if !result.isEmpty, let last = conversation.lastIndex(where: Self.endsRun) {
-            entries = conversation[(last + 1)...]
+        if covered {
+            // With no activity entry the history covers the whole conversation.
+            let last = conversation.lastIndex {
+                $0["kind"]?["type"] == .string("activity") && $0["id"] != excluded.map(JSONValue.string)
+            }
+            entries = last.map { conversation[($0 + 1)...] } ?? conversation[conversation.endIndex...]
         }
         for entry in entries {
             guard case .string(let kind)? = entry["kind"]?["type"] else { continue }
@@ -25,18 +34,11 @@ extension StoredSession {
             guard case .string(let text)? = entry["kind"]?["content"], !text.isEmpty else { continue }
             switch kind {
             case "user": result.append(.user(text))
-            case "assistant": result.append(.assistant(text))
+            case "assistant" where !covered: result.append(.assistant(text))
             default: break
             }
         }
         return result
-    }
-
-    /// The activity entry a finished run leaves: phase done, failed or interrupted. A running run's entry does not end it.
-    static func endsRun(_ entry: JSONValue) -> Bool {
-        guard entry["kind"]?["type"] == .string("activity"), case .string(let phase)? = entry["kind"]?["activity"]?["phase"]
-        else { return false }
-        return ["done", "failed", "interrupted"].contains(phase)
     }
 }
 
