@@ -2,6 +2,7 @@ import Foundation
 import GenericAI
 import YeetCore
 import YeetGateway
+import YeetRemote
 
 // The gateway over stdin/stdout for the native app's host. Each line is one JSON request:
 //   {"op":"open","conn":1}                    opens a connection
@@ -19,6 +20,42 @@ let configDirectory = ProcessInfo.processInfo.environment["YEET_CONFIG_DIR"].map
     ?? ConfigStore().directory
 let gateway = Gateway(configDirectory: configDirectory)
 var queues: [Int: AsyncStream<String>.Continuation] = [:]
+
+// `yeet-gateway remote [--bind host:port] [--origin https://host] [--set-key [key]] [--enroll]`: Yeet Remote over HTTP.
+if CommandLine.arguments.dropFirst().first == "remote" {
+    try await runRemote(Array(CommandLine.arguments.dropFirst(2)))
+    exit(0)
+}
+
+func runRemote(_ arguments: [String]) async throws {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    var bind = "127.0.0.1:7331", origin: String?, setKey = false, key: String?, enroll = false
+    var index = 0
+    while index < arguments.count {
+        let argument = arguments[index]
+        let value = index + 1 < arguments.count && !arguments[index + 1].hasPrefix("--") ? arguments[index + 1] : nil
+        switch argument {
+        case "--bind": bind = value ?? bind; index += 1
+        case "--origin": origin = value; index += 1
+        case "--set-key": setKey = true; key = value; if value != nil { index += 1 }
+        case "--enroll": enroll = true
+        default: FileHandle.standardError.write(Data("unknown argument \(argument)\n".utf8)); exit(2)
+        }
+        index += 1
+    }
+    let parts = bind.split(separator: ":")
+    guard parts.count >= 2, let port = Int(parts.last!) else { throw CocoaError(.formatting) }
+    let host = parts.dropLast().joined(separator: ":")
+    let loopback = ["127.0.0.1", "localhost", "::1"].contains(host)
+    let publicOrigin = origin.flatMap(URL.init(string:)) ?? (loopback ? URL(string: "http://localhost:\(port)") : nil)
+    let auth = try RemoteAuth(configDirectory: configDirectory, publicOrigin: publicOrigin)
+    if setKey { print("Remote access key: \(try auth.setAccessKey(key))") }
+    if enroll { print("Passkey enrollment link (10 minutes): \(try auth.issueEnrollment())") }
+    if !loopback && !auth.required { throw CocoaError(.userCancelled, userInfo: [NSLocalizedDescriptionKey: "Set an access key (--set-key) or enroll a passkey before binding beyond loopback"]) }
+    let server = RemoteServer(gateway: gateway, auth: auth, webDirectory: RemoteServer.installedWebUI())
+    print("Yeet Remote listening on http://\(bind)" + (publicOrigin.map { " (origin \($0.absoluteString))" } ?? ""))
+    try await server.run(host: host, port: port)
+}
 
 final class OutputLine: @unchecked Sendable {
     private let lock = NSLock()

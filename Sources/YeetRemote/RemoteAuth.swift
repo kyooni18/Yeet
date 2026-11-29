@@ -1,0 +1,290 @@
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+import Foundation
+
+/// Remote authentication (Rust `RemoteAuthRuntime`), on the same files: `remote/auth.json` holds the argon2id access-key
+/// hash and the passkeys in webauthn-rs form, and `remote/sessions.json` the SHA-256 of each browser session token.
+public final class RemoteAuth: @unchecked Sendable {
+    static let sessionSeconds: UInt64 = 12 * 60 * 60
+    static let enrollSeconds: UInt64 = 10 * 60
+    static let maxSessions = 256
+    static let maxFailures = 10
+    static let cookieName = "yeet_remote_session"
+
+    let directory: URL
+    let publicOrigin: URL?
+    let webauthn: WebAuthn?
+    private let lock = NSLock()
+    private var document: [String: Any] = [:]
+    private var sessions: [String: UInt64] = [:]
+    private var enrollments: [String: UInt64] = [:]
+    private var pending: [String: (challenge: [UInt8], enrollment: String?, expires: UInt64)] = [:]
+    private var failures: [UInt64] = []
+
+    var authPath: URL { directory.appendingPathComponent("auth.json") }
+    var sessionsPath: URL { directory.appendingPathComponent("sessions.json") }
+
+    public init(configDirectory: URL, publicOrigin: URL?) throws {
+        directory = configDirectory.appendingPathComponent("remote")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        self.publicOrigin = publicOrigin
+        webauthn = publicOrigin.flatMap { origin in origin.host.map { WebAuthn(rpID: $0, origin: origin) } }
+        document = Self.readJSON(authPath) ?? ["version": 1, "passkeys": [Any]()]
+        let now = Self.now
+        sessions = ((Self.readJSON(sessionsPath)?["sessions"] as? [String: Any]) ?? [:])
+            .compactMapValues { ($0 as? NSNumber)?.uint64Value }.filter { $0.value > now }
+        if !passkeys.isEmpty && webauthn == nil {
+            throw AuthError("Remote has passkeys configured; restart with --origin https://host when not using localhost")
+        }
+    }
+
+    static var now: UInt64 { UInt64(Date().timeIntervalSince1970) }
+
+    static func readJSON(_ url: URL) -> [String: Any]? {
+        (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
+    static func writePrivate(_ object: Any, to url: URL) throws {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        let temporary = url.appendingPathExtension("tmp")
+        FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600])
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+    }
+
+    private var passkeys: [[String: Any]] { document["passkeys"] as? [[String: Any]] ?? [] }
+    private var keyHash: String? { document["key_hash"] as? String }
+
+    private func pruneLocked() {
+        let now = Self.now
+        enrollments = enrollments.filter { $0.value > now }
+        sessions = sessions.filter { $0.value > now }
+        pending = pending.filter { $0.value.expires > now }
+    }
+
+    // MARK: Status
+
+    public var required: Bool {
+        lock.withLock { pruneLocked(); return keyHash != nil || !passkeys.isEmpty || !enrollments.isEmpty }
+    }
+
+    var methods: (key: Bool, passkey: Bool) {
+        lock.withLock { (keyHash != nil, !passkeys.isEmpty && webauthn != nil) }
+    }
+
+    func isAuthorized(cookie header: String?) -> Bool {
+        guard required else { return true }
+        let token = header?.split(separator: ";").lazy.compactMap { pair -> Substring? in
+            let parts = pair.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1)
+            return parts.count == 2 && parts[0] == Self.cookieName ? parts[1] : nil
+        }.first
+        guard let token else { return false }
+        return lock.withLock { (sessions[Self.sessionKey(String(token))] ?? 0) > Self.now }
+    }
+
+    /// Browsers send `Origin` on cross-site POSTs and WebSocket upgrades; only this server's own origin may drive it.
+    func originAllowed(origin: String?, host: String?) -> Bool {
+        guard let origin else { return true }
+        guard let url = URL(string: origin), ["http", "https"].contains(url.scheme ?? ""), let originHost = url.host else { return false }
+        let authority = url.port.map { "\(originHost):\($0)" } ?? originHost
+        if let publicOrigin, let publicHost = publicOrigin.host,
+           authority == (publicOrigin.port.map { "\(publicHost):\($0)" } ?? publicHost) { return true }
+        if !required { return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(originHost) }
+        return host?.lowercased() == authority.lowercased()
+    }
+
+    static func sessionKey(_ token: String) -> String {
+        SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func randomToken(_ prefix: String) -> String {
+        prefix + "_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    func sessionCookie(_ token: String) -> String {
+        let secure = publicOrigin?.scheme == "https" ? "; Secure" : ""
+        return "\(Self.cookieName)=\(token); Path=/; HttpOnly; SameSite=Strict; Max-Age=\(Self.sessionSeconds)\(secure)"
+    }
+
+    private func issueSessionLocked() -> String {
+        pruneLocked()
+        if sessions.count >= Self.maxSessions, let oldest = sessions.min(by: { $0.value < $1.value })?.key {
+            sessions[oldest] = nil
+        }
+        let token = Self.randomToken("session")
+        sessions[Self.sessionKey(token)] = Self.now + Self.sessionSeconds
+        try? Self.writePrivate(["version": 1, "sessions": sessions], to: sessionsPath)
+        return token
+    }
+
+    // MARK: Access key
+
+    var loginThrottled: Bool {
+        lock.withLock { failures = failures.filter { $0 + 60 > Self.now }; return failures.count >= Self.maxFailures }
+    }
+
+    /// A session token for a correct key, nil otherwise.
+    func verifyAccessKey(_ key: String) -> String? {
+        guard let hash = lock.withLock({ keyHash }) else { return nil }
+        guard Argon2.verify(key, phc: hash) else {
+            lock.withLock { failures.append(Self.now) }
+            return nil
+        }
+        return lock.withLock { failures.removeAll(); return issueSessionLocked() }
+    }
+
+    /// Sets a new access key (at least 12 characters) and returns it.
+    public func setAccessKey(_ key: String? = nil) throws -> String {
+        let value = key ?? Self.randomToken("yeet").replacingOccurrences(of: "yeet_", with: "yeet_")
+        guard value.count >= 12 else { throw AuthError("remote access key must be at least 12 characters") }
+        var salt = [UInt8](repeating: 0, count: 16)
+        for i in salt.indices { salt[i] = UInt8.random(in: 0...255) }
+        let hash = Argon2.hash(value, salt: salt)
+        try lock.withLock {
+            document["key_hash"] = hash
+            try Self.writePrivate(document, to: authPath)
+        }
+        return value
+    }
+
+    // MARK: Passkeys
+
+    /// A one-time passkey enrollment link, valid for ten minutes.
+    public func issueEnrollment() throws -> String {
+        guard let publicOrigin else { throw AuthError("passkeys require --origin https://host when not using localhost") }
+        let token = Self.randomToken("enroll")
+        lock.withLock { pruneLocked(); enrollments[token] = Self.now + Self.enrollSeconds }
+        var base = publicOrigin.absoluteString
+        if base.hasSuffix("/") { base.removeLast() }
+        return "\(base)/enroll?token=\(token)"
+    }
+
+    func enrollmentValid(_ token: String) -> Bool {
+        lock.withLock { pruneLocked(); return enrollments[token] != nil }
+    }
+
+    private func credentialDescriptors() -> [[String: Any]] {
+        passkeys.compactMap { ($0["cred"] as? [String: Any])?["cred_id"] as? String }.map { ["type": "public-key", "id": $0] }
+    }
+
+    func beginRegistration(_ enrollment: String) throws -> [String: Any] {
+        guard let webauthn else { throw AuthError("passkeys are not available without an origin") }
+        guard enrollmentValid(enrollment) else { throw AuthError("passkey enrollment token is invalid or expired") }
+        let challenge = webauthn.random()
+        let transaction = Self.randomToken("reg")
+        return lock.withLock {
+            if document["passkey_user_id"] as? String == nil { document["passkey_user_id"] = UUID().uuidString.lowercased() }
+            let user = UUID(uuidString: document["passkey_user_id"] as! String) ?? UUID()
+            let userID = withUnsafeBytes(of: user.uuid) { Array($0) }
+            pending[transaction] = (challenge, enrollment, Self.now + Self.enrollSeconds)
+            return ["transaction": transaction, "options": ["publicKey": [
+                "rp": ["id": webauthn.rpID, "name": "Yeet Remote"],
+                "user": ["id": Base64URL.encode(userID), "name": "yeet", "displayName": "Yeet"],
+                "challenge": Base64URL.encode(challenge),
+                "pubKeyCredParams": [["type": "public-key", "alg": -7]],
+                "timeout": 300_000, "attestation": "none", "excludeCredentials": credentialDescriptors(),
+                "authenticatorSelection": ["residentKey": "discouraged", "requireResidentKey": false,
+                                           "userVerification": "preferred"],
+            ] as [String: Any]]]
+        }
+    }
+
+    func finishRegistration(transaction: String, credential: [String: Any]) throws -> String {
+        guard let webauthn else { throw AuthError("passkeys are not available without an origin") }
+        guard let state = lock.withLock({ pending.removeValue(forKey: transaction) }), state.expires > Self.now,
+              let enrollment = state.enrollment, enrollmentValid(enrollment) else {
+            throw AuthError("passkey registration expired")
+        }
+        let response = credential["response"] as? [String: Any] ?? [:]
+        guard let clientData = (response["clientDataJSON"] as? String).flatMap(Base64URL.decode),
+              let attestation = (response["attestationObject"] as? String).flatMap(Base64URL.decode) else {
+            throw AuthError("the credential is incomplete")
+        }
+        try webauthn.checkClientData(clientData, type: "webauthn.create", challenge: state.challenge)
+        var offset = 0
+        guard let authData = try CBOR.decode(attestation, &offset)["authData"]?.bytes else { throw AuthError("no authenticator data") }
+        let parsed = try webauthn.parseAuthenticatorData(authData)
+        guard let id = parsed.credentialID, let key = parsed.publicKey, key[3]?.integer == -7, key[-1]?.integer == 1,
+              let x = key[-2]?.bytes, let y = key[-3]?.bytes, x.count == 32, y.count == 32 else {
+            throw AuthError("only ES256 (P-256) passkeys are supported")
+        }
+        let flags = parsed.flags
+        let passkey: [String: Any] = ["cred": [
+            "cred_id": Base64URL.encode(id),
+            "cred": ["type_": "ES256", "key": ["EC_EC2": ["curve": "SECP256R1", "x": Base64URL.encode(x), "y": Base64URL.encode(y)]]],
+            "counter": parsed.counter, "transports": NSNull(), "user_verified": flags & 0x04 != 0,
+            "backup_eligible": flags & 0x08 != 0, "backup_state": flags & 0x10 != 0,
+            "registration_policy": "preferred",
+            "extensions": ["cred_protect": "NotRequested", "hmac_create_secret": "NotRequested", "appid": "NotRequested",
+                           "cred_props": "Ignored"],
+            "attestation": ["data": "None", "metadata": "None"], "attestation_format": "none",
+        ] as [String: Any]]
+        return try lock.withLock {
+            document["passkeys"] = passkeys + [passkey]
+            try Self.writePrivate(document, to: authPath)
+            enrollments[enrollment] = nil
+            return issueSessionLocked()
+        }
+    }
+
+    func beginAuthentication() throws -> [String: Any] {
+        guard let webauthn else { throw AuthError("passkeys are not available without an origin") }
+        let descriptors = lock.withLock { credentialDescriptors() }
+        guard !descriptors.isEmpty else { throw AuthError("no passkeys are registered") }
+        let challenge = webauthn.random()
+        let transaction = Self.randomToken("auth")
+        lock.withLock { pruneLocked(); pending[transaction] = (challenge, nil, Self.now + Self.enrollSeconds) }
+        return ["transaction": transaction, "options": ["publicKey": [
+            "challenge": Base64URL.encode(challenge), "timeout": 300_000, "rpId": webauthn.rpID,
+            "allowCredentials": descriptors, "userVerification": "preferred",
+        ] as [String: Any]]]
+    }
+
+    func finishAuthentication(transaction: String, credential: [String: Any], enrollment: String?) throws -> String {
+        guard let webauthn else { throw AuthError("passkeys are not available without an origin") }
+        guard let state = lock.withLock({ pending.removeValue(forKey: transaction) }), state.expires > Self.now else {
+            throw AuthError("passkey authentication expired")
+        }
+        let response = credential["response"] as? [String: Any] ?? [:]
+        guard let rawID = (credential["rawId"] as? String).flatMap(Base64URL.decode),
+              let clientData = (response["clientDataJSON"] as? String).flatMap(Base64URL.decode),
+              let authData = (response["authenticatorData"] as? String).flatMap(Base64URL.decode),
+              let signature = (response["signature"] as? String).flatMap(Base64URL.decode) else {
+            throw AuthError("the credential is incomplete")
+        }
+        try webauthn.checkClientData(clientData, type: "webauthn.get", challenge: state.challenge)
+        let parsed = try webauthn.parseAuthenticatorData(authData)
+        return try lock.withLock {
+            var keys = passkeys
+            guard let index = keys.firstIndex(where: {
+                (($0["cred"] as? [String: Any])?["cred_id"] as? String).flatMap(Base64URL.decode) == rawID
+            }), var cred = keys[index]["cred"] as? [String: Any],
+                let ec = ((cred["cred"] as? [String: Any])?["key"] as? [String: Any])?["EC_EC2"] as? [String: Any],
+                let x = (ec["x"] as? String).flatMap(Base64URL.decode), let y = (ec["y"] as? String).flatMap(Base64URL.decode) else {
+                throw AuthError("unknown passkey")
+            }
+            guard WebAuthn.verify(x: x, y: y, signature: signature, authenticatorData: authData, clientData: clientData) else {
+                throw AuthError("the passkey signature is invalid")
+            }
+            let stored = (cred["counter"] as? NSNumber)?.uint32Value ?? 0
+            if parsed.counter != 0 || stored != 0 {
+                guard parsed.counter > stored else { throw AuthError("the passkey counter went backwards") }
+                cred["counter"] = parsed.counter
+                keys[index]["cred"] = cred
+                document["passkeys"] = keys
+                try? Self.writePrivate(document, to: authPath)
+            }
+            if let enrollment {
+                pruneLocked()
+                guard enrollments.removeValue(forKey: enrollment) != nil else {
+                    throw AuthError("passkey enrollment token is invalid or expired")
+                }
+            }
+            return issueSessionLocked()
+        }
+    }
+}

@@ -23,6 +23,9 @@ let package = Package(
         .package(path: "../GenericAI"),
         // CryptoKit is Apple-only; swift-crypto supplies the same SHA-256 API on Linux and Windows.
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
+        // Newer swift-collections needs experimental compiler features this toolchain lacks.
+        .package(url: "https://github.com/apple/swift-collections.git", "1.1.0"..<"1.3.0"),
     ],
     targets: [
         // The system SQLite library backs the memory store. Windows has no system SQLite here, so the store fails closed.
@@ -74,10 +77,18 @@ let package = Package(
         // clients render, over the Swift harness.
         .target(name: "YeetGateway", dependencies: ["YeetCore", "YeetService", .product(name: "GenericAI", package: "GenericAI")]),
         // The gateway over stdin/stdout, for the native app's host.
-        .executableTarget(name: "YeetGatewayHost", dependencies: ["YeetGateway", "YeetCore", .product(name: "GenericAI", package: "GenericAI")]),
+        // Yeet Remote: HTTP + WebSocket server with access-key and passkey auth.
+        .target(name: "YeetRemote", dependencies: [
+            "YeetGateway", .product(name: "GenericAI", package: "GenericAI"),
+            .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
+            .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "NIOHTTP1", package: "swift-nio"), .product(name: "NIOWebSocket", package: "swift-nio"),
+        ]),
+        .executableTarget(name: "YeetGatewayHost", dependencies: ["YeetGateway", "YeetRemote", "YeetCore", .product(name: "GenericAI", package: "GenericAI")]),
         .testTarget(name: "YeetGatewayTests", dependencies: ["YeetGateway", "YeetCore", .product(name: "GenericAI", package: "GenericAI")],
                     resources: [.copy("Fixtures")]),
         .testTarget(name: "YeetCoreTests", dependencies: ["YeetCore"]),
+        .testTarget(name: "YeetRemoteTests", dependencies: ["YeetRemote"]),
         .testTarget(name: "YeetServiceTests", dependencies: ["YeetService", "YeetCore"]),
         .testTarget(name: "YeetTUIScreensTests", dependencies: ["YeetTUIScreens", "YeetCore"]),
     ]
