@@ -1,76 +1,40 @@
 #!/bin/sh
-# Builds the Swift yeet-tui binary from this checkout and installs it. The Rust installer for the `yeet` binary lives in
-# the Rust repository, so this one installs under a different name and leaves `yeet` alone.
+# Builds Yeet from this checkout and installs it: the Swift `yeet` binary to $PREFIX/bin, and the Web UI (built from web/
+# when npm is available) to $PREFIX/share/yeet/webui, where `yeet remote` serves it from.
 set -eu
 
 PREFIX=${YEET_PREFIX:-${PREFIX:-"$HOME/.local"}}
+ROOT=$(cd "$(dirname "$0")" && pwd)
 
 die() {
-  echo "YeetCore installer: $*" >&2
+  echo "Yeet installer: $*" >&2
   exit 1
 }
 
-need() {
-  command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
-}
+case "${1:-}" in
+  -h|--help)
+    echo "Usage: ./install.sh [--no-web]"
+    echo "Installs yeet to \$PREFIX/bin and the Web UI to \$PREFIX/share/yeet/webui. PREFIX defaults to \$HOME/.local."
+    exit 0
+    ;;
+esac
 
-usage() {
-  cat <<'EOF'
-Usage: ./install.sh --swift
+command -v swift >/dev/null 2>&1 || die "swift is required"
+swift build --package-path "$ROOT" -c release --product yeet
+BIN=$(swift build --package-path "$ROOT" -c release --show-bin-path)
+mkdir -p "$PREFIX/bin"
+install -m 755 "$BIN/yeet" "$PREFIX/bin/yeet.new"
+mv -f "$PREFIX/bin/yeet.new" "$PREFIX/bin/yeet"
+echo "Installed $PREFIX/bin/yeet"
 
-Builds the Swift yeet-tui binary in release mode and installs it to $PREFIX/bin/yeet-tui.
-
-  --swift    Build and install yeet-tui. Required; there is no other mode yet.
-  -h|--help  Show this help.
-
-PREFIX defaults to $HOME/.local. Set YEET_PREFIX or PREFIX to install elsewhere.
-EOF
-}
-
-install_swift() {
-  root=$1
-  need swift
-
-  printf 'Building yeet-tui from %s...\n' "$root"
-  (
-    cd "$root"
-    swift build -c release --product yeet-tui
-  )
-
-  binary="$root/.build/release/yeet-tui"
-  [ -x "$binary" ] || die "the build did not produce $binary"
-
-  mkdir -p "$PREFIX/bin"
-  install -m 755 "$binary" "$PREFIX/bin/yeet-tui"
-  printf 'Installed yeet-tui to %s/bin/yeet-tui\n' "$PREFIX"
-
-  case ":${PATH:-}:" in
-    *":$PREFIX/bin:"*) ;;
-    *) printf 'Add %s/bin to PATH to run it as yeet-tui.\n' "$PREFIX" ;;
-  esac
-}
-
-SWIFT=0
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --swift)
-      SWIFT=1
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    *)
-      die "unknown option: $1"
-      ;;
-  esac
-  shift
-done
-
-if [ "$SWIFT" -eq 0 ]; then
-  usage >&2
-  exit 2
+if [ "${1:-}" != "--no-web" ] && [ -f "$ROOT/web/package.json" ]; then
+  if command -v npm >/dev/null 2>&1; then
+    (cd "$ROOT/web" && npm ci --silent && npm run build --silent)
+  fi
+  if [ -f "$ROOT/web/dist/index.html" ]; then
+    rm -rf "$PREFIX/share/yeet/webui"
+    mkdir -p "$PREFIX/share/yeet"
+    cp -R "$ROOT/web/dist" "$PREFIX/share/yeet/webui"
+    echo "Installed the Web UI to $PREFIX/share/yeet/webui"
+  fi
 fi
-
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-install_swift "$root"

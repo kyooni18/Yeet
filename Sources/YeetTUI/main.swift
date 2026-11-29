@@ -2,8 +2,28 @@ import CYeetTUI
 import Foundation
 import GenericAI
 import YeetCore
+import YeetRemote
 import YeetService
 import YeetTUIScreens
+
+// `yeet` with no arguments runs the TUI. `yeet remote` serves Yeet Remote over HTTP, `yeet gateway` the gateway over stdio
+// for the native app, and any other argument runs a CLI subcommand.
+if let command = CommandLine.arguments.dropFirst().first {
+    let rest = Array(CommandLine.arguments.dropFirst(2))
+    do {
+        switch command {
+        case "remote", "--remote": try await YeetHost.remote(rest)
+        case "gateway": try await YeetHost.stdio()
+        default:
+            for line in try await CLICommands(config: ConfigStore()).run(Array(CommandLine.arguments.dropFirst())) { print(line) }
+        }
+        exit(0)
+    } catch {
+        let text = (error as? CLIError)?.description ?? "yeet: \(error)"
+        FileHandle.standardError.write(Data("\(text)\n".utf8))
+        exit(1)
+    }
+}
 
 // The launcher runs before anything else starts a thread, so Ctrl-D can detach the TUI and leave a run going. See Detachment.
 Detachment.launch()

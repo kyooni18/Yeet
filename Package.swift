@@ -15,9 +15,8 @@ let package = Package(
     products: [
         .library(name: "YeetCore", targets: ["YeetCore"]),
         .library(name: "YeetService", targets: ["YeetService"]),
-        .executable(name: "yeet-tui", targets: ["YeetTUI"]),
-        .executable(name: "yeet", targets: ["YeetCLI"]),
-        .executable(name: "yeet-gateway", targets: ["YeetGatewayHost"]),
+        // One `yeet` binary: the TUI with no arguments, `remote`, `gateway`, and the CLI subcommands otherwise.
+        .executable(name: "yeet", targets: ["YeetTUI"]),
     ],
     dependencies: [
         .package(path: "../GenericAI"),
@@ -63,7 +62,7 @@ let package = Package(
         ),
         // The screens' state and lines, free of terminal calls so they can be tested.
         .target(name: "YeetTUIScreens", dependencies: ["YeetCore"]),
-        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore", "YeetService", .product(name: "GenericAI", package: "GenericAI")]),
+        .executableTarget(name: "YeetTUI", dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore", "YeetService", "YeetRemote", .product(name: "GenericAI", package: "GenericAI")]),
         .target(name: "YeetCore", dependencies: [
             .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
@@ -72,19 +71,16 @@ let package = Package(
         // The service layer turns CLI words into core calls and formats the results. It holds no harness rules.
         .target(name: "YeetService", dependencies: ["YeetCore", .product(name: "GenericAI", package: "GenericAI")]),
         // The `yeet` command line for the subcommands ported so far; the Rust `yeet` binary is the parity oracle.
-        .executableTarget(name: "YeetCLI", dependencies: ["YeetCore", "YeetService"]),
         // The Remote semantic protocol (docs/REMOTE_PROTOCOL.md in Rust Yeet) and the UI projections the Web and Native
         // clients render, over the Swift harness.
         .target(name: "YeetGateway", dependencies: ["YeetCore", "YeetService", .product(name: "GenericAI", package: "GenericAI")]),
-        // The gateway over stdin/stdout, for the native app's host.
         // Yeet Remote: HTTP + WebSocket server with access-key and passkey auth.
         .target(name: "YeetRemote", dependencies: [
-            "YeetGateway", .product(name: "GenericAI", package: "GenericAI"),
+            "YeetGateway", "YeetCore", .product(name: "GenericAI", package: "GenericAI"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
             .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOHTTP1", package: "swift-nio"), .product(name: "NIOWebSocket", package: "swift-nio"),
         ]),
-        .executableTarget(name: "YeetGatewayHost", dependencies: ["YeetGateway", "YeetRemote", "YeetCore", .product(name: "GenericAI", package: "GenericAI")]),
         .testTarget(name: "YeetGatewayTests", dependencies: ["YeetGateway", "YeetCore", .product(name: "GenericAI", package: "GenericAI")],
                     resources: [.copy("Fixtures")]),
         .testTarget(name: "YeetCoreTests", dependencies: ["YeetCore"]),
