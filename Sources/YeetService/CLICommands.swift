@@ -108,7 +108,9 @@ public struct CLICommands {
             return [Self.version]
         case "theme": return try theme(rest)
         case "model": return try model(rest)
-        case "provider", "providers", "endpoint", "endpoints": return try provider(rest)
+        case "provider", "providers", "endpoint", "endpoints":
+            if rest.first == "models" { return try await providerModels(Array(rest.dropFirst())) }
+            return try provider(rest)
         case "skill", "skills": return try skill(rest)
         case "extension", "extensions":
             return try ExtensionCLI(config: config, workspace: workspace).run(rest)
@@ -197,6 +199,22 @@ public struct CLICommands {
         return .object(members)
     }
 
+    /// `yeet provider models [id]`: asks providers for their models now and merges them into `model-catalog.json`, as
+    /// the model picker does. A custom endpoint's `context_length` reaches the agent's context budget this way, without
+    /// opening the TUI or the web UI.
+    private func providerModels(_ args: [String]) async throws -> [String] {
+        guard args.count <= 1 else { throw CLIError("Usage: yeet provider models [id]") }
+        let harness = Harness(settingsDirectory: config.directory)
+        let discovered = await harness.discoverModels().filter { args.isEmpty || $0.provider == args[0] }
+        guard !discovered.isEmpty else {
+            return [args.first.map { "No models from \($0). Is the endpoint running?" } ?? "No models discovered."]
+        }
+        var merged = Dictionary(((try? config.modelCatalogCache()) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for model in discovered where model.contextLength != nil || merged[model.id] == nil { merged[model.id] = model }
+        try config.setModelCatalogCache(merged.values.sorted { $0.id < $1.id })
+        return discovered.sorted { $0.id < $1.id }.map { "\($0.id)\t\($0.contextLength.map(String.init) ?? "-")" }
+    }
+
     /// `yeet provider [list|add|set|remove|delete]`: the custom OpenAI-compatible endpoints saved in `config.json`. The
     /// output and usage text are those of `provider()` in `src/cli.rs`.
     private func provider(_ args: [String]) throws -> [String] {
@@ -256,7 +274,7 @@ public struct CLICommands {
             }
             return [removed ? "removed" : "not found"]
         default:
-            throw CLIError("Usage: yeet provider [list|add id base-url|remove id]")
+            throw CLIError("Usage: yeet provider [list|add id base-url|remove id|models [id]]")
         }
     }
 

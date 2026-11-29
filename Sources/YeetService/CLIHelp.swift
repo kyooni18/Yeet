@@ -35,6 +35,7 @@ Usage:
   yeet provider list
   yeet provider add id base-url [--require-api-key] [--header Name=Value]
   yeet provider remove id
+  yeet provider models [id]
   yeet extension list
   yeet extension path
   yeet extension validate PATH

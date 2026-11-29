@@ -192,6 +192,16 @@ public actor Harness {
                     if let n = value as? Int, n > 0 { s.contextWindows[model] = UInt64(n) }
                 }
             }
+            // A model the config does not size takes the context length its provider reported in `/models`
+            // (cached in model-catalog.json). Without it a custom endpoint's model got the 32k unknown-model budget.
+            if let data = try? Data(contentsOf: dir.appendingPathComponent("model-catalog.json")),
+               let catalog = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for entry in (catalog["models"] as? [[String: Any]]) ?? [] {
+                    guard let id = entry["id"] as? String, s.contextWindows[id] == nil,
+                          let n = entry["context_length"] as? Int, n > 0 else { continue }
+                    s.contextWindows[id] = UInt64(n)
+                }
+            }
             if let p = o["pricing"] {
                 let c = try JSONDecoder().decode([String: Pricing].self, from: JSONSerialization.data(withJSONObject: p))
                 s.pricing.merge(c) { $1 }
