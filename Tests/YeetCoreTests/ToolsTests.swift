@@ -177,8 +177,24 @@ final class Env: @unchecked Sendable {
         let childPid = pid_t(try String(contentsOf: e.ws.root.appendingPathComponent("child.pid"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
         #expect(kill(childPid, 0) == 0)
         e.jobs.shutdown()
-        try await Task.sleep(nanoseconds: 300_000_000)
-        #expect(kill(childPid, 0) != 0 && e.jobs.runningPIDs.isEmpty)
+        // In containers without an init, the killed grandchild lingers as an unreaped zombie; that counts as dead.
+        var dead = false
+        for _ in 0..<30 where !dead {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            dead = !processIsLive(childPid)
+        }
+        #expect(dead && e.jobs.runningPIDs.isEmpty)
+    }
+
+    private func processIsLive(_ pid: pid_t) -> Bool {
+        guard kill(pid, 0) == 0 else { return false }
+        #if os(Linux)
+        if let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
+           let close = stat.lastIndex(of: ")") {
+            return stat[stat.index(close, offsetBy: 2)] != "Z"
+        }
+        #endif
+        return true
     }
 
     #endif

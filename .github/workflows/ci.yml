@@ -55,8 +55,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: compnerd/gha-setup-swift@main
         with:
-          branch: swift-6.4-release
-          tag: 6.4-RELEASE
+          branch: swift-6.4.2-release
+          tag: 6.4.2-RELEASE
       # VS 2026 STL expects Clang 22; the Swift toolchain clang is older but compatible.
       - run: swift build -c release --product yeet -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
       # Bundle the Swift runtime DLLs so the binary runs on machines without the toolchain (and under Wine).
