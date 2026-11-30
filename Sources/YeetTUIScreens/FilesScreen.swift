@@ -399,12 +399,16 @@ public struct FilesScreen: Equatable, Sendable {
     static func accessDate(_ path: String) -> Date? {
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }
+        #if os(Windows)
+        return Date(timeIntervalSince1970: TimeInterval(info.st_atime))  // the CRT stat has whole seconds only
+        #else
         #if canImport(Darwin)
         let time = info.st_atimespec
         #else
         let time = info.st_atim
         #endif
         return Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000)
+        #endif
     }
 
     /// A date in the inspector's `2026-11-28 06:54` form, in the local time zone.
