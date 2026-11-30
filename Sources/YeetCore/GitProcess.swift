@@ -43,6 +43,17 @@ enum GitProcess {
         return path.components(separatedBy: Platform.pathListSeparator)
             .filter { !$0.isEmpty }
             .map { URL(fileURLWithPath: $0).appendingPathComponent(name) }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+            .first { isExecutable($0.path) }
+    }
+
+    /// The name already ends in `.exe` on Windows, where `isExecutableFile` goes through the Safer API, which is slow
+    /// and missing under Wine; an existing regular file is enough there.
+    private static func isExecutable(_ path: String) -> Bool {
+        #if os(Windows)
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && !directory.boolValue
+        #else
+        return FileManager.default.isExecutableFile(atPath: path)
+        #endif
     }
 }
