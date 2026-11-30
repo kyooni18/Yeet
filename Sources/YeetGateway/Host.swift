@@ -104,6 +104,9 @@ func stdinLines() -> AsyncStream<String> {
 /// SIGKILL for any still running after two seconds.
 public enum YeetKill {
     public static func run(_ arguments: [String]) -> [String] {
+        #if os(Windows)
+        return ["yeet kill is not supported on Windows yet."]
+        #else
         let me = getpid()
         let targets = processes().filter { $0.pid != me }
         guard !targets.isEmpty else { return ["No other yeet processes are running."] }
@@ -115,8 +118,10 @@ public enum YeetKill {
         for target in stubborn { kill(target.pid, SIGKILL) }
         lines.insert("Stopped \(targets.count) yeet process\(targets.count == 1 ? "" : "es")\(stubborn.isEmpty ? "" : " (\(stubborn.count) forced)"):", at: 0)
         return lines
+        #endif
     }
 
+    #if !os(Windows)
     /// Processes whose executable is named `yeet`.
     static func processes() -> [(pid: pid_t, command: String)] {
         let process = Process()
@@ -133,4 +138,5 @@ public enum YeetKill {
             return (pid, fields.count > 2 ? fields[2].trimmingCharacters(in: .whitespaces) : String(fields[1]))
         }
     }
+    #endif
 }

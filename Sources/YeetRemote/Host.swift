@@ -8,6 +8,11 @@ extension YeetHost {
     /// `yeet remote [--bind host:port] [--origin https://host] [--set-key [key]] [--enroll]`.
     public static func remote(_ arguments: [String]) async throws {
         let configDirectory = Self.configDirectory
+        #if os(Windows)
+        if arguments.first == "status" || arguments.first == "stop" || arguments.contains("--background") {
+            throw MCPError("Background Yeet Remote is not supported on Windows yet; run `yeet remote` in a terminal")
+        }
+        #else
         switch arguments.first {
         case "status":
             if let pid = RemoteBackground.runningPID(configDirectory) { print("Yeet Remote is running (pid \(pid)).") }
@@ -29,6 +34,7 @@ extension YeetHost {
             try RemoteBackground.start(configDirectory, arguments: arguments.filter { $0 != "--background" })
             return
         }
+        #endif
         let gateway = Gateway(configDirectory: configDirectory)
         // A long-running host runs the scheduled tasks too; the scheduler's lease keeps them in one process.
         let scheduler = TaskScheduler(configDirectory: configDirectory)
@@ -67,6 +73,7 @@ extension YeetHost {
     }
 }
 
+#if !os(Windows)
 /// `yeet remote --background`: one detached Remote process, its pid in `<config>/remote/remote.pid` and its output in
 /// `<config>/remote/remote.log`.
 enum RemoteBackground {
@@ -133,3 +140,4 @@ enum RemoteBackground {
         }
     }
 }
+#endif

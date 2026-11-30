@@ -108,7 +108,8 @@ public struct HookEngine: Sendable {
             return nil
         }
         BrokenPipe.ignore()
-        stdinPipe.fileHandleForWriting.write(input)
+        // A hook may exit without reading stdin; the non-throwing write traps on EPIPE.
+        try? stdinPipe.fileHandleForWriting.write(contentsOf: input)
         try? stdinPipe.fileHandleForWriting.close()
 
         let box = OutputBox()

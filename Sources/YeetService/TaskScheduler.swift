@@ -37,8 +37,8 @@ public final class TaskScheduler: @unchecked Sendable {
         let fd = open(configDirectory.appendingPathComponent("tasks.scheduler.lock").path, O_RDWR)
         guard fd >= 0 else { return false }
         defer { close(fd) }
-        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-            flock(fd, LOCK_UN)
+        if tryLockExclusive(fd) {
+            unlockFile(fd)
             return false
         }
         return true
@@ -82,7 +82,7 @@ public final class TaskScheduler: @unchecked Sendable {
         try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
         let fd = open(configDirectory.appendingPathComponent("tasks.scheduler.lock").path, O_RDWR | O_CREAT, 0o600)
         guard fd >= 0 else { return false }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+        guard tryLockExclusive(fd) else {
             close(fd)
             return false
         }
@@ -120,3 +120,23 @@ public final class TaskScheduler: @unchecked Sendable {
         return ("Failed: the run ended without settling", sessionID)
     }
 }
+
+// Non-blocking exclusive advisory lock on a whole file descriptor, released by `unlockFile` or `close`.
+#if os(Windows)
+import WinSDK
+
+private func lockHandle(_ fd: Int32) -> HANDLE? { HANDLE(bitPattern: _get_osfhandle(fd)) }
+
+func tryLockExclusive(_ fd: Int32) -> Bool {
+    var overlapped = OVERLAPPED()
+    return LockFileEx(lockHandle(fd), DWORD(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY), 0, 1, 0, &overlapped)
+}
+
+func unlockFile(_ fd: Int32) {
+    var overlapped = OVERLAPPED()
+    _ = UnlockFileEx(lockHandle(fd), 0, 1, 0, &overlapped)
+}
+#else
+func tryLockExclusive(_ fd: Int32) -> Bool { flock(fd, LOCK_EX | LOCK_NB) == 0 }
+func unlockFile(_ fd: Int32) { flock(fd, LOCK_UN) }
+#endif
