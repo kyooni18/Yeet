@@ -116,7 +116,7 @@ public final class ShellJobs: @unchecked Sendable {
             let suffix = e.hasSuffix(Platform.executableSuffix) ? "" : Platform.executableSuffix   // "" on POSIX
             let path = e.hasPrefix("/") ? e : (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")
                 .split(separator: Character(Platform.pathListSeparator))
-                .map { "\($0)/\(e)\(suffix)" }.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/env"
+                .map { "\($0)/\(e)\(suffix)" }.first { Platform.isExecutable($0) } ?? "/usr/bin/env"
             return path == "/usr/bin/env" ? (path, [e] + a) : (path, a)
         }
         var script = o.command

@@ -2,6 +2,16 @@ import Foundation
 
 /// Platform facts the built-in tools branch on. Fixed at compile time; no runtime probing.
 enum Platform {
+    /// On Windows `isExecutableFile` goes through the Safer API, which is missing under Wine; a regular file is enough.
+    static func isExecutable(_ path: String) -> Bool {
+        #if os(Windows)
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && !directory.boolValue
+        #else
+        return FileManager.default.isExecutableFile(atPath: path)
+        #endif
+    }
+
     /// Seatbelt (`sandbox-exec`) is the only shell sandbox YeetCore implements. Elsewhere shell tools fail closed.
     static var hasSeatbelt: Bool {
         #if os(macOS)
