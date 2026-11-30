@@ -1,6 +1,11 @@
 import Foundation
 import GenericAI
 
+#if os(Windows)
+/// Windows has no `pid_t`; jobs keep the same shape and are refused before any process starts.
+public typealias pid_t = Int32
+#endif
+
 /// Background-capable shell jobs (ports Yeet `shell_jobs.rs` / `run_shell` / `shell_job`, spec Ch03 §14, Ch06 §2/§4).
 /// Each job runs in its **own process group** (posix_spawn `POSIX_SPAWN_SETPGROUP`), so stop/timeout/shutdown signal
 /// the whole tree, including backgrounded descendants. The registry reaps children, enforces limits, prunes finished
@@ -53,7 +58,7 @@ public final class ShellJobs: @unchecked Sendable {
         let all = lock.withLock { let j = Array(jobs.values); jobs = [:]; return j }
         for j in all where j.running { j.lock.withLock { j.cancel = true }; kill(group: j.pid, escalate: false) }
         let deadline = Date().addingTimeInterval(2)
-        while all.contains(where: \.running), Date() < deadline { usleep(20_000) }
+        while all.contains(where: \.running), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         for j in all where j.running { forceKill(group: j.pid) }
     }
 

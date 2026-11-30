@@ -361,7 +361,12 @@ enum WebURLPolicy {
         var node: UnsafeMutablePointer<addrinfo>? = first
         while let ai = node {
             var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(ai.pointee.ai_addr, ai.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 {
+            #if os(Windows)
+            let named = getnameinfo(ai.pointee.ai_addr, socklen_t(ai.pointee.ai_addrlen), &buf, DWORD(buf.count), nil, 0, NI_NUMERICHOST)
+            #else
+            let named = getnameinfo(ai.pointee.ai_addr, ai.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST)
+            #endif
+            if named == 0 {
                 out.append(String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
             }
             node = ai.pointee.ai_next

@@ -167,6 +167,10 @@ public actor MCPConnections {
                     let client: MCPClient
                     switch server.transport {
                     case .stdio(let command, let arguments, let environment, let directory):
+                        #if os(Windows)
+                        _ = (command, arguments, environment, directory)
+                        throw MCPError("stdio MCP servers are not supported on Windows yet")
+                        #else
                         if let directory {
                             // The server starts in its configured directory.
                             client = try await MCPClient.stdio("sh", ["-c", "cd \"$0\" && exec \"$@\"", directory, command] + arguments,
@@ -174,6 +178,7 @@ public actor MCPConnections {
                         } else {
                             client = try await MCPClient.stdio(command, arguments, environment: environment)
                         }
+                        #endif
                     case .http(let url, let headers):
                         client = try await MCPClient.http(url, headers: headers)
                     }
