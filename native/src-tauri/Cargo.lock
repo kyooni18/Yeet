@@ -4896,7 +4896,7 @@ dependencies = [
 
 [[package]]
 name = "yeet-native"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
