@@ -48,3 +48,28 @@ jobs:
         working-directory: web
       - run: bun run build
         working-directory: web
+
+  swift-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: compnerd/gha-setup-swift@main
+        with:
+          branch: swift-6.2-release
+          tag: 6.2-RELEASE
+      - run: swift build -c release --product yeet
+      # Bundle the Swift runtime DLLs so the binary runs on machines without the toolchain (and under Wine).
+      - name: Bundle
+        shell: pwsh
+        run: |
+          $out = New-Item -ItemType Directory -Force dist
+          Copy-Item .build/release/yeet.exe $out
+          Get-ChildItem .build/release -Filter *.dll | Copy-Item -Destination $out
+          $rt = Split-Path (Get-Command swiftCore.dll -ErrorAction SilentlyContinue).Source
+          if (-not $rt) { $rt = Get-ChildItem "$env:LOCALAPPDATA\Programs\Swift\Runtimes" -Recurse -Filter swiftCore.dll | Select-Object -First 1 | Split-Path }
+          Get-ChildItem $rt -Filter *.dll | Copy-Item -Destination $out
+          Get-ChildItem $out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yeet-windows-x64
+          path: dist
