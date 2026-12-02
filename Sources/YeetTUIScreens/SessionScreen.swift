@@ -73,9 +73,10 @@ public struct SessionScreen: Equatable, Sendable {
     /// Whether `e` opened every tool row. It is set by `e` when no row is selected.
     private var expandAll = false
     public private(set) var focus = SessionFocus.transcript
-    /// The composer's text, which the caller sends as the next turn of this session.
-    public private(set) var draft = ComposerDraft()
-    private var suggestions = CommandSuggestions()
+    /// The prompt editor, whose text the caller sends as the next turn of this session.
+    public private(set) var composer = Composer()
+    /// The composer's text and caret.
+    public var draft: TextBuffer { composer.buffer }
     /// The prompt the user asked to send. The caller takes it with `takeSubmitRequest`, which clears it.
     public private(set) var submitRequest: String?
     /// A one-line message in the status row, such as why a send did not start. Nil shows the location and the clock.
@@ -148,8 +149,17 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// Empties the composer. The caller clears it once a send has started, so a refused send keeps its text.
     public mutating func clearDraft() {
-        draft = ComposerDraft()
-        suggestions = CommandSuggestions()
+        composer.clear()
+    }
+
+    /// Gives the composer the workspace's earlier prompts, which Up and Ctrl+R browse.
+    public mutating func setHistory(_ history: [String]) {
+        composer.setHistory(history)
+    }
+
+    /// Adds a prompt that started a run to the composer's history.
+    public mutating func remember(_ prompt: String) {
+        composer.remember(prompt)
     }
 
     /// Reads one key. In the transcript, `q` quits, `i` and Tab open the composer, and the other keys scroll; Esc, Left and
@@ -181,11 +191,10 @@ public struct SessionScreen: Equatable, Sendable {
         case .transcript:
             return handleTranscriptKey(key, width: width, height: height)
         case .composer:
-            if suggestions.handle(key, draft: &draft) { return .stay }
-            if key == .escape {
-                focus = .transcript
-            } else if let prompt = ComposerRow.edit(key, draft: &draft) {
-                submitRequest = prompt
+            switch composer.handle(key, wrapWidth: Self.composerRoom(width: width, height: height)) {
+            case .submit(let prompt): submitRequest = prompt
+            case .ignored: if key == .escape { focus = .transcript }
+            case .handled: break
             }
             return .stay
         }
@@ -206,7 +215,7 @@ public struct SessionScreen: Equatable, Sendable {
             WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
         }
 
-        let placement = Self.transcriptLayout(width: width, height: height)
+        let placement = transcriptLayout(width: width, height: height)
         let portrait = placement.portrait
         let top = placement.top
         let left = placement.left
@@ -240,19 +249,28 @@ public struct SessionScreen: Equatable, Sendable {
             Self.drawTask(taskBlock(scrolled: scrolled, maxScroll: view.maxTop), into: &canvas, row: top + view.viewport + 1,
                           left: left, width: width)
         }
+        // The composer grows upward from its last row, and the model chip moves up with it.
+        let extra = placement.composerExtra
         if !model.isEmpty, width >= 100, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
-            canvas.write("│" + body + "│", row: height - 5 - (portrait ? 1 : 0), column: chipColumn, maxWidth: max(0, transcriptWidth))
+            canvas.write("│" + body + "│", row: height - 5 - (portrait ? 1 : 0) - extra, column: chipColumn,
+                         maxWidth: max(0, transcriptWidth))
         }
         if height >= 3 {
-            ComposerRow.drawInput(into: &canvas, row: height - 3 - (portrait ? 1 : 0), origin: side, width: width - side,
-                                  anchor: Self.composerAnchor(width: width, height: height), draft: draft, placeholder: nil)
-        }
-        if focus == .composer {
-            let input = ComposerRow.layout(origin: side, width: width - side,
-                                           anchor: Self.composerAnchor(width: width, height: height))
-            suggestions.draw(into: &canvas, above: height - 3 - (portrait ? 1 : 0), column: input.textColumn,
-                             width: input.room, draft: draft)
+            let anchor = Self.composerAnchor(width: width, height: height)
+            let composerTop = ComposerRow.drawComposer(
+                into: &canvas, bottom: height - 3 - (portrait ? 1 : 0), origin: side, width: width - side, anchor: anchor,
+                composer: composer, placeholder: nil)
+            if focus == .composer {
+                let input = ComposerRow.layout(origin: side, width: width - side, anchor: anchor)
+                if let label = composer.searchLabel {
+                    canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
+                    canvas.write(label, row: composerTop - 1, column: input.textColumn, style: .muted, maxWidth: input.room)
+                } else {
+                    composer.suggestions.draw(into: &canvas, above: composerTop, column: input.textColumn,
+                                              width: input.room, draft: composer.buffer)
+                }
+            }
         }
         if height >= 1 {
             if notice == nil, scrolled, view.maxTop > view.top {
@@ -283,6 +301,26 @@ public struct SessionScreen: Equatable, Sendable {
         let textWidth: Int
         let bubbleWidth: Int
         let capacity: Int
+        /// The rows the composer takes above its one row, which come out of the transcript.
+        var composerExtra = 0
+    }
+
+    /// The text room of the composer's rows, which its text wraps at.
+    static func composerRoom(width: Int, height: Int) -> Int {
+        let side = sidebarWidth(width: width, height: height)
+        return max(1, ComposerRow.layout(origin: side, width: width - side,
+                                         anchor: composerAnchor(width: width, height: height)).room)
+    }
+
+    /// The layout for this terminal with the composer at its current height. The composer may take at most half the
+    /// transcript's rows.
+    func transcriptLayout(width: Int, height: Int) -> TranscriptLayout {
+        var layout = Self.transcriptLayout(width: width, height: height)
+        let extra = min(composer.rows(room: Self.composerRoom(width: width, height: height)) - 1, layout.capacity / 2)
+        guard extra > 0 else { return layout }
+        layout = TranscriptLayout(portrait: layout.portrait, top: layout.top, left: layout.left, textWidth: layout.textWidth,
+                                  bubbleWidth: layout.bubbleWidth, capacity: layout.capacity - extra, composerExtra: extra)
+        return layout
     }
 
     static func transcriptLayout(width: Int, height: Int) -> TranscriptLayout {
@@ -458,11 +496,9 @@ public struct SessionScreen: Equatable, Sendable {
     public func caret(width: Int, height: Int) -> Caret? {
         guard focus == .composer, height >= 3 else { return nil }
         let side = Self.sidebarWidth(width: width, height: height)
-        let layout = ComposerRow.layout(origin: side, width: width - side,
-                                        anchor: Self.composerAnchor(width: width, height: height))
-        let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
         let row = height - 3 - (Self.isPortrait(width: width, height: height) ? 1 : 0)
-        return Caret(row: row, column: min(layout.textColumn + field.caret, max(0, width - 1)))
+        return ComposerRow.composerCaret(bottom: row, origin: side, width: width - side,
+                                         anchor: Self.composerAnchor(width: width, height: height), composer: composer)
     }
 
     /// The session's name on its tab, or "New conversation" for a session without one.
@@ -598,7 +634,10 @@ public struct SessionScreen: Equatable, Sendable {
         case .character("i"), .tab: focus = .composer
         case .character("/"):
             focus = .composer
-            if draft.isEmpty { draft.insert("/") }
+            if composer.isEmpty { composer.setText("/") }
+        case .paste, .historySearch:
+            focus = .composer
+            _ = composer.handle(key, wrapWidth: Self.composerRoom(width: width, height: height))
         case .up, .character("k"): moveWork(-1, width: width, height: height)
         case .down, .character("j"): moveWork(1, width: width, height: height)
         case .enter, .character(" "), .character("e"):
@@ -620,7 +659,7 @@ public struct SessionScreen: Equatable, Sendable {
     /// Up and Down move the selection through the transcript's tool rows, as the Rust view does, and the view moves only when
     /// the selected row is out of view. With no tool rows, they scroll by `scrollLines`.
     private mutating func moveWork(_ direction: Int, width: Int, height: Int) {
-        let placement = Self.transcriptLayout(width: width, height: height)
+        let placement = transcriptLayout(width: width, height: height)
         let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
         guard !transcript.stops.isEmpty else {
             scroll(by: direction * Self.scrollLines, width: width, height: height)
@@ -653,7 +692,7 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// Flips the selected stop: a tool row's details, or a rich tool row's raw disclosure, as the Rust view flips them.
     private mutating func toggleWork(_ index: Int, width: Int, height: Int) {
-        let placement = Self.transcriptLayout(width: width, height: height)
+        let placement = transcriptLayout(width: width, height: height)
         let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
         guard transcript.stops.indices.contains(index), let id = transcript.stops[index].id else { return }
         if transcript.stops[index].raw {
@@ -683,7 +722,7 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// Moves the view `lines` rows: negative up, positive down. Reaching the newest window returns the view to following it.
     private mutating func scroll(by lines: Int, width: Int, height: Int) {
-        let placement = Self.transcriptLayout(width: width, height: height)
+        let placement = transcriptLayout(width: width, height: height)
         let view = window(
             total: transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth).rows.count,
             capacity: placement.capacity, taskRows: taskRowCount(portrait: placement.portrait))

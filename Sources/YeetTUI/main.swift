@@ -72,6 +72,31 @@ let terminal = TerminalBackend.start()
 /// The key for a value from `yeet_tui_read_key`, or nil for a key the screens do not read.
 /// The keys the modal dialogs read: Ctrl-u clears a form or a search, as the Rust dialogs read it. Ctrl-d detaches the TUI
 /// everywhere, so it never reaches a dialog.
+/// A key the loop hands on: a legacy code, or an editing key the backend reads whole.
+enum InputKey {
+    case code(Int32)
+    case edit(ScreenKey)
+}
+
+func modalKey(_ input: InputKey) -> ScreenKey? {
+    switch input {
+    case .code(let code): return modalKey(code)
+    case .edit(let key): return key
+    }
+}
+
+func screenKey(_ input: InputKey) -> ScreenKey? {
+    switch input {
+    case .code(let code): return screenKey(code)
+    case .edit(let key): return key
+    }
+}
+
+func tabKey(_ input: InputKey) -> TabKey? {
+    if case .code(let code) = input { return tabKey(code) }
+    return nil
+}
+
 func modalKey(_ code: Int32) -> ScreenKey? {
     switch code {
     case 21: return .clearLine
@@ -98,6 +123,7 @@ func screenKey(_ code: Int32) -> ScreenKey? {
     case 10, 13: return .enter
     case 27: return .escape
     case 14: return .newConversation // Ctrl-N
+    case 21: return .clearLine // Ctrl-U
     case 32...126: return .character(Character(Unicode.Scalar(UInt8(code))))
     default:
         // Text outside ASCII arrives as its code point. Keys with no character sit above the code-point range.
@@ -134,7 +160,9 @@ enum LoopFlow: Equatable {
 
 /// The view state the loop draws. `session` is the conversation the session tab shows, or nil for the welcome; `place` is the
 /// tab on screen; `live` holds the runs in flight, and `stopDialog` is the confirmation Ctrl-C opens over a running reply.
+let promptHistory = PromptHistory(configDirectory: configDirectory, workspace: workspace)
 var welcome = WelcomeScreen(location: location)
+welcome.setHistory(promptHistory.load())
 var session: SessionScreen?
 /// The transcript last read for a session whose run another process drives.
 var followedConversation: [JSONValue]?
@@ -241,6 +269,7 @@ var lastTickSecond = 0
             streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     }
     screen.setRunning(running)
+    screen.setHistory(promptHistory.load())
     screen.setGoal((try? await store.goalMode(id)) ?? false)
     return screen
 }
@@ -987,6 +1016,8 @@ var goalForNewSession: GoalDialog.Mode = .off
 
 /// Sends a line from the welcome composer: a command, or the first prompt of a new conversation, which the session tab then shows.
 @MainActor func submitWelcome(_ prompt: String) async {
+    promptHistory.append(prompt)
+    welcome.remember(prompt)
     if await runCommand(prompt) {
         welcome.clearDraft()
         return
@@ -1003,6 +1034,9 @@ var goalForNewSession: GoalDialog.Mode = .off
 
 /// Sends a line from the session composer: a command, or the next turn of the conversation, which then shows its reply.
 @MainActor func submit(_ prompt: String, into current: inout SessionScreen) async {
+    promptHistory.append(prompt)
+    current.remember(prompt)
+    welcome.remember(prompt)
     if await runCommand(prompt) {
         current.model = session?.model ?? current.model
         current.clearDraft()
@@ -1133,7 +1167,9 @@ var goalForNewSession: GoalDialog.Mode = .off
 
 /// Handles one key that the loop did not take as a run update, a tick or a resize. Modal dialogs take the keys first, then the
 /// tab keys, then the tab shown.
-@MainActor func handleKey(_ code: Int32) async -> LoopFlow {
+@MainActor func handleKey(_ input: InputKey) async -> LoopFlow {
+    var code = input
+
     // The stop confirmation takes every key while it is open. Its yes ends the TUI, and its no closes it and the reply goes on.
     if let dialog = stopDialog {
         if let key = modalKey(code), let answer = dialog.handle(key) {
@@ -1395,6 +1431,10 @@ var goalForNewSession: GoalDialog.Mode = .off
         }
         return .keep
     }
+    // Ctrl+W deletes a word while the composer has text, as readline does, and closes the tab otherwise.
+    if case .code(23) = code, place == .session, composerHasText() {
+        code = .edit(.deleteWordBackward)
+    }
     if let tab = tabKey(code) {
         moveTab(tab)
         return .keep
@@ -1421,7 +1461,7 @@ var goalForNewSession: GoalDialog.Mode = .off
             }
             session = current
         } else {
-            welcome.handle(key)
+            welcome.handle(key, width: terminal.size.columns, height: terminal.size.rows)
             if let prompt = welcome.takeSubmitRequest() {
                 if prompt == "/new" {
                     startNewConversation()
@@ -1443,6 +1483,12 @@ var goalForNewSession: GoalDialog.Mode = .off
         }
     }
     return .keep
+}
+
+/// Whether the shown composer has focus and text, so Ctrl+W edits it rather than closing the tab.
+@MainActor func composerHasText() -> Bool {
+    if let session { return session.focus == .composer && !session.draft.isEmpty }
+    return !welcome.draft.isEmpty
 }
 
 mailbox.onPost = { [terminal] in terminal.wake() }
@@ -1487,7 +1533,10 @@ loop: for await input in terminal.inputs {
         detach = runner.isBusy
         break loop
     case .key(let code):
-        if await handleKey(code) == .quit { break loop }
+        if await handleKey(.code(code)) == .quit { break loop }
+        redraw()
+    case .edit(let key):
+        if await handleKey(.edit(key)) == .quit { break loop }
         redraw()
     case .resize:
         terminal.invalidate()

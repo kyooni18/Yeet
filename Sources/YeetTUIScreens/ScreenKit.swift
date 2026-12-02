@@ -58,6 +58,22 @@ public enum ScreenKey: Equatable, Sendable {
     case save
     /// Ctrl-n: a new conversation.
     case newConversation
+    /// Shift+Enter, Alt+Enter or Ctrl+J: a line break in the composer.
+    case newline
+    /// Ctrl+A and Ctrl+E: the start and end of the caret's line.
+    case lineStart, lineEnd
+    /// Alt+← and Alt+→ (or Alt+B, Alt+F, Ctrl+← and Ctrl+→): a word back or forward.
+    case wordLeft, wordRight
+    /// Delete, Alt+Backspace or Ctrl+W, and Alt+D.
+    case deleteForward, deleteWordBackward, deleteWordForward
+    /// Ctrl+K: the rest of the line.
+    case killToEnd
+    /// Ctrl+_ or Alt+Z, and Alt+Shift+Z.
+    case undo, redo
+    /// Ctrl+R: search the prompt history.
+    case historySearch
+    /// Text pasted in one piece, with bracketed paste.
+    case paste(String)
 }
 
 /// Where the terminal caret goes, as a row and a column on the screen.

@@ -4,9 +4,10 @@ import Foundation
 /// session tab before any conversation starts, and the composer's Enter sends the first prompt of one. The view draws no
 /// sidebar, so its content column spans the width less the margins.
 public struct WelcomeScreen: Equatable, Sendable {
-    /// The composer's text, which the caller sends as a new conversation.
-    public private(set) var draft = ComposerDraft()
-    private var suggestions = CommandSuggestions()
+    /// The prompt editor, whose text the caller sends as a new conversation.
+    public private(set) var composer = Composer()
+    /// The composer's text and caret.
+    public var draft: TextBuffer { composer.buffer }
     /// The prompt the user asked to send. The caller takes it with `takeSubmitRequest`, and clears the draft once the run starts.
     public private(set) var submitRequest: String?
     /// A one-line message in the status row, such as why the last send did not start. Nil shows the location and the clock.
@@ -20,11 +21,24 @@ public struct WelcomeScreen: Equatable, Sendable {
     }
 
     /// Reads one key into the composer. Enter queues the trimmed prompt when the draft has text.
-    public mutating func handle(_ key: ScreenKey) {
-        if suggestions.handle(key, draft: &draft) { return }
-        if let prompt = ComposerRow.edit(key, draft: &draft) {
+    /// `width` is the terminal's width, which the composer's text wraps in.
+    public mutating func handle(_ key: ScreenKey, width: Int = 80, height: Int = 24) {
+        let room = max(1, ComposerRow.layout(width: width, anchor: Self.anchor(width: width, height: height)).room)
+        if case .submit(let prompt) = composer.handle(key, wrapWidth: room) {
             submitRequest = prompt
         }
+    }
+
+    public mutating func setHistory(_ history: [String]) {
+        composer.setHistory(history)
+    }
+
+    public mutating func remember(_ prompt: String) {
+        composer.remember(prompt)
+    }
+
+    private static func anchor(width: Int, height: Int) -> Int {
+        SessionScreen.contentColumn(width: width, height: height, side: 0).x + 1
     }
 
     /// The prompt to send, once. Nil when no send is pending.
@@ -35,8 +49,7 @@ public struct WelcomeScreen: Equatable, Sendable {
 
     /// Empties the composer, once the prompt it held has started a run.
     public mutating func clearDraft() {
-        draft = ComposerDraft()
-        suggestions = CommandSuggestions()
+        composer.clear()
     }
 
     /// The welcome canvas for a `width` by `height` terminal: the tab row `tabs` draws, the wordmark, the composer, and the
@@ -49,11 +62,16 @@ public struct WelcomeScreen: Equatable, Sendable {
             into: &canvas, width: width, height: height, top: 2, capacity: max(0, height - 8), side: 0)
         // The body ends one row above the composer's input row, which has one blank row under it, as the Rust session view lays out.
         drawWordmark(into: &canvas, top: 1, height: max(0, height - 5), width: width, column: column)
-        ComposerRow.drawInput(
-            into: &canvas, row: height - 3, width: width, anchor: column.x + 1, draft: draft, placeholder: nil)
+        let composerTop = ComposerRow.drawComposer(
+            into: &canvas, bottom: height - 3, width: width, anchor: column.x + 1, composer: composer, placeholder: nil)
         let input = ComposerRow.layout(width: width, anchor: column.x + 1)
-        suggestions.draw(into: &canvas, above: height - 3, column: input.textColumn,
-                         width: input.room, draft: draft)
+        if let label = composer.searchLabel {
+            canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
+            canvas.write(label, row: composerTop - 1, column: input.textColumn, style: .muted, maxWidth: input.room)
+        } else {
+            composer.suggestions.draw(into: &canvas, above: composerTop, column: input.textColumn,
+                                      width: input.room, draft: composer.buffer)
+        }
         WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
         return canvas
     }
@@ -61,10 +79,8 @@ public struct WelcomeScreen: Equatable, Sendable {
     /// Where the terminal caret goes: on the composer's input row, at the draft's caret.
     public func caret(width: Int, height: Int) -> Caret? {
         guard height >= 3 else { return nil }
-        let anchor = SessionScreen.contentColumn(width: width, height: height, side: 0).x + 1
-        let layout = ComposerRow.layout(width: width, anchor: anchor)
-        let field = ComposerRow.field(draft: draft, columns: layout.room + ComposerRow.marker.count)
-        return Caret(row: height - 3, column: min(layout.textColumn + field.caret, max(0, width - 1)))
+        return ComposerRow.composerCaret(bottom: height - 3, width: width, anchor: Self.anchor(width: width, height: height),
+                                  composer: composer)
     }
 
     /// The wordmark and its prompt, centred in the body when it is tall and wide enough, else the short brand line.

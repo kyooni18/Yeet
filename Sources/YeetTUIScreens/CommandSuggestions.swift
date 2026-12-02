@@ -48,9 +48,15 @@ public struct CommandSuggestions: Equatable, Sendable {
     private var selected: Int?
     private var dismissed = false
 
-    private func matches(_ draft: ComposerDraft) -> [Command] {
+    private func matches(_ draft: TextBuffer) -> [Command] {
         guard !dismissed, draft.text.hasPrefix("/"), !draft.text.contains(where: \.isWhitespace) else { return [] }
+        // Commands that start with the typed text come first, then those that hold its letters in order (`/pm` finds
+        // `/permissions`).
         var matches = Self.commands.filter { $0.name.hasPrefix(draft.text) }
+        let typed = draft.text.dropFirst().lowercased()
+        matches += Self.commands.filter { command in
+            !command.name.hasPrefix(draft.text) && Self.isSubsequence(typed, of: command.name.dropFirst().lowercased())
+        }
         if let exact = matches.firstIndex(where: { $0.name == draft.text }), exact > 0 {
             let command = matches.remove(at: exact)
             matches.insert(command, at: 0)
@@ -58,8 +64,14 @@ public struct CommandSuggestions: Equatable, Sendable {
         return matches
     }
 
+    private static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
+        var remaining = needle[...]
+        for character in haystack where remaining.first == character { remaining = remaining.dropFirst() }
+        return remaining.isEmpty
+    }
+
     /// Returns true when completion consumed the key. Otherwise the composer edits or submits the draft normally.
-    mutating func handle(_ key: ScreenKey, draft: inout ComposerDraft) -> Bool {
+    mutating func handle(_ key: ScreenKey, draft: inout TextBuffer) -> Bool {
         let matches = matches(draft)
         if !matches.isEmpty {
             switch key {
@@ -69,7 +81,7 @@ public struct CommandSuggestions: Equatable, Sendable {
                 return true
             case .tab, .enter:
                 let command = matches[selected ?? 0]
-                draft = ComposerDraft(key == .tab && command.usage != command.name ? command.name + " " : command.name)
+                draft.replace(with: key == .tab && command.usage != command.name ? command.name + " " : command.name)
                 selected = nil
                 dismissed = key == .tab
                 return key == .tab
@@ -85,7 +97,7 @@ public struct CommandSuggestions: Equatable, Sendable {
         return false
     }
 
-    func draw(into canvas: inout ScreenCanvas, above row: Int, column: Int, width: Int, draft: ComposerDraft) {
+    func draw(into canvas: inout ScreenCanvas, above row: Int, column: Int, width: Int, draft: TextBuffer) {
         let matches = matches(draft)
         let count = min(matches.count, 4, max(0, row - 2))
         guard count > 0, width > 0 else { return }

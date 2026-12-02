@@ -12,7 +12,7 @@ import Testing
 
     /// The caret sits after two syllables, four columns past the text's start, so the column counts the syllables' width.
     @Test func composerCaretCountsColumns() {
-        var draft = ComposerDraft()
+        var draft = TextBuffer()
         for character in "안녕" {
             draft.insert(character)
         }

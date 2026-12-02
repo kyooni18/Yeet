@@ -163,7 +163,7 @@ public struct FilesScreen: Equatable, Sendable {
 
         ComposerRow.drawInput(
             into: &canvas, row: height - 2, width: width, anchor: ComposerRow.composerAnchor(width: width),
-            draft: ComposerDraft(), placeholder: nil)
+            draft: TextBuffer(), placeholder: nil)
     }
 
     /// The narrow layout: the location line over the listing, with no composer row.

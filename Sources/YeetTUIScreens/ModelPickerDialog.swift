@@ -23,7 +23,7 @@ public struct ModelPickerDialog: Equatable, Sendable {
 
     public private(set) var items: [Item]
     public let current: String?
-    public private(set) var query = ComposerDraft()
+    public private(set) var query = TextBuffer()
     /// The highlighted item, an index into the filtered list.
     public private(set) var selected = 0
     public private(set) var notice: String?
@@ -67,8 +67,8 @@ public struct ModelPickerDialog: Equatable, Sendable {
             guard visible.indices.contains(selected) else { return .keep }
             notice = nil
             return .choose(visible[selected].id)
-        case .character, .backspace, .clearLine:
-            if key == .clearLine { query = ComposerDraft() }
+        case .character, .backspace, .clearLine, .paste, .deleteWordBackward, .killToEnd, .deleteForward:
+            if key == .clearLine { query = TextBuffer() }
             else { _ = ComposerRow.edit(key, draft: &query) }
             selected = 0
             notice = nil

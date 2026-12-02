@@ -7,6 +7,8 @@ import YeetTUIScreens
 /// wake to drain run updates and count the ages up.
 enum LoopInput: Sendable {
     case key(Int32)
+    /// An editing key with no legacy code: word motions, undo, a line break in the composer, or a bracketed paste whole.
+    case edit(ScreenKey)
     case resize
     case suspend
     case wake
@@ -182,12 +184,10 @@ enum LoopInput: Sendable {
         switch event {
         case .key(let key):
             if key.modifiers == .ctrl, key.code == .char("z") { return [.suspend] }
+            if let edit = editKey(for: key) { return [.edit(edit)] }
             return code(for: key).map { [.key($0)] } ?? []
         case .paste(let text):
-            // The composer is one line for now: a pasted newline is a space.
-            return text.unicodeScalars.compactMap { scalar in
-                scalar == "\n" || scalar == "\t" ? .key(32) : scalar.value >= 32 ? .key(Int32(scalar.value)) : nil
-            }
+            return [.edit(.paste(text))]
         case .mouse(let mouse):
             switch mouse.button {
             case .wheelUp: return [.key(yeet_tui_named_key(YEET_TUI_KEY_WHEEL_UP))]
@@ -198,6 +198,49 @@ enum LoopInput: Sendable {
             return [.resize]
         case .focus, .background, .keyboardEnhancement:
             return []
+        }
+    }
+
+    /// The readline and editor keys, which the legacy codes cannot carry. Ctrl+U, Ctrl+W and the plain keys keep their codes.
+    nonisolated static func editKey(for key: KeyEvent) -> ScreenKey? {
+        let mods = key.modifiers
+        switch key.code {
+        case .enter where mods.contains(.shift) || mods.contains(.alt):
+            return .newline
+        case .backspace where mods.contains(.alt) || mods.contains(.ctrl):
+            return .deleteWordBackward
+        case .delete:
+            return mods.contains(.alt) || mods.contains(.ctrl) ? .deleteWordForward : .deleteForward
+        case .left where mods.contains(.alt) || mods.contains(.ctrl):
+            return .wordLeft
+        case .right where mods.contains(.alt) || mods.contains(.ctrl):
+            return .wordRight
+        case .char(let character):
+            let lower = Character(character.lowercased())
+            if mods == .ctrl || mods == [.ctrl, .shift] {
+                switch lower {
+                case "j": return .newline
+                case "a": return .lineStart
+                case "e": return .lineEnd
+                case "k": return .killToEnd
+                case "r": return .historySearch
+                case "_", "/", "-", "7": return .undo
+                case "z" where mods.contains(.shift): return .redo
+                default: return nil
+                }
+            }
+            if mods.contains(.alt), !mods.contains(.ctrl) {
+                switch lower {
+                case "b": return .wordLeft
+                case "f": return .wordRight
+                case "d": return .deleteWordForward
+                case "z": return mods.contains(.shift) || character == "Z" ? .redo : .undo
+                default: return nil
+                }
+            }
+            return nil
+        default:
+            return nil
         }
     }
 

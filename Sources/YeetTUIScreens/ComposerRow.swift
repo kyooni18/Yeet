@@ -22,7 +22,7 @@ enum ComposerRow {
     /// Draws the marker and the draft on `row`, and the arrow at the right edge. An empty draft shows `placeholder`. The
     /// `anchor` is the text anchor `layout(width:anchor:)` takes.
     static func drawInput(
-        into canvas: inout ScreenCanvas, row: Int, origin: Int = 0, width: Int, anchor: Int, draft: ComposerDraft,
+        into canvas: inout ScreenCanvas, row: Int, origin: Int = 0, width: Int, anchor: Int, draft: TextBuffer,
         placeholder: String?
     ) {
         let layout = layout(origin: origin, width: width, anchor: anchor)
@@ -38,41 +38,65 @@ enum ComposerRow {
 
     /// The draft's visible text in a row `columns` wide, marker included, and the caret's column counted from the text's start.
     /// The text starts after the marker, so a caller that draws the marker itself passes the text room plus the marker.
-    static func field(draft: ComposerDraft, columns: Int) -> (text: String, caret: Int) {
+    static func field(draft: TextBuffer, columns: Int) -> (text: String, caret: Int) {
         let view = window(draft: draft, width: columns)
         let before = draft.text.dropFirst(view.start).prefix(draft.cursor - view.start)
         let visible = ScreenText.head(draft.text.dropFirst(view.start), columns: view.room)
         return (String(visible), ScreenText.columns(of: before))
     }
 
-    /// Applies a key that edits the draft. Returns the trimmed prompt when Enter sends a non-empty draft, and nil otherwise.
-    static func edit(_ key: ScreenKey, draft: inout ComposerDraft) -> String? {
-        switch key {
-        case .character(let character):
-            draft.insert(character)
-        case .backspace:
-            draft.deleteBackward()
-        case .left:
-            draft.moveLeft()
-        case .right:
-            draft.moveRight()
-        case .home:
-            draft.moveToStart()
-        case .end:
-            draft.moveToEnd()
-        case .enter:
+    /// Applies a key that edits a one-line field. Returns the trimmed text when Enter sends a non-empty field, and nil otherwise.
+    static func edit(_ key: ScreenKey, draft: inout TextBuffer) -> String? {
+        if key == .enter {
             let prompt = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return prompt.isEmpty ? nil : prompt
-        // The arrows up and down and the tab keep the draft as it is.
-        default:
-            break
         }
+        _ = draft.apply(key, multiline: false)
         return nil
+    }
+
+    /// Draws `composer` with its last row on `bottom`, growing upward: the marker on its first row, the arrow on its last,
+    /// and the text wrapped at the layout's room. Returns the first row it took.
+    @discardableResult
+    static func drawComposer(
+        into canvas: inout ScreenCanvas, bottom: Int, origin: Int = 0, width: Int, anchor: Int, composer: Composer,
+        placeholder: String?
+    ) -> Int {
+        let layout = layout(origin: origin, width: width, anchor: anchor)
+        let markerColumn = layout.textColumn - marker.count
+        let room = max(1, layout.room)
+        let rows = composer.rows(room: room)
+        let top = bottom - rows + 1
+        canvas.write(marker, row: top, column: markerColumn, maxWidth: max(0, layout.room + marker.count))
+        if composer.isEmpty, composer.search == nil {
+            canvas.write(placeholder ?? "", row: top, column: layout.textColumn, maxWidth: layout.room)
+        } else {
+            for (index, line) in composer.view(room: room, rows: rows).lines.enumerated() {
+                canvas.write(line, row: top + index, column: layout.textColumn, maxWidth: layout.room)
+            }
+        }
+        canvas.write("→", row: bottom, column: origin + width - 5)
+        return top
+    }
+
+    /// Where the caret goes in a composer drawn by `drawComposer` with the same arguments.
+    static func composerCaret(bottom: Int, origin: Int = 0, width: Int, anchor: Int, composer: Composer) -> Caret {
+        let layout = layout(origin: origin, width: width, anchor: anchor)
+        let room = max(1, layout.room)
+        let rows = composer.rows(room: room)
+        let view = composer.view(room: room, rows: rows)
+        return Caret(row: bottom - rows + 1 + view.caretRow,
+                     column: min(layout.textColumn + view.caretColumn, max(0, origin + width - 1)))
+    }
+
+    /// The rows above one that a composer drawn in this layout adds.
+    static func extraRows(width: Int, anchor: Int, origin: Int = 0, composer: Composer) -> Int {
+        composer.rows(room: max(1, layout(origin: origin, width: width, anchor: anchor).room)) - 1
     }
 
     /// The draft's visible window: the first character shown, and the columns the window can take. The window starts as far
     /// left as it can while the text before the caret still leaves the caret inside the last column.
-    private static func window(draft: ComposerDraft, width: Int) -> (start: Int, room: Int) {
+    private static func window(draft: TextBuffer, width: Int) -> (start: Int, room: Int) {
         let room = max(1, width - marker.count)
         let characters = Array(draft.text)
         var start = draft.cursor
