@@ -67,4 +67,16 @@ import Testing
         for character in "model" { _ = palette.handle(.character(character)) }
         #expect(palette.handle(.enter) == .pick(.compose("/model ")))
     }
+
+    /// `@` after a space opens the file list; Enter puts the best match in place of the word instead of sending, and an `@`
+    /// inside a word (an email address) opens nothing.
+    @Test func fileMentionInsertsTheBestMatch() {
+        WorkspaceFiles.shared.set(["Sources/YeetTUI/main.swift", "Package.swift", "docs/Packaging.md"])
+        var composer = Composer(history: [])
+        for character in "see @pack" { _ = composer.handle(.character(character), wrapWidth: 40) }
+        #expect(composer.mentions.isShowing(composer.buffer))
+        #expect(composer.handle(.enter, wrapWidth: 40) == .handled)
+        #expect(composer.text == "see @Package.swift ")
+        #expect(FileMentions.token(TextBuffer("me@pack")) == nil)
+    }
 }

@@ -6,6 +6,7 @@ import Foundation
 public struct Composer: Equatable, Sendable {
     public private(set) var buffer = TextBuffer()
     var suggestions = CommandSuggestions()
+    var mentions = FileMentions()
     /// Earlier prompts, oldest first.
     public private(set) var history: [String] = []
     /// The history entry Up and Down are showing, and the draft they replaced, which Down past the newest entry brings back.
@@ -61,10 +62,20 @@ public struct Composer: Equatable, Sendable {
     public mutating func clear() {
         buffer = TextBuffer()
         suggestions = CommandSuggestions()
+        mentions = FileMentions()
         historyIndex = nil
         stash = nil
         search = nil
         pastes = [:]
+    }
+
+    /// Draws the popup over the composer: the `@` file list while a mention is being typed, else the slash commands.
+    func drawPopup(into canvas: inout ScreenCanvas, above row: Int, column: Int, width: Int) {
+        if mentions.isShowing(buffer) {
+            mentions.draw(into: &canvas, above: row, column: column, width: width, buffer: buffer)
+        } else {
+            suggestions.draw(into: &canvas, above: row, column: column, width: width, draft: buffer)
+        }
     }
 
     /// Puts `text` in the editor, as one undoable step, with the caret at its end.
@@ -75,7 +86,10 @@ public struct Composer: Equatable, Sendable {
     /// Reads one key. `wrapWidth` is the width the text wraps at, which Up and Down move through.
     public mutating func handle(_ key: ScreenKey, wrapWidth: Int) -> Outcome {
         if search != nil, let outcome = handleSearch(key) { return outcome }
-        if !buffer.text.contains("\n"), suggestions.handle(key, draft: &buffer) { return .handled }
+        if mentions.handle(key, buffer: &buffer) { return .handled }
+        if !mentions.isShowing(buffer), !buffer.text.contains("\n"), suggestions.handle(key, draft: &buffer) {
+            return .handled
+        }
         switch key {
         case .historySearch:
             search = Search()

@@ -36,7 +36,7 @@ public enum KeyReference {
             ("Ctrl+_  Alt+Z", "undo"),
             ("Alt+Shift+Z  Ctrl+Shift+Z", "redo"),
             ("↑  Ctrl+R", "earlier prompts, search them"),
-            ("/", "slash commands"),
+            ("/  @", "slash commands, mention a workspace file"),
         ]),
         group("Transcript", [
             ("↑ ↓  PgUp PgDn  wheel", "scroll"),

@@ -173,6 +173,7 @@ enum LoopFlow: Equatable {
 
 /// The view state the loop draws. `session` is the conversation the session tab shows, or nil for the welcome; `place` is the
 /// tab on screen; `live` holds the runs in flight, and `stopDialog` is the confirmation Ctrl-C opens over a running reply.
+WorkspaceFiles.shared.load(root: workspace)
 let promptHistory = PromptHistory(configDirectory: configDirectory, workspace: workspace)
 var welcome = WelcomeScreen(location: location)
 welcome.setHistory(promptHistory.load())

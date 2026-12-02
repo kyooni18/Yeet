@@ -127,6 +127,12 @@ commands and the saved sessions. A first word shaped like a command that no
 command answers (`/typo`, but not a path) shows a warning and keeps the draft
 instead of going to the model.
 
+Typing `@` at the start of the composer or after whitespace opens a list of
+workspace files (from `git ls-files`, or a folder walk outside a repository),
+ranked by fuzzy match on the file name first. Tab or Enter replaces the word
+with `@path ` and does not send; Esc hides the list until the word changes.
+The mention goes to the model as plain text.
+
 Notices are toasts on the status row with a tone dot (accent, warning, error)
 and expire after 4–15 seconds, twice as long for failures. The window title
 shows the session and its state (`● ` running, `? ` waiting on you) and is

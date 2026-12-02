@@ -269,8 +269,7 @@ public struct SessionScreen: Equatable, Sendable {
                     canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
                     canvas.write(label, row: composerTop - 1, column: input.textColumn, style: .muted, maxWidth: input.room)
                 } else {
-                    composer.suggestions.draw(into: &canvas, above: composerTop, column: input.textColumn,
-                                              width: input.room, draft: composer.buffer)
+                    composer.drawPopup(into: &canvas, above: composerTop, column: input.textColumn, width: input.room)
                 }
             }
         }
