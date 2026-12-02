@@ -111,3 +111,29 @@ portrait and landscape pickers advertise the same management shortcut.
 User approved building a functional terminal manager using existing TUI patterns while leaving the OpenPencil-controlled app blank. `/memories` and the Memories entry in `/settings` open one local overlay, never a model prompt or conversation entry. Protected text stays exclusively in the local manager and is never placed in shared Harness/Remote replay state.
 
 Use existing modal surfaces: j/k or arrows select; Enter inspects source/text; `/` edits search; kind/privacy filters and page controls are explicit. Add/edit uses a literal multiline draft with paste, Ctrl+U clear and Ctrl+S save. Delete and declassification require typed confirmation for captured IDs/revisions, including bulk selections. Escape cancels without saving. Local-only agent defaults stay unavailable until local provenance/egress guards are ready; administrative protection of stored text remains safe. Settings expose independent system enablement and validated embedding-profile selection. Model preparation must be an explicit confirmed background task, never a render-time download. Backend memory code owns storage, validation and policy; the TUI owns only input and rendering.
+
+# TUI terminal, keys and theming
+
+The TUI draws through its own VT backend (`Sources/YeetTerminal`): alternate
+screen, synchronized output, cell diffs, truecolor downsampled to 256 or 16
+colours, kitty keyboard protocol with modifyOtherKeys as the fallback, SGR
+mouse, bracketed paste and focus events. The terminal is restored on exit,
+signals and Ctrl+Z. `YEET_TUI_BACKEND=pdcurses` keeps the old renderer for now.
+
+Keys are listed in one table, `KeyReference` in `YeetTUIScreens`; F1 and
+`/help` show it above the slash commands, so a changed binding is changed
+there too. Ctrl+P opens the command palette: one fuzzy search over the slash
+commands and the saved sessions. A first word shaped like a command that no
+command answers (`/typo`, but not a path) shows a warning and keeps the draft
+instead of going to the model.
+
+Notices are toasts on the status row with a tone dot (accent, warning, error)
+and expire after 4–15 seconds, twice as long for failures. The window title
+shows the session and its state (`● ` running, `? ` waiting on you) and is
+restored on exit. While the terminal is unfocused, a finished or failed run,
+a permission request and a question send a desktop notification (OSC 99 on
+kitty, OSC 777 on urxvt/foot/VTE, OSC 9 elsewhere) followed by BEL.
+`YEET_NOTIFY=always` notifies while focused too; `off` or `0` turns it off.
+
+Themes: see `docs/THEME_ARCHITECTURE.md`. `NO_COLOR` draws attributes only,
+and `YEET_REDUCED_MOTION` holds the spinner still.

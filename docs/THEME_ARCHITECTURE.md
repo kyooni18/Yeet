@@ -1,43 +1,35 @@
 # Theme ownership
 
-`UI/theme.rs` owns Yeet semantic colors, built-in palettes, catalog presentation,
-role mapping, harmonization, fallback palettes and effective appearance. It has
-no filesystem or native toolkit APIs. Hosts supply observed system appearance
-and neutral loaded resources to its pure projection functions.
+The Rust theme modules this file used to describe are gone; the Swift port
+splits theming three ways.
 
-`Harness/theme_resources.rs` owns reference aliases and filesystem resource
-loading: home expansion, deterministic JSON/Lua directory scanning and named
-color extraction. Imported colors do not select Yeet semantic roles. Configuration
-validation uses this resource boundary; persistence remains in ConfigStore.
+**YeetCore** owns the preference and the resources. `ConfigStore` reads and
+writes `theme`, `themeDark`, `themeLight` and `appearance` (`auto`, `dark`,
+`light`) in `config.json` and hands them out as `ThemeSettings`.
+`ThemeResources` owns the built-in catalog and its aliases (`builtinID`), and
+loads theme files and directories (JSON or Lua) into named `#RRGGBB` colours.
+Imported names do not choose roles there.
 
-RuntimeSettingsState retains the existing palette/catalog DTO fields for wire
-compatibility. Their DTO shapes are neutral data under Harness resources, but
-Harness no longer computes their appearance values. Runtime defaults and settings
-refreshes publish requested preferences with empty compatibility fields.
+**YeetTUI** owns the projection to the terminal. `TUITheme` takes a handful of
+base colours (background, text, accent, warning, success, error, and the
+syntax and link colours) and mixes the surfaces, borders and quieter text from
+them, so every theme layers the same way. A theme file's colours are laid
+over the built-in of the same lightness: the last part of each colour's key is
+matched to a role (`background`/`bg`, `foreground`/`fg`, `accent`/`blue`,
+`red`, `green`, `keyword`, `comment`, and so on), and unmatched keys are
+ignored.
 
-`src/theme.rs` is a host compatibility adapter. ThemeProjectionCache loads
-resources through Harness and invokes shared UI palette projection. Remote and
-TUI adapters hydrate settings before publishing or applying appearance.
-The cache avoids custom-theme filesystem reads on each streaming update;
-accepted RequestSettings, SetTheme and SetAppearance commands invalidate it so
-refreshing the same path reloads modified resources. Existing wire field names,
-aliases and fallback warnings remain compatible.
+`TUITheme.resolve` picks the appearance: `YEET_THEME_MODE` (`dark`, `light`)
+overrides the saved one; in `auto` the background the terminal reports over
+OSC 11 decides, and dark is assumed until it answers. A change in `/settings`
+re-themes the running TUI without a restart.
 
-TUI reports its terminal appearance observation and maps shared RGB colors to
-Ratatui. Its automatic appearance keeps the existing dark fallback, with
-YEET_THEME_MODE overriding the preference. Web keeps its current application
-appearance styling while receiving the legacy resolved palette/catalog fields.
-The blank Expo application remains unchanged.
+**YeetTerminal** owns colour depth. `ColorDepth` reads `NO_COLOR`,
+`COLORTERM` and `TERM`; truecolor is sent as is or downsampled to 256 or 16
+colours, and `NO_COLOR` keeps the attributes (bold, dim, reverse, underline)
+and drops colour.
 
-This is an incremental ownership seam, not complete visual parity. The legacy
-runtime/wire DTOs can eventually separate, and all graphical renderers still need
-to consume shared appearance projections consistently. The rest of the
-multiplatform migration remains tracked in MULTIPLATFORM_MIGRATION.md.
-
-Historical verification (before native desktop removal) for checkpoint aa5e4ad used an exact staged export. All-target
-compilation passed, as did ten theme behavior tests, five Remote checks, three
-Tauri checks and the native renderer check. Source-layout checks passed five of
-six gates; the remaining RuntimeSource gate reported the unchanged committed
-`RuntimeSource/src/auth.ts` at 1,205 lines against its 1,200-line ceiling. Both
-that source and the guard matched HEAD/index/export byte for byte. The unrelated
-worktree authentication edits were excluded, and no ceiling was raised.
+Built-ins: `yeet`, `quiet-night`, `nord`, `catppuccin-mocha`, `rose-pine`,
+`high-contrast` (dark) and `adwaita`, `solarized-light` (light). The screens
+in `YeetTUIScreens` name roles only (`.accent`, `.muted`, `.selected`,
+`.keyword`, ...), never colours.
