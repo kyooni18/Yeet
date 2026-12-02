@@ -200,6 +200,8 @@ var permissionPrompt: PermissionPromptDialog?
 var questionPrompt: QuestionDialog?
 var notice: String? = loadError.map { "Sessions did not load: \($0)" }
 var lastTickSecond = 0
+/// The spinner frame the screen was last drawn with while a run is live.
+var lastSpinnerFrame = 0
 
 /// Shows the oldest request still waiting as the permission prompt, or clears the prompt when none waits. Returns true when the
 /// prompt changed, so the caller redraws.
@@ -1521,6 +1523,14 @@ loop: for await input in terminal.inputs {
                 tasksDialog?.host = schedulerHost()
             }
             changed = true
+        }
+        // A live run spins its tool rows: about twelve frames a second, unless motion is reduced.
+        if runner.isBusy && !SessionScreen.reducedMotion {
+            let frame = Int(Date().timeIntervalSinceReferenceDate * 12)
+            if frame != lastSpinnerFrame {
+                lastSpinnerFrame = frame
+                changed = true
+            }
         }
         if changed { redraw() }
     case .key(3):

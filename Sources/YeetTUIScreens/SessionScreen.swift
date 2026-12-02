@@ -239,7 +239,7 @@ public struct SessionScreen: Equatable, Sendable {
             let rows = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth).rows
             view = window(total: rows.count, capacity: capacity, taskRows: taskCount)
             for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
-                draw(row, into: &canvas, top: top + index, left: left, width: placement.bubbleWidth)
+                draw(row, into: &canvas, top: top + index, left: left, width: placement.bubbleWidth, now: now)
             }
             drawScrollbar(into: &canvas, column: left + transcriptWidth, top: top, capacity: view.viewport,
                           total: rows.count, position: view.top)
@@ -843,9 +843,10 @@ public struct SessionScreen: Equatable, Sendable {
                 let first = lines.first ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let open = isExpanded(id)
                 stops.append(Stop(row: rows.count, id: id, raw: false))
-                let header = Self.workRow(title: first, status: Self.narrationStatus(tools), expandable: true, expanded: open,
-                                          width: width)
-                rows.append(.text(header, selectedWork == stops.count - 1 ? .selected : .plain))
+                let status = Self.narrationStatus(tools) ?? (tools.contains { Self.isLive($0.status) } ? "running" : nil)
+                rows.append(Self.statusRow(
+                    title: first, status: status, expandable: true, expanded: open, width: width,
+                    selected: selectedWork == stops.count - 1))
                 for extra in lines.dropFirst() {
                     rows += Self.prefixedWrap(extra, width: max(1, width - 2)).map { Row.text("  " + $0, .muted) }
                 }
@@ -875,6 +876,7 @@ public struct SessionScreen: Equatable, Sendable {
         switch row {
         case .text(let text, let style): return .text("│" + text, style)
         case .styled(let spans): return .styled([ScreenLine("│")] + spans)
+        case .animated(let spans): return .animated([ScreenLine("│")] + spans)
         default: return row
         }
     }
@@ -926,12 +928,12 @@ public struct SessionScreen: Equatable, Sendable {
         let icon = entry.icon ?? Self.toolIcon
         let style: ScreenLine.Style = selected ? .selected : .plain
         let open = expanded && entry.expandable
-        let line = Self.workRow(
+        let line = Self.statusRow(
             title: "\(icon) \(entry.text)", status: entry.status, expandable: entry.expandable, expanded: open,
-            width: width)
-        guard open else { return ([Row.text(line, style)], nil) }
+            width: width, selected: style == .selected)
+        guard open else { return ([line], nil) }
         let detail = detailRows(entry, width: width, rawExpanded: rawExpanded, rawSelected: rawSelected)
-        return ([Row.text(line, style)] + detail.rows, detail.raw.map { $0 + 1 })
+        return ([line] + detail.rows, detail.raw.map { $0 + 1 })
     }
 
     /// The detail rows, and the offset of the raw disclosure row among them, when the entry has one.
@@ -972,10 +974,73 @@ public struct SessionScreen: Equatable, Sendable {
             }
         }
         let rail = ScreenText.fit("│ ", railWidth)
-        let rows = lines.enumerated().map { index, line in
-            Row.text(rail + line, rawSelected && index == rawLine ? .selected : .plain)
+        let rows = lines.enumerated().map { index, line -> Row in
+            if rawSelected && index == rawLine { return Row.text(rail + line, .selected) }
+            if let role = diffRole(line) { return Row.styled([ScreenLine(rail), ScreenLine(line, .init(role))]) }
+            return Row.text(rail + line)
         }
         return ([Row.text("")] + rows + [Row.text("")], rawLine.map { $0 + 1 })
+    }
+
+    /// The diff colour of a detail line, read after its one-column indent: added and removed lines of a unified diff, and
+    /// its hunk headers. File headers (`+++`, `---`) keep the plain style.
+    static func diffRole(_ line: String) -> ScreenLine.Style.Foreground? {
+        let body = line.hasPrefix(" ") ? line.dropFirst() : Substring(line)
+        if body.hasPrefix("+++") || body.hasPrefix("---") { return nil }
+        if body.hasPrefix("@@") { return .accent }
+        if body.hasPrefix("+") { return .diffAdd }
+        if body.hasPrefix("-") { return .diffDel }
+        return nil
+    }
+
+    /// A status that is still moving: the row spins while it reads this way.
+    static func isLive(_ status: String?) -> Bool { status == "running" || status == "Preparing" }
+
+    /// The colour a status word is drawn in: live and waiting states in the accent and warning colours, outcomes in
+    /// success or error, and the rest muted.
+    static func statusRole(_ status: String) -> ScreenLine.Style.Foreground {
+        if isLive(status) { return .accent }
+        if status.contains("Awaiting") { return .warning }
+        if status == "Completed" { return .success }
+        if isAttention(status) { return status.contains("Cancel") || status.contains("Interrupt") ? .muted : .error }
+        return .muted
+    }
+
+    /// The braille frames of the running spinner. The first stands in for the live frame in cached rows.
+    static let spinnerFrames: [Character] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+    /// The spinner frame for `now`, at about twelve frames a second.
+    static func spinnerFrame(_ now: Date) -> Character {
+        if reducedMotion { return spinnerFrames[0] }
+        return spinnerFrames[Int(now.timeIntervalSinceReferenceDate * 12) % spinnerFrames.count]
+    }
+
+    /// Whether motion is turned off: `YEET_REDUCED_MOTION` set to anything but `0` holds the spinner on one frame.
+    public static let reducedMotion: Bool = {
+        guard let value = ProcessInfo.processInfo.environment["YEET_REDUCED_MOTION"] else { return false }
+        return !value.isEmpty && value != "0"
+    }()
+
+    /// A work row with its status coloured. A live status reads behind a spinner, drawn as `.animated` so the cached row
+    /// takes the frame for the moment it is drawn. A selected row keeps the selection style throughout.
+    private static func statusRow(
+        title: String, status: String?, expandable: Bool, expanded: Bool, width: Int, selected: Bool
+    ) -> Row {
+        let live = isLive(status)
+        let shown = status.map { live ? "\(spinnerFrames[0]) \($0)" : $0 }
+        let line = workRow(title: title, status: shown, expandable: expandable, expanded: expanded, width: width)
+        guard let status, let shown, let range = line.range(of: " · " + shown, options: .backwards) else {
+            return .text(line, selected ? .selected : .plain)
+        }
+        let base: ScreenLine.Style = selected ? .selected : .plain
+        var statusStyle = base
+        statusStyle.foreground = statusRole(status)
+        let spans = [
+            ScreenLine(String(line[..<range.lowerBound]) + " · ", base),
+            ScreenLine(shown, statusStyle),
+            ScreenLine(String(line[range.upperBound...]), base),
+        ].filter { !$0.text.isEmpty }
+        return live ? .animated(spans) : .styled(spans)
     }
 
     /// The rich blocks of a tool row, as the Rust `rich_lines` draws them. A block follows the one before it after a blank row,
@@ -1253,8 +1318,16 @@ public struct SessionScreen: Equatable, Sendable {
         return rows
     }
 
-    private func draw(_ row: Row, into canvas: inout ScreenCanvas, top: Int, left: Int, width: Int) {
+    private func draw(_ row: Row, into canvas: inout ScreenCanvas, top: Int, left: Int, width: Int, now: Date) {
         switch row {
+        case .animated(let spans):
+            let frame = String(Self.spinnerFrame(now))
+            let placeholder = String(Self.spinnerFrames[0])
+            let current = spans.map { span in
+                span.text.hasPrefix(placeholder)
+                    ? ScreenLine(frame + span.text.dropFirst(), span.style) : span
+            }
+            draw(.styled(current), into: &canvas, top: top, left: left, width: width, now: now)
         case .text(let text, let style):
             canvas.write(text, row: top, column: left, style: style, maxWidth: width)
         case .styled(let spans):
@@ -1283,6 +1356,8 @@ public struct SessionScreen: Equatable, Sendable {
         case text(String, ScreenLine.Style = .plain)
         /// A row of runs in their own styles, such as rendered Markdown.
         case styled([ScreenLine])
+        /// Styled runs whose leading spinner placeholder takes the frame for the time the row is drawn.
+        case animated([ScreenLine])
         case bubble(String, indent: Int)
         case blank(indent: Int, width: Int)
     }
