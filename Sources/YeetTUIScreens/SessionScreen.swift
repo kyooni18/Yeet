@@ -770,13 +770,77 @@ public struct SessionScreen: Equatable, Sendable {
     /// The rows, the row each tool entry starts at, and each tool entry's row key, in order.
     private func transcriptRows(width: Int, bubbleWidth: Int? = nil) -> (rows: [Row], stops: [Stop]) {
         let key = RowCache.Key(
-            width: width, bubbleWidth: bubbleWidth, items: items, loadError: loadError, streamingText: streamingText,
+            width: width, bubbleWidth: bubbleWidth, items: items, loadError: loadError,
             selectedWork: selectedWork, expandedRows: expandedRows, rawRows: rawRows, expandAll: expandAll)
-        if key == rowCache.key, let value = rowCache.value { return value }
-        let value = buildTranscriptRows(width: width, bubbleWidth: bubbleWidth)
-        rowCache.key = key
-        rowCache.value = value
-        return value
+        let stored: (rows: [Row], stops: [Stop])
+        if key == rowCache.key, let value = rowCache.value {
+            stored = value
+        } else {
+            stored = buildTranscriptRows(width: width, bubbleWidth: bubbleWidth)
+            rowCache.key = key
+            rowCache.value = stored
+        }
+        guard loadError == nil, let streamingText, !streamingText.isEmpty else { return stored }
+        // The live reply follows the stored rows. Only its last paragraph is laid out again as it grows.
+        let live = streamingRows(streamingText, width: width)
+        return (stored.rows + (stored.rows.isEmpty ? [] : [.text("")]) + live, stored.stops)
+    }
+
+    /// The rows of the live reply. The text up to its last paragraph break outside a code fence is laid out once and kept;
+    /// the paragraph after it, the one still growing, is laid out on each call.
+    private func streamingRows(_ text: String, width: Int) -> [Row] {
+        let split = Self.stableSplit(text)
+        let prefix = String(text[..<split])
+        let tail = String(text[split...])
+        let head: [Row]
+        if let cached = rowCache.stream, cached.prefix == prefix, cached.width == width {
+            head = cached.rows
+        } else {
+            var rows = prefix.isEmpty ? [] : Self.entryRows(TranscriptEntry(.assistant, prefix), width: width)
+            while let last = rows.last, Self.isBlank(last) { rows.removeLast() }
+            head = rows
+            rowCache.stream = (prefix, width, head)
+        }
+        let rest = tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? [] : Self.entryRows(TranscriptEntry(.assistant, tail), width: width)
+        return head + (head.isEmpty || rest.isEmpty ? [] : [.text("")]) + rest
+    }
+
+    /// Whether a row draws nothing but spaces.
+    private static func isBlank(_ row: Row) -> Bool {
+        switch row {
+        case .text(let text, _): return text.allSatisfy(\.isWhitespace)
+        case .styled(let spans), .animated(let spans): return spans.allSatisfy { $0.text.allSatisfy(\.isWhitespace) }
+        default: return false
+        }
+    }
+
+    /// Where a streamed reply's settled text ends: just after its last blank line that is outside a code fence. The text
+    /// after it may still change shape as more arrives.
+    static func stableSplit(_ text: String) -> String.Index {
+        var split = text.startIndex
+        var inFence = false
+        var lineStart = text.startIndex
+        var previousBlank = false
+        while lineStart < text.endIndex {
+            let lineEnd = text[lineStart...].firstIndex(of: "\n") ?? text.endIndex
+            guard lineEnd < text.endIndex else { break }  // The last line has not ended yet.
+            let line = text[lineStart..<lineEnd].trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { inFence.toggle() }
+            let blank = line.isEmpty
+            let next = text.index(after: lineEnd)
+            // A break between two paragraphs, not inside a fence, and not before an indented or list continuation.
+            if blank && !previousBlank && !inFence && next < text.endIndex {
+                let following = text[next...].prefix(while: { $0 != "\n" })
+                if !following.isEmpty, !(following.first?.isWhitespace ?? false),
+                   !following.hasPrefix("- "), !following.hasPrefix("* "), !(following.first?.isNumber ?? false) {
+                    split = next
+                }
+            }
+            previousBlank = blank
+            lineStart = next
+        }
+        return split
     }
 
     /// The rows of the transcript for one set of inputs. A redraw or a scroll repeats them, so they are kept until an input changes.
@@ -790,7 +854,6 @@ public struct SessionScreen: Equatable, Sendable {
             let bubbleWidth: Int?
             let items: [TranscriptItem]
             let loadError: String?
-            let streamingText: String?
             let selectedWork: Int?
             let expandedRows: [String: Bool]
             let rawRows: [String: Bool]
@@ -798,6 +861,8 @@ public struct SessionScreen: Equatable, Sendable {
         }
         var key: Key?
         var value: (rows: [Row], stops: [Stop])?
+        /// The laid-out settled part of the live reply, for the width it was laid out at.
+        var stream: (prefix: String, width: Int, rows: [Row])?
     }
 
     private func buildTranscriptRows(width: Int, bubbleWidth: Int? = nil) -> (rows: [Row], stops: [Stop]) {
@@ -882,12 +947,6 @@ public struct SessionScreen: Equatable, Sendable {
                     for tool in tools { appendTool(tool, width: max(0, width - min(width, 2)), railed: true) }
                 }
             }
-        }
-        if let streamingText, !streamingText.isEmpty {
-            if !rows.isEmpty {
-                rows.append(.text(""))
-            }
-            rows += Self.entryRows(TranscriptEntry(.assistant, streamingText), width: width)
         }
         return (rows, stops)
     }
