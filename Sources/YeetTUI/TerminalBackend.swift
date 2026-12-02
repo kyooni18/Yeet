@@ -291,6 +291,11 @@ enum LoopInput: Sendable {
                 var style = CellStyle(foreground: .rgb(Palette.rgb(cell.style.foreground)),
                                       background: .rgb(Palette.rgb(cell.style.background ?? .background)))
                 if cell.style.isBold { style.attributes.insert(.bold) }
+                if cell.style.isItalic { style.attributes.insert(.italic) }
+                if cell.style.isUnderlined { style.attributes.insert(.underline) }
+                if cell.style.isStruck { style.attributes.insert(.strikethrough) }
+                if cell.style.isDim { style.attributes.insert(.dim) }
+                style.link = cell.style.link
                 if monochrome && cell.style.isHighlighted { style.attributes.insert(.reverse) }
                 frame[row, column] = TerminalCell(cell.text, style)
             }
@@ -334,6 +339,17 @@ enum Palette {
         case .success: return RGB(108, 210, 140)
         case .error: return RGB(255, 102, 102)
         case .user: return RGB(220, 220, 220)
+        case .keyword: return RGB(198, 120, 221)
+        case .string: return RGB(152, 195, 121)
+        case .comment: return RGB(112, 120, 128)
+        case .number: return RGB(209, 154, 102)
+        case .type: return RGB(229, 192, 123)
+        case .function: return RGB(97, 175, 239)
+        case .punctuation: return RGB(171, 178, 191)
+        case .heading: return RGB(122, 182, 255)
+        case .link: return RGB(86, 182, 194)
+        case .diffAdd: return RGB(108, 210, 140)
+        case .diffDel: return RGB(255, 120, 120)
         }
     }
 

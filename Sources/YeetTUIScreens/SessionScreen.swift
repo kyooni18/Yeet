@@ -872,8 +872,11 @@ public struct SessionScreen: Equatable, Sendable {
     /// A row with the Rust rail, `│`, in front of its text. The Rust rail is `│` alone: its trailing space is trimmed as the
     /// view fits it, so the row starts on the rail's next column.
     private static func railed(_ row: Row) -> Row {
-        if case .text(let text, let style) = row { return .text("│" + text, style) }
-        return row
+        switch row {
+        case .text(let text, let style): return .text("│" + text, style)
+        case .styled(let spans): return .styled([ScreenLine("│")] + spans)
+        default: return row
+        }
     }
 
     /// A row Up and Down can select: a tool row, or a rich tool row's raw disclosure. `row` is the row it starts at.
@@ -893,7 +896,7 @@ public struct SessionScreen: Equatable, Sendable {
         case .user:
             return bubbleRows(entry.text, width: bubbleWidth ?? width)
         case .assistant:
-            return Markdown.sessionRows(entry.text, width: max(1, width)).map { Row.text($0) }
+            return Markdown.sessionRows(entry.text, width: max(1, width)).map { Row.styled($0) }
         case .tool:
             return toolRows(entry, width: width, selected: selected, expanded: expanded, rawSelected: false, rawExpanded: false).rows
         case .system:
@@ -1254,6 +1257,14 @@ public struct SessionScreen: Equatable, Sendable {
         switch row {
         case .text(let text, let style):
             canvas.write(text, row: top, column: left, style: style, maxWidth: width)
+        case .styled(let spans):
+            var column = left
+            for span in spans {
+                let room = width - (column - left)
+                guard room > 0 else { break }
+                canvas.write(span.text, row: top, column: column, style: span.style, maxWidth: room)
+                column += ScreenText.columns(of: span.text)
+            }
         case .bubble(let text, let indent):
             canvas.write(text, row: top, column: left + indent, style: Self.bubbleStyle, maxWidth: max(0, width - indent))
         case .blank(let indent, let bubble):
@@ -1270,6 +1281,8 @@ public struct SessionScreen: Equatable, Sendable {
     /// blank row of a bubble, which is drawn as non-breaking spaces so the row keeps its colour.
     private enum Row: Equatable {
         case text(String, ScreenLine.Style = .plain)
+        /// A row of runs in their own styles, such as rendered Markdown.
+        case styled([ScreenLine])
         case bubble(String, indent: Int)
         case blank(indent: Int, width: Int)
     }

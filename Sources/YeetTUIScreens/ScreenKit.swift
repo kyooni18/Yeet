@@ -8,6 +8,8 @@ public struct ScreenLine: Equatable, Sendable {
         /// The text colour.
         public enum Foreground: CaseIterable, Sendable {
             case text, muted, dim, accent, accentHot, border, borderDim, warning, success, error, user
+            /// Roles for highlighted code and rich text.
+            case keyword, string, comment, number, type, function, punctuation, heading, link, diffAdd, diffDel
         }
 
         /// The background colour. A region of the screen has one, such as the tab bar or the body.
@@ -20,12 +22,24 @@ public struct ScreenLine: Equatable, Sendable {
         public var background: Background?
         public var isBold: Bool
         public var isHighlighted: Bool
+        public var isItalic = false
+        public var isUnderlined = false
+        public var isStruck = false
+        public var isDim = false
+        /// A hyperlink target the terminal can open (OSC 8).
+        public var link: String?
 
-        public init(_ foreground: Foreground = .text, on background: Background? = nil, bold: Bool = false, highlighted: Bool = false) {
+        public init(_ foreground: Foreground = .text, on background: Background? = nil, bold: Bool = false, highlighted: Bool = false,
+                    italic: Bool = false, underline: Bool = false, strike: Bool = false, dim: Bool = false, link: String? = nil) {
             self.foreground = foreground
             self.background = background
             self.isBold = bold
             self.isHighlighted = highlighted
+            self.isItalic = italic
+            self.isUnderlined = underline
+            self.isStruck = strike
+            self.isDim = dim
+            self.link = link
         }
 
         public static let plain = Style()

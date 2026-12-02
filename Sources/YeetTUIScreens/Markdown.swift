@@ -1,22 +1,36 @@
 import Foundation
 
-/// One rendered Markdown line: the text of each span in order, and whether its first span sits on a code panel. The span
+/// One rendered Markdown line: its styled spans in order, and whether its first span sits on a code panel. The span
 /// boundaries matter to the wrap, which breaks a line at each run of text in a span.
 struct MarkdownLine: Equatable {
-    var spans: [String]
+    var spans: [ScreenLine]
     var panel = false
 
-    var text: String { spans.joined() }
+    init(spans: [ScreenLine], panel: Bool = false) {
+        self.spans = spans
+        self.panel = panel
+    }
+
+    var text: String { spans.map(\.text).joined() }
 }
 
-/// An assistant's Markdown, drawn as text the way the Rust `markdown_lines_fit` draws it: headings with a marker, bullets,
-/// quotes, rules, tables, fenced code panels with their language label, and inline emphasis, code and links. Colors are
-/// left out, since the terminal draws the text alone.
+/// An assistant's Markdown, laid out the way the Rust `markdown_lines_fit` draws it: headings with a marker, bullets,
+/// quotes, rules, tables, fenced code panels with their language label, and inline emphasis, code and links, each in its
+/// own style.
 enum Markdown {
-    /// The rows a session's assistant text takes at `width`, as the Rust session view wraps it. Code panels lose their
-    /// background there, so they wrap as prose.
-    static func sessionRows(_ content: String, width: Int) -> [String] {
-        lines(content, width: width).flatMap { line -> [String] in
+    typealias Style = ScreenLine.Style
+
+    static let markerStyle = Style(.accent)
+    static let codeStyle = Style(.text, on: .code)
+    static let inlineCodeStyle = Style(.accentHot, on: .code)
+    static let labelStyle = Style(.muted, on: .code, italic: true)
+    static let ruleStyle = Style(.border)
+    static let quoteStyle = Style(.dim, italic: true)
+
+    /// The rows a session's assistant text takes at `width`, as the Rust session view wraps it, each a run of styled spans.
+    /// Code panels keep their background but wrap as prose.
+    static func sessionRows(_ content: String, width: Int) -> [[ScreenLine]] {
+        lines(content, width: width).flatMap { line -> [[ScreenLine]] in
             var plain = line
             plain.panel = false
             return wrap(plain, width: width)
@@ -86,24 +100,28 @@ enum Markdown {
             }
 
             if isHorizontalRule(line) {
-                lines.append(MarkdownLine(spans: ["◇ ", "──────────────────────"]))
+                lines.append(MarkdownLine(spans: [ScreenLine("◇ ", markerStyle), ScreenLine("──────────────────────", ruleStyle)]))
                 index += 1
                 continue
             }
 
             if let (depth, quote) = blockQuote(line) {
-                lines.append(MarkdownLine(spans: [String(repeating: "▎ ", count: depth)] + inline(quote)))
+                lines.append(MarkdownLine(spans: [ScreenLine(String(repeating: "▎ ", count: depth), ruleStyle)]
+                    + inline(quote, base: quoteStyle)))
                 index += 1
                 continue
             }
 
             if let (indent, marker, body) = listItem(line) {
-                lines.append(MarkdownLine(spans: ["\(String(repeating: " ", count: indent))\(marker) "] + inline(body)))
+                let checked = marker == "☑"
+                lines.append(MarkdownLine(spans: [ScreenLine(String(repeating: " ", count: indent)),
+                                                  ScreenLine("\(marker) ", checked ? Style(.success) : markerStyle)]
+                    + inline(body, base: checked ? Style(.muted, strike: true) : .plain)))
                 index += 1
                 continue
             }
 
-            lines.append(MarkdownLine(spans: inline(line)))
+            lines.append(MarkdownLine(spans: inline(line, base: .plain)))
             index += 1
         }
         return lines
@@ -125,19 +143,19 @@ enum Markdown {
         let panel = min(natural + padding * 2, available)
         let inner = max(panel - padding * 2, 1)
 
-        func row(_ content: [String], used: Int) -> MarkdownLine {
-            var spans: [String] = []
-            if indent > 0 { spans.append(String(repeating: " ", count: indent)) }
-            spans.append(String(repeating: panelSpace, count: padding))
+        func row(_ content: [ScreenLine], used: Int) -> MarkdownLine {
+            var spans: [ScreenLine] = []
+            if indent > 0 { spans.append(ScreenLine(String(repeating: " ", count: indent))) }
+            spans.append(ScreenLine(String(repeating: panelSpace, count: padding), codeStyle))
             spans += content
-            spans.append(String(repeating: panelSpace, count: max(0, panel - (padding + used))))
-            return MarkdownLine(spans: spans, panel: indent == 0)
+            spans.append(ScreenLine(String(repeating: panelSpace, count: max(0, panel - (padding + used))), codeStyle))
+            return MarkdownLine(spans: spans.filter { !$0.text.isEmpty }, panel: indent == 0)
         }
 
-        var lines = [row([label], used: min(ScreenText.columns(of: label), inner))]
+        var lines = [row([ScreenLine(label, labelStyle)], used: min(ScreenText.columns(of: label), inner))]
         for line in body {
-            for chunk in hardWrap(line, width: inner) {
-                lines.append(row([chunk.text], used: chunk.used))
+            for chunk in hardWrap(SyntaxHighlighter.spans(line, language: label, base: codeStyle), width: inner) {
+                lines.append(row(chunk.spans, used: chunk.used))
             }
         }
         lines.append(row([], used: 0))
@@ -151,14 +169,15 @@ enum Markdown {
         case 3: "› "
         default: "· "
         }
-        return MarkdownLine(spans: [marker] + inline(text))
+        let style = level <= 2 ? Style(.heading, bold: true) : Style(.text, bold: true)
+        return MarkdownLine(spans: [ScreenLine(marker, markerStyle)] + inline(text, base: style))
     }
 
     private static func tableLine(_ line: String, header: Bool) -> MarkdownLine {
-        var spans: [String] = []
+        var spans: [ScreenLine] = []
         for (index, cell) in tableCells(line).enumerated() {
-            if index > 0 { spans.append(" │ ") }
-            spans += inline(trim(cell))
+            if index > 0 { spans.append(ScreenLine(" │ ", ruleStyle)) }
+            spans += inline(trim(cell), base: header ? .bold : .plain)
         }
         return MarkdownLine(spans: spans)
     }
@@ -262,20 +281,20 @@ enum Markdown {
 
     /// The spans of one line of inline Markdown: emphasis and code lose their markers, links keep their address in
     /// parentheses, and a backslash before punctuation shows the punctuation.
-    static func inline(_ text: String) -> [String] {
-        inline(Array(text))
+    static func inline(_ text: String, base: Style = .plain) -> [ScreenLine] {
+        inline(Array(text), base: base)
     }
 
     private static let asciiPunctuation = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 
-    private static func inline(_ content: [Character]) -> [String] {
-        var spans: [String] = []
+    private static func inline(_ content: [Character], base: Style) -> [ScreenLine] {
+        var spans: [ScreenLine] = []
         var cursor = 0
         var plainStart = 0
         let count = content.count
 
         func flush(_ end: Int) {
-            if plainStart < end { spans.append(String(content[plainStart..<end])) }
+            if plainStart < end { spans.append(ScreenLine(String(content[plainStart..<end]), base)) }
         }
         func matches(_ marker: [Character], at index: Int) -> Bool {
             index + marker.count <= count && content[index..<index + marker.count].elementsEqual(marker)
@@ -300,7 +319,7 @@ enum Markdown {
 
             if current == "\\", let escaped = next, asciiPunctuation.contains(escaped) {
                 flush(cursor)
-                spans.append(String(escaped))
+                spans.append(ScreenLine(String(escaped), base))
                 cursor += 2
                 plainStart = cursor
                 continue
@@ -312,7 +331,9 @@ enum Markdown {
                 let bodyStart = cursor + ticks
                 if let end = find(marker, from: bodyStart) {
                     flush(cursor)
-                    spans.append(String(content[bodyStart..<end]))
+                    var code = inlineCodeStyle
+                    code.isBold = base.isBold
+                    spans.append(ScreenLine(String(content[bodyStart..<end]), code))
                     cursor = end + ticks
                     plainStart = cursor
                     continue
@@ -323,7 +344,9 @@ enum Markdown {
                 let bodyStart = cursor + 2
                 if let end = find([current, current], from: bodyStart) {
                     flush(cursor)
-                    spans += inline(Array(content[bodyStart..<end]))
+                    var strong = base
+                    strong.isBold = true
+                    spans += inline(Array(content[bodyStart..<end]), base: strong)
                     cursor = end + 2
                     plainStart = cursor
                     continue
@@ -334,7 +357,9 @@ enum Markdown {
                 let bodyStart = cursor + 2
                 if let end = find(["~", "~"], from: bodyStart) {
                     flush(cursor)
-                    spans += inline(Array(content[bodyStart..<end]))
+                    var struck = base
+                    struck.isStruck = true
+                    spans += inline(Array(content[bodyStart..<end]), base: struck)
                     cursor = end + 2
                     plainStart = cursor
                     continue
@@ -345,7 +370,9 @@ enum Markdown {
                 let bodyStart = cursor + 1
                 if let end = find([current], from: bodyStart) {
                     flush(cursor)
-                    spans += inline(Array(content[bodyStart..<end]))
+                    var emphasis = base
+                    emphasis.isItalic = true
+                    spans += inline(Array(content[bodyStart..<end]), base: emphasis)
                     cursor = end + 1
                     plainStart = cursor
                     continue
@@ -356,9 +383,11 @@ enum Markdown {
                 let urlStart = labelEnd + 2
                 if let urlEnd = find([")"], from: urlStart) {
                     flush(cursor)
-                    spans += inline(Array(content[(cursor + 1)..<labelEnd]))
                     let url = String(content[urlStart..<urlEnd])
-                    if !url.isEmpty { spans.append(" (\(url))") }
+                    let label = Array(content[(cursor + 1)..<labelEnd])
+                    spans += inline(label, base: linkStyle(url, base: base))
+                    // The address stays readable in terminals that cannot open a link.
+                    if !url.isEmpty && String(label) != url { spans.append(ScreenLine(" (\(url))", Style(.muted))) }
                     cursor = urlEnd + 1
                     plainStart = cursor
                     continue
@@ -369,7 +398,7 @@ enum Markdown {
                 let target = String(content[(cursor + 1)..<end])
                 if target.hasPrefix("https://") || target.hasPrefix("http://") {
                     flush(cursor)
-                    spans.append(target)
+                    spans.append(ScreenLine(target, linkStyle(target, base: base)))
                     cursor = end + 1
                     plainStart = cursor
                     continue
@@ -382,26 +411,40 @@ enum Markdown {
         return spans
     }
 
+    private static func linkStyle(_ url: String, base: Style) -> Style {
+        var style = base
+        style.foreground = .link
+        style.isUnderlined = true
+        style.link = url.isEmpty ? nil : url
+        return style
+    }
+
     // MARK: Wrapping
 
     /// The rows of one rendered line at `width` columns, as the Rust `prefixed_wrapped_line` breaks it with an empty prefix.
     /// Runs of spaces are kept, a word moves to the next row when it does not fit, and a list item's rows indent under its text.
-    static func wrap(_ line: MarkdownLine, width: Int) -> [String] {
-        guard width > 0 else { return [""] }
+    static func wrap(_ line: MarkdownLine, width: Int) -> [[ScreenLine]] {
+        guard width > 0 else { return [[]] }
         let indent = continuationIndent(line, width: width)
-        var rows = [""]
+        var rows: [[ScreenLine]] = [[]]
         var used = 0
         var hasContent = false
+        var style = Style.plain
 
         func newRow() {
-            rows.append(String(repeating: " ", count: indent))
+            rows.append(indent > 0 ? [ScreenLine(String(repeating: " ", count: indent))] : [])
         }
         func append(_ text: String) {
-            rows[rows.count - 1] += text
+            if let last = rows[rows.count - 1].last, last.style == style {
+                rows[rows.count - 1][rows[rows.count - 1].count - 1] = ScreenLine(last.text + text, style)
+            } else {
+                rows[rows.count - 1].append(ScreenLine(text, style))
+            }
         }
 
         for span in line.spans {
-            for run in textRuns(span) {
+            style = span.style
+            for run in textRuns(span.text) {
                 let whitespace = run.allSatisfy { $0.isWhitespace }
                 let runWidth = ScreenText.columns(of: run)
                 if whitespace {
@@ -454,7 +497,7 @@ enum Markdown {
 
     /// How far a wrapped row indents: a code panel by two, a bullet or number by its marker's width, and other lines not at all.
     private static func continuationIndent(_ line: MarkdownLine, width: Int) -> Int {
-        guard let first = line.spans.first else { return 0 }
+        guard let first = line.spans.first?.text else { return 0 }
         if line.panel { return min(2, max(0, width - 1)) }
         let marker = trim(first)
         let ordered = (marker.hasSuffix(".") || marker.hasSuffix(")"))
@@ -481,16 +524,22 @@ enum Markdown {
         return runs
     }
 
-    /// The rows of a code line at `width` columns, each with the columns it uses. An empty line still takes a row.
-    private static func hardWrap(_ line: String, width: Int) -> [(text: String, used: Int)] {
-        var rows: [(text: String, used: Int)] = [("", 0)]
-        for character in line {
-            let cells = ScreenText.columns(of: character)
-            if rows[rows.count - 1].used + cells > width && rows[rows.count - 1].used > 0 {
-                rows.append(("", 0))
+    /// The rows of a highlighted code line at `width` columns, each with the columns it uses. An empty line still takes a row.
+    private static func hardWrap(_ spans: [ScreenLine], width: Int) -> [(spans: [ScreenLine], used: Int)] {
+        var rows: [(spans: [ScreenLine], used: Int)] = [([], 0)]
+        for span in spans {
+            var text = ""
+            for character in span.text {
+                let cells = ScreenText.columns(of: character)
+                if rows[rows.count - 1].used + cells > width && rows[rows.count - 1].used > 0 {
+                    if !text.isEmpty { rows[rows.count - 1].spans.append(ScreenLine(text, span.style)) }
+                    text = ""
+                    rows.append(([], 0))
+                }
+                text.append(character)
+                rows[rows.count - 1].used += cells
             }
-            rows[rows.count - 1].text += String(character)
-            rows[rows.count - 1].used += cells
+            if !text.isEmpty { rows[rows.count - 1].spans.append(ScreenLine(text, span.style)) }
         }
         return rows
     }
