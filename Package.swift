@@ -64,11 +64,14 @@ let package = Package(
                 .unsafeFlags(["-fno-modules"], .when(platforms: [.macOS, .iOS])),
             ]
         ),
+        // The pure-Swift terminal layer: raw mode, input parsing (kitty keys, SGR mouse, bracketed paste), and a diffing
+        // renderer with truecolor and synchronized output.
+        .target(name: "YeetTerminal"),
         // The screens' state and lines, free of terminal calls so they can be tested.
         .target(name: "YeetTUIScreens", dependencies: ["YeetCore"]),
         .executableTarget(
             name: "YeetTUI",
-            dependencies: ["CYeetTUI", "YeetTUIScreens", "YeetCore", "YeetService", "YeetGateway", .product(name: "GenericAI", package: "GenericAI")]
+            dependencies: ["CYeetTUI", "YeetTerminal", "YeetTUIScreens", "YeetCore", "YeetService", "YeetGateway", .product(name: "GenericAI", package: "GenericAI")]
                 + (withRemote ? ["YeetRemote"] : []),
             swiftSettings: withRemote ? [.define("YEET_REMOTE")] : []
         ),
@@ -97,6 +100,7 @@ let package = Package(
             "YeetRemote", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
         ]),
         .testTarget(name: "YeetServiceTests", dependencies: ["YeetService", "YeetCore"]),
+        .testTarget(name: "YeetTerminalTests", dependencies: ["YeetTerminal"]),
         .testTarget(name: "YeetTUIScreensTests", dependencies: ["YeetTUIScreens", "YeetCore"]),
     ]
 )

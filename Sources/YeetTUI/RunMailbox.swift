@@ -6,11 +6,17 @@ import YeetService
 final class RunMailbox: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: [(serial: Int, update: RunUpdate)] = []
+    private var signalled = false
+    /// Called once per batch of posts, from the posting thread, so the loop can wake and drain them.
+    nonisolated(unsafe) var onPost: (@Sendable () -> Void)?
 
     func post(_ update: RunUpdate, serial: Int) {
         lock.lock()
         defer { lock.unlock() }
         pending.append((serial, update))
+        guard !signalled else { return }
+        signalled = true
+        onPost?()
     }
 
     /// Takes every update posted so far, in order.
@@ -19,6 +25,7 @@ final class RunMailbox: @unchecked Sendable {
         defer { lock.unlock() }
         let updates = pending
         pending = []
+        signalled = false
         return updates
     }
 }

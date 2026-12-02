@@ -4,7 +4,7 @@ import Foundation
 public struct ScreenLine: Equatable, Sendable {
     /// How a run of text is drawn: its colours from the Rust palette, and whether it is bold or a highlighted row. A terminal
     /// without colour draws every style plain, except bold text and highlighted rows, which keep bold and reverse video.
-    public struct Style: Equatable, Sendable {
+    public struct Style: Hashable, Sendable {
         /// The text colour.
         public enum Foreground: CaseIterable, Sendable {
             case text, muted, dim, accent, accentHot, border, borderDim, warning, success, error, user

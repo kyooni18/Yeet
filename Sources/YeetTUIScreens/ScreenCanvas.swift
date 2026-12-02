@@ -100,6 +100,11 @@ public struct ScreenCanvas: Equatable, Sendable {
         return spans
     }
 
+    /// The cell at `row`, `column`. Terminals that diff cells read the canvas through this.
+    public subscript(row: Int, column: Int) -> Cell {
+        rows[row][column]
+    }
+
     /// The plain text of one row, with wide characters once each. Tests read rows through this.
     public func text(row: Int) -> String {
         guard row >= 0, row < height else { return "" }

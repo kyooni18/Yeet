@@ -67,64 +67,7 @@ do {
     loadError = String(describing: error)
 }
 
-let started = yeet_tui_start()
-guard started == 0 else {
-    print(started == 2 ? "yeet-tui: run it in a terminal" : "yeet-tui: the terminal could not be started")
-    exit(1)
-}
-
-/// The colour pairs the screens draw with, from the Rust `yeet` dark palette, which the Rust TUI uses when the configured
-/// theme is not a built-in one with a file. Every foreground and background the screens use has a pair of its own, numbered
-/// from 1, since a pair fixes both colours. Pair 0 is the terminal's own colours.
-func colorPair(_ foreground: ScreenLine.Style.Foreground, _ background: ScreenLine.Style.Background) -> Int32 {
-    let foregrounds = ScreenLine.Style.Foreground.allCases
-    let backgrounds = ScreenLine.Style.Background.allCases
-    let fg = foregrounds.firstIndex(of: foreground) ?? 0
-    let bg = backgrounds.firstIndex(of: background) ?? 0
-    return Int32(1 + fg * backgrounds.count + bg)
-}
-
-func channels(_ foreground: ScreenLine.Style.Foreground) -> (Int32, Int32, Int32) {
-    switch foreground {
-    case .text: return (242, 242, 242)
-    case .muted: return (134, 134, 134)
-    case .dim: return (188, 188, 188)
-    case .accent: return (82, 156, 255)
-    case .accentHot: return (122, 182, 255)
-    case .border: return (54, 54, 54)
-    case .borderDim: return (34, 34, 34)
-    case .warning: return (250, 196, 82)
-    case .success: return (108, 210, 140)
-    case .error: return (255, 102, 102)
-    case .user: return (220, 220, 220)
-    }
-}
-
-func channels(_ background: ScreenLine.Style.Background) -> (Int32, Int32, Int32) {
-    switch background {
-    case .background: return (16, 16, 16)
-    case .surface: return (24, 24, 24)
-    case .raised: return (34, 34, 34)
-    case .code: return (12, 12, 12)
-    case .selected: return (44, 44, 44)
-    case .added: return (21, 31, 24)
-    case .removed: return (36, 21, 21)
-    case .user: return (30, 30, 30)
-    }
-}
-
-/// Whether the terminal takes colour. Without it every style draws plain, bold, or reverse for a highlighted row.
-let colorsOn = yeet_tui_start_colors() == 1
-if colorsOn {
-    for foreground in ScreenLine.Style.Foreground.allCases {
-        for background in ScreenLine.Style.Background.allCases {
-            let fg = channels(foreground)
-            let bg = channels(background)
-            yeet_tui_define_pair(colorPair(foreground, background), fg.0, fg.1, fg.2, bg.0, bg.1, bg.2)
-        }
-    }
-    yeet_tui_set_background(colorPair(.text, .background))
-}
+let terminal = TerminalBackend.start()
 
 /// The key for a value from `yeet_tui_read_key`, or nil for a key the screens do not read.
 /// The keys the modal dialogs read: Ctrl-u clears a form or a search, as the Rust dialogs read it. Ctrl-d detaches the TUI
@@ -403,36 +346,11 @@ func stopLiveRun(_ runner: SessionRunner) async {
     while let pending = harness.questions.pending {
         harness.questions.resolve(pending.id, nil)
     }
-    yeet_tui_stop()
+    terminal.stop()
     Detachment.detach(message: "yeet-tui: detached. The reply keeps running in the background and is saved to its session when it finishes.")
     while runner.isBusy {
         try? await Task.sleep(for: .milliseconds(100))
     }
-}
-
-/// Writes every span of a canvas to the terminal, row by row.
-func paint(_ canvas: ScreenCanvas, rows: Int) {
-    for row in 0..<rows {
-        for span in canvas.spans(row: row) {
-            yeet_tui_put(Int32(row), Int32(span.column), span.text, terminalStyle(span.style))
-        }
-    }
-}
-
-/// The terminal attribute for a screen style: its colour pair, and its bold or reverse bits. With colour, a highlighted row is
-/// the highlight's background, and without it the row is drawn in reverse video.
-func terminalStyle(_ style: ScreenLine.Style) -> Int32 {
-    var bits: Int32 = YEET_TUI_STYLE_PLAIN
-    if style.isBold {
-        bits |= YEET_TUI_STYLE_BOLD
-    }
-    guard colorsOn else {
-        if style.isHighlighted {
-            bits |= YEET_TUI_STYLE_REVERSE
-        }
-        return bits
-    }
-    return (colorPair(style.foreground, style.background ?? .background) << YEET_TUI_STYLE_PAIR_SHIFT) | bits
 }
 
 /// The session tab's name: the conversation's title, or "New conversation" while there is none. It is marked while a run writes it.
@@ -1162,9 +1080,7 @@ var goalForNewSession: GoalDialog.Mode = .off
 
 /// Paints the tab shown with the picker and the manager over it, and places the cursor where the view takes text.
 @MainActor func redraw() {
-    let rows = Int(yeet_tui_rows())
-    let cols = Int(yeet_tui_cols())
-    yeet_tui_clear()
+    let (cols, rows) = terminal.size
     let tabs = WorkbenchChrome.tabs(
         sessionTitle: sessionTabTitle(), diffTitles: diffs.map(\.title), active: place, hasFiles: files != nil)
     var canvas: ScreenCanvas
@@ -1205,13 +1121,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     if let models, reasoning == nil, info == nil, permissionPrompt == nil, questionPrompt == nil {
         caret = models.caret(width: cols, height: rows)
     }
-    paint(canvas, rows: rows)
-    if let caret {
-        yeet_tui_show_cursor(Int32(caret.row), Int32(caret.column))
-    } else {
-        yeet_tui_hide_cursor()
-    }
-    yeet_tui_refresh()
+    terminal.paint(canvas, caret: caret)
 }
 
 /// Quits the TUI, or asks first when a reply is running: quitting stops that reply, so the stop confirmation opens instead.
@@ -1497,7 +1407,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     switch place {
     case .session:
         if var current = session {
-            if current.handle(key, width: Int(yeet_tui_cols()), height: Int(yeet_tui_rows())) == .quit {
+            if current.handle(key, width: terminal.size.columns, height: terminal.size.rows) == .quit {
                 session = current
                 return requestQuit()
             }
@@ -1535,26 +1445,24 @@ var goalForNewSession: GoalDialog.Mode = .off
     return .keep
 }
 
+mailbox.onPost = { [terminal] in terminal.wake() }
 redraw()
 /// Set when Ctrl-D leaves the loop while a reply runs, so the run is detached rather than stopped.
 var detach = false
-loop: while true {
-    await Task.yield() // Let background UI work publish results even when no keys arrive.
-    let updates = mailbox.drain()
-    for update in updates {
-        await apply(update.update, serial: update.serial)
-    }
-    let promptsChanged = syncPrompts()
-    // The stop confirmation has nothing to confirm once its reply has ended.
-    let confirmationEnded = stopDialog != nil && !runner.isBusy
-    if confirmationEnded { stopDialog = nil }
-    if !updates.isEmpty || promptsChanged || confirmationEnded {
-        redraw()
-    }
-    // A read with no key in time returns -1, so the loop comes back here to pick up run updates.
-    let code = yeet_tui_read_key(50)
-    switch code {
-    case -1:
+loop: for await input in terminal.inputs {
+    switch input {
+    case .wake:
+        let updates = mailbox.drain()
+        for update in updates {
+            await apply(update.update, serial: update.serial)
+        }
+        var changed = !updates.isEmpty
+        changed = syncPrompts() || changed
+        // The stop confirmation has nothing to confirm once its reply has ended.
+        if stopDialog != nil && !runner.isBusy {
+            stopDialog = nil
+            changed = true
+        }
         // The ages on the screen count up while it is idle, so it redraws once a second. The shown session's run is checked then too.
         let second = Int(Date().timeIntervalSince1970)
         if second != lastTickSecond {
@@ -1566,21 +1474,26 @@ loop: while true {
                 tasksDialog?.reload(tasks, notice: kept)
                 tasksDialog?.host = schedulerHost()
             }
-            redraw()
+            changed = true
         }
-    case 3:
+        if changed { redraw() }
+    case .key(3):
         // Ctrl-C stops a running reply after a confirmation, and quits when nothing runs. A second Ctrl-C confirms the stop.
         if stopDialog != nil || !runner.isBusy { break loop }
         stopDialog = StopConfirmDialog()
         redraw()
-    case 4:
+    case .key(4):
         // Ctrl-D detaches while a reply runs, which then carries on in the background, and quits when nothing runs.
         detach = runner.isBusy
         break loop
-    case yeet_tui_named_key(YEET_TUI_KEY_RESIZE):
-        redraw()
-    default:
+    case .key(let code):
         if await handleKey(code) == .quit { break loop }
+        redraw()
+    case .resize:
+        terminal.invalidate()
+        redraw()
+    case .suspend:
+        terminal.suspend()
         redraw()
     }
 }
@@ -1589,5 +1502,5 @@ if detach {
 } else {
     // Quitting stops a reply that is still running. The stop saves what it streamed before the terminal is restored.
     await stopLiveRun(runner)
-    yeet_tui_stop()
+    terminal.stop()
 }
