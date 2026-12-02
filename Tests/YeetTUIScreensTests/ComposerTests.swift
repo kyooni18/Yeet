@@ -78,5 +78,13 @@ import Testing
         #expect(composer.handle(.enter, wrapWidth: 40) == .handled)
         #expect(composer.text == "see @Package.swift ")
         #expect(FileMentions.token(TextBuffer("me@pack")) == nil)
+
+        // The palette lists models and, after the commands and sessions, the matching files.
+        var palette = CommandPalette(sessions: [], models: ["openai/gpt-x"], searchesFiles: true)
+        for character in "pack" { _ = palette.handle(.character(character)) }
+        #expect(palette.matches.first?.target == .file("Package.swift"))
+        _ = palette.handle(.clearLine)
+        for character in "gpt-x" { _ = palette.handle(.character(character)) }
+        #expect(palette.handle(.enter) == .pick(.model("openai/gpt-x")))
     }
 }

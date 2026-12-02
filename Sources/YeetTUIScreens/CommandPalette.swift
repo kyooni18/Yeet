@@ -1,4 +1,5 @@
-/// The Ctrl+P palette: one search over the slash commands and the saved sessions. Typing filters by fuzzy match (a prefix
+/// The Ctrl+P palette: one search over the slash commands, the saved sessions, the models and, once something is typed, the
+/// workspace files. Typing filters by fuzzy match (a prefix
 /// first, then the starts of words, then letters in order); Enter runs a command, puts a command that takes arguments in the
 /// composer, or opens a session.
 public struct CommandPalette: Equatable, Sendable {
@@ -8,6 +9,9 @@ public struct CommandPalette: Equatable, Sendable {
         /// A command that takes arguments: its name goes in the composer to finish.
         case compose(String)
         case session(id: String)
+        case model(String)
+        /// A workspace file: `@path` goes in the composer.
+        case file(String)
     }
 
     public struct Entry: Equatable, Sendable {
@@ -29,17 +33,20 @@ public struct CommandPalette: Equatable, Sendable {
     }
 
     public let entries: [Entry]
+    private let searchesFiles: Bool
     public private(set) var query = ""
     public private(set) var selected = 0
 
-    /// The commands, then the sessions given as (id, title), newest first.
-    public init(sessions: [(id: String, title: String)]) {
+    /// The commands, then the sessions given as (id, title), newest first, then the models. Files are searched, not listed.
+    public init(sessions: [(id: String, title: String)], models: [String] = [], searchesFiles: Bool = false) {
+        self.searchesFiles = searchesFiles
         var entries = CommandSuggestions.all.map { command in
             let takesArguments = command.usage.contains(" ")
             return Entry(title: command.usage, detail: command.description,
                          target: takesArguments ? .compose(command.name + " ") : .run(command.name))
         }
         entries += sessions.map { Entry(title: SessionsDialog.displayTitle($0.title), detail: "session", target: .session(id: $0.id)) }
+        entries += models.map { Entry(title: $0, detail: "model", target: .model($0)) }
         self.entries = entries
     }
 
@@ -47,10 +54,14 @@ public struct CommandPalette: Equatable, Sendable {
     public var matches: [Entry] {
         let needle = query.lowercased()
         guard !needle.isEmpty else { return entries }
-        return entries.enumerated()
+        let ranked = entries.enumerated()
             .compactMap { index, entry in Self.score(needle, entry.title.lowercased()).map { (entry, $0, index) } }
             .sorted { ($0.1, $0.2) < ($1.1, $1.2) }
             .map(\.0)
+        // Files come after the rest: a workspace has many, and a command or session named the same is the likelier pick.
+        let found = searchesFiles ? WorkspaceFiles.shared.matches(needle, limit: 20) : []
+        let fileEntries = found.map { Entry(title: $0, detail: "file", target: .file($0)) }
+        return ranked + fileEntries
     }
 
     /// Lower is better: 0 for a prefix (ignoring a leading slash), 1 for a word start, 2 for a substring, 3 for letters in
@@ -105,7 +116,7 @@ public struct CommandPalette: Equatable, Sendable {
         canvas.write("› ", row: top + 1, column: x, style: ScreenLine.Style(.accent, bold: true))
         canvas.write(ScreenText.fit(query, width - 2), row: top + 1, column: x + 2, style: .plain, maxWidth: width - 2)
         if query.isEmpty {
-            canvas.write("Search commands and sessions", row: top + 1, column: x + 2, style: .muted, maxWidth: width - 2)
+            canvas.write("Search commands, sessions, models and files", row: top + 1, column: x + 2, style: .muted, maxWidth: width - 2)
         }
         let found = matches
         let visible = max(0, bottom - top - 3)

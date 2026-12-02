@@ -1446,6 +1446,10 @@ var goalForNewSession: GoalDialog.Mode = .off
                     id, title: item?.title ?? "", model: item?.model ?? "",
                     storedMessageCount: item?.messageCount ?? 0, updatedAt: item?.updatedAt)
                 place = .session
+            case .model(let id):
+                do { notice = try await applyModel(id) } catch { notice = "Could not switch the model: \(error)" }
+            case .file(let path):
+                return await handleKey(.edit(.paste("@" + path + " ")))
             }
         }
         return .keep
@@ -1457,7 +1461,9 @@ var goalForNewSession: GoalDialog.Mode = .off
     }
     // Ctrl+P opens the command palette over the tab.
     if case .code(16) = code, !dialogOpen() {
-        palette = CommandPalette(sessions: sessions.map { ($0.id, $0.title) })
+        let cachedModels = await harness.availableModels(
+            (try? ConfigStore(directory: configDirectory).modelCatalogCache()) ?? []).map(\.id)
+        palette = CommandPalette(sessions: sessions.map { ($0.id, $0.title) }, models: cachedModels, searchesFiles: true)
         return .keep
     }
     if var open = manager {

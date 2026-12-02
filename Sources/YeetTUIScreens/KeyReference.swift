@@ -17,7 +17,7 @@ public enum KeyReference {
 
     public static let groups: [Group] = [
         group("General", [
-            ("Ctrl+P", "command palette: commands and sessions"),
+            ("Ctrl+P", "command palette: commands, sessions, models, files"),
             ("F1", "this help"),
             ("Ctrl+N", "new conversation"),
             ("Ctrl+C", "copy the selection, else stop the reply or quit"),

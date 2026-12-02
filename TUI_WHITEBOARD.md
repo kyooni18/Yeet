@@ -123,7 +123,8 @@ signals and Ctrl+Z. `YEET_TUI_BACKEND=pdcurses` keeps the old renderer for now.
 Keys are listed in one table, `KeyReference` in `YeetTUIScreens`; F1 and
 `/help` show it above the slash commands, so a changed binding is changed
 there too. Ctrl+P opens the command palette: one fuzzy search over the slash
-commands and the saved sessions. A first word shaped like a command that no
+commands, the saved sessions, the models and (once something is typed) the
+workspace files. A first word shaped like a command that no
 command answers (`/typo`, but not a path) shows a warning and keeps the draft
 instead of going to the model.
 
