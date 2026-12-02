@@ -42,6 +42,11 @@ public struct CommandSuggestions: Equatable, Sendable {
         Command("/help", "this list"),
     ]
 
+    /// Every command as the palette lists it: its name, its usage line, and what it does.
+    public static var all: [(name: String, usage: String, description: String)] {
+        commands.map { ($0.name, $0.usage, $0.description) }
+    }
+
     public static var helpLines: [String] { commands.map { "\($0.usage)  \($0.description)" } }
 
     // The first match is highlighted until the user moves the selection.

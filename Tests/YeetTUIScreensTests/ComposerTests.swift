@@ -56,3 +56,15 @@ import Testing
         #expect(highlighted[0, 6].style.background == .selected && highlighted[0, 5].style.background != .selected)
     }
 }
+
+@Suite struct CommandPaletteTests {
+    @Test func searchRanksPrefixFirstAndPicksTargets() {
+        var palette = CommandPalette(sessions: [(id: "s1", title: "Fix the settings bug")])
+        for character in "set" { _ = palette.handle(.character(character)) }
+        #expect(palette.matches.first?.target == .run("/settings"))
+        #expect(palette.matches.contains { $0.target == .session(id: "s1") })
+        _ = palette.handle(.clearLine)
+        for character in "model" { _ = palette.handle(.character(character)) }
+        #expect(palette.handle(.enter) == .pick(.compose("/model ")))
+    }
+}

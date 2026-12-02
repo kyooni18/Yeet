@@ -193,6 +193,8 @@ var permissions: PermissionsDialog?
 var capabilities: CapabilitiesDialog?
 /// The Reasoning dialog that `/reasoning` and the Settings row open. It takes the keys above Settings.
 var reasoning: ReasoningDialog?
+/// The Ctrl+P command palette, over every other dialog but the prompts a tool waits on.
+var palette: CommandPalette?
 /// The Goal dialog a bare `/goal` opens.
 var goalDialog: GoalDialog?
 /// The Tasks dialog `/tasks` opens.
@@ -1166,6 +1168,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     goalDialog?.draw(into: &canvas)
     tasksDialog?.draw(into: &canvas)
     info?.draw(into: &canvas)
+    palette?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
     questionPrompt?.draw(into: &canvas)
@@ -1189,7 +1192,7 @@ var goalForNewSession: GoalDialog.Mode = .off
 @MainActor func dialogOpen() -> Bool {
     picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil
         || reasoning != nil || goalDialog != nil || tasksDialog != nil || info != nil || permissionPrompt != nil
-        || questionPrompt != nil || stopDialog != nil
+        || questionPrompt != nil || stopDialog != nil || palette != nil
 }
 
 /// Copies the selection, if it holds any text, and says so on the status row. Returns whether it copied.
@@ -1365,6 +1368,35 @@ var goalForNewSession: GoalDialog.Mode = .off
             }
         }
         _ = syncPrompts()
+        return .keep
+    }
+    if var open = palette {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        palette = open
+        switch outcome {
+        case .keep: break
+        case .close: palette = nil
+        case .pick(let target):
+            palette = nil
+            switch target {
+            case .run(let command):
+                _ = await runCommand(command)
+            case .compose(let text):
+                return await handleKey(.edit(.paste(text)))
+            case .session(let id):
+                let item = sessions.first { $0.id == id }
+                session = await openSession(
+                    id, title: item?.title ?? "", model: item?.model ?? "",
+                    storedMessageCount: item?.messageCount ?? 0, updatedAt: item?.updatedAt)
+                place = .session
+            }
+        }
+        return .keep
+    }
+    // Ctrl+P opens the command palette over the tab.
+    if case .code(16) = code, !dialogOpen() {
+        palette = CommandPalette(sessions: sessions.map { ($0.id, $0.title) })
         return .keep
     }
     if var open = manager {
