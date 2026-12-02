@@ -47,6 +47,15 @@ public struct CommandSuggestions: Equatable, Sendable {
         commands.map { ($0.name, $0.usage, $0.description) }
     }
 
+    /// The first word of `text` when it is shaped like a command (a slash and a name, no further slash, so a path is not one)
+    /// that no command answers; nil otherwise. The TUI says so rather than sending a typo to the model.
+    public static func unknownCommand(_ text: String) -> String? {
+        let first = text.split(maxSplits: 1, whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+        guard first.count > 1, first.hasPrefix("/"),
+              first.dropFirst().allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
+        return commands.contains { $0.name == first } ? nil : first
+    }
+
     public static var helpLines: [String] { commands.map { "\($0.usage)  \($0.description)" } }
 
     // The first match is highlighted until the user moves the selection.

@@ -223,7 +223,7 @@ var noticeShownAt = Date()
 @MainActor func expireNotice(now: Date = Date()) -> Bool {
     guard let text = notice else { return false }
     let lowered = text.lowercased()
-    let failure = ["fail", "error", "could not", "cannot", "denied", "not found", "usage:"].contains { lowered.contains($0) }
+    let failure = ["fail", "error", "could not", "cannot", "denied", "not found", "usage:", "unknown command"].contains { lowered.contains($0) }
     let seconds = min(15, max(4, Double(text.count) / 12)) * (failure ? 2 : 1)
     guard now.timeIntervalSince(noticeShownAt) >= seconds else { return false }
     notice = nil
@@ -845,6 +845,9 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     let parts = prompt.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
     let argument = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
     switch parts.first ?? "" {
+    case "/new":
+        startNewConversation()
+        return true
     case "/model":
         if argument.isEmpty {
             await openModelPicker()
@@ -1077,6 +1080,10 @@ var goalForNewSession: GoalDialog.Mode = .off
 
 /// Sends a line from the welcome composer: a command, or the first prompt of a new conversation, which the session tab then shows.
 @MainActor func submitWelcome(_ prompt: String) async {
+    if let unknown = CommandSuggestions.unknownCommand(prompt) {
+        notice = "Unknown command \(unknown) · Ctrl+P lists the commands"
+        return
+    }
     promptHistory.append(prompt)
     welcome.remember(prompt)
     if await runCommand(prompt) {
@@ -1095,6 +1102,10 @@ var goalForNewSession: GoalDialog.Mode = .off
 
 /// Sends a line from the session composer: a command, or the next turn of the conversation, which then shows its reply.
 @MainActor func submit(_ prompt: String, into current: inout SessionScreen) async {
+    if let unknown = CommandSuggestions.unknownCommand(prompt) {
+        notice = "Unknown command \(unknown) · Ctrl+P lists the commands"
+        return
+    }
     promptHistory.append(prompt)
     current.remember(prompt)
     welcome.remember(prompt)

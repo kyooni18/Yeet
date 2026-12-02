@@ -141,7 +141,7 @@ public enum WorkbenchChrome {
             // A notice is a toast: a dot in the colour of its tone, then the text.
             let lowered = notice.lowercased()
             let failure = ["fail", "error", "could not", "cannot", "denied", "not found"].contains { lowered.contains($0) }
-            let tone: ScreenLine.Style.Foreground = failure ? .error : lowered.hasPrefix("usage:") ? .warning : .accent
+            let tone: ScreenLine.Style.Foreground = failure ? .error : lowered.hasPrefix("usage:") || lowered.hasPrefix("unknown command") ? .warning : .accent
             canvas.write("●", row: row, column: 1, style: ScreenLine.Style(tone, bold: true))
             canvas.write(ScreenText.fit(notice, max(0, width - 4)), row: row, column: 3, maxWidth: max(0, width - 4))
             return
