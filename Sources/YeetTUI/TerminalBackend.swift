@@ -9,6 +9,8 @@ enum LoopInput: Sendable {
     case key(Int32)
     /// An editing key with no legacy code: word motions, undo, a line break in the composer, or a bracketed paste whole.
     case edit(ScreenKey)
+    /// A click, drag or release of a mouse button (wheel turns come as keys).
+    case mouse(MouseEvent)
     case resize
     case suspend
     case wake
@@ -125,6 +127,12 @@ enum LoopInput: Sendable {
         }
     }
 
+    /// Puts `text` on the clipboard: OSC 52 through the terminal and the platform's own tool.
+    func copy(_ text: String) {
+        if case .vt(let session) = kind { session.write(Clipboard.osc52(text)) }
+        Clipboard.copyWithTool(text)
+    }
+
     /// Forgets what is on screen, so the next paint draws it whole.
     func invalidate() {
         renderer.invalidate()
@@ -192,7 +200,8 @@ enum LoopInput: Sendable {
             switch mouse.button {
             case .wheelUp: return [.key(yeet_tui_named_key(YEET_TUI_KEY_WHEEL_UP))]
             case .wheelDown: return [.key(yeet_tui_named_key(YEET_TUI_KEY_WHEEL_DOWN))]
-            default: return []
+            case .wheelLeft, .wheelRight: return []
+            default: return mouse.kind == .move ? [] : [.mouse(mouse)]
             }
         case .resize:
             return [.resize]

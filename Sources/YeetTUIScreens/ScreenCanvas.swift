@@ -101,6 +101,15 @@ public struct ScreenCanvas: Equatable, Sendable {
     }
 
     /// The cell at `row`, `column`. Terminals that diff cells read the canvas through this.
+    /// Changes the style of the cells in `columns` of `row`, keeping their text.
+    public mutating func restyle(row: Int, columns: Range<Int>, _ change: (inout ScreenLine.Style) -> Void) {
+        let lower = max(0, columns.lowerBound), upper = min(width, columns.upperBound)
+        guard row >= 0, row < height, lower < upper else { return }
+        for column in lower..<upper {
+            change(&rows[row][column].style)
+        }
+    }
+
     public subscript(row: Int, column: Int) -> Cell {
         rows[row][column]
     }

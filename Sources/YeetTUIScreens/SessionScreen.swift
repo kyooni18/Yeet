@@ -694,6 +694,23 @@ public struct SessionScreen: Equatable, Sendable {
         scrollY = newTop
     }
 
+    /// A click at `row`, `column` of the screen: on a tool row, reasoning block or raw disclosure it selects that row and flips
+    /// it open or shut. Returns whether the click landed on one.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard emptyState == nil else { return false }
+        let placement = transcriptLayout(width: width, height: height)
+        let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
+        let view = window(total: transcript.rows.count, capacity: placement.capacity,
+                          taskRows: taskRowCount(portrait: placement.portrait))
+        guard row >= placement.top, row < placement.top + view.viewport,
+              column >= placement.left - 2, column < placement.left + placement.textWidth else { return false }
+        let line = view.top + row - placement.top
+        guard let index = transcript.stops.firstIndex(where: { $0.row == line }) else { return false }
+        selectedWork = index
+        toggleWork(index, width: width, height: height)
+        return true
+    }
+
     /// Flips the selected stop: a tool row's details, or a rich tool row's raw disclosure, as the Rust view flips them.
     private mutating func toggleWork(_ index: Int, width: Int, height: Int) {
         let placement = transcriptLayout(width: width, height: height)

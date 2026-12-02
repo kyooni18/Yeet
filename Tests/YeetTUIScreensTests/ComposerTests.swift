@@ -40,3 +40,19 @@ import Testing
         #expect(sent == .submit("a\nb\nc\nd\ne\nx"))
     }
 }
+
+@Suite struct ScreenSelectionTests {
+    /// A drag over rows reads the cells as drawn, without the spaces that end each row; a double click takes the word.
+    @Test func selectionReadsDrawnTextAndWords() {
+        var canvas = ScreenCanvas(width: 12, height: 3)
+        canvas.write("hello world", row: 0, column: 0)
+        canvas.write("│ next", row: 1, column: 0)
+        let drag = ScreenSelection(anchor: .init(row: 1, column: 3), head: .init(row: 0, column: 6))
+        #expect(drag.text(in: canvas) == "world\n│ ne")
+        let word = ScreenSelection.word(at: .init(row: 1, column: 3), in: canvas)
+        #expect(word.text(in: canvas) == "next")
+        var highlighted = canvas
+        drag.highlight(&highlighted)
+        #expect(highlighted[0, 6].style.background == .selected && highlighted[0, 5].style.background != .selected)
+    }
+}

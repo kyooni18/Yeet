@@ -7,6 +7,7 @@ import YeetGateway
 import YeetRemote
 #endif
 import YeetService
+import YeetTerminal
 import YeetTUIScreens
 
 // `yeet` with no arguments runs the TUI. `yeet remote` serves Yeet Remote over HTTP, `yeet gateway` the gateway over stdio
@@ -202,6 +203,12 @@ var notice: String? = loadError.map { "Sessions did not load: \($0)" }
 var lastTickSecond = 0
 /// The spinner frame the screen was last drawn with while a run is live.
 var lastSpinnerFrame = 0
+/// The mouse selection over the screen, and the screen it was last drawn on, which the selected text is read from.
+var selection: ScreenSelection?
+var shownCanvas: ScreenCanvas?
+/// The last left press, to count double and triple clicks, and whether a drag from it is under way.
+var lastClick: (point: ScreenSelection.Point, time: Date, count: Int)?
+var selecting = false
 
 /// Shows the oldest request still waiting as the permission prompt, or clears the prompt when none waits. Returns true when the
 /// prompt changed, so the caller redraws.
@@ -1151,13 +1158,93 @@ var goalForNewSession: GoalDialog.Mode = .off
     permissionPrompt?.draw(into: &canvas)
     questionPrompt?.draw(into: &canvas)
     stopDialog?.draw(into: &canvas)
-    if picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil || reasoning != nil || goalDialog != nil || tasksDialog != nil || info != nil || permissionPrompt != nil || questionPrompt != nil || stopDialog != nil {
+    if dialogOpen() {
         caret = nil
     }
     if let models, reasoning == nil, info == nil, permissionPrompt == nil, questionPrompt == nil {
         caret = models.caret(width: cols, height: rows)
     }
+    shownCanvas = canvas
+    selection?.highlight(&canvas)
     terminal.paint(canvas, caret: caret)
+}
+
+/// Whether a dialog is drawn over the tab, which takes the keys and the cursor.
+@MainActor func dialogOpen() -> Bool {
+    picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil
+        || reasoning != nil || goalDialog != nil || tasksDialog != nil || info != nil || permissionPrompt != nil
+        || questionPrompt != nil || stopDialog != nil
+}
+
+/// Copies the selection, if it holds any text, and says so on the status row. Returns whether it copied.
+@MainActor func copySelection() -> Bool {
+    guard let selection, let shownCanvas else { return false }
+    let text = selection.text(in: shownCanvas)
+    guard !text.isEmpty else { return false }
+    terminal.copy(text)
+    notice = "Copied \(text.count) character\(text.count == 1 ? "" : "s")"
+    return true
+}
+
+/// A mouse press, drag or release. A left drag selects the text under it and copies it on release; a double click selects a
+/// word and a triple click a line. A plain click switches or closes a tab, or opens and shuts a tool row. Returns whether
+/// the screen changed.
+@MainActor func handleMouse(_ mouse: MouseEvent) -> Bool {
+    let point = ScreenSelection.Point(row: mouse.row, column: mouse.column)
+    guard let canvas = shownCanvas else { return false }
+    switch (mouse.button, mouse.kind) {
+    case (.left, .press):
+        let now = Date()
+        var count = 1
+        if let last = lastClick, last.point == point, now.timeIntervalSince(last.time) < 0.4 { count = last.count % 3 + 1 }
+        lastClick = (point, now, count)
+        let hadSelection = selection.map { !$0.isEmpty } ?? false
+        switch count {
+        case 2: selection = .word(at: point, in: canvas)
+        case 3: selection = .line(point.row, in: canvas)
+        default: selection = ScreenSelection(anchor: point, head: point)
+        }
+        selecting = count == 1
+        if count > 1 { _ = copySelection() }
+        return count > 1 || hadSelection
+    case (.left, .drag):
+        guard selecting, var current = selection else { return false }
+        let clamped = ScreenSelection.Point(row: min(max(point.row, 0), canvas.height - 1),
+                                            column: min(max(point.column, 0), canvas.width - 1))
+        guard current.head != clamped else { return false }
+        current.head = clamped
+        selection = current
+        return true
+    case (_, .release) where selecting:
+        selecting = false
+        if let current = selection, !current.isEmpty { return copySelection() }
+        selection = nil
+        return click(at: point)
+    default:
+        return false
+    }
+}
+
+/// A plain click: the tab row switches to the tab under it or closes it at its ×, and on the session tab a tool row opens or
+/// shuts. Dialogs take only keys.
+@MainActor func click(at point: ScreenSelection.Point) -> Bool {
+    guard !dialogOpen() else { return false }
+    let (cols, rows) = terminal.size
+    if point.row == 0, cols >= 70 {
+        let tabs = WorkbenchChrome.tabs(
+            sessionTitle: sessionTabTitle(), diffTitles: diffs.map(\.title), active: place, hasFiles: files != nil)
+        guard let hit = WorkbenchChrome.tabHit(column: point.column, width: cols, tabs: tabs) else { return false }
+        let places = TabOrder.places(diffCount: diffs.count, hasFiles: files != nil)
+        guard places.indices.contains(hit.index) else { return false }
+        place = places[hit.index]
+        if hit.close { moveTab(.close) }
+        return true
+    }
+    if place == .session, var shown = session, shown.click(row: point.row, column: point.column, width: cols, height: rows) {
+        session = shown
+        return true
+    }
+    return false
 }
 
 /// Quits the TUI, or asks first when a reply is running: quitting stops that reply, so the stop confirmation opens instead.
@@ -1533,6 +1620,11 @@ loop: for await input in terminal.inputs {
             }
         }
         if changed { redraw() }
+    case .key(3) where selection.map({ !$0.isEmpty }) ?? false:
+        // Ctrl-C with text selected copies it, as a terminal does, and lets the selection go.
+        _ = copySelection()
+        selection = nil
+        redraw()
     case .key(3):
         // Ctrl-C stops a running reply after a confirmation, and quits when nothing runs. A second Ctrl-C confirms the stop.
         if stopDialog != nil || !runner.isBusy { break loop }
@@ -1543,11 +1635,15 @@ loop: for await input in terminal.inputs {
         detach = runner.isBusy
         break loop
     case .key(let code):
+        selection = nil
         if await handleKey(.code(code)) == .quit { break loop }
         redraw()
     case .edit(let key):
+        selection = nil
         if await handleKey(.edit(key)) == .quit { break loop }
         redraw()
+    case .mouse(let mouse):
+        if handleMouse(mouse) { redraw() }
     case .resize:
         terminal.invalidate()
         redraw()

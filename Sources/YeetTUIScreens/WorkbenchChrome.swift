@@ -71,9 +71,41 @@ public enum WorkbenchChrome {
     /// tab is dropped.
     public static func drawTabs(into canvas: inout ScreenCanvas, width: Int, tabs: [WorkbenchTab]) {
         guard width >= 4 else { return }
-        var shown = tabs
+        // The row sits on the code background, and the active tab on the surface, as the Rust tab bar draws them.
+        canvas.fill(row: 0, column: 0, width: width, style: ScreenLine.Style(on: .code))
+        var end = 0
+        for slot in tabSlots(width: width, tabs: tabs) {
+            let tab = tabs[slot.index]
+            let style = tab.isActive ? ScreenLine.Style.bold : .muted
+            if tab.isActive {
+                canvas.fill(row: 0, column: slot.column, width: slot.width, style: ScreenLine.Style(on: .surface))
+            }
+            canvas.write(tab.label, row: 0, column: slot.column, style: style,
+                         maxWidth: tab.isClosable ? slot.width - 2 : slot.width)
+            if tab.isClosable {
+                canvas.write("×", row: 0, column: slot.column + slot.width - 2, style: style)
+            }
+            end = slot.column + slot.width
+        }
+        canvas.write(launcher, row: 0, column: end)
+    }
+
+    /// What a click on the tab row at `column` lands on: the index in `tabs` of the tab under it, and whether it is that tab's ×.
+    public static func tabHit(column: Int, width: Int, tabs: [WorkbenchTab]) -> (index: Int, close: Bool)? {
+        guard width >= 4 else { return nil }
+        for slot in tabSlots(width: width, tabs: tabs) where column >= slot.column && column < slot.column + slot.width {
+            let close = tabs[slot.index].isClosable && column >= slot.column + slot.width - 2
+            return (slot.index, close)
+        }
+        return nil
+    }
+
+    /// Where each shown tab sits on the row. Below 70 columns only the active tab and the session tab are kept, and while the
+    /// tabs need more than the row less four columns, the rightmost inactive tab other than the session tab is dropped.
+    private static func tabSlots(width: Int, tabs: [WorkbenchTab]) -> [(index: Int, column: Int, width: Int)] {
+        var shown = Array(tabs.indices)
         if width < narrowWidth {
-            shown = shown.filter { $0.isActive || $0.kind == .session }
+            shown = shown.filter { tabs[$0].isActive || tabs[$0].kind == .session }
         }
         // The session tab is at least a sixteenth of the row wide, as the Rust tab bar sizes its first tab.
         func columns(_ tab: WorkbenchTab) -> Int {
@@ -81,28 +113,16 @@ public enum WorkbenchChrome {
             if tab.kind == .session { return max(label, width * 160 / 1440) }
             return label + (tab.isClosable ? 2 : 0)
         }
-        var total = shown.reduce(0) { $0 + columns($1) }
-        while total > width - 4, let index = shown.lastIndex(where: { !$0.isActive && $0.kind != .session }) {
-            total -= columns(shown[index])
-            shown.remove(at: index)
+        var total = shown.reduce(0) { $0 + columns(tabs[$1]) }
+        while total > width - 4, let at = shown.lastIndex(where: { !tabs[$0].isActive && tabs[$0].kind != .session }) {
+            total -= columns(tabs[shown[at]])
+            shown.remove(at: at)
         }
-
-        // The row sits on the code background, and the active tab on the surface, as the Rust tab bar draws them.
-        canvas.fill(row: 0, column: 0, width: width, style: ScreenLine.Style(on: .code))
         var column = 0
-        for tab in shown {
-            let style = tab.isActive ? ScreenLine.Style.bold : .muted
-            let tabWidth = columns(tab)
-            if tab.isActive {
-                canvas.fill(row: 0, column: column, width: tabWidth, style: ScreenLine.Style(on: .surface))
-            }
-            canvas.write(tab.label, row: 0, column: column, style: style, maxWidth: tab.isClosable ? tabWidth - 2 : tabWidth)
-            if tab.isClosable {
-                canvas.write("×", row: 0, column: column + tabWidth - 2, style: style)
-            }
-            column += tabWidth
+        return shown.map { index in
+            defer { column += columns(tabs[index]) }
+            return (index, column, columns(tabs[index]))
         }
-        canvas.write(launcher, row: 0, column: column)
     }
 
     /// The title a session tab shows: the title, marked while a run writes the session.
