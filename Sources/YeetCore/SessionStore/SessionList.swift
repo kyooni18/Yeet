@@ -116,7 +116,8 @@ extension SessionStore {
 
     /// Every readable session record, in directory order. Sessions whose metadata cannot be read are skipped.
     private func listRecords() throws -> [ListRecord] {
-        try sessionIds().compactMap { try? readListRecord($0) }
+        defer { MessageCountCache.shared.save(to: messageCountsURL) }
+        return try sessionIds().compactMap { try? readListRecord($0) }
     }
 
     /// Reads the metadata component of one session through the same hash-verified path as `load`. Only that component is
@@ -131,17 +132,29 @@ extension SessionStore {
             guard let digest = manifest.digests[.metadata] else { return nil }
             let objects = root.appendingPathComponent(SessionLayout.objectsDirectory, isDirectory: true)
             let metadata = try Self.readObject(digest, named: SessionComponent.metadata.rawValue, in: objects)
-            return ListRecord(id: id, metadata: metadata, messageCount: Self.messageCount(manifest, objects))
+            return ListRecord(id: id, metadata: metadata, messageCount: messageCount(manifest, objects))
         }
     }
 
     /// The message count the list shows: the conversation's length in entries, as the spec and the Rust list show it. A
     /// conversation that cannot be read counts as empty, so it does not hide the session.
-    private static func messageCount(_ manifest: SessionManifest, _ objects: URL) -> Int {
-        guard let digest = manifest.digests[.conversation],
-              case .array(let entries)? = try? readObject(digest, named: SessionComponent.conversation.rawValue, in: objects)
+    ///
+    /// A conversation object is named by the digest of its content, so a count found once for a digest holds for good. The
+    /// counts are kept by digest, in memory and in a small file beside the sessions, and the list reads and parses only the
+    /// conversations it has not counted before. Without that, every listing read every conversation in the store.
+    private func messageCount(_ manifest: SessionManifest, _ objects: URL) -> Int {
+        guard let digest = manifest.digests[.conversation] else { return 0 }
+        if let known = MessageCountCache.shared.count(for: digest, file: messageCountsURL) { return known }
+        guard case .array(let entries)? = try? Self.readObject(digest, named: SessionComponent.conversation.rawValue,
+                                                                in: objects)
         else { return 0 }
+        MessageCountCache.shared.record(entries.count, for: digest)
         return entries.count
+    }
+
+    /// The file the message counts are kept in, in the config directory beside the sessions directory.
+    private var messageCountsURL: URL {
+        directory.deletingLastPathComponent().appendingPathComponent("session-counts.cache.json")
     }
 
     /// The registry sits in the config directory, beside the sessions directory (Rust `registry_path`).
@@ -211,5 +224,55 @@ extension SessionStore {
                 id: id, title: title, model: model, updatedAt: updatedAt, messageCount: messageCount)
             workspaceRoot = root
         }
+    }
+}
+
+/// The conversation lengths the session list has counted, by the digest of the conversation object. Shared by every store in
+/// the process and kept in a file between runs. A count is a display hint, so a cache file that cannot be read or written is
+/// ignored.
+final class MessageCountCache: @unchecked Sendable {
+    static let shared = MessageCountCache()
+
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+    private var loaded: Set<URL> = []
+    private var dirty = false
+    /// The digests a listing asked about since the last save. A save keeps only these, so counts of conversations that
+    /// were since rewritten fall away.
+    private var touched: Set<String> = []
+
+    func count(for digest: String, file: URL) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        if !loaded.contains(file) {
+            loaded.insert(file)
+            if let data = try? Data(contentsOf: file),
+               let stored = try? JSONDecoder().decode([String: Int].self, from: data) {
+                counts.merge(stored) { current, _ in current }
+            }
+        }
+        touched.insert(digest)
+        return counts[digest]
+    }
+
+    func record(_ count: Int, for digest: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        counts[digest] = count
+        dirty = true
+    }
+
+    func save(to file: URL) {
+        lock.lock()
+        let kept = counts.filter { touched.contains($0.key) }
+        let changed = dirty || kept.count != counts.count
+        counts = kept
+        touched = []
+        dirty = false
+        lock.unlock()
+        guard changed else { return }
+        let snapshot = kept
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? PrivateFiles.replace(data, at: file, tempName: ".session-counts.\(UUID().uuidString).tmp")
     }
 }
