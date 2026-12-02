@@ -836,9 +836,26 @@ public struct SessionScreen: Equatable, Sendable {
                 rows += Self.entryRows(entry, width: width, bubbleWidth: bubbleWidth ?? width)
             case .tools(let tools):
                 for tool in tools { appendTool(tool, width: width, railed: false) }
-            case .reasoning(_, let summary):
-                // The summary's lines follow the Rust reasoning rows: indented two columns and muted.
-                rows += Self.prefixedWrap(summary, width: max(1, width - 2)).map { Row.text("  " + $0, .muted) }
+            case .reasoning(let id, let summary):
+                // The summary's lines follow the Rust reasoning rows: indented two columns, dimmed and in italics. A
+                // summary longer than three rows folds behind a disclosure that shows its first row until it is opened.
+                let lines = Self.prefixedWrap(summary, width: max(1, width - 2))
+                let thought = ScreenLine.Style(.muted, italic: true, dim: true)
+                guard lines.count > 3 else {
+                    rows += lines.map { Row.text("  " + $0, thought) }
+                    break
+                }
+                let key = "reasoning:" + id
+                let open = isExpanded(key)
+                stops.append(Stop(row: rows.count, id: key, raw: false))
+                let selected = selectedWork == stops.count - 1
+                let header = Self.workRow(
+                    title: "\u{2234} Thinking · " + (lines.first ?? ""), status: "\(lines.count) lines", expandable: true,
+                    expanded: open, width: width)
+                rows.append(.text(header, selected ? .selected : ScreenLine.Style(.muted, italic: true)))
+                if open {
+                    rows += lines.map { Row.text("  " + $0, thought) }
+                }
             case .narration(let id, let text, let thinking, let tools):
                 // The header is the first line of the assistant text, drawn raw. Its other lines follow muted, and the
                 // calls sit behind its disclosure, railed.
