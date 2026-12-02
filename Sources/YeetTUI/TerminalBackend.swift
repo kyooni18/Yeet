@@ -14,6 +14,8 @@ enum LoopInput: Sendable {
     case resize
     /// The terminal's background colour, which decides light or dark in automatic appearance.
     case background(RGB)
+    /// The terminal window gained (true) or lost (false) focus.
+    case focus(Bool)
     case suspend
     case wake
 }
@@ -32,6 +34,7 @@ enum LoopInput: Sendable {
     private var renderer: TerminalRenderer
     private var lastFrame: TerminalFrame?
     private var lastCursor: TerminalCursor?
+    private var lastTitle: String?
     private var pollers: [Task<Void, Never>] = []
     /// The colours canvases are painted in. Setting it repaints the whole screen on the next paint.
     var theme = TUITheme.fallbackDark {
@@ -139,6 +142,18 @@ enum LoopInput: Sendable {
         Clipboard.copyWithTool(text)
     }
 
+    /// Sets the window title, writing only when it changes.
+    func setTitle(_ title: String) {
+        guard title != lastTitle, case .vt(let session) = kind else { return }
+        lastTitle = title
+        session.write(TerminalIntegration.title(title))
+    }
+
+    /// Posts a desktop notification through the terminal, with a bell.
+    func notify(title: String, body: String) {
+        if case .vt(let session) = kind { session.write(TerminalIntegration.notification(title: title, body: body)) }
+    }
+
     /// Reports pointer movement with no button held, which a menu needs to follow the pointer.
     func setMouseMotion(_ enabled: Bool) {
         if case .vt(let session) = kind { session.setMouseMotion(enabled) }
@@ -146,6 +161,7 @@ enum LoopInput: Sendable {
 
     /// Forgets what is on screen, so the next paint draws it whole.
     func invalidate() {
+        lastTitle = nil
         renderer.invalidate()
         lastFrame = nil
         lastCursor = nil
@@ -218,7 +234,9 @@ enum LoopInput: Sendable {
             return [.resize]
         case .background(let color):
             return [.background(color)]
-        case .focus, .keyboardEnhancement:
+        case .focus(let focused):
+            return [.focus(focused)]
+        case .keyboardEnhancement:
             return []
         }
     }

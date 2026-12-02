@@ -210,7 +210,22 @@ var memories: MemoriesDialog?
 var permissionPrompt: PermissionPromptDialog?
 /// The question prompt for the oldest `ask_user` question still waiting. The model waits on it, so it shows above the tabs.
 var questionPrompt: QuestionDialog?
-var notice: String? = loadError.map { "Sessions did not load: \($0)" }
+var notice: String? = loadError.map { "Sessions did not load: \($0)" } {
+    didSet { if notice != oldValue { noticeShownAt = Date() } }
+}
+/// When the notice was set. A notice is a toast: it goes after a while, longer for a long one or a failure.
+var noticeShownAt = Date()
+
+/// Clears the notice once it has been read. Returns whether it cleared, so the caller redraws.
+@MainActor func expireNotice(now: Date = Date()) -> Bool {
+    guard let text = notice else { return false }
+    let lowered = text.lowercased()
+    let failure = ["fail", "error", "could not", "cannot", "denied", "not found", "usage:"].contains { lowered.contains($0) }
+    let seconds = min(15, max(4, Double(text.count) / 12)) * (failure ? 2 : 1)
+    guard now.timeIntervalSince(noticeShownAt) >= seconds else { return false }
+    notice = nil
+    return true
+}
 var lastTickSecond = 0
 /// The spinner frame the screen was last drawn with while a run is live.
 var lastSpinnerFrame = 0
@@ -224,12 +239,31 @@ var selecting = false
 var contextMenu: ContextMenu?
 var contextMessage: String?
 
+/// Whether the terminal window has focus, from focus reports. Assumed until the terminal says otherwise.
+var terminalFocused = true
+
+/// Posts a desktop notification when the terminal is not in front: a run finished or a tool waits on an answer.
+/// `YEET_NOTIFY=always` notifies even while focused; `off` never does.
+@MainActor func notifyIfAway(_ title: String, _ body: String) {
+    let mode = (ProcessInfo.processInfo.environment["YEET_NOTIFY"] ?? "unfocused").lowercased()
+    guard mode != "off", mode != "0", mode == "always" || !terminalFocused else { return }
+    terminal.notify(title: title, body: body)
+}
+
+/// The window title: the shown session and whether a reply runs or waits on an answer.
+@MainActor func windowTitle() -> String {
+    let name = session.map { $0.title.isEmpty ? "New conversation" : SessionsDialog.displayTitle($0.title) } ?? "New conversation"
+    let state = permissionPrompt != nil || questionPrompt != nil ? "? " : runner.isBusy ? "● " : ""
+    return "\(state)\(name) — Yeet"
+}
+
 /// Shows the oldest request still waiting as the permission prompt, or clears the prompt when none waits. Returns true when the
 /// prompt changed, so the caller redraws.
 @MainActor func syncPermissionPrompt() -> Bool {
     let pending = harness.permissions.pending
     guard pending?.id != permissionPrompt?.request.id else { return false }
     permissionPrompt = pending.map { PermissionPromptDialog(request: $0) }
+    if let pending { notifyIfAway("Yeet needs approval", pending.operation) }
     return true
 }
 
@@ -238,6 +272,7 @@ var contextMessage: String?
     let pending = harness.questions.pending
     guard pending?.id != questionPrompt?.question.id else { return false }
     questionPrompt = pending.map { QuestionDialog(question: $0) }
+    if pending != nil { notifyIfAway("Yeet has a question", "A tool is waiting for your answer.") }
     return true
 }
 
@@ -1096,6 +1131,11 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// that reload fails, the reply on screen stays, and a notice says so.
 @MainActor func finishRun(_ outcome: RunOutcome) async {
     await refreshSessions()
+    switch outcome.status {
+    case .completed: notifyIfAway("Yeet finished", "The reply is ready.")
+    case .failed(let message): notifyIfAway("Yeet run failed", message)
+    case .cancelled: break
+    }
     guard var shown = session, shown.sessionID == outcome.sessionID else {
         if case .failed(let message) = outcome.status { notice = "Run failed: \(message)" }
         return
@@ -1186,6 +1226,7 @@ var goalForNewSession: GoalDialog.Mode = .off
         caret = nil
     }
     terminal.paint(canvas, caret: caret)
+    terminal.setTitle(windowTitle())
 }
 
 /// Whether a dialog is drawn over the tab, which takes the keys and the cursor.
@@ -1717,6 +1758,7 @@ loop: for await input in terminal.inputs {
         if second != lastTickSecond {
             lastTickSecond = second
             _ = await followRunState()
+            _ = expireNotice()
             // An open Tasks dialog follows the scheduler: states, last results and next runs change as tasks run.
             if second % 2 == 0, tasksDialog?.stage == .browse, let tasks = try? TaskStore(directory: configDirectory).list() {
                 let kept = tasksDialog?.notice
@@ -1771,6 +1813,8 @@ loop: for await input in terminal.inputs {
         terminalBackground = color
         applyTheme()
         redraw()
+    case .focus(let focused):
+        terminalFocused = focused
     case .suspend:
         terminal.suspend()
         redraw()

@@ -42,6 +42,7 @@ public final class TerminalSession: @unchecked Sendable {
 
     /// The bytes that put the terminal into the TUI's modes, and the bytes that take it back out.
     private static let enterSequence = [
+        "\u{1B}[22;0t", // save the window title, which the TUI sets while it runs
         "\u{1B}[?1049h", // alternate screen
         "\u{1B}[?25l", // hide the cursor until a frame places it
         "\u{1B}[?7l", // no autowrap: the last column never scrolls the screen
@@ -60,6 +61,7 @@ public final class TerminalSession: @unchecked Sendable {
         "\u{1B}[?7h",
         "\u{1B}[0m\u{1B}[0 q",
         "\u{1B}[?25h",
+        "\u{1B}[23;0t", // give back the saved window title
         "\u{1B}[?1049l",
     ].joined()
 
