@@ -316,6 +316,7 @@ enum LoopInput: Sendable {
         case .end: return mods.contains(.ctrl) ? named(YEET_TUI_KEY_CTRL_END) : named(YEET_TUI_KEY_END)
         case .pageUp: return mods.contains(.ctrl) ? 0x2264 : named(YEET_TUI_KEY_PAGE_UP)
         case .pageDown: return mods.contains(.ctrl) ? 0x2265 : named(YEET_TUI_KEY_PAGE_DOWN)
+        case .function(1): return helpKeyCode
         case .insert, .delete, .function: return nil
         }
     }

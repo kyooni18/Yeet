@@ -162,6 +162,9 @@ func tabKey(_ code: Int32) -> TabKey? {
     }
 }
 
+/// The code F1 arrives as: above every named key, so no screen reads it as text.
+let helpKeyCode: Int32 = YEET_TUI_KEY_CODE_BASE + 0x1000
+
 /// Whether the loop goes on after a key, or quits.
 enum LoopFlow: Equatable {
     case keep
@@ -874,7 +877,7 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     case "/provider", "/providers":
         info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
     case "/help":
-        info = InfoDialog(title: "Commands", lines: CommandSuggestions.helpLines)
+        info = InfoDialog(title: "Keys and commands", lines: KeyReference.helpLines)
     case "/status":
         info = InfoDialog(title: "Status", lines: statusLines())
     case "/workspace":
@@ -1433,6 +1436,11 @@ var goalForNewSession: GoalDialog.Mode = .off
                 place = .session
             }
         }
+        return .keep
+    }
+    // F1 opens the key reference over the tab.
+    if case .code(helpKeyCode) = code, !dialogOpen() {
+        info = InfoDialog(title: "Keys and commands", lines: KeyReference.helpLines)
         return .keep
     }
     // Ctrl+P opens the command palette over the tab.
