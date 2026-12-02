@@ -232,6 +232,7 @@ public struct SessionScreen: Equatable, Sendable {
         let scrolled = scrollY != nil && emptyState == nil
         let taskCount = taskRowCount(portrait: portrait)
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
+        var below = 0
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
             Self.drawContentGuides(into: &canvas, width: width, height: height, top: top, capacity: capacity, side: side)
@@ -243,10 +244,11 @@ public struct SessionScreen: Equatable, Sendable {
             }
             drawScrollbar(into: &canvas, column: left + transcriptWidth, top: top, capacity: view.viewport,
                           total: rows.count, position: view.top)
+            below = rows.count - min(rows.count, view.top + view.viewport)
         }
         // The task row sits one blank row under the transcript, and the model chip's row follows it directly.
         if taskCount > 0 {
-            Self.drawTask(taskBlock(scrolled: scrolled, maxScroll: view.maxTop), into: &canvas, row: top + view.viewport + 1,
+            Self.drawTask(taskBlock(scrolled: scrolled, maxScroll: view.maxTop, below: below), into: &canvas, row: top + view.viewport + 1,
                           left: left, width: width)
         }
         // The composer grows upward from its last row, and the model chip moves up with it.
@@ -405,9 +407,11 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// The task block for the turn's phase, as the Rust task module words it.
-    private func taskBlock(scrolled: Bool, maxScroll: Int) -> TaskBlock {
+    private func taskBlock(scrolled: Bool, maxScroll: Int, below: Int = 0) -> TaskBlock {
         let counts = turnCounts
-        let history = maxScroll > 0 ? "Reading history" : "History Ctrl+End latest"
+        let history = maxScroll > 0
+            ? (below > 0 ? "Reading history · ↓ \(below) more, End latest" : "Reading history")
+            : "History Ctrl+End latest"
         let (marker, headline, detail): (String, String, String) = switch turnPhase ?? "" {
         case "failed":
             (
@@ -742,7 +746,8 @@ public struct SessionScreen: Equatable, Sendable {
         let thumb = Self.thumb(track: capacity, contentLength: maxScroll + 1, position: position, viewport: capacity)
         for index in 0..<capacity {
             let inThumb = index >= thumb.start && index < thumb.start + thumb.length
-            canvas.write(inThumb ? "┃" : "│", row: top + index, column: column, maxWidth: 1)
+            canvas.write(inThumb ? "┃" : "│", row: top + index, column: column,
+                         style: ScreenLine.Style(inThumb ? .accent : .borderDim), maxWidth: 1)
         }
     }
 
