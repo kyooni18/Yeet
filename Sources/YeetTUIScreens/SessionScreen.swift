@@ -711,6 +711,18 @@ public struct SessionScreen: Equatable, Sendable {
         return true
     }
 
+    /// The source text of the message drawn at screen `row`: a user prompt as typed, or a reply's original Markdown.
+    public func message(atRow row: Int, width: Int, height: Int) -> String? {
+        guard emptyState == nil else { return nil }
+        let placement = transcriptLayout(width: width, height: height)
+        let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
+        let view = window(total: transcript.rows.count, capacity: placement.capacity,
+                          taskRows: taskRowCount(portrait: placement.portrait))
+        guard row >= placement.top, row < placement.top + view.viewport else { return nil }
+        let line = view.top + row - placement.top
+        return transcript.messages.first { $0.rows.contains(line) }?.text
+    }
+
     /// Flips the selected stop: a tool row's details, or a rich tool row's raw disclosure, as the Rust view flips them.
     private mutating func toggleWork(_ index: Int, width: Int, height: Int) {
         let placement = transcriptLayout(width: width, height: height)
@@ -785,11 +797,11 @@ public struct SessionScreen: Equatable, Sendable {
     /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries. Consecutive
     /// tool calls stack without one, as the Rust view groups them into one activity block.
     /// The rows, the row each tool entry starts at, and each tool entry's row key, in order.
-    private func transcriptRows(width: Int, bubbleWidth: Int? = nil) -> (rows: [Row], stops: [Stop]) {
+    private func transcriptRows(width: Int, bubbleWidth: Int? = nil) -> TranscriptLayoutRows {
         let key = RowCache.Key(
             width: width, bubbleWidth: bubbleWidth, items: items, loadError: loadError,
             selectedWork: selectedWork, expandedRows: expandedRows, rawRows: rawRows, expandAll: expandAll)
-        let stored: (rows: [Row], stops: [Stop])
+        let stored: TranscriptLayoutRows
         if key == rowCache.key, let value = rowCache.value {
             stored = value
         } else {
@@ -800,7 +812,9 @@ public struct SessionScreen: Equatable, Sendable {
         guard loadError == nil, let streamingText, !streamingText.isEmpty else { return stored }
         // The live reply follows the stored rows. Only its last paragraph is laid out again as it grows.
         let live = streamingRows(streamingText, width: width)
-        return (stored.rows + (stored.rows.isEmpty ? [] : [.text("")]) + live, stored.stops)
+        let start = stored.rows.count + (stored.rows.isEmpty ? 0 : 1)
+        return TranscriptLayoutRows(rows: stored.rows + (stored.rows.isEmpty ? [] : [.text("")]) + live, stops: stored.stops,
+                                    messages: stored.messages + [(start..<start + live.count, streamingText)])
     }
 
     /// The rows of the live reply. The text up to its last paragraph break outside a code fence is laid out once and kept;
@@ -877,17 +891,18 @@ public struct SessionScreen: Equatable, Sendable {
             let expandAll: Bool
         }
         var key: Key?
-        var value: (rows: [Row], stops: [Stop])?
+        var value: TranscriptLayoutRows?
         /// The laid-out settled part of the live reply, for the width it was laid out at.
         var stream: (prefix: String, width: Int, rows: [Row])?
     }
 
-    private func buildTranscriptRows(width: Int, bubbleWidth: Int? = nil) -> (rows: [Row], stops: [Stop]) {
+    private func buildTranscriptRows(width: Int, bubbleWidth: Int? = nil) -> TranscriptLayoutRows {
         if let loadError {
-            return ([.text("Failed: \(loadError)")], [])
+            return TranscriptLayoutRows(rows: [.text("Failed: \(loadError)")], stops: [])
         }
         var rows: [Row] = []
         var stops: [Stop] = []
+        var messages: [(rows: Range<Int>, text: String)] = []
         // The tool row is the stop before its raw disclosure, which Up and Down reach as the next stop.
         func appendTool(_ entry: TranscriptEntry, width: Int, railed: Bool) {
             let tool = Self.toolRows(
@@ -915,7 +930,9 @@ public struct SessionScreen: Equatable, Sendable {
             previousWasReasoning = isReasoning
             switch item {
             case .entry(let entry):
+                let start = rows.count
                 rows += Self.entryRows(entry, width: width, bubbleWidth: bubbleWidth ?? width)
+                if entry.kind == .user || entry.kind == .assistant { messages.append((start..<rows.count, entry.text)) }
             case .tools(let tools):
                 for tool in tools { appendTool(tool, width: width, railed: false) }
             case .reasoning(let id, let summary):
@@ -965,7 +982,7 @@ public struct SessionScreen: Equatable, Sendable {
                 }
             }
         }
-        return (rows, stops)
+        return TranscriptLayoutRows(rows: rows, stops: stops, messages: messages)
     }
 
     /// A row with the Rust rail, `│`, in front of its text. The Rust rail is `│` alone: its trailing space is trimmed as the
@@ -980,6 +997,13 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// A row Up and Down can select: a tool row, or a rich tool row's raw disclosure. `row` is the row it starts at.
+    /// The transcript laid out: its rows, the rows Up and Down stop at, and the rows each message takes with its source text.
+    private struct TranscriptLayoutRows {
+        var rows: [Row]
+        var stops: [Stop]
+        var messages: [(rows: Range<Int>, text: String)] = []
+    }
+
     private struct Stop: Equatable {
         let row: Int
         let id: String?

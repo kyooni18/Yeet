@@ -32,6 +32,50 @@ public enum Clipboard {
         return true
     }
 
+    /// The clipboard's text from the platform's own tool, or nil where there is none or it holds no text.
+    public static func read(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        let found: (String, [String])?
+        #if os(macOS)
+        found = executable("pbpaste", environment).map { ($0, []) }
+        #else
+        if environment["WAYLAND_DISPLAY"] != nil, let path = executable("wl-paste", environment) {
+            found = (path, ["--no-newline"])
+        } else if environment["DISPLAY"] != nil, let path = executable("xclip", environment) {
+            found = (path, ["-selection", "clipboard", "-o"])
+        } else if environment["DISPLAY"] != nil, let path = executable("xsel", environment) {
+            found = (path, ["--clipboard", "--output"])
+        } else {
+            found = executable("powershell.exe", environment).map { ($0, ["-NoProfile", "-Command", "Get-Clipboard"]) }
+        }
+        #endif
+        guard let (tool, arguments) = found else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0, let text = String(data: data, encoding: .utf8), !text.isEmpty else { return nil }
+            return text.replacingOccurrences(of: "\r\n", with: "\n")
+        } catch {
+            return nil
+        }
+    }
+
+    /// Whether a tool that reads the clipboard is installed.
+    public static func canRead(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        #if os(macOS)
+        return executable("pbpaste", environment) != nil
+        #else
+        return ["wl-paste", "xclip", "xsel", "powershell.exe"].contains { executable($0, environment) != nil }
+        #endif
+    }
+
     private static func tool(environment: [String: String]) -> (String, [String])? {
         #if os(macOS)
         return executable("pbcopy", environment).map { ($0, []) }

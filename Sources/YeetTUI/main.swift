@@ -209,6 +209,9 @@ var shownCanvas: ScreenCanvas?
 /// The last left press, to count double and triple clicks, and whether a drag from it is under way.
 var lastClick: (point: ScreenSelection.Point, time: Date, count: Int)?
 var selecting = false
+/// The right-click menu, and the source text of the message it was opened on.
+var contextMenu: ContextMenu?
+var contextMessage: String?
 
 /// Shows the oldest request still waiting as the permission prompt, or clears the prompt when none waits. Returns true when the
 /// prompt changed, so the caller redraws.
@@ -1166,6 +1169,10 @@ var goalForNewSession: GoalDialog.Mode = .off
     }
     shownCanvas = canvas
     selection?.highlight(&canvas)
+    if let contextMenu {
+        contextMenu.draw(into: &canvas)
+        caret = nil
+    }
     terminal.paint(canvas, caret: caret)
 }
 
@@ -1189,10 +1196,39 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// A mouse press, drag or release. A left drag selects the text under it and copies it on release; a double click selects a
 /// word and a triple click a line. A plain click switches or closes a tab, or opens and shuts a tool row. Returns whether
 /// the screen changed.
-@MainActor func handleMouse(_ mouse: MouseEvent) -> Bool {
+@MainActor func handleMouse(_ mouse: MouseEvent) async -> Bool {
     let point = ScreenSelection.Point(row: mouse.row, column: mouse.column)
     guard let canvas = shownCanvas else { return false }
+    if var menu = contextMenu {
+        switch mouse.kind {
+        case .move, .drag:
+            let moved = menu.hover(row: point.row, column: point.column, width: canvas.width, height: canvas.height)
+            contextMenu = menu
+            return moved
+        case .press:
+            let index = menu.item(atRow: point.row, column: point.column, width: canvas.width, height: canvas.height)
+            closeContextMenu()
+            if let index, menu.items[index].isEnabled { await perform(menu.items[index].action) }
+            return true
+        case .release:
+            return false
+        }
+    }
     switch (mouse.button, mouse.kind) {
+    case (.right, .press):
+        // Right-clicking inside the selection keeps it; anywhere else lets it go.
+        if let current = selection, !current.isEmpty,
+           current.columns(row: point.row, width: canvas.width)?.contains(point.column) != true {
+            selection = nil
+        }
+        let (cols, rows) = terminal.size
+        let onSession = place == .session && !dialogOpen()
+        contextMessage = onSession ? session?.message(atRow: point.row, width: cols, height: rows) : nil
+        contextMenu = ContextMenu(row: point.row, column: point.column, hasMessage: contextMessage != nil,
+                                  hasSelection: selection.map { !$0.isEmpty } ?? false,
+                                  canPaste: onSession && session != nil && Clipboard.canRead())
+        terminal.setMouseMotion(true)
+        return true
     case (.left, .press):
         let now = Date()
         var count = 1
@@ -1222,6 +1258,42 @@ var goalForNewSession: GoalDialog.Mode = .off
         return click(at: point)
     default:
         return false
+    }
+}
+
+@MainActor func closeContextMenu() {
+    contextMenu = nil
+    contextMessage = nil
+    terminal.setMouseMotion(false)
+}
+
+/// Runs a context menu item.
+@MainActor func perform(_ action: ContextMenu.Action) async {
+    switch action {
+    case .copyMessage:
+        guard let text = contextMessage else { return }
+        terminal.copy(text)
+        notice = "Copied the message"
+    case .copySelection:
+        _ = copySelection()
+    case .paste:
+        if let text = Clipboard.read() { _ = await handleKey(.edit(.paste(text))) }
+    case .clearSelection:
+        selection = nil
+    }
+}
+
+/// A key while the context menu is open: it moves through the items, picks one, or closes the menu.
+@MainActor func handleMenuKey(_ input: InputKey) async {
+    guard var menu = contextMenu, let key = modalKey(input) else { return }
+    let outcome = menu.handle(key)
+    contextMenu = menu
+    switch outcome {
+    case .keep: break
+    case .close: closeContextMenu()
+    case .pick(let action):
+        closeContextMenu()
+        await perform(action)
     }
 }
 
@@ -1620,6 +1692,12 @@ loop: for await input in terminal.inputs {
             }
         }
         if changed { redraw() }
+    case .key(let code) where contextMenu != nil:
+        await handleMenuKey(.code(code))
+        redraw()
+    case .edit(let key) where contextMenu != nil:
+        await handleMenuKey(.edit(key))
+        redraw()
     case .key(3) where selection.map({ !$0.isEmpty }) ?? false:
         // Ctrl-C with text selected copies it, as a terminal does, and lets the selection go.
         _ = copySelection()
@@ -1643,7 +1721,7 @@ loop: for await input in terminal.inputs {
         if await handleKey(.edit(key)) == .quit { break loop }
         redraw()
     case .mouse(let mouse):
-        if handleMouse(mouse) { redraw() }
+        if await handleMouse(mouse) { redraw() }
     case .resize:
         terminal.invalidate()
         redraw()

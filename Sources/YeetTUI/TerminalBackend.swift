@@ -133,6 +133,11 @@ enum LoopInput: Sendable {
         Clipboard.copyWithTool(text)
     }
 
+    /// Reports pointer movement with no button held, which a menu needs to follow the pointer.
+    func setMouseMotion(_ enabled: Bool) {
+        if case .vt(let session) = kind { session.setMouseMotion(enabled) }
+    }
+
     /// Forgets what is on screen, so the next paint draws it whole.
     func invalidate() {
         renderer.invalidate()
@@ -201,7 +206,7 @@ enum LoopInput: Sendable {
             case .wheelUp: return [.key(yeet_tui_named_key(YEET_TUI_KEY_WHEEL_UP))]
             case .wheelDown: return [.key(yeet_tui_named_key(YEET_TUI_KEY_WHEEL_DOWN))]
             case .wheelLeft, .wheelRight: return []
-            default: return mouse.kind == .move ? [] : [.mouse(mouse)]
+            default: return [.mouse(mouse)]
             }
         case .resize:
             return [.resize]
