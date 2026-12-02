@@ -301,6 +301,7 @@ public enum ThemeResources {
         ThemeCatalogItem(id: "rose-pine", label: "Rosé Pine", appearance: "dark"),
         ThemeCatalogItem(id: "adwaita", label: "Adwaita", appearance: "light"),
         ThemeCatalogItem(id: "solarized-light", label: "Solarized Light", appearance: "light"),
+        ThemeCatalogItem(id: "high-contrast", label: "High Contrast", appearance: "dark"),
     ]
 
     /// The canonical name of a built-in theme, or nil for anything else. Case and surrounding space are ignored.
@@ -313,6 +314,7 @@ public enum ThemeResources {
         case "rose-pine", "rosepine": return "rose-pine"
         case "adwaita": return "adwaita"
         case "solarized-light", "solarized": return "solarized-light"
+        case "high-contrast", "highcontrast", "contrast": return "high-contrast"
         default: return nil
         }
     }

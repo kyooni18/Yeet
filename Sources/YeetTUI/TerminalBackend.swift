@@ -12,6 +12,8 @@ enum LoopInput: Sendable {
     /// A click, drag or release of a mouse button (wheel turns come as keys).
     case mouse(MouseEvent)
     case resize
+    /// The terminal's background colour, which decides light or dark in automatic appearance.
+    case background(RGB)
     case suspend
     case wake
 }
@@ -31,6 +33,10 @@ enum LoopInput: Sendable {
     private var lastFrame: TerminalFrame?
     private var lastCursor: TerminalCursor?
     private var pollers: [Task<Void, Never>] = []
+    /// The colours canvases are painted in. Setting it repaints the whole screen on the next paint.
+    var theme = TUITheme.fallbackDark {
+        didSet { if theme != oldValue { invalidate() } }
+    }
 
     /// How often the loop wakes with nothing else to do: run updates and prompts are picked up at least this often.
     private static let wakeInterval: Duration = .milliseconds(50)
@@ -68,7 +74,7 @@ enum LoopInput: Sendable {
         if colors {
             for foreground in ScreenLine.Style.Foreground.allCases {
                 for background in ScreenLine.Style.Background.allCases {
-                    let fg = Palette.rgb(foreground), bg = Palette.rgb(background)
+                    let fg = TUITheme.fallbackDark.rgb(foreground), bg = TUITheme.fallbackDark.rgb(background)
                     yeet_tui_define_pair(Self.colorPair(foreground, background), Int32(fg.red), Int32(fg.green), Int32(fg.blue),
                                          Int32(bg.red), Int32(bg.green), Int32(bg.blue))
                 }
@@ -210,7 +216,9 @@ enum LoopInput: Sendable {
             }
         case .resize:
             return [.resize]
-        case .focus, .background, .keyboardEnhancement:
+        case .background(let color):
+            return [.background(color)]
+        case .focus, .keyboardEnhancement:
             return []
         }
     }
@@ -302,8 +310,8 @@ enum LoopInput: Sendable {
         for row in 0..<canvas.height {
             for column in 0..<canvas.width {
                 let cell = canvas[row, column]
-                var style = CellStyle(foreground: .rgb(Palette.rgb(cell.style.foreground)),
-                                      background: .rgb(Palette.rgb(cell.style.background ?? .background)))
+                var style = CellStyle(foreground: .rgb(theme.rgb(cell.style.foreground)),
+                                      background: .rgb(theme.rgb(cell.style.background ?? .background)))
                 if cell.style.isBold { style.attributes.insert(.bold) }
                 if cell.style.isItalic { style.attributes.insert(.italic) }
                 if cell.style.isUnderlined { style.attributes.insert(.underline) }
@@ -338,45 +346,3 @@ enum LoopInput: Sendable {
     }
 }
 
-/// The Rust `yeet` dark palette, which the screens' style roles are drawn in until themes arrive.
-enum Palette {
-    static func rgb(_ foreground: ScreenLine.Style.Foreground) -> RGB {
-        switch foreground {
-        case .text: return RGB(242, 242, 242)
-        case .muted: return RGB(134, 134, 134)
-        case .dim: return RGB(188, 188, 188)
-        case .accent: return RGB(82, 156, 255)
-        case .accentHot: return RGB(122, 182, 255)
-        case .border: return RGB(54, 54, 54)
-        case .borderDim: return RGB(34, 34, 34)
-        case .warning: return RGB(250, 196, 82)
-        case .success: return RGB(108, 210, 140)
-        case .error: return RGB(255, 102, 102)
-        case .user: return RGB(220, 220, 220)
-        case .keyword: return RGB(198, 120, 221)
-        case .string: return RGB(152, 195, 121)
-        case .comment: return RGB(112, 120, 128)
-        case .number: return RGB(209, 154, 102)
-        case .type: return RGB(229, 192, 123)
-        case .function: return RGB(97, 175, 239)
-        case .punctuation: return RGB(171, 178, 191)
-        case .heading: return RGB(122, 182, 255)
-        case .link: return RGB(86, 182, 194)
-        case .diffAdd: return RGB(108, 210, 140)
-        case .diffDel: return RGB(255, 120, 120)
-        }
-    }
-
-    static func rgb(_ background: ScreenLine.Style.Background) -> RGB {
-        switch background {
-        case .background: return RGB(16, 16, 16)
-        case .surface: return RGB(24, 24, 24)
-        case .raised: return RGB(34, 34, 34)
-        case .code: return RGB(12, 12, 12)
-        case .selected: return RGB(44, 44, 44)
-        case .added: return RGB(21, 31, 24)
-        case .removed: return RGB(36, 21, 21)
-        case .user: return RGB(30, 30, 30)
-        }
-    }
-}

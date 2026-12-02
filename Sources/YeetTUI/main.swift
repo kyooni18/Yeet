@@ -69,6 +69,15 @@ do {
 }
 
 let terminal = TerminalBackend.start()
+/// The background colour the terminal reported, which picks light or dark in automatic appearance.
+var terminalBackground: RGB?
+
+/// Re-reads the theme settings and repaints in the theme they choose.
+@MainActor func applyTheme() {
+    terminal.theme = TUITheme.resolve(settings: try? ConfigStore(directory: configDirectory).themeSettings(),
+                                      terminalBackground: terminalBackground)
+}
+applyTheme()
 
 /// The key for a value from `yeet_tui_read_key`, or nil for a key the screens do not read.
 /// The keys the modal dialogs read: Ctrl-u clears a form or a search, as the Rust dialogs read it. Ctrl-d detaches the TUI
@@ -1543,6 +1552,7 @@ var goalForNewSession: GoalDialog.Mode = .off
         case .apply(let change):
             do {
                 let message = try applySettingsChange(change)
+                applyTheme()
                 settings?.reload(await settingsSnapshot(), notice: message)
             } catch {
                 settings?.fail("\(error)")
@@ -1724,6 +1734,10 @@ loop: for await input in terminal.inputs {
         if await handleMouse(mouse) { redraw() }
     case .resize:
         terminal.invalidate()
+        redraw()
+    case .background(let color):
+        terminalBackground = color
+        applyTheme()
         redraw()
     case .suspend:
         terminal.suspend()
