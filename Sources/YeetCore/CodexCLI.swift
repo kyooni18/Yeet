@@ -4,30 +4,19 @@ import FoundationNetworking
 #endif
 import GenericAI
 
-/// The ChatGPT subscription reached through the Codex CLI login (`codex login`), as provider `codex-cli`. It is separate
-/// from `openai`, which uses an API key: both can be configured at once. The credential is the Codex CLI's own
-/// `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`); GenericAI's `CodexAuth` refreshes it and writes rotated tokens back,
-/// so the Codex CLI keeps working. Ports the OAuth path of `OpenAIProvider` in `RuntimeSource/src/providers/openai.ts`.
+/// The ChatGPT subscription signed in with `yeet auth login codex-cli`, as provider `codex-cli`. It is separate from
+/// `openai`, which uses an API key: both can be configured at once. The credential is Yeet's own OAuth record in
+/// `credentials.json` (see `CodexLogin`), refreshed and saved back as it expires. Ports the OAuth path of `OpenAIProvider`
+/// in `RuntimeSource/src/providers/openai.ts`.
 public enum CodexCLI {
     public static let providerID = "codex-cli"
     static let baseURL = URL(string: "https://chatgpt.com/backend-api/codex")!
 
-    /// `$CODEX_HOME/auth.json`, else `~/.codex/auth.json`.
-    public static var authFileURL: URL {
-        let env = ProcessInfo.processInfo.environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : $0 }
-        let home = env.map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-        return home.appendingPathComponent("auth.json")
-    }
+    /// Where the credential lives: the Yeet config directory.
+    public static var directory: URL { ConfigStore.defaultDirectory() }
 
-    /// Whether the Codex CLI has a ChatGPT login (tokens, not only an API key) on this machine.
-    public static var isSignedIn: Bool {
-        guard let data = try? Data(contentsOf: authFileURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tokens = json["tokens"] as? [String: Any],
-              let access = tokens["access_token"] as? String else { return false }
-        return !access.isEmpty
-    }
+    /// Whether `yeet auth login codex-cli` has stored a ChatGPT sign-in.
+    public static var isSignedIn: Bool { CodexLogin.load(directory: directory) != nil }
 
     /// The Codex protocol version the models endpoint requires: `YEET_CODEX_CLIENT_VERSION`, else `codex --version`,
     /// else the version the TypeScript runtime pinned.
@@ -41,27 +30,15 @@ public enum CodexCLI {
         return "0.151.0"
     }()
 
-    /// Runs the `codex` executable (`YEET_CODEX_BIN`, else found on `PATH`). With `capture`, returns its standard output;
-    /// otherwise it shares this terminal, for the interactive login, and throws on a non-zero exit.
-    @discardableResult
-    public static func runCodex(_ arguments: [String], capture: Bool = false) throws -> String {
+    static func runCodex(_ arguments: [String], capture: Bool) throws -> String {
         let process = Process()
-        if let bin = ProcessInfo.processInfo.environment["YEET_CODEX_BIN"], !bin.isEmpty {
-            process.executableURL = URL(fileURLWithPath: bin)
-            process.arguments = arguments
-        } else {
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["codex"] + arguments
-        }
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["codex"] + arguments
         let pipe = Pipe()
-        if capture { process.standardOutput = pipe; process.standardError = FileHandle.nullDevice }
+        process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
         try process.run()
-        let data = capture ? pipe.fileHandleForReading.readDataToEndOfFile() : Data()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw CodexCLIError("codex \(arguments.joined(separator: " ")) exited with status \(process.terminationStatus)"
-                                + (capture ? "" : ". Is the Codex CLI installed? (npm install -g @openai/codex)"))
-        }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -78,12 +55,12 @@ public struct CodexCLIError: Error, CustomStringConvertible {
 
 /// GenericAI's Codex `HTTPProvider` with the ChatGPT model catalog, which needs `client_version` and names models by `slug`.
 public struct CodexCLIProvider: Provider {
-    let auth: CodexAuth
+    let auth: YeetCodexAuth
     let inner: HTTPProvider
     let session: URLSession
 
     init(session: URLSession) {
-        auth = CodexAuth(fileURL: CodexCLI.authFileURL)
+        auth = YeetCodexAuth(directory: CodexCLI.directory, session: session)
         self.session = session
         inner = HTTPProvider(name: CodexCLI.providerID, baseURL: CodexCLI.baseURL,
                              format: .openAIResponses(.init(stateless: true, codex: true)),
@@ -121,5 +98,19 @@ public struct CodexCLIProvider: Provider {
             info.contextWindow = (e["context_window"] as? Int) ?? (e["max_context_window"] as? Int)
             return info
         }
+    }
+}
+
+/// Request headers from the stored `codex-cli` sign-in, refreshing it once at a time.
+actor YeetCodexAuth {
+    let directory: URL
+    let session: URLSession
+    init(directory: URL, session: URLSession) { self.directory = directory; self.session = session }
+
+    func headers() async throws -> [String: String] {
+        guard let c = try await CodexLogin.validCredential(directory: directory, session: session) else {
+            throw CodexCLIError("codex-cli is not signed in (run `yeet auth login codex-cli`)")
+        }
+        return ["Authorization": "Bearer \(c.accessToken)", "ChatGPT-Account-ID": c.accountId]
     }
 }

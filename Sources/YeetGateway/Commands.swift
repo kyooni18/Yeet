@@ -369,7 +369,7 @@ enum BuiltinCapabilities {
 }
 
 /// Provider credentials as Rust `AuthProviderItem`: whether an API key is set in the environment. `codex-cli` is signed in
-/// through the Codex CLI's own login.
+/// with `yeet auth login codex-cli`.
 enum AuthStatus {
     static func providers() -> [JSON] {
         let environment = ProcessInfo.processInfo.environment

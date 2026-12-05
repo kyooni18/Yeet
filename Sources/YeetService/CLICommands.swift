@@ -98,33 +98,63 @@ public struct CLICommands {
         }
     }
 
-    /// `yeet auth status|login|logout [provider]`. Only `codex-cli` (alias `codex`) signs in here: it runs the Codex CLI's
-    /// own `codex login`, whose ChatGPT credential Yeet then reads. It is separate from the `openai` API key.
-    func auth(_ arguments: [String]) throws -> [String] {
+    /// `yeet auth status|login|logout [provider]`, as the Rust CLI: `login` runs Yeet's own ChatGPT OAuth sign-in for
+    /// `codex-cli` (aliases `codex`, `openai`) and stores it in `credentials.json`. API keys come from their environment
+    /// variables.
+    func auth(_ arguments: [String]) async throws -> [String] {
         let rest = Array(arguments.dropFirst())
-        let provider = rest.first { !$0.hasPrefix("--") }.map { $0 == "codex" ? CodexCLI.providerID : $0 }
-        func requireCodex(_ verb: String) throws {
-            guard provider == CodexCLI.providerID else {
-                throw CLIError("'auth \(verb) \(provider ?? "")' is only available for codex-cli in the Swift harness; set API keys with their environment variables")
+        func canonical(_ p: String) -> String { ["codex", "openai"].contains(p) ? CodexCLI.providerID : p }
+        func requireCodex(_ p: String?) throws -> String {
+            guard let p else { throw CLIError("Usage: yeet auth \(arguments.first ?? "") provider") }
+            guard canonical(p) == CodexCLI.providerID else {
+                throw CLIError("'\(p)' signs in with an API key in the Swift harness; set its environment variable")
             }
+            return CodexCLI.providerID
         }
         switch arguments.first ?? "status" {
         case "status":
-            if let provider, provider != CodexCLI.providerID { throw CLIError("Unknown or unported auth provider: \(provider)") }
-            return [CodexCLI.isSignedIn
-                ? "codex-cli: signed in through the Codex CLI (\(CodexCLI.authFileURL.path))"
-                : "codex-cli: not signed in (run `yeet auth login codex-cli`)"]
+            let p = rest.first.map(canonical) ?? CodexCLI.providerID
+            guard p == CodexCLI.providerID else { throw CLIError("Unknown or unported auth provider: \(p)") }
+            return ["\(p): \(CodexCLI.isSignedIn ? "authenticated" : "not authenticated") via oauth"]
         case "login":
-            try requireCodex("login")
-            try CodexCLI.runCodex(rest.contains("--no-browser") ? ["login", "--device-auth"] : ["login"])
-            guard CodexCLI.isSignedIn else {
-                throw CLIError("The Codex CLI finished without a ChatGPT login in \(CodexCLI.authFileURL.path)")
+            var noBrowser = false, provider: String?
+            for word in rest {
+                if word == "--no-browser" { noBrowser = true }
+                else if word.hasPrefix("-") || provider != nil {
+                    throw CLIError("Unknown login option: \(word). Usage: yeet auth login provider [--no-browser]")
+                } else { provider = word }
             }
-            return ["Signed in to codex-cli. Use models as codex-cli/MODEL, for example `yeet model codex-cli/gpt-5`."]
+            let p = try requireCodex(provider)
+            let env = ProcessInfo.processInfo.environment
+            if env["SSH_CONNECTION"] != nil || env["SSH_TTY"] != nil { noBrowser = true }
+            try await CodexLogin.login(directory: CodexCLI.directory, openBrowser: !noBrowser) { url in
+                guard noBrowser else { return }
+                let port = url.query.flatMap { URLComponents(string: "?" + $0)?.queryItems?.first { $0.name == "redirect_uri" }?.value }
+                    .flatMap { URL(string: $0)?.port }
+                var text = "Open this sign-in URL in a browser on your local machine:\n\n\(url.absoluteString)\n\n"
+                if let port {
+                    text += """
+                    The callback listener is on this host at 127.0.0.1:\(port).
+                    For SSH, run this in a LOCAL terminal before signing in (replace USER@HOST):
+
+                    ssh -N -L \(port):127.0.0.1:\(port) USER@HOST
+
+                    Or, without a tunnel: after signing in, copy the full localhost redirect URL
+                    from your browser's address bar (even if the page fails to load), then run
+                    curl --noproxy '*' 'PASTE_FULL_REDIRECT_URL_HERE' in a second SSH shell.
+                    Keep the URL private. Leave this login running until it completes.
+
+                    """
+                } else {
+                    text += "Leave this login running; it will finish after you approve in the browser.\n"
+                }
+                FileHandle.standardError.write(Data(text.utf8))
+            }
+            return ["\(p): authenticated via oauth"]
         case "logout":
-            try requireCodex("logout")
-            try CodexCLI.runCodex(["logout"])
-            return ["Signed out of codex-cli (this also signs the Codex CLI out)."]
+            let p = try requireCodex(rest.first)
+            try CodexLogin.logout(directory: CodexCLI.directory)
+            return ["\(p): logged out"]
         case let other:
             throw CLIError("Unknown auth command: \(other)")
         }
@@ -153,7 +183,7 @@ public struct CLICommands {
         case "mcp":
             return try await mcp(rest)
         case "auth":
-            return try auth(rest)
+            return try await auth(rest)
         case let command where Self.unportedCommands.contains(command):
             throw CLIError("'\(command)' is not ported to the Swift harness yet")
         case let command:
