@@ -276,6 +276,9 @@ public actor Harness {
             guard let k = key(id) else { throw HarnessError.missingKey(id) }
             return (HTTPProvider(name: id, baseURL: try url("https://api.openai.com/v1"), format: .openAIResponses(),
                                  auth: .bearer(k), session: session), name)
+        case "codex-cli", "codex":
+            guard let p = CodexCLI.provider(session: session) else { throw HarnessError.missingKey("codex-cli (run `yeet auth login codex-cli`)") }
+            return (p, name)
         case "openrouter":
             guard let k = key(id) else { throw HarnessError.missingKey(id) }
             return (HTTPProvider(name: id, baseURL: try url("https://openrouter.ai/api/v1"),
@@ -294,12 +297,12 @@ public actor Harness {
     /// Providers that stay out of the model picker. `anthropic` is an alias of `claude-api`: both reach the same endpoint
     /// with the same key and list the same models, so only `claude-api` is offered. `resolve` still accepts `anthropic/…`,
     /// so saved sessions that name it keep running.
-    public static let pickerHiddenProviders: Set<String> = ["anthropic"]
+    public static let pickerHiddenProviders: Set<String> = ["anthropic", "codex"]
 
     /// Lists models from providers that can be resolved with the current configuration. A provider that
     /// does not support listing, or fails to respond, does not prevent the other catalogs from loading.
     public func discoverModels() async -> [ModelCatalogItem] {
-        let ids = Set(["openai", "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
+        let ids = Set(["openai", "codex-cli", "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
             .subtracting(Self.pickerHiddenProviders)
         return await withTaskGroup(of: [ModelCatalogItem].self, returning: [ModelCatalogItem].self) { group in
             for id in ids {

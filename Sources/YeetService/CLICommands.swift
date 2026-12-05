@@ -25,7 +25,7 @@ public struct CLICommands {
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "doctor", "install", "uninstall", "update", "run", "agent", "auth",
+        "doctor", "install", "uninstall", "update", "run", "agent",
         "usage",
         "mcpserver", "search", "sandbox",
     ]
@@ -98,6 +98,38 @@ public struct CLICommands {
         }
     }
 
+    /// `yeet auth status|login|logout [provider]`. Only `codex-cli` (alias `codex`) signs in here: it runs the Codex CLI's
+    /// own `codex login`, whose ChatGPT credential Yeet then reads. It is separate from the `openai` API key.
+    func auth(_ arguments: [String]) throws -> [String] {
+        let rest = Array(arguments.dropFirst())
+        let provider = rest.first { !$0.hasPrefix("--") }.map { $0 == "codex" ? CodexCLI.providerID : $0 }
+        func requireCodex(_ verb: String) throws {
+            guard provider == CodexCLI.providerID else {
+                throw CLIError("'auth \(verb) \(provider ?? "")' is only available for codex-cli in the Swift harness; set API keys with their environment variables")
+            }
+        }
+        switch arguments.first ?? "status" {
+        case "status":
+            if let provider, provider != CodexCLI.providerID { throw CLIError("Unknown or unported auth provider: \(provider)") }
+            return [CodexCLI.isSignedIn
+                ? "codex-cli: signed in through the Codex CLI (\(CodexCLI.authFileURL.path))"
+                : "codex-cli: not signed in (run `yeet auth login codex-cli`)"]
+        case "login":
+            try requireCodex("login")
+            try CodexCLI.runCodex(rest.contains("--no-browser") ? ["login", "--device-auth"] : ["login"])
+            guard CodexCLI.isSignedIn else {
+                throw CLIError("The Codex CLI finished without a ChatGPT login in \(CodexCLI.authFileURL.path)")
+            }
+            return ["Signed in to codex-cli. Use models as codex-cli/MODEL, for example `yeet model codex-cli/gpt-5`."]
+        case "logout":
+            try requireCodex("logout")
+            try CodexCLI.runCodex(["logout"])
+            return ["Signed out of codex-cli (this also signs the Codex CLI out)."]
+        case let other:
+            throw CLIError("Unknown auth command: \(other)")
+        }
+    }
+
     /// Runs one subcommand. `arguments` are the words after the program name, as `cli::run` receives them.
     public func run(_ arguments: [String]) async throws -> [String] {
         let rest = Array(arguments.dropFirst())
@@ -120,6 +152,8 @@ public struct CLICommands {
             return try await memory(rest)
         case "mcp":
             return try await mcp(rest)
+        case "auth":
+            return try auth(rest)
         case let command where Self.unportedCommands.contains(command):
             throw CLIError("'\(command)' is not ported to the Swift harness yet")
         case let command:
