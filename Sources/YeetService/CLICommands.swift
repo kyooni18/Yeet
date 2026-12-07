@@ -25,7 +25,7 @@ public struct CLICommands {
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "mcpserver", "search",
+        "mcpserver",
     ]
 
     public let config: ConfigStore
@@ -271,6 +271,7 @@ public struct CLICommands {
         case "sandbox": return try sandbox(rest)
         case "doctor": return try doctor()
         case "update": return try await update(rest)
+        case "search": return try await search(rest)
         case "usage": return try usage(rest)
         case "run": return try await runModel(rest)
         case "agent": return try await runAgent(rest)
