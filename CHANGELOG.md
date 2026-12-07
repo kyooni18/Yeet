@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.2.3] - 2026-12-07
+## [0.2.4] - 2026-12-07
 
 - TUI: `/login` opens the Authentication dialog, `/status` matches the Rust output, and `/effort` is an alias for `/reasoning`.
 - Surface empty model turns as run errors. A model that returns no text and no tool call across a whole run no longer reports a "completed" run that did nothing: the harness nudges once, then fails the run (`HarnessError.emptyResponse`).

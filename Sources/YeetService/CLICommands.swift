@@ -21,7 +21,7 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
 /// modules that are not ported yet, so they are refused by name rather than guessed at.
 public struct CLICommands {
     /// The crate version from Yeet's Cargo.toml, printed by `help` and `version`.
-    public static let version = "0.2.3"
+    public static let version = "0.2.4"
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
