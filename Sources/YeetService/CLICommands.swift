@@ -206,7 +206,7 @@ public struct CLICommands {
                                              : ["binary", "runtime", "web", "computer-use"]
             case "binary", "runtime", "web", "web-search", "search", "remote", "computer-use": targets.append(word)
             default:
-                throw CLIError("unknown component '\(word)'; expected binary, runtime, web, mcp, remote, computer-use, or all")
+                throw CLIError("unknown component '\(word)'; expected binary, runtime, web, remote, computer-use, or all")
             }
         }
         var lines: [String] = []

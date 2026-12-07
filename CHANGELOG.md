@@ -4,7 +4,7 @@
 
 ## [0.2.6] - 2026-12-07
 
-- Port the remaining Rust `yeet` CLI commands to the Swift harness: `doctor`, `update`, `run`, `agent`, `usage`, `sandbox`, `memory`, `search`, `mcpserver`, the remaining `skill` and `mcp` subcommands, and the `web`, `mcp` and `computer-use` install targets.
+- Port the remaining Rust `yeet` CLI commands to the Swift harness: `doctor`, `update`, `run`, `agent`, `usage`, `sandbox`, `memory`, `search`, the remaining `skill` and `mcp` subcommands, and the `web` and `computer-use` install targets. The `mcpserver` command and `mcp` install target are dropped.
 
 ## [0.2.5] - 2026-12-07
 
