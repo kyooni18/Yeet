@@ -27,7 +27,7 @@ public struct CLICommands {
     private static let unportedCommands: Set<String> = [
         "doctor", "update", "run", "agent",
         "usage",
-        "mcpserver", "search", "sandbox",
+        "search", "sandbox",
     ]
 
     public let config: ConfigStore
@@ -296,7 +296,9 @@ public struct CLICommands {
                 lines.append("The Swift harness needs no separate runtime")
             case "remote":
                 lines.append("Yeet Remote ships in the yeet binary; run `yeet remote` to start it")
-            case "web", "web-search", "search", "mcp", "computer-use":
+            case "mcp":
+                lines += try uninstall ? mcpServerStop([]) : mcpServerStart([])
+            case "web", "web-search", "search", "computer-use":
                 lines.append("'\(t)' is not ported to the Swift harness yet; skipped")
             default: break
             }
@@ -326,6 +328,8 @@ public struct CLICommands {
             return try await memory(rest)
         case "mcp":
             return try await mcp(rest)
+        case "mcpserver":
+            return try await mcpserver(rest)
         case "install": return try install(rest, uninstall: false)
         case "uninstall": return try install(rest, uninstall: true)
         case "auth":
