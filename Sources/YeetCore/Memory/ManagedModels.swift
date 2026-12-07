@@ -51,7 +51,7 @@ public struct LocalModelManifest: Sendable {
         LocalModelManifest(
             id: "minilm-l6-v2", repository: "sentence-transformers/all-MiniLM-L6-v2",
             revision: "1110a243fdf4706b3f48f1d95db1a4f5529b4d41", license: "Apache-2.0", dimensions: 384, maxTokens: 256,
-            runtime: "candle-cpu-0.9.2", pooling: "mean-l2",
+            runtime: "yeet-swift-cpu-1", pooling: "mean-l2",
             artifacts: [
                 ModelArtifact(name: "config.json", size: 612,
                               sha256: "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"),
