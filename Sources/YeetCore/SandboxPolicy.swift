@@ -29,6 +29,11 @@ public struct SandboxPolicy: Equatable, Sendable {
         public let host: String
         /// Nil allows every port on the host.
         public let port: UInt16?
+
+        public init(host: String, port: UInt16?) {
+            self.host = host
+            self.port = port
+        }
     }
 
     public struct Limits: Equatable, Sendable {
@@ -112,7 +117,7 @@ public struct SandboxPolicy: Equatable, Sendable {
         }
     }
 
-    static func validateEnvironment(_ values: [String: String]) throws {
+    public static func validateEnvironment(_ values: [String: String]) throws {
         for (key, value) in values {
             guard let first = key.utf8.first, first == UInt8(ascii: "_") || isASCIILetter(first),
                   key.utf8.allSatisfy({ $0 == UInt8(ascii: "_") || isASCIILetter($0) || isASCIIDigit($0) })
@@ -121,7 +126,7 @@ public struct SandboxPolicy: Equatable, Sendable {
         }
     }
 
-    static func validateSecretID(_ value: String) throws {
+    public static func validateSecretID(_ value: String) throws {
         let bytes = Array(value.utf8)
         guard (1...128).contains(bytes.count),
               bytes.allSatisfy({ isASCIILetter($0) || isASCIIDigit($0) || $0 == UInt8(ascii: "-") || $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: "_") })
@@ -129,7 +134,7 @@ public struct SandboxPolicy: Equatable, Sendable {
     }
 
     /// The shape of an allowed command prefix: one to eight non-empty single-line words.
-    static func validateCommandRule(_ rule: [String]) throws {
+    public static func validateCommandRule(_ rule: [String]) throws {
         guard (1...8).contains(rule.count) else {
             throw SandboxPolicyError("An allowed command needs one to eight words")
         }
@@ -140,7 +145,7 @@ public struct SandboxPolicy: Equatable, Sendable {
     }
 
     /// A workspace-relative path: no empty, `.` or `..` parts, and no backslash or leading or trailing slash.
-    static func validateRelativePath(_ value: String) throws -> String {
+    public static func validateRelativePath(_ value: String) throws -> String {
         let parts = value.split(separator: "/", omittingEmptySubsequences: false)
         let valid = !value.isEmpty && value.utf8.count <= 4096 && !value.contains("\0") && !value.contains("\\")
             && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
@@ -148,7 +153,7 @@ public struct SandboxPolicy: Equatable, Sendable {
         return value
     }
 
-    static func validateHost(_ host: String) throws -> String {
+    public static func validateHost(_ host: String) throws -> String {
         let lowered = host.lowercased()
         let labels = lowered.split(separator: ".", omittingEmptySubsequences: false)
         let valid = !lowered.isEmpty && lowered.utf8.count <= 253 && !lowered.hasPrefix(".") && !lowered.hasSuffix(".")
@@ -167,7 +172,7 @@ public struct SandboxPolicy: Equatable, Sendable {
 }
 
 extension SandboxPolicy.Limits {
-    func validate() throws {
+    public func validate() throws {
         guard (1...86_400).contains(wallTimeSeconds) else { throw SandboxPolicyError("invalid wallTimeSeconds") }
         guard (1...67_108_864).contains(maxStdoutBytes) else { throw SandboxPolicyError("invalid maxStdoutBytes") }
         guard (1...67_108_864).contains(maxStderrBytes) else { throw SandboxPolicyError("invalid maxStderrBytes") }
@@ -287,9 +292,47 @@ extension SandboxPolicy {
     }
 
     /// Drops port-specific endpoints whose host is already allowed on every port, as the Rust loader does.
-    mutating func normalizeNetwork() {
+    public mutating func normalizeNetwork() {
         let wildcards = Set(networkAllow.filter { $0.port == nil }.map(\.host))
         networkAllow = networkAllow.filter { $0.port == nil || !wildcards.contains($0.host) }
+    }
+
+    /// The saved document as `serde_json::to_string_pretty` prints it in `yeet sandbox`, members in Rust field order.
+    public var rendered: JSONValue {
+        let read: JSONValue
+        switch workspaceRead {
+        case .none, .paths([]): read = .object([JSONMember("mode", .string("none"))])
+        case .all: read = .object([JSONMember("mode", .string("all"))])
+        case .paths(let paths):
+            read = .object([JSONMember("mode", .string("paths")),
+                            JSONMember("paths", .array(paths.sorted().map { .string($0) }))])
+        }
+        var members = [
+            JSONMember("version", .unsignedInteger(1)),
+            JSONMember("mode", .string(mode.rawValue)),
+            JSONMember("autoApprove", .bool(autoApprove)),
+            JSONMember("workspaceRead", read),
+            JSONMember("scratchWritable", .bool(scratchWritable)),
+            JSONMember("networkAllow", .array(networkAllow
+                .sorted { ($0.host, $0.port ?? 0) < ($1.host, $1.port ?? 0) }
+                .map { .object([JSONMember("host", .string($0.host)),
+                                JSONMember("port", $0.port.map { .unsignedInteger(UInt64($0)) } ?? .null)]) })),
+            JSONMember("environment", .object(environment.keys.sorted().map { JSONMember($0, .string(environment[$0]!)) })),
+            JSONMember("secretIDs", .array(secretIDs.sorted().map { .string($0) })),
+            JSONMember("limits", .object([
+                JSONMember("wallTimeSeconds", .unsignedInteger(limits.wallTimeSeconds)),
+                JSONMember("maxStdoutBytes", .unsignedInteger(limits.maxStdoutBytes)),
+                JSONMember("maxStderrBytes", .unsignedInteger(limits.maxStderrBytes)),
+                JSONMember("maxMemoryBytes", .unsignedInteger(limits.maxMemoryBytes)),
+                JSONMember("maxProcesses", .unsignedInteger(limits.maxProcesses)),
+            ])),
+        ]
+        if !allowedCommands.isEmpty {
+            members.append(JSONMember("allowedCommands", .array(allowedCommands
+                .sorted { $0.lexicographicallyPrecedes($1) }
+                .map { .array($0.map { .string($0) }) })))
+        }
+        return .object(members)
     }
 
     func encoded() throws -> Data {

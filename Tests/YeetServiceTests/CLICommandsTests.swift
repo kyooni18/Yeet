@@ -86,5 +86,45 @@ import YeetService
         #expect(report["captured"] == .integer(0))
         #expect(report["historicalBackfill"] == .bool(false))
     }
+
+    /// Memory edits are revision-guarded and stored text round-trips through save, search and delete.
+    @Test func memorySaveSearchDelete() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("note.txt")
+        try Data("deploy with blue-green".utf8).write(to: file)
+        let cli = CLICommands(config: ConfigStore(directory: root), workspace: workspace)
+
+        let enable = root.appendingPathComponent("settings.json")
+        try Data(#"{"revision":0,"explicit":{"enabled":true,"localOnly":false,"sharedProfileId":null,"localProfileId":null},"wholeSession":{"enabled":false,"localOnly":false,"sharedProfileId":null,"localProfileId":null}}"#.utf8).write(to: enable)
+        _ = try await cli.run(["memory", "settings", enable.path])
+        let saved = try JSONValue(parsing: Data(try await cli.run(["memory", "save", file.path]).joined(separator: "\n").utf8))
+        guard case .string(let id)? = saved["id"] else { Issue.record("no id"); return }
+        let found = try JSONValue(parsing: Data(try await cli.run(["memory", "search", "blue"]).joined(separator: "\n").utf8))
+        guard case .array(let records)? = found["records"] else { Issue.record("no records"); return }
+        #expect(records.count == 1)
+        await #expect(throws: (any Error).self) { try await cli.run(["memory", "delete", id, "9", "--confirm"]) }
+        _ = try await cli.run(["memory", "delete", id, "1", "--confirm"])
+    }
     #endif
+
+    /// Sandbox edits persist and reject a port grant shadowed by a whole-host wildcard, as Rust does.
+    @Test func sandboxNetworkWildcardShadowsPorts() async throws {
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let cli = CLICommands(config: ConfigStore(directory: workspace.appendingPathComponent("cfg")), workspace: workspace)
+        _ = try await cli.run(["sandbox", "network", "add", "Example.com", "443"])
+        let output = try await cli.run(["sandbox", "network", "add", "example.com", "*"])
+        let policy = try JSONValue(parsing: Data(output.joined(separator: "\n").utf8))
+        #expect(policy["networkAllow"] == .array([.object([JSONMember("host", .string("example.com")), JSONMember("port", .null)])]))
+        do {
+            _ = try await cli.run(["sandbox", "network", "remove", "example.com", "443"])
+            Issue.record("expected the wildcard grant to block removing one port")
+        } catch let error as CLIError {
+            #expect(error.message == "example.com is still allowed on all ports. Remove the '*' grant first.")
+        }
+    }
 }
