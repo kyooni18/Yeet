@@ -8,6 +8,24 @@
 - Tolerate goal verdicts wrapped in code fences or prose. The strict goal judge now reads the first balanced JSON object in the reply, so a model that cannot emit bare JSON is no longer stuck on "strict goal judge returned invalid JSON".
 - `install.sh` downloads the prebuilt release for the host OS/arch by default (no Swift toolchain required) and verifies its checksum; `--build` keeps the from-source path and `--no-web` skips the Web UI.
 
+## [0.2.2] - 2026-12-07
+
+- Port the `yeet auth` CLI to Swift: `set-key`, `status`, and `logout`, plus `install`, matching the Rust behaviour.
+
+## [0.2.1] - 2026-12-07
+
+A large pass over the TUI, now built on a pure-Swift terminal.
+
+- Pure-Swift VT backend (`YeetTerminal`) underpins the TUI — no external terminal dependency.
+- Transcript: styled Markdown spans, syntax-highlighted code panels, coloured tool statuses with a live spinner and diff-coloured details, dimmed italic reasoning with foldable long summaries, an accent scrollbar with a rows-below count, and cached stored rows so streaming only re-lays the reply's tail.
+- Composer: multiline text buffer, prompt history, paste chips, readline keys, and `@` file mentions with a fuzzy workspace file picker.
+- Mouse: drag/word/line selection with copy (OSC 52 or a platform tool), Ctrl+C to copy, clicks to switch tabs and open tool rows, and a right-click context menu (copy message as Markdown, copy selection, paste, clear).
+- Themes: `TUITheme` from settings with 8 built-ins (including high contrast) and theme files, automatic light/dark from OSC 11, `YEET_THEME_MODE`, and live re-theming.
+- Ctrl+P command palette with fuzzy search over slash commands, sessions, models, and workspace files; `/help` and an F1 key reference; unknown slash commands are reported instead of sent; `/new` is wired up.
+- Window title, desktop notifications, and toast notices. Session message counts are cached so the session list opens fast.
+- Auth: a `codex-cli` provider signed in through the Codex CLI (native ChatGPT OAuth login), kept separate from the OpenAI API key.
+- Windows: build YeetCore and `yeet` on Windows (Safer-free executable and git lookup, `LockFileEx` scheduler lease, portable types and sleep), with CI building and uploading the Windows binary.
+
 ## [0.2.0] - 2026-11-30
 
 - Yeet is rewritten in Swift. One `yeet` binary runs the TUI, the CLI subcommands, `yeet gateway` for the native app, and `yeet remote`.
