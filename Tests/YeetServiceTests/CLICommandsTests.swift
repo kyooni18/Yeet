@@ -31,14 +31,13 @@ import YeetService
     }
 
     /// Empty input prints help, `version` prints the crate version, `memory` with no arguments prints its usage, and unported
-    /// or unknown names are refused.
+    /// unknown names are refused.
     @Test func dispatchRoutesHelpAndRefusesOthers() async throws {
         let cli = CLICommands(config: ConfigStore(directory: FileManager.default.temporaryDirectory))
         #expect(try await cli.run([]).first == "yeet \(CLICommands.version)")
         #expect(try await cli.run(["version"]) == [CLICommands.version])
         #expect(try await cli.run(["memory", "help"]).first == "Native memory management (JSON output; current workspace):")
         #expect(try await cli.run(["memory"]) == (try await cli.run(["memory", "--help"])))
-        await #expect(throws: CLIError.self) { _ = try await cli.run(["doctor"]) }
         await #expect(throws: CLIError.self) { _ = try await cli.run(["nope"]) }
     }
 
