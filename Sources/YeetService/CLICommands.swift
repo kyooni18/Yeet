@@ -506,7 +506,7 @@ public struct CLICommands {
                 throw CLIError("Error: \(error.description)")
             }
         case "show", "read", "validate", "install", "remove", "uninstall":
-            throw CLIError("'skill \(sub)' is not ported to the Swift harness yet")
+            return try skillFiles(args)
         default:
             throw CLIError("Usage: yeet skill [list|show|read|validate|install|remove] ...")
         }
