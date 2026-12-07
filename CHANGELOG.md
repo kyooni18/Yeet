@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-07
+
+- Port the remaining Rust `yeet` CLI commands to the Swift harness: `doctor`, `update`, `run`, `agent`, `usage`, `sandbox`, `memory`, `search`, `mcpserver`, the remaining `skill` and `mcp` subcommands, and the `web`, `mcp` and `computer-use` install targets.
+
 ## [0.2.5] - 2026-12-07
 
 - Fix spurious "The model returned an empty response (no text and no tool calls)" failures. Some OpenAI-compatible providers (and the non-stream `message` shape) return the assistant `content`/`reasoning` as an array of content parts rather than a plain string; the chat-completions parser read only the string form and dropped the whole reply, so a real answer was surfaced as an empty turn. GenericAI 0.1.2 now flattens both the string and array forms.
