@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import YeetCore
 
 /// Plan-usage windows reported by a provider's own server, as `providerUsage` in the old TypeScript runtime

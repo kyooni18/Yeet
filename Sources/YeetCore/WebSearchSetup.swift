@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import GenericAI
 
 /// Port of Rust `web_search` setup/install/status: the managed search directory `<config>/search`,

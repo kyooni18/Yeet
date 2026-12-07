@@ -416,10 +416,25 @@ struct SafeTensors {
             _ = raw.withUnsafeMutableBytes { bytes.copyBytes(to: $0) }
             return raw.map {
                 let bits = UInt16(littleEndian: $0)
-                return e.dtype == "BF16" ? Float(bitPattern: UInt32(bits) << 16) : Float(Float16(bitPattern: bits))
+                return e.dtype == "BF16" ? Float(bitPattern: UInt32(bits) << 16) : halfToFloat(bits)
             }
         default:
             throw MemoryError.invalid("embedding model: unsupported dtype \(e.dtype)")
         }
     }
+}
+
+/// IEEE 754 half to single precision, written out because `Float16` is unavailable on Intel macOS.
+func halfToFloat(_ h: UInt16) -> Float {
+    let sign = UInt32(h & 0x8000) << 16
+    let exponent = UInt32(h >> 10) & 0x1F
+    var mantissa = UInt32(h & 0x3FF)
+    if exponent == 0 {
+        if mantissa == 0 { return Float(bitPattern: sign) }
+        var e: UInt32 = 127 - 15 + 1
+        while mantissa & 0x400 == 0 { mantissa <<= 1; e -= 1 }
+        return Float(bitPattern: sign | (e << 23) | ((mantissa & 0x3FF) << 13))
+    }
+    if exponent == 0x1F { return Float(bitPattern: sign | 0x7F80_0000 | (mantissa << 13)) }
+    return Float(bitPattern: sign | ((exponent + 127 - 15) << 23) | (mantissa << 13))
 }

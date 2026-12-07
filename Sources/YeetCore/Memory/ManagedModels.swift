@@ -138,7 +138,7 @@ public struct ManagedModels: Sendable {
                 url: URL(string: "https://huggingface.co/\(m.repository)/resolve/\(m.revision)/\(artifact.name)")!,
                 timeoutInterval: 60)
             if offset > 0 { request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
-            let (bytes, response) = try await session.bytes(for: request)
+            let (bytes, response) = try await Self.byteStream(session, request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw MemoryError.invalid("download local embedding artifact: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
             }
@@ -239,5 +239,30 @@ public struct ManagedModels: Sendable {
         var hash = SHA256()
         while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update(data: chunk) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == artifact.sha256
+    }
+}
+
+extension ManagedModels {
+    /// `URLSession.bytes(for:)` streams the download where Foundation has it (Apple platforms). Elsewhere the body is
+    /// fetched whole and replayed as a stream, so the resumable download loop above is the same on every platform.
+    static func byteStream(_ session: URLSession, _ request: URLRequest) async throws
+        -> (AsyncThrowingStream<UInt8, Error>, URLResponse) {
+        #if canImport(Darwin)
+        let (bytes, response) = try await session.bytes(for: request)
+        let stream = AsyncThrowingStream<UInt8, Error> { continuation in
+            let task = Task {
+                do { for try await byte in bytes { continuation.yield(byte) }; continuation.finish() }
+                catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+        return (stream, response)
+        #else
+        let (data, response) = try await session.data(for: request)
+        return (AsyncThrowingStream { continuation in
+            for byte in data { continuation.yield(byte) }
+            continuation.finish()
+        }, response)
+        #endif
     }
 }
