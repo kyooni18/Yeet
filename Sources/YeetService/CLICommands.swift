@@ -25,7 +25,6 @@ public struct CLICommands {
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "mcpserver",
     ]
 
     public let config: ConfigStore
@@ -243,7 +242,7 @@ public struct CLICommands {
             case "web", "web-search", "search":
                 lines += try await search([uninstall ? "remove" : "install", "all"])
             case "mcp":
-                lines.append("'\(t)' is not ported to the Swift harness yet; skipped")
+                lines += try uninstall ? mcpServerStop([]) : mcpServerStart([])
             default: break
             }
         }
@@ -273,6 +272,7 @@ public struct CLICommands {
         case "mcp":
             return try await mcp(rest)
         case "sandbox": return try sandbox(rest)
+        case "mcpserver": return try await mcpserver(rest)
         case "install": return try await install(rest, uninstall: false)
         case "uninstall": return try await install(rest, uninstall: true)
         case "search": return try await search(rest)
