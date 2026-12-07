@@ -178,6 +178,13 @@ public struct MemoryFilter: Sendable {
 public struct MemoryPage: Equatable, Sendable {
     public let records: [MemoryRecord]
     public let nextCursor: String?
+
+    public var json: JSONValue {
+        .object([
+            JSONMember("records", .array(records.map(\.json))),
+            JSONMember("nextCursor", nextCursor.map { JSONValue.string($0) } ?? .null),
+        ])
+    }
 }
 
 /// Memory store failures. Each message matches the Rust store, so the same text reaches the user on either side.
@@ -382,7 +389,7 @@ extension MemoryRecord {
             indexingStatus: try fields.string("indexingStatus"))
     }
 
-    var json: JSONValue {
+    public var json: JSONValue {
         .object([
             JSONMember("id", .string(id)),
             JSONMember("revision", .unsignedInteger(revision)),
@@ -422,7 +429,7 @@ extension MemoryKindSettings {
 }
 
 extension MemorySettings {
-    init(json value: JSONValue) throws {
+    public init(json value: JSONValue) throws {
         let fields = try MemoryFields(value, "memory settings")
         try fields.rejectUnknown(["revision", "explicit", "wholeSession"])
         self.init(
@@ -431,7 +438,7 @@ extension MemorySettings {
             wholeSession: try MemoryKindSettings(json: fields.value("wholeSession")))
     }
 
-    var json: JSONValue {
+    public var json: JSONValue {
         .object([
             JSONMember("revision", .unsignedInteger(revision)),
             JSONMember("explicit", explicit.json),

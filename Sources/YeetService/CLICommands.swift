@@ -363,26 +363,6 @@ public struct CLICommands {
         return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
     }
 
-    /// `yeet memory`: prints the usage for no arguments, `help` or `--help`. `reconcile` retries the eligible committed runs
-    /// of this workspace's sessions into the memory store and prints how many were captured. It never backfills history from
-    /// before whole-session capture was enabled. The other `memory` subcommands are not ported yet.
-    private func memory(_ args: [String]) async throws -> [String] {
-        if args.isEmpty || args == ["help"] || args == ["--help"] {
-            return MemoryHelp.text.components(separatedBy: "\n")
-        }
-        guard args == ["reconcile"] else {
-            throw CLIError("Usage: yeet memory reconcile (other memory subcommands are not ported yet)")
-        }
-        let sessions = SessionStore(configDirectory: config.directory)
-        let store = try MemoryStore(directory: config.directory.appendingPathComponent("memory", isDirectory: true))
-        let captured = try await store.reconcileWorkspace(sessions: sessions, workspace: workspace)
-        let report = JSONValue.object([
-            JSONMember("captured", .integer(Int64(captured))),
-            JSONMember("historicalBackfill", .bool(false)),
-        ])
-        return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
-    }
-
     /// The `attempts` count of a cache report, or zero when the report has none.
     private static func attemptCount(_ report: JSONValue) -> UInt64 {
         switch report["attempts"] {
