@@ -25,9 +25,7 @@ public struct CLICommands {
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "doctor", "update", "run", "agent",
-        "usage",
-        "mcpserver", "search",
+        "update", "mcpserver", "search",
     ]
 
     public let config: ConfigStore
@@ -94,7 +92,7 @@ public struct CLICommands {
     }
 
     /// `(authenticated, method)` for one provider, as the TS bridge's `status`.
-    private func authStatus(_ p: String) -> (Bool, String) {
+    func authStatus(_ p: String) -> (Bool, String) {
         let env = ProcessInfo.processInfo.environment
         if p == CodexCLI.providerID { return (CodexCLI.isSignedIn, CodexCLI.isSignedIn ? "browser" : "none") }
         if let record = (readCredentials()["providers"] as? [String: Any])?[p] as? [String: Any] {
@@ -271,6 +269,10 @@ public struct CLICommands {
         case "mcp":
             return try await mcp(rest)
         case "sandbox": return try sandbox(rest)
+        case "doctor": return try doctor()
+        case "usage": return try usage(rest)
+        case "run": return try await runModel(rest)
+        case "agent": return try await runAgent(rest)
         case "install": return try install(rest, uninstall: false)
         case "uninstall": return try install(rest, uninstall: true)
         case "auth":
