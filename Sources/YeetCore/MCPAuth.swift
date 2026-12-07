@@ -218,6 +218,16 @@ public struct MCPAuth: Sendable {
     }
 }
 
+#if os(Windows)
+/// MCP OAuth login needs a loopback socket listener, which is not implemented on Windows yet.
+final class LoopbackListener: @unchecked Sendable {
+    let port = 0
+    let state: String
+    init(state: String) throws { self.state = state; throw MCPError("MCP login is not supported on Windows yet") }
+    func close() {}
+    func waitForCode(timeout: TimeInterval) async throws -> String { throw MCPError("MCP login is not supported on Windows yet") }
+}
+#else
 /// A one-shot HTTP listener on `127.0.0.1` for the OAuth redirect.
 final class LoopbackListener: @unchecked Sendable {
     private let socket: Int32
@@ -309,3 +319,4 @@ final class LoopbackListener: @unchecked Sendable {
         }
     }
 }
+#endif
