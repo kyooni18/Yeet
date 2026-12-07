@@ -38,8 +38,7 @@ import YeetService
         #expect(try await cli.run(["version"]) == [CLICommands.version])
         #expect(try await cli.run(["memory", "help"]).first == "Native memory management (JSON output; current workspace):")
         #expect(try await cli.run(["memory"]) == (try await cli.run(["memory", "--help"])))
-        #expect(try await cli.run(["doctor"]).first == "yeet \(CLICommands.version)")
-        await #expect(throws: CLIError.self) { _ = try await cli.run(["update", "nope"]) }
+        await #expect(throws: CLIError.self) { _ = try await cli.run(["doctor"]) }
         await #expect(throws: CLIError.self) { _ = try await cli.run(["nope"]) }
     }
 
