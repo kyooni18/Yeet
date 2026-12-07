@@ -27,7 +27,7 @@ public struct CLICommands {
     private static let unportedCommands: Set<String> = [
         "doctor", "update", "run", "agent",
         "usage",
-        "mcpserver", "search",
+        "mcpserver", "search", "sandbox",
     ]
 
     public let config: ConfigStore
@@ -326,7 +326,6 @@ public struct CLICommands {
             return try await memory(rest)
         case "mcp":
             return try await mcp(rest)
-        case "sandbox": return try sandbox(rest)
         case "install": return try install(rest, uninstall: false)
         case "uninstall": return try install(rest, uninstall: true)
         case "auth":
