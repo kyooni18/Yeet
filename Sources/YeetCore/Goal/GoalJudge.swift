@@ -129,17 +129,53 @@ enum GoalJudge {
         let remaining: [String]
 
         init?(_ text: String) {
-            guard let value = try? JSONValue(parsing: Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)),
-                  case .object(let members) = value,
-                  members.count == 3,
-                  Set(members.map(\.key)) == Set(["verdict", "evidence", "remaining"]),
-                  case .string(let verdict)? = value["verdict"],
-                  let evidence = Self.strings(value["evidence"]),
-                  let remaining = Self.strings(value["remaining"])
-            else { return nil }
-            self.verdict = verdict
-            self.evidence = evidence
-            self.remaining = remaining
+            // Some models wrap the object in ```json fences or a sentence of prose. Try the whole reply first, then the
+            // first balanced JSON object found in it, so a well-formed verdict is not rejected for its wrapping.
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidates = [trimmed, Self.firstJSONObject(in: text)].compactMap { $0 }
+            for candidate in candidates {
+                guard let value = try? JSONValue(parsing: Data(candidate.utf8)),
+                      case .object(let members) = value,
+                      members.count == 3,
+                      Set(members.map(\.key)) == Set(["verdict", "evidence", "remaining"]),
+                      case .string(let verdict)? = value["verdict"],
+                      let evidence = Self.strings(value["evidence"]),
+                      let remaining = Self.strings(value["remaining"])
+                else { continue }
+                self.verdict = verdict
+                self.evidence = evidence
+                self.remaining = remaining
+                return
+            }
+            return nil
+        }
+
+        /// The first balanced `{...}` object in `text`, honoring quoted strings and escapes, or nil when there is none.
+        /// Lets a verdict buried in code fences or prose still be read.
+        private static func firstJSONObject(in text: String) -> String? {
+            let scalars = Array(text.unicodeScalars)
+            guard let start = scalars.firstIndex(of: "{") else { return nil }
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for index in start..<scalars.count {
+                let scalar = scalars[index]
+                if inString {
+                    if escaped { escaped = false }
+                    else if scalar == "\\" { escaped = true }
+                    else if scalar == "\"" { inString = false }
+                    continue
+                }
+                switch scalar {
+                case "\"": inString = true
+                case "{": depth += 1
+                case "}":
+                    depth -= 1
+                    if depth == 0 { return String(String.UnicodeScalarView(scalars[start...index])) }
+                default: break
+                }
+            }
+            return nil
         }
 
         private static func strings(_ value: JSONValue?) -> [String]? {

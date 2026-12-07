@@ -16,6 +16,18 @@ import Testing
         #expect(!GoalJudge.verdict(from: #"{"verdict":"blocked","evidence":[],"remaining":[]}"#).blocked)
     }
 
+    /// A well-formed verdict wrapped in a code fence or a sentence of prose is still read, so a model that cannot emit
+    /// bare JSON is not stuck on "invalid JSON"; genuinely malformed replies still fail.
+    @Test func judgeReadsVerdictWrappedInFencesOrProse() {
+        let fenced = "```json\n{\"verdict\":\"success\",\"evidence\":[\"test passed\"],\"remaining\":[]}\n```"
+        #expect(GoalJudge.verdict(from: fenced).passed)
+        let prose = "Here is my assessment:\n{\"verdict\":\"success\",\"evidence\":[\"build ok\"],\"remaining\":[]}\nDone."
+        #expect(GoalJudge.verdict(from: prose).passed)
+        #expect(GoalJudge.verdict(from: prose).reason != "strict goal judge returned invalid JSON")
+        // No object at all is still invalid.
+        #expect(GoalJudge.verdict(from: "I think the goal is done.").reason == "strict goal judge returned invalid JSON")
+    }
+
     /// The judge reads tool output only, so assistant and user text never reaches it. When the budget runs out, the
     /// oldest observation keeps its tail, where command summaries usually sit.
     @Test func evidenceIsToolOutputWithinBudget() {

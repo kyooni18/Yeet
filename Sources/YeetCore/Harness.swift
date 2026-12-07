@@ -83,10 +83,11 @@ public actor Harness {
     public enum ToolDecision: Sendable { case allow, deny(String) }
 
     public enum HarnessError: Error, CustomStringConvertible {
-        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText, malformedToolArguments
+        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText, malformedToolArguments, emptyResponse
         public var description: String {
             switch self {
             case .toolMarkupAsText: "The model wrote tool calls as plain text instead of issuing them"
+            case .emptyResponse: "The model returned an empty response (no text and no tool calls)"
             case .malformedToolArguments: "The model repeatedly emitted malformed structured tool-call arguments"
             case .noModel: "No model given and no defaultModel configured"
             case .badModel(let m): "Model must use provider/model form, got: \(m)"
@@ -542,6 +543,10 @@ public actor Harness {
         var markupRepairs = 0
         var stopContinuations = 0
         var lengthContinuations = 0
+        var emptyRepairs = 0
+        // Whether the run yielded any assistant text or tool call. A run that produces nothing is a dead model turn,
+        // not a finished answer, so it is surfaced as an error rather than a silent completion.
+        var produced = false
         // Request-only guidance (hook output, repair notes): sent with the next model call, not kept in `messages`.
         var pendingNote: Message?
         // Rust `run_turn`: UserPromptSubmit output goes with the first model call of the turn.
@@ -592,6 +597,7 @@ public actor Harness {
             budget.observeUsage(r.usage)
             finish = r.finishReason
             messages.append(r.message)
+            if !r.message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { produced = true }
             out.yield(.turn(turn, r))
             // Arguments that are not a JSON object never run. The turn is reissued once, as Rust's coordinator does.
             if r.message.toolCalls.contains(where: { $0.arguments.object == nil }) {
@@ -641,8 +647,20 @@ public actor Harness {
                     pendingNote = .user(context)
                     continue
                 }
+                // The model stopped with no text and no tool call, and nothing earlier in the run produced content: a
+                // dead turn (seen with some providers that return an empty message). Nudge once, then fail rather than
+                // report a completed run that did nothing.
+                if !produced, r.message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    guard emptyRepairs < 1 else { throw HarnessError.emptyResponse }
+                    emptyRepairs += 1
+                    messages.removeLast()
+                    out.yield(.discardText)
+                    pendingNote = .user("Your previous response was empty. Respond now: either answer the request directly, or call a tool to make progress.")
+                    continue
+                }
                 return Result(messages: messages, usage: usage, turns: turn, finishReason: finish)
             }
+            produced = true
             for call in calls { out.yield(.toolCall(call)) }
             let gate = toolGate
             let results = await withTaskGroup(of: (Int, ToolResult).self) { g in
