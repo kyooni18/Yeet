@@ -1,0 +1,115 @@
+import Foundation
+
+/// The Authentication dialog `/login` opens, as the Rust TUI's auth popup. It lists the providers with their sign-in state.
+/// ↑/↓ move, Enter or `l` signs in, `k` enters an API key, `x` signs out, `r` refreshes, Esc closes. It writes nothing
+/// itself: each action comes back as an `Outcome` for the caller to run.
+public struct AuthDialog: Equatable, Sendable {
+    public struct Row: Equatable, Sendable {
+        public let provider: String
+        public let authenticated: Bool
+        public let method: String
+        public init(provider: String, authenticated: Bool, method: String) {
+            self.provider = provider
+            self.authenticated = authenticated
+            self.method = method
+        }
+    }
+
+    public enum Outcome: Equatable, Sendable {
+        case keep, close, refresh
+        case login(String)
+        case logout(String)
+        case setKey(String, String)
+    }
+
+    public private(set) var rows: [Row]
+    public private(set) var selected = 0
+    /// The provider whose API key is being typed, or nil when the list has the keys.
+    public private(set) var keyProvider: String?
+    public private(set) var keyText = ""
+    /// A sign-in in progress: the list refuses actions until it ends.
+    public var working = false
+    public private(set) var notice: String?
+
+    public init(rows: [Row]) { self.rows = rows }
+
+    public mutating func reload(_ rows: [Row], notice: String? = nil) {
+        self.rows = rows
+        selected = min(selected, max(rows.count - 1, 0))
+        working = false
+        self.notice = notice
+    }
+
+    public mutating func fail(_ message: String) {
+        working = false
+        notice = message
+    }
+
+    public mutating func handle(_ key: ScreenKey) -> Outcome {
+        if let provider = keyProvider {
+            switch key {
+            case .escape: keyProvider = nil; keyText = ""
+            case .enter:
+                let key = keyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !key.isEmpty else { notice = "API key cannot be empty"; return .keep }
+                keyProvider = nil; keyText = ""
+                return .setKey(provider, key)
+            case .backspace: if !keyText.isEmpty { keyText.removeLast() }
+            case .clearLine: keyText = ""
+            case .character(let c): keyText.append(c)
+            case .paste(let text): keyText += text.trimmingCharacters(in: .newlines)
+            default: break
+            }
+            return .keep
+        }
+        let current = rows.indices.contains(selected) ? rows[selected].provider : nil
+        switch key {
+        case .escape: return .close
+        case .up: selected = max(selected - 1, 0)
+        case .down: selected = min(selected + 1, max(rows.count - 1, 0))
+        case .character("r"): return working ? .keep : .refresh
+        case .enter, .character("l"):
+            if !working, let current { working = true; notice = "Signing in to \(current)…"; return .login(current) }
+        case .character("x"):
+            if !working, let current { return .logout(current) }
+        case .character("k"):
+            if !working, let current { keyProvider = current; keyText = ""; notice = nil }
+        default: break
+        }
+        return .keep
+    }
+
+    public func draw(into canvas: inout ScreenCanvas) {
+        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 90, percentY: 78)
+        guard box.width >= 6, box.height >= 6 else { return }
+        let top = box.y, bottom = box.y + box.height - 1
+        for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: .plain) }
+        let hint = keyProvider != nil ? " Enter save · Esc cancel "
+            : working ? " signing in… · Esc close "
+            : " ↑/↓ navigate · Enter/l sign in · k API key · x sign out · r refresh · Esc close "
+        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Authentication ", hint: hint)
+        let x = box.x + 2, width = box.width - 4
+        func write(_ text: String, _ row: Int, _ style: ScreenLine.Style) {
+            canvas.write(ScreenText.fit(text, width), row: row, column: x, style: style, maxWidth: width)
+        }
+        if let provider = keyProvider {
+            write("API key · \(provider)", top + 1, ScreenLine.Style(.accent, bold: true))
+            write("Paste or type the provider API key.", top + 2, .muted)
+            write("> " + String(repeating: "•", count: keyText.count), top + 4, .plain)
+        } else if rows.isEmpty {
+            write("No providers are available.", top + 1, .muted)
+        } else {
+            for (index, item) in rows.enumerated() where top + 1 + index < bottom - 1 {
+                let row = top + 1 + index
+                let isSelected = index == selected
+                if isSelected { canvas.fill(row: row, column: x, width: width, style: .selected) }
+                let marker = item.authenticated ? "●" : "○"
+                let status = item.authenticated ? "authenticated" : "not authenticated"
+                let line = "\(marker) " + item.provider.padding(toLength: 18, withPad: " ", startingAt: 0)
+                    + " " + status.padding(toLength: 19, withPad: " ", startingAt: 0) + item.method
+                write(line, row, isSelected ? .selected : .plain)
+            }
+        }
+        if let notice { write(notice, bottom - 1, .bold) }
+    }
+}

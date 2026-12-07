@@ -144,7 +144,7 @@ func composerDestination(_ text: String) -> ComposerDestination? {
     case "/settings": return .settings
     case "/memories": return .memories
     case "/tasks": return .tasks
-    case "/reasoning": return .reasoning
+    case "/reasoning", "/effort": return .reasoning
     case "/goal": return .goal
     case "/agent-group": return .agents
     case "/files": return .files
@@ -222,6 +222,7 @@ private let composerCommands: [(String, String)] = [
     ("/new", "Start a new session"),
     ("/model", "Select model"),
     ("/reasoning", "Select reasoning level"),
+    ("/effort", "Select reasoning level (alias of /reasoning)"),
     ("/login", "Manage provider authentication"),
     ("/provider", "Manage custom API endpoints"),
     ("/providers", "Manage custom API endpoints"),
@@ -254,7 +255,7 @@ private func suggestionArguments(_ command: String) -> String? {
     switch command {
     case "/debate": return "TOPIC"
     case "/model": return "MODEL_ID"
-    case "/reasoning": return "auto|low|medium|high"
+    case "/reasoning", "/effort": return "auto|low|medium|high"
     case "/goal": return "on|off|infinite|toggle|status"
     case "/context": return "LENGTH|auto"
     case "/workspace": return "list|cd|add|remove|reset PATH"

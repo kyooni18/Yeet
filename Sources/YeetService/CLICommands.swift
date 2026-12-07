@@ -121,6 +121,34 @@ public struct CLICommands {
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: credentialsURL.path)
     }
 
+    /// Every listed provider with `(authenticated, method)`, for `auth status` and the TUI's Authentication dialog.
+    public func authStatuses() -> [(provider: String, authenticated: Bool, method: String)] {
+        Self.authProviders.map { let (ok, m) = authStatus($0); return ($0, ok, m) }
+    }
+
+    /// Saves `key` as the provider's api-key record in credentials.json.
+    public func saveAPIKey(_ key: String, for p: String) throws {
+        var o = readCredentials()
+        var providers = (o["providers"] as? [String: Any]) ?? [:]
+        providers[p] = ["type": "api-key", "value": key, "source": "manual", "createdAt": ISO8601DateFormatter().string(from: Date())]
+        o["providers"] = providers
+        if o["version"] == nil { o["version"] = 1 }
+        try writeCredentials(o)
+    }
+
+    /// Signs a provider out: the ChatGPT sign-in for codex-cli/openai, and its credentials.json record.
+    public func logout(_ raw: String) throws {
+        let p = ["codex", "openai-oauth"].contains(raw) ? CodexCLI.providerID : raw
+        if p == CodexCLI.providerID || raw == "openai" { try? CodexLogin.logout(directory: CodexCLI.directory) }
+        var o = readCredentials()
+        var providers = (o["providers"] as? [String: Any]) ?? [:]
+        if providers.removeValue(forKey: p) != nil {
+            o["providers"] = providers
+            if p == "gemini-web" { o.removeValue(forKey: "oauthClients") }
+            try writeCredentials(o)
+        }
+    }
+
     /// `(authenticated, method)` for one provider, as the TS bridge's `status`.
     private func authStatus(_ p: String) -> (Bool, String) {
         let env = ProcessInfo.processInfo.environment
@@ -151,12 +179,7 @@ public struct CLICommands {
             let key = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !key.isEmpty else { throw CLIError("Usage: printf key | yeet auth set-key provider") }
-            var o = readCredentials()
-            var providers = (o["providers"] as? [String: Any]) ?? [:]
-            providers[p] = ["type": "api-key", "value": key, "source": "manual", "createdAt": ISO8601DateFormatter().string(from: Date())]
-            o["providers"] = providers
-            if o["version"] == nil { o["version"] = 1 }
-            try writeCredentials(o)
+            try saveAPIKey(key, for: p)
             return ["\(p): authenticated"]
         case "login":
             var noBrowser = false, provider: String?
@@ -213,15 +236,7 @@ public struct CLICommands {
             return ["\(raw): authenticated via browser"]
         case "logout":
             guard let raw = rest.first else { throw CLIError("Usage: yeet auth logout provider") }
-            let p = canonical(raw)
-            if p == CodexCLI.providerID || raw == "openai" { try? CodexLogin.logout(directory: CodexCLI.directory) }
-            var o = readCredentials()
-            var providers = (o["providers"] as? [String: Any]) ?? [:]
-            if providers.removeValue(forKey: p) != nil {
-                o["providers"] = providers
-                if p == "gemini-web" { o.removeValue(forKey: "oauthClients") }
-                try writeCredentials(o)
-            }
+            try logout(raw)
             return ["\(raw): logged out"]
         case let other:
             throw CLIError("Usage: yeet auth [status|set-key|login|logout] ... (unknown: \(other))")

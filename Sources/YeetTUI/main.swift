@@ -197,6 +197,10 @@ var permissions: PermissionsDialog?
 var capabilities: CapabilitiesDialog?
 /// The Reasoning dialog that `/reasoning` and the Settings row open. It takes the keys above Settings.
 var reasoning: ReasoningDialog?
+/// The Authentication dialog `/login` opens.
+var authDialog: AuthDialog?
+/// A ChatGPT sign-in `/login` started; closing the dialog leaves it running until it completes or times out.
+var authLogin: Task<Void, Never>?
 /// The Ctrl+P command palette, over every other dialog but the prompts a tool waits on.
 var palette: CommandPalette?
 /// The Goal dialog a bare `/goal` opens.
@@ -681,16 +685,64 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
 }
 
 /// The status of each provider's API key. The key itself is never shown.
-@MainActor func authenticationLines() async -> [String] {
-    var lines = ["Keys are read from the environment. Login and logout are not available in this TUI."]
-    for (provider, variable) in [
-        ("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY"),
-        ("gemini", "GEMINI_API_KEY"), ("openrouter", "OPENROUTER_API_KEY"),
-    ] {
-        let status = await harness.hasAPIKey(provider) ? "key set" : "no key"
-        lines.append("\(provider): \(status) (\(variable))")
+/// The rows of the Authentication dialog, from the same status `yeet auth status` prints.
+@MainActor func authRows() -> [AuthDialog.Row] {
+    CLICommands(config: ConfigStore(directory: configDirectory)).authStatuses()
+        .map { AuthDialog.Row(provider: $0.provider, authenticated: $0.authenticated, method: $0.method) }
+}
+
+/// Runs one Authentication dialog action, as the Rust TUI's AuthLogin, AuthLogout and AuthSetApiKey.
+@MainActor func applyAuth(_ outcome: AuthDialog.Outcome) async {
+    let cli = CLICommands(config: ConfigStore(directory: configDirectory))
+    switch outcome {
+    case .keep: break
+    case .close: authDialog = nil
+    case .refresh: authDialog?.reload(authRows())
+    case .setKey(let provider, let key):
+        do {
+            try cli.saveAPIKey(key, for: provider)
+            await harness.setAPIKey(key, for: provider)
+            authDialog?.reload(authRows(), notice: "\(provider): authenticated")
+        } catch { authDialog?.fail("Could not save the key: \(error)") }
+    case .logout(let provider):
+        do {
+            try cli.logout(provider)
+            await harness.setAPIKey(nil, for: provider)
+            try? await harness.reload()
+            authDialog?.reload(authRows(), notice: "\(provider): logged out")
+        } catch { authDialog?.fail("Could not sign out: \(error)") }
+    case .login(let provider):
+        switch provider {
+        case "openai", "codex-cli", "codex":
+            let env = ProcessInfo.processInfo.environment
+            let headless = env["SSH_CONNECTION"] != nil || env["SSH_TTY"] != nil
+            authLogin?.cancel()
+            authLogin = Task { @MainActor in
+                do {
+                    try await CodexLogin.login(directory: CodexCLI.directory, openBrowser: !headless) { @Sendable url in
+                        Task { @MainActor in
+                            authDialog?.fail(headless ? "Open on your local machine: \(url.absoluteString)"
+                                                      : "Finish signing in in your browser…")
+                            authDialog?.working = true
+                            redraw()
+                        }
+                    }
+                    authDialog?.reload(authRows(), notice: "\(provider): authenticated via browser")
+                    notice = "\(provider): authenticated via browser"
+                } catch {
+                    authDialog?.fail("Sign-in failed: \(error)")
+                }
+                authLogin = nil
+                redraw()
+            }
+        case "claude":
+            authDialog?.fail("Headless Claude login is managed by Claude Code. Run `claude auth login` on this host or set CLAUDE_CODE_OAUTH_TOKEN.")
+        case "claude-api":
+            authDialog?.reload(authRows(), notice: "claude-api signs in with an API key: press k")
+        default:
+            authDialog?.fail("Browser sign-in is not available for \(provider) in this build; press k to set an API key")
+        }
     }
-    return lines
 }
 
 /// The custom OpenAI-compatible providers in config.json, sorted by id. Adding or editing them is not ported.
@@ -732,22 +784,38 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
 }
 
 /// The lines `/status` shows. Each value comes from the saved config or project settings, and reads as unknown when it cannot be read.
-@MainActor func statusLines() -> [String] {
+@MainActor func statusLines() async -> [String] {
     let config = ConfigStore(directory: configDirectory)
     let model = activeModel()
     let reasoningLevel = try? config.reasoningLevel()
     let policy = try? SandboxPolicyStore(workspaceRoot: workspace).load()
     let disabled = (try? ProjectSettingsStore(workspaceRoot: workspace).load().capabilities.disabled) ?? []
-    return [
+    let usage = await harness.usage
+    let cost = await harness.estimatedCostUSD
+    let cached = usage.cachedInputTokens
+    let hitRate = usage.inputTokens > 0 ? String(format: "%.1f%%", Double(cached) * 100 / Double(usage.inputTokens)) : "n/a"
+    let goal = await currentGoalMode()
+    var lines = [
         "Model: \(model ?? "not selected")",
-        "Reasoning: \(reasoningLevel ?? "auto")",
         "Context: \(model.map(contextSummary(model:)) ?? "no model selected")",
+        "Tokens: input \(usage.inputTokens) · output \(usage.outputTokens) · reasoning \(usage.reasoningTokens)",
+        "Cache: read \(cached) · write \(usage.cacheWriteTokens) · hit \(hitRate)",
+        "Reasoning mode: \(reasoningLevel ?? "auto")",
+        "Goal: \(goal.rawValue.uppercased())",
         "Permission: \(policy.map { $0.preset?.rawValue ?? "custom" } ?? "unknown")",
         "Capabilities: \(disabled.count) turned off for this project",
         "Workspace: \(shownWorkspace.path)",
         "Runtime: \(runner.isBusy ? "executing" : "idle")",
         "Permission request: \(harness.permissions.pending == nil ? "none" : "waiting for an answer")",
     ]
+    if let cost { lines.append(String(format: "Estimated cost: $%.4f", cost)) }
+    if usage.requests > 0 { lines.append("Provider calls: \(usage.requests)") }
+    if let id = session?.sessionID { lines.append("Session: \(id)") }
+    if let provider = model?.split(separator: "/").first.map(String.init) {
+        let auth = CLICommands(config: config).authStatuses().first { $0.provider == provider }
+        if let auth { lines.append("Auth: \(provider) \(auth.authenticated ? "authenticated" : "not authenticated") via \(auth.method)") }
+    }
+    return lines
 }
 
 /// Runs `/context [LENGTH|auto]` and returns the notice. With no argument it shows the window, `auto` clears the override,
@@ -867,7 +935,7 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
         tasksDialog = openTasks()
     case "/capabilities":
         capabilities = openCapabilities()
-    case "/reasoning":
+    case "/reasoning", "/effort":
         if argument.isEmpty {
             reasoning = openReasoning()
         } else {
@@ -877,13 +945,13 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     case "/memories":
         memories = await openMemories()
     case "/login":
-        info = InfoDialog(title: "Authentication", lines: await authenticationLines())
+        authDialog = AuthDialog(rows: authRows())
     case "/provider", "/providers":
         info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
     case "/help":
         info = InfoDialog(title: "Keys and commands", lines: KeyReference.helpLines)
     case "/status":
-        info = InfoDialog(title: "Status", lines: statusLines())
+        info = InfoDialog(title: "Status", lines: await statusLines())
     case "/workspace":
         let words = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
         let path = words.count > 1 ? words[1].trimmingCharacters(in: .whitespaces) : ""
@@ -1220,6 +1288,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     capabilities?.draw(into: &canvas)
     models?.draw(into: &canvas)
     reasoning?.draw(into: &canvas)
+    authDialog?.draw(into: &canvas)
     goalDialog?.draw(into: &canvas)
     tasksDialog?.draw(into: &canvas)
     info?.draw(into: &canvas)
@@ -1247,7 +1316,7 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// Whether a dialog is drawn over the tab, which takes the keys and the cursor.
 @MainActor func dialogOpen() -> Bool {
     picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil
-        || reasoning != nil || goalDialog != nil || tasksDialog != nil || info != nil || permissionPrompt != nil
+        || reasoning != nil || authDialog != nil || goalDialog != nil || tasksDialog != nil || info != nil || permissionPrompt != nil
         || questionPrompt != nil || stopDialog != nil || palette != nil
 }
 
@@ -1572,6 +1641,13 @@ var goalForNewSession: GoalDialog.Mode = .off
         }
         return .keep
     }
+    if var open = authDialog {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        authDialog = open
+        await applyAuth(outcome)
+        return .keep
+    }
     if var open = reasoning {
         guard let key = modalKey(code) else { return .keep }
         let outcome = open.handle(key)
@@ -1665,7 +1741,7 @@ var goalForNewSession: GoalDialog.Mode = .off
         case .openModels:
             await openModelPicker()
         case .openAuthentication:
-            info = InfoDialog(title: "Authentication", lines: await authenticationLines())
+            authDialog = AuthDialog(rows: authRows())
         case .openCustomProviders:
             info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
         case .openMemories:
