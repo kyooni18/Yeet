@@ -21,11 +21,11 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
 /// modules that are not ported yet, so they are refused by name rather than guessed at.
 public struct CLICommands {
     /// The crate version from Yeet's Cargo.toml, printed by `help` and `version`.
-    public static let version = "0.2.1"
+    public static let version = "0.2.2"
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "doctor", "install", "uninstall", "update", "run", "agent",
+        "doctor", "update", "run", "agent",
         "usage",
         "mcpserver", "search", "sandbox",
     ]
@@ -98,24 +98,66 @@ public struct CLICommands {
         }
     }
 
-    /// `yeet auth status|login|logout [provider]`, as the Rust CLI: `login` runs Yeet's own ChatGPT OAuth sign-in for
-    /// `codex-cli` (aliases `codex`, `openai`) and stores it in `credentials.json`. API keys come from their environment
-    /// variables.
+    /// The providers `yeet auth status` lists, in Rust's order.
+    static let authProviders = ["openai", "codex-cli", "anthropic", "claude", "claude-api", "gemini", "gemini-web",
+                                "openrouter", "mistral", "antigravity"]
+    static let authEnvKeys = ["openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "claude-api": "ANTHROPIC_API_KEY",
+                              "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "mistral": "MISTRAL_API_KEY"]
+
+    private var credentialsURL: URL { config.directory.appendingPathComponent("credentials.json") }
+
+    private func readCredentials() -> [String: Any] {
+        guard let data = try? Data(contentsOf: credentialsURL),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ["version": 1, "providers": [String: Any]()]
+        }
+        return o
+    }
+
+    private func writeCredentials(_ o: [String: Any]) throws {
+        try FileManager.default.createDirectory(at: config.directory, withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: credentialsURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: credentialsURL.path)
+    }
+
+    /// `(authenticated, method)` for one provider, as the TS bridge's `status`.
+    private func authStatus(_ p: String) -> (Bool, String) {
+        let env = ProcessInfo.processInfo.environment
+        if p == CodexCLI.providerID { return (CodexCLI.isSignedIn, CodexCLI.isSignedIn ? "browser" : "none") }
+        if let record = (readCredentials()["providers"] as? [String: Any])?[p] as? [String: Any] {
+            return (true, record["source"] as? String == "browser" ? "browser" : "api-key")
+        }
+        if p == "claude", env["CLAUDE_CODE_OAUTH_TOKEN"] != nil { return (true, "browser") }
+        if let k = Self.authEnvKeys[p], let v = env[k], !v.isEmpty { return (true, "environment") }
+        return (false, "none")
+    }
+
+    /// `yeet auth status|set-key|login|logout [provider]`, as the Rust CLI.
     func auth(_ arguments: [String]) async throws -> [String] {
         let rest = Array(arguments.dropFirst())
-        func canonical(_ p: String) -> String { ["codex", "openai"].contains(p) ? CodexCLI.providerID : p }
-        func requireCodex(_ p: String?) throws -> String {
-            guard let p else { throw CLIError("Usage: yeet auth \(arguments.first ?? "") provider") }
-            guard canonical(p) == CodexCLI.providerID else {
-                throw CLIError("'\(p)' signs in with an API key in the Swift harness; set its environment variable")
-            }
-            return CodexCLI.providerID
+        func canonical(_ p: String) -> String { ["codex", "openai-oauth"].contains(p) ? CodexCLI.providerID : p }
+        func line(_ p: String) -> String {
+            let (ok, method) = authStatus(p)
+            return "\(p): \(ok ? "authenticated" : "not authenticated") via \(method)"
         }
         switch arguments.first ?? "status" {
         case "status":
-            let p = rest.first.map(canonical) ?? CodexCLI.providerID
-            guard p == CodexCLI.providerID else { throw CLIError("Unknown or unported auth provider: \(p)") }
-            return ["\(p): \(CodexCLI.isSignedIn ? "authenticated" : "not authenticated") via oauth"]
+            if let p = rest.first { return [line(canonical(p))] }
+            return Self.authProviders.map(line)
+        case "set-key":
+            guard let raw = rest.first else { throw CLIError("Usage: printf key | yeet auth set-key provider") }
+            let p = canonical(raw)
+            let key = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { throw CLIError("Usage: printf key | yeet auth set-key provider") }
+            var o = readCredentials()
+            var providers = (o["providers"] as? [String: Any]) ?? [:]
+            providers[p] = ["type": "api-key", "value": key, "source": "manual", "createdAt": ISO8601DateFormatter().string(from: Date())]
+            o["providers"] = providers
+            if o["version"] == nil { o["version"] = 1 }
+            try writeCredentials(o)
+            return ["\(p): authenticated"]
         case "login":
             var noBrowser = false, provider: String?
             for word in rest {
@@ -124,9 +166,27 @@ public struct CLICommands {
                     throw CLIError("Unknown login option: \(word). Usage: yeet auth login provider [--no-browser]")
                 } else { provider = word }
             }
-            let p = try requireCodex(provider)
+            guard let raw = provider else { throw CLIError("Usage: yeet auth login provider [--no-browser]") }
             let env = ProcessInfo.processInfo.environment
             if env["SSH_CONNECTION"] != nil || env["SSH_TTY"] != nil { noBrowser = true }
+            let p = raw == "openai" ? CodexCLI.providerID : canonical(raw)
+            switch p {
+            case CodexCLI.providerID: break
+            case "claude":
+                if noBrowser {
+                    throw CLIError("Headless Claude login is managed by Claude Code. Run `claude auth login` on this host or set CLAUDE_CODE_OAUTH_TOKEN.")
+                }
+                let task = Process()
+                task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                task.arguments = ["claude", "auth", "login"]
+                try task.run(); task.waitUntilExit()
+                guard task.terminationStatus == 0 else { throw CLIError("claude auth login failed") }
+                return ["claude: authenticated via browser"]
+            case "claude-api":
+                return [line(p)]
+            default:
+                throw CLIError("Browser authentication is not available for provider \(p) in this build; use `printf key | yeet auth set-key \(p)`")
+            }
             try await CodexLogin.login(directory: CodexCLI.directory, openBrowser: !noBrowser) { url in
                 guard noBrowser else { return }
                 let port = url.query.flatMap { URLComponents(string: "?" + $0)?.queryItems?.first { $0.name == "redirect_uri" }?.value }
@@ -150,14 +210,83 @@ public struct CLICommands {
                 }
                 FileHandle.standardError.write(Data(text.utf8))
             }
-            return ["\(p): authenticated via oauth"]
+            return ["\(raw): authenticated via browser"]
         case "logout":
-            let p = try requireCodex(rest.first)
-            try CodexLogin.logout(directory: CodexCLI.directory)
-            return ["\(p): logged out"]
+            guard let raw = rest.first else { throw CLIError("Usage: yeet auth logout provider") }
+            let p = canonical(raw)
+            if p == CodexCLI.providerID || raw == "openai" { try? CodexLogin.logout(directory: CodexCLI.directory) }
+            var o = readCredentials()
+            var providers = (o["providers"] as? [String: Any]) ?? [:]
+            if providers.removeValue(forKey: p) != nil {
+                o["providers"] = providers
+                if p == "gemini-web" { o.removeValue(forKey: "oauthClients") }
+                try writeCredentials(o)
+            }
+            return ["\(raw): logged out"]
         case let other:
-            throw CLIError("Unknown auth command: \(other)")
+            throw CLIError("Usage: yeet auth [status|set-key|login|logout] ... (unknown: \(other))")
         }
+    }
+
+    /// `yeet install|uninstall [targets]` and `yeet install status`, as Rust's install.rs. Only `binary` and `remote` are
+    /// ported; the others name the command that replaces them.
+    func install(_ arguments: [String], uninstall: Bool) throws -> [String] {
+        let env = ProcessInfo.processInfo.environment
+        let prefix = URL(fileURLWithPath: env["YEET_PREFIX"] ?? env["PREFIX"]
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local").path)
+        let target = prefix.appendingPathComponent("bin/yeet")
+        let fm = FileManager.default
+        if arguments.first == "status" {
+            return ["prefix=\(prefix.path)", "binary=\(fm.fileExists(atPath: target.path) ? "installed" : "missing")",
+                    "runtime=not-needed"]
+        }
+        if arguments.isEmpty || ["help", "--help", "-h"].contains(arguments[0]) {
+            return ["Usage: yeet \(uninstall ? "uninstall" : "install") [binary|runtime|web|mcp|remote|computer-use|all]..."]
+        }
+        var targets: [String] = []
+        for word in arguments {
+            switch word {
+            case "all": targets += uninstall ? ["computer-use", "mcp", "web", "runtime", "binary"]
+                                             : ["binary", "runtime", "web", "mcp", "computer-use"]
+            case "binary", "runtime", "web", "web-search", "search", "mcp", "remote", "computer-use": targets.append(word)
+            default:
+                throw CLIError("unknown component '\(word)'; expected binary, runtime, web, mcp, remote, computer-use, or all")
+            }
+        }
+        var lines: [String] = []
+        for t in targets {
+            switch t {
+            case "binary":
+                if uninstall {
+                    if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target); lines.append("Removed Yeet binary from \(target.path)") }
+                    else { lines.append("Yeet binary is not installed at \(target.path)") }
+                    continue
+                }
+                let source = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+                let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() ?? source
+                if exe.path == target.resolvingSymlinksInPath().path {
+                    lines.append("Yeet binary already installed at \(target.path)"); continue
+                }
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let staging = target.deletingLastPathComponent().appendingPathComponent(".yeet.install-\(getpid())")
+                try? fm.removeItem(at: staging)
+                try fm.copyItem(at: exe, to: staging)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
+                if rename(staging.path, target.path) != 0 {
+                    try? fm.removeItem(at: staging)
+                    throw CLIError("could not install \(target.path): \(String(cString: strerror(errno)))")
+                }
+                lines.append("Installed Yeet binary to \(target.path)")
+            case "runtime":
+                lines.append("The Swift harness needs no separate runtime")
+            case "remote":
+                lines.append("Yeet Remote ships in the yeet binary; run `yeet remote` to start it")
+            case "web", "web-search", "search", "mcp", "computer-use":
+                lines.append("'\(t)' is not ported to the Swift harness yet; skipped")
+            default: break
+            }
+        }
+        return lines
     }
 
     /// Runs one subcommand. `arguments` are the words after the program name, as `cli::run` receives them.
@@ -182,6 +311,8 @@ public struct CLICommands {
             return try await memory(rest)
         case "mcp":
             return try await mcp(rest)
+        case "install": return try install(rest, uninstall: false)
+        case "uninstall": return try install(rest, uninstall: true)
         case "auth":
             return try await auth(rest)
         case let command where Self.unportedCommands.contains(command):

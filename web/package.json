@@ -1,7 +1,7 @@
 {
   "name": "yeet-webui",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "scripts": {
     "link:mun": "node scripts/link-mun.mjs",
@@ -14,7 +14,7 @@
     "test:e2e:legacy": "YEET_LEGACY_TESTS=1 playwright test"
   },
   "dependencies": {
-    "@mun-ui/ui": "^0.2.1",
+    "@mun-ui/ui": "^0.2.2",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "dompurify": "^3.2.6",
