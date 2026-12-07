@@ -71,13 +71,21 @@ public actor MemoryStore {
     /// bumped revision.
     public func updateSettings(_ access: MemoryAccess, _ settings: MemorySettings) throws -> MemorySettings {
         guard access.management else { throw MemoryError.managementRequired }
-        // Embedding profiles are not ported. Refuse any profile reference rather than guess at what it would mean.
-        let namesProfile = [settings.explicit, settings.wholeSession]
-            .contains { $0.sharedProfileId != nil || $0.localProfileId != nil }
-        guard !namesProfile else { throw MemoryError.embeddingProfilesUnsupported }
         return try database.transaction {
             let current = try MemoryStore.readSettings(database, workspaceId: access.workspaceId)
             guard current.revision == settings.revision else { throw MemoryError.revisionConflict }
+            // A named profile must be registered; a protected (local-only) choice must run locally.
+            for kind in [settings.explicit, settings.wholeSession] {
+                for (id, protected) in [(kind.sharedProfileId, false), (kind.localProfileId, true)] {
+                    guard let id else { continue }
+                    guard let profile = try MemoryStore.storedProfile(database, id: id) else {
+                        throw MemoryError.invalid("embedding_profile_not_ready")
+                    }
+                    guard !protected || profile.execution == .managedLocal else {
+                        throw MemoryError.invalid("protected_profile_must_be_local")
+                    }
+                }
+            }
             var next = settings
             if next.wholeSession.enabled && !current.wholeSession.enabled {
                 // Capture starts from this instant. Earlier transcript content is never backfilled.
