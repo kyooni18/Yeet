@@ -25,8 +25,6 @@ public struct CLICommands {
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "doctor", "update", "run", "agent",
-        "usage",
         "mcpserver", "search", "sandbox",
     ]
 
@@ -253,7 +251,7 @@ public struct CLICommands {
         let fm = FileManager.default
         if arguments.first == "status" {
             return ["prefix=\(prefix.path)", "binary=\(fm.fileExists(atPath: target.path) ? "installed" : "missing")",
-                    "runtime=not-needed"]
+                    "runtime=not-needed", computerUseStatus()]
         }
         if arguments.isEmpty || ["help", "--help", "-h"].contains(arguments[0]) {
             return ["Usage: yeet \(uninstall ? "uninstall" : "install") [binary|runtime|web|mcp|remote|computer-use|all]..."]
@@ -296,7 +294,9 @@ public struct CLICommands {
                 lines.append("The Swift harness needs no separate runtime")
             case "remote":
                 lines.append("Yeet Remote ships in the yeet binary; run `yeet remote` to start it")
-            case "web", "web-search", "search", "mcp", "computer-use":
+            case "computer-use":
+                lines.append(uninstall ? try uninstallComputerUse() : try installComputerUse())
+            case "web", "web-search", "search", "mcp":
                 lines.append("'\(t)' is not ported to the Swift harness yet; skipped")
             default: break
             }
@@ -330,6 +330,11 @@ public struct CLICommands {
         case "uninstall": return try install(rest, uninstall: true)
         case "auth":
             return try await auth(rest)
+        case "doctor": return try doctor()
+        case "update": return try await update(rest)
+        case "run": return try await runModel(rest)
+        case "agent": return try await runAgent(rest)
+        case "usage": return try await usage(rest)
         case let command where Self.unportedCommands.contains(command):
             throw CLIError("'\(command)' is not ported to the Swift harness yet")
         case let command:

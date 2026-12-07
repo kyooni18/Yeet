@@ -92,7 +92,7 @@ public enum CodexLogin {
     // MARK: Tokens
 
     /// The stored credential with a fresh access token, refreshed and saved when it expires within a minute.
-    static func validCredential(directory: URL, session: URLSession) async throws -> Credential? {
+    public static func validCredential(directory: URL, session: URLSession = .shared) async throws -> Credential? {
         guard var c = load(directory: directory) else { return nil }
         if let e = c.expiresAt, e.timeIntervalSinceNow < 60 {
             let p = try await tokenRequest(json: ["client_id": effectiveClientID, "grant_type": "refresh_token",
