@@ -13,7 +13,11 @@ public struct Pricing: Sendable, Codable, Hashable {
         let cached = min(u.inputTokens, u.cachedInputTokens)
         let write = min(max(0, u.inputTokens - cached), u.cacheWriteTokens)
         let ordinary = max(0, u.inputTokens - cached - write)
-        return (Double(ordinary) * input + Double(cached) * (cacheRead ?? input) + Double(write) * (cacheWrite ?? input)
-                + Double(u.outputTokens) * output) / 1_000_000
+        let readRate: Double = cacheRead ?? input, writeRate: Double = cacheWrite ?? input
+        var total: Double = Double(ordinary) * input
+        total += Double(cached) * readRate
+        total += Double(write) * writeRate
+        total += Double(u.outputTokens) * output
+        return total / 1_000_000
     }
 }

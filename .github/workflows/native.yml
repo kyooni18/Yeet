@@ -2,6 +2,8 @@ name: Native app
 
 on:
   push:
+    # Branches only: the native app is not part of tagged releases.
+    branches: ["**"]
     paths: ["native/**", "frontend/shared/**", "src/remote/**", "RuntimeSource/**", ".github/workflows/native.yml"]
   pull_request:
     paths: ["native/**", "frontend/shared/**", "src/remote/**", "RuntimeSource/**", ".github/workflows/native.yml"]

@@ -17,5 +17,5 @@ runs:
         pnpm install --frozen-lockfile
         # This Mün revision compiles against Node built-ins without declaring their types.
         pnpm add --save-dev --workspace-root @types/node@22
-        pnpm --filter '@mun-ui/vite...' --filter '@mun-ui/web...' run build
+        pnpm --filter '@mun-ui/vite...' --filter '@mun-ui/web...' --filter '@mun-ui/progressive-blur...' run build
         echo "MUN_PATH=$(pwd -W 2>/dev/null || pwd)" >> "$GITHUB_ENV"
