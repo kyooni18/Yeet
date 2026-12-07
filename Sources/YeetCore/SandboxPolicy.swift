@@ -29,6 +29,16 @@ public struct SandboxPolicy: Equatable, Sendable {
         public let host: String
         /// Nil allows every port on the host.
         public let port: UInt16?
+
+        public init(host: String, port: UInt16?) throws {
+            self.host = try SandboxPolicy.validateHost(host)
+            self.port = port
+        }
+
+        init(validHost host: String, port: UInt16?) {
+            self.host = host
+            self.port = port
+        }
     }
 
     public struct Limits: Equatable, Sendable {
@@ -112,7 +122,7 @@ public struct SandboxPolicy: Equatable, Sendable {
         }
     }
 
-    static func validateEnvironment(_ values: [String: String]) throws {
+    public static func validateEnvironment(_ values: [String: String]) throws {
         for (key, value) in values {
             guard let first = key.utf8.first, first == UInt8(ascii: "_") || isASCIILetter(first),
                   key.utf8.allSatisfy({ $0 == UInt8(ascii: "_") || isASCIILetter($0) || isASCIIDigit($0) })
@@ -121,7 +131,7 @@ public struct SandboxPolicy: Equatable, Sendable {
         }
     }
 
-    static func validateSecretID(_ value: String) throws {
+    public static func validateSecretID(_ value: String) throws {
         let bytes = Array(value.utf8)
         guard (1...128).contains(bytes.count),
               bytes.allSatisfy({ isASCIILetter($0) || isASCIIDigit($0) || $0 == UInt8(ascii: "-") || $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: "_") })
@@ -129,7 +139,7 @@ public struct SandboxPolicy: Equatable, Sendable {
     }
 
     /// The shape of an allowed command prefix: one to eight non-empty single-line words.
-    static func validateCommandRule(_ rule: [String]) throws {
+    public static func validateCommandRule(_ rule: [String]) throws {
         guard (1...8).contains(rule.count) else {
             throw SandboxPolicyError("An allowed command needs one to eight words")
         }
@@ -140,7 +150,7 @@ public struct SandboxPolicy: Equatable, Sendable {
     }
 
     /// A workspace-relative path: no empty, `.` or `..` parts, and no backslash or leading or trailing slash.
-    static func validateRelativePath(_ value: String) throws -> String {
+    public static func validateRelativePath(_ value: String) throws -> String {
         let parts = value.split(separator: "/", omittingEmptySubsequences: false)
         let valid = !value.isEmpty && value.utf8.count <= 4096 && !value.contains("\0") && !value.contains("\\")
             && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
@@ -148,7 +158,7 @@ public struct SandboxPolicy: Equatable, Sendable {
         return value
     }
 
-    static func validateHost(_ host: String) throws -> String {
+    public static func validateHost(_ host: String) throws -> String {
         let lowered = host.lowercased()
         let labels = lowered.split(separator: ".", omittingEmptySubsequences: false)
         let valid = !lowered.isEmpty && lowered.utf8.count <= 253 && !lowered.hasPrefix(".") && !lowered.hasSuffix(".")
@@ -167,7 +177,7 @@ public struct SandboxPolicy: Equatable, Sendable {
 }
 
 extension SandboxPolicy.Limits {
-    func validate() throws {
+    public func validate() throws {
         guard (1...86_400).contains(wallTimeSeconds) else { throw SandboxPolicyError("invalid wallTimeSeconds") }
         guard (1...67_108_864).contains(maxStdoutBytes) else { throw SandboxPolicyError("invalid maxStdoutBytes") }
         guard (1...67_108_864).contains(maxStderrBytes) else { throw SandboxPolicyError("invalid maxStderrBytes") }
@@ -273,7 +283,7 @@ extension SandboxPolicy {
         policy.workspaceRead = try document.workspaceRead.value()
         policy.scratchWritable = document.scratchWritable
         policy.networkAllow = Set(try document.networkAllow.map {
-            NetworkEndpoint(host: try validateHost($0.host), port: $0.port)
+            NetworkEndpoint(validHost: try validateHost($0.host), port: $0.port)
         })
         policy.environment = document.environment
         policy.secretIDs = Set(document.secretIDs)
@@ -287,12 +297,12 @@ extension SandboxPolicy {
     }
 
     /// Drops port-specific endpoints whose host is already allowed on every port, as the Rust loader does.
-    mutating func normalizeNetwork() {
+    public mutating func normalizeNetwork() {
         let wildcards = Set(networkAllow.filter { $0.port == nil }.map(\.host))
         networkAllow = networkAllow.filter { $0.port == nil || !wildcards.contains($0.host) }
     }
 
-    func encoded() throws -> Data {
+    public func encoded() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         var data = try encoder.encode(Document(self))
