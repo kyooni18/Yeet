@@ -213,6 +213,7 @@ public enum CodexLogin {
     }
 }
 
+#if !os(Windows)
 /// A one-shot HTTP listener on 127.0.0.1 for the OAuth redirect.
 final class Loopback: @unchecked Sendable {
     let fd: Int32
@@ -293,3 +294,16 @@ private func sysClose(_ fd: Int32) -> Int32 {
     Darwin.close(fd)
     #endif
 }
+#else
+/// The OAuth loopback listener uses POSIX sockets; Windows sign-in is not supported yet.
+final class Loopback: @unchecked Sendable {
+    let port = 0
+    static func listen(preferred: Int, fallback: Int) throws -> Loopback {
+        throw CodexCLIError("ChatGPT sign-in is not supported on Windows yet")
+    }
+    func waitForCallback(path: String, timeout: TimeInterval) throws -> URL {
+        throw CodexCLIError("ChatGPT sign-in is not supported on Windows yet")
+    }
+    func shutdown() {}
+}
+#endif
