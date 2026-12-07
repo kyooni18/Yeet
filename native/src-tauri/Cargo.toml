@@ -1,6 +1,6 @@
 [package]
 name = "yeet-native"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 description = "Yeet native desktop app: a Mün shell around the Yeet Remote WebUI."
 license = "MIT"
