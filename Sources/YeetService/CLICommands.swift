@@ -25,7 +25,7 @@ public struct CLICommands {
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "mcpserver", "search",
+        "mcpserver",
     ]
 
     public let config: ConfigStore
@@ -187,7 +187,7 @@ public struct CLICommands {
 
     /// `yeet install|uninstall [targets]` and `yeet install status`, as Rust's install.rs. Only `binary` and `remote` are
     /// ported; the others name the command that replaces them.
-    func install(_ arguments: [String], uninstall: Bool) throws -> [String] {
+    func install(_ arguments: [String], uninstall: Bool) async throws -> [String] {
         let env = ProcessInfo.processInfo.environment
         let prefix = URL(fileURLWithPath: env["YEET_PREFIX"] ?? env["PREFIX"]
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local").path)
@@ -240,7 +240,9 @@ public struct CLICommands {
                 lines.append("Yeet Remote ships in the yeet binary; run `yeet remote` to start it")
             case "computer-use":
                 lines.append(uninstall ? try uninstallComputerUse() : try installComputerUse())
-            case "web", "web-search", "search", "mcp":
+            case "web", "web-search", "search":
+                lines += try await search([uninstall ? "remove" : "install", "all"])
+            case "mcp":
                 lines.append("'\(t)' is not ported to the Swift harness yet; skipped")
             default: break
             }
@@ -271,8 +273,9 @@ public struct CLICommands {
         case "mcp":
             return try await mcp(rest)
         case "sandbox": return try sandbox(rest)
-        case "install": return try install(rest, uninstall: false)
-        case "uninstall": return try install(rest, uninstall: true)
+        case "install": return try await install(rest, uninstall: false)
+        case "uninstall": return try await install(rest, uninstall: true)
+        case "search": return try await search(rest)
         case "auth":
             return try await auth(rest)
         case "doctor": return try doctor()
