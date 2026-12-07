@@ -4,6 +4,7 @@
 
 ## [0.2.3] - 2026-12-07
 
+- TUI: `/login` opens the Authentication dialog, `/status` matches the Rust output, and `/effort` is an alias for `/reasoning`.
 - Surface empty model turns as run errors. A model that returns no text and no tool call across a whole run no longer reports a "completed" run that did nothing: the harness nudges once, then fails the run (`HarnessError.emptyResponse`).
 - Tolerate goal verdicts wrapped in code fences or prose. The strict goal judge now reads the first balanced JSON object in the reply, so a model that cannot emit bare JSON is no longer stuck on "strict goal judge returned invalid JSON".
 - `install.sh` downloads the prebuilt release for the host OS/arch by default (no Swift toolchain required) and verifies its checksum; `--build` keeps the from-source path and `--no-web` skips the Web UI.
