@@ -41,6 +41,27 @@ import Testing
         }
     }
 
+    /// Install copies a pack's skills into the user root and refuses a duplicate, reads stay inside the skill folder, and
+    /// remove deletes only from the user root.
+    @Test func installReadAndRemove() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let pack = base.appendingPathComponent("pack", isDirectory: true)
+        try writeSkill(pack.appendingPathComponent("foo"), "---\nname: foo\ndescription: Foo\n---\nDo foo.\n")
+        try Data("hi".utf8).write(to: pack.appendingPathComponent("foo/x.txt"))
+        let registry = SkillRegistry(configDirectory: base.appendingPathComponent("config"),
+                                     projectRoot: base.appendingPathComponent("project"), bundledRoot: nil, codexRoot: nil)
+
+        #expect(try registry.validate(pack.path).map(\.name) == ["foo"])
+        #expect(try registry.install(pack.path) == ["foo"])
+        #expect(throws: SkillError("Skill already installed: foo")) { _ = try registry.install(pack.path) }
+        #expect(try registry.load("foo").instructions == "Do foo.\n")
+        #expect(try registry.readFile(skill: "foo", path: "x.txt") == "hi")
+        #expect(throws: SkillError("Skill path escapes its root: ../../x")) { _ = try registry.readFile(skill: "foo", path: "../../x") }
+        #expect(try registry.remove("foo"))
+        #expect(try !registry.remove("foo"))
+    }
+
     private func writeSkill(_ folder: URL, _ text: String) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(text.utf8).write(to: folder.appendingPathComponent("SKILL.md"))
