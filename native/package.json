@@ -1,7 +1,7 @@
 {
   "name": "yeet-native",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Yeet native desktop app: its own M\u00fcn UI over an in-process gateway (no Remote server).",
   "type": "module",
   "scripts": {
