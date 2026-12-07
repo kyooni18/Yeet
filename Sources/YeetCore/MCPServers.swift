@@ -160,40 +160,48 @@ public actor MCPConnections {
     }
 
     static func open(_ server: MCPServerConfiguration) async -> Result<(MCPClient, [Tool]), Error> {
-        BrokenPipe.ignore()
         do {
-            return .success(try await withThrowingTaskGroup(of: (MCPClient, [Tool]).self) { group in
-                group.addTask {
-                    let client: MCPClient
-                    switch server.transport {
-                    case .stdio(let command, let arguments, let environment, let directory):
-                        #if os(Windows)
-                        _ = (command, arguments, environment, directory)
-                        throw MCPError("stdio MCP servers are not supported on Windows yet")
-                        #else
-                        if let directory {
-                            // The server starts in its configured directory.
-                            client = try await MCPClient.stdio("sh", ["-c", "cd \"$0\" && exec \"$@\"", directory, command] + arguments,
-                                                              environment: environment)
-                        } else {
-                            client = try await MCPClient.stdio(command, arguments, environment: environment)
-                        }
-                        #endif
-                    case .http(let url, let headers):
-                        client = try await MCPClient.http(url, headers: headers)
-                    }
-                    return (client, try await client.tools())
-                }
-                group.addTask {
-                    try await Task.sleep(for: connectTimeout)
-                    throw MCPError("MCP server \(server.name) did not answer within 20 seconds")
-                }
-                let first = try await group.next()!
-                group.cancelAll()
-                return first
-            })
+            let client = try await client(for: server)
+            do {
+                return .success((client, try await client.tools()))
+            } catch {
+                await client.close()
+                throw error
+            }
         } catch {
             return .failure(error)
+        }
+    }
+
+    /// Starts or connects one server and completes its handshake, within the connect timeout.
+    public static func client(for server: MCPServerConfiguration) async throws -> MCPClient {
+        BrokenPipe.ignore()
+        return try await withThrowingTaskGroup(of: MCPClient.self) { group in
+            group.addTask {
+                switch server.transport {
+                case .stdio(let command, let arguments, let environment, let directory):
+                    #if os(Windows)
+                    _ = (command, arguments, environment, directory)
+                    throw MCPError("stdio MCP servers are not supported on Windows yet")
+                    #else
+                    if let directory {
+                        // The server starts in its configured directory.
+                        return try await MCPClient.stdio("sh", ["-c", "cd \"$0\" && exec \"$@\"", directory, command] + arguments,
+                                                         environment: environment)
+                    }
+                    return try await MCPClient.stdio(command, arguments, environment: environment)
+                    #endif
+                case .http(let url, let headers):
+                    return try await MCPClient.http(url, headers: headers)
+                }
+            }
+            group.addTask {
+                try await Task.sleep(for: connectTimeout)
+                throw MCPError("MCP server \(server.name) did not answer within 20 seconds")
+            }
+            let first = try await group.next()!
+            group.cancelAll()
+            return first
         }
     }
 
@@ -219,7 +227,7 @@ extension Harness {
     /// Connects the MCP servers in `<config>/mcp.json` and offers their tools, replacing the MCP tools offered before. A
     /// server that fails to connect is skipped and its error kept in `mcp.statuses`.
     public func useMCPServers(configDirectory: URL) async {
-        let servers = MCPConfigStore(configDirectory: configDirectory).load()
+        let servers = await MCPAuth(configDirectory: configDirectory).authorize(MCPConfigStore(configDirectory: configDirectory).load())
         let built = await mcp.connect(servers)
         tools = tools.filter { !$0.name.hasPrefix("mcp_") } + built
         mcpToolServers = await mcp.toolServers.mapValues(\.server)

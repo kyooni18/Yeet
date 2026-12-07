@@ -113,7 +113,7 @@ public struct SkillRegistry: Sendable {
     }
 
     /// `SKILL.md`, or `skill.md` when that is the file present. A link to a file counts, as `stat` follows it.
-    private static func entrypoint(in skillRoot: URL) -> URL? {
+    static func entrypoint(in skillRoot: URL) -> URL? {
         for name in ["SKILL.md", "skill.md"] {
             let candidate = skillRoot.appendingPathComponent(name)
             var isDirectory: ObjCBool = false
