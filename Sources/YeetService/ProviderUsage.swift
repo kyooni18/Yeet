@@ -27,10 +27,13 @@ struct ProviderUsage {
             case "openai", "codex-cli": return try await codex(provider, configDirectory, session)
             case "claude": return try await claude(session)
             case "mistral": return try await mistral(configDirectory, session)
+            case "gemini-web": return try await geminiWeb(configDirectory, session)
+            case "exaone": return exaone(configDirectory)
             default: return unavailable(raw, "none", "No plan-usage adapter is available for this provider.")
             }
         } catch {
-            let source = ["openai": "codex-usage-api", "codex-cli": "codex-usage-api", "claude": "anthropic-oauth-api"][provider] ?? provider
+            let source = ["openai": "codex-usage-api", "codex-cli": "codex-usage-api", "claude": "anthropic-oauth-api",
+                          "gemini-web": "gemini-code-assist-api"][provider] ?? provider
             return unavailable(raw, source, String(describing: error))
         }
     }
@@ -131,6 +134,60 @@ struct ProviderUsage {
         return ProviderUsage(provider: "mistral", source: source, plan: plan,
                              windows: [Window(id: "vibe_monthly", label: "Vibe monthly", usedPercent: used, resetsAt: resetISO(vibe["reset_at"]))],
                              message: payg == true ? "Pay-as-you-go is enabled; usage beyond the allowance is billed." : nil)
+    }
+
+    private static func geminiWeb(_ dir: URL, _ session: URLSession) async throws -> ProviderUsage {
+        let source = "gemini-code-assist-api"
+        guard let credential = try await GeminiOAuth.validCredential(directory: dir, session: session) else {
+            return unavailable("gemini-web", source,
+                               "Gemini plan usage requires Google browser sign-in; API-key quota is not a single subscription headroom percentage.")
+        }
+        var request = URLRequest(url: URL(string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota")!, timeoutInterval: 4)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(credential.accessToken)", forHTTPHeaderField: "authorization")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: credential.projectId.map { ["project": $0] } ?? [:])
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            return unavailable("gemini-web", source, "Gemini quota endpoint returned HTTP \(status).")
+        }
+        return geminiQuota(object(try? JSONSerialization.jsonObject(with: data)))
+    }
+
+    /// Windows from a `retrieveUserQuota` payload: one per model bucket, from its remaining fraction.
+    static func geminiQuota(_ payload: [String: Any]) -> ProviderUsage {
+        var windows: [Window] = []
+        for (index, raw) in ((payload["buckets"] as? [Any]) ?? []).enumerated() {
+            let bucket = object(raw)
+            guard let remaining = percent(bucket["remainingFraction"] ?? bucket["remaining_fraction"], fraction: true) else { continue }
+            let model = (bucket["modelId"] as? String) ?? (bucket["model_id"] as? String) ?? "bucket-\(index + 1)"
+            let label = model.hasPrefix("models/") ? String(model.dropFirst(7)) : model
+            windows.append(Window(id: model, label: label, usedPercent: max(0, 100 - remaining),
+                                  resetsAt: resetISO(bucket["resetTime"] ?? bucket["reset_time"])))
+        }
+        windows.sort { ($0.remainingPercent, $0.label) < ($1.remainingPercent, $1.label) }
+        return ProviderUsage(provider: "gemini-web", source: "gemini-code-assist-api", plan: nil, windows: windows,
+                             message: windows.isEmpty ? "Gemini did not report quota buckets for this account." : nil)
+    }
+
+    /// EXAONE has no usage endpoint: its limits come from response headers seen by this process (see `ExaoneRateLimits`).
+    static func exaone(_ dir: URL, snapshot: ExaoneRateLimits.Snapshot? = ExaoneRateLimits.latest) -> ProviderUsage {
+        let source = "exaone-rate-limit-headers"
+        guard apiKey("exaone", dir, env: "EXAONE_API_KEY") != nil else {
+            return unavailable("exaone", source, "Add an EXAONE API key to view rate limits.")
+        }
+        guard let snapshot else {
+            return unavailable("exaone", source, "EXAONE reports rate limits on API responses; they appear after the first request.")
+        }
+        let labels = ["second": "Per second", "minute": "Per minute", "day": "Daily"]
+        func n(_ d: Double) -> String { d == d.rounded() ? String(Int(d)) : String(d) }
+        let windows = snapshot.windows.map { w in
+            Window(id: "exaone_\(w.window)", label: "\(labels[w.window] ?? w.window) (\(n(w.remaining))/\(n(w.limit)) requests left)",
+                   usedPercent: Int(max(0, min(100, ((w.limit - w.remaining) / w.limit * 100).rounded(.toNearestOrAwayFromZero)))),
+                   resetsAt: nil)
+        }
+        return ProviderUsage(provider: "exaone", source: source, plan: nil, windows: windows)
     }
 
     // MARK: Credentials

@@ -1,9 +1,8 @@
 import Foundation
 import YeetCore
 
-/// `yeet memory`, ported from `src/cli/memory.rs`. Local user management of the native memory store; no model is invoked.
-/// Embedding profiles, cloud probing and managed local models are not in the Swift store yet, so `probe-cloud` and
-/// `local` are refused by name and `profiles` lists none.
+/// `yeet memory`, ported from `src/cli/memory.rs`. Local user management of the native memory store, embedding
+/// profiles, explicit cloud probing and managed local models (downloaded only with `--download`).
 extension CLICommands {
     func memory(_ args: [String]) async throws -> [String] {
         if args.isEmpty || args == ["help"] || args == ["--help"] {
@@ -60,11 +59,88 @@ extension CLICommands {
             let settings = try MemorySettings(json: JSONValue(parsing: Data(text.utf8)))
             return print(try await store.updateSettings(access, settings).json)
         case ["profiles"]:
-            return print(.array([]))
-        case let a where a.first == "probe-cloud" || a.first == "local":
-            throw CLIError("'memory \(a[0])' is not ported to the Swift harness yet")
+            return print(.array(try await store.profiles().map(\.json)))
+        case let a where a.count == 4 && a[0] == "probe-cloud" && a[3] == "--allow-cloud":
+            let endpoint = try await Harness(settingsDirectory: config.directory).embeddingEndpoint(a[2])
+            let profile = try await CloudEmbeddings.probeProfile(id: a[1], model: a[2], endpoint: endpoint, session: .shared)
+            try await store.registerProfile(access, profile)
+            return print(profile.json)
+        case let a where a.first == "local":
+            return try await localModel(Array(a.dropFirst()), store: store, access: access, print: print)
         default:
             throw CLIError("invalid memory command; use `yeet memory help`")
+        }
+    }
+
+    private func localModel(_ a: [String], store: MemoryStore, access: MemoryAccess,
+                            print: (JSONValue) -> [String]) async throws -> [String] {
+        let models = ManagedModels(root: config.directory.appendingPathComponent("memory-models", isDirectory: true))
+        switch a {
+        case ["catalog"]:
+            return print(.array(LocalModelManifest.catalog.map(\.json)))
+        case let a where a.count == 2 && a[0] == "status":
+            return print(try models.status(a[1]).json)
+        case let a where a.count == 3 && a[0] == "install" && a[2] == "--download":
+            var last: [String: UInt64] = [:]
+            let status = try await models.install(a[1]) { name, done, total in
+                if done == total || done >= (last[name] ?? 0) + 4 * 1024 * 1024 {
+                    last[name] = done
+                    FileHandle.standardError.write(Data("\(name): \(done)/\(total) bytes\n".utf8))
+                }
+            }
+            return print(status.json)
+        case let a where a.count == 3 && a[0] == "remove" && a[2] == "--confirm":
+            try models.remove(a[1])
+            return print(try models.status(a[1]).json)
+        case let a where a.count == 3 && a[0] == "validate":
+            let embedder = try LocalEmbedder(models: models, modelId: a[1], profileId: a[2])
+            let v = try embedder.embed(["A puppy plays with a dog.", "A dog and puppy are playing.",
+                                        "Database transaction durability."])
+            let dot = { (x: [Float], y: [Float]) in zip(x, y).reduce(0.0) { $0 + Double($1.0) * Double($1.1) } }
+            let related = dot(v[0], v[1]), unrelated = dot(v[0], v[2])
+            guard related > unrelated else { throw CLIError("local model retrieval fixture failed") }
+            try await store.registerProfile(access, embedder.profile)
+            return print(.object([
+                JSONMember("state", .string("ready")), JSONMember("profile", embedder.profile.json),
+                JSONMember("relatedSimilarity", .double(related)), JSONMember("unrelatedSimilarity", .double(unrelated)),
+            ]))
+        case let a where a.count == 3 && a[0] == "index":
+            let embedder = try LocalEmbedder(models: models, modelId: a[1], profileId: a[2])
+            try await store.registerProfile(access, embedder.profile)
+            var indexed = 0
+            var blocked: [JSONValue] = []
+            var cursor: String?
+            repeat {
+                let page = try await store.list(access, MemoryFilter(after: cursor, limit: 100))
+                for record in page.records {
+                    do {
+                        let chunks = try embedder.chunks(record.text)
+                        var leaves: [EmbeddedLeaf] = []
+                        for start in stride(from: 0, to: chunks.count, by: 64) {
+                            let batch = Array(chunks[start..<min(start + 64, chunks.count)])
+                            let vectors = try embedder.embed(batch.map(\.text))
+                            leaves += zip(batch, vectors).map { EmbeddedLeaf(start: $0.start, end: $0.end, text: $0.text, vector: $1) }
+                        }
+                        try await store.putVectors(access, id: record.id, revision: record.revision,
+                                                   profile: embedder.profile, leaves: leaves)
+                        indexed += 1
+                    } catch {
+                        blocked.append(.string(record.id))
+                    }
+                }
+                cursor = page.nextCursor
+            } while cursor != nil
+            return print(.object([
+                JSONMember("indexed", .integer(Int64(indexed))), JSONMember("blocked", .array(blocked)),
+                JSONMember("note", .string("Complete model-aware leaf coverage; no text is silently truncated.")),
+            ]))
+        case let a where a.count == 4 && a[0] == "recall":
+            let embedder = try LocalEmbedder(models: models, modelId: a[1], profileId: a[2])
+            let vector = try embedder.embed([a[3]])[0]
+            let hits = try await store.recall(access, query: a[3], semantic: (embedder.profile, vector), limit: 10)
+            return print(.array(hits.map(\.json)))
+        default:
+            throw CLIError("invalid local model command; use `yeet memory help`")
         }
     }
 

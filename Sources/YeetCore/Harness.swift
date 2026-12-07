@@ -295,6 +295,38 @@ public actor Harness {
         }
     }
 
+    /// The embeddings endpoint for `"provider/model"`, behind the same credential a chat call would use. Providers whose
+    /// sign-in has no public embeddings API (Codex, Claude, Anthropic) are refused, as in the TypeScript runtime.
+    public func embeddingEndpoint(_ model: String) throws -> EmbeddingEndpoint {
+        guard let slash = model.firstIndex(of: "/"), slash != model.startIndex, model.index(after: slash) != model.endIndex
+        else { throw HarnessError.badModel(model) }
+        let id = String(model[..<slash]).trimmingCharacters(in: .whitespaces)
+        switch id {
+        case "gemini":
+            guard let k = key(id) else { throw HarnessError.missingKey(id) }
+            return EmbeddingEndpoint(baseURL: "https://generativelanguage.googleapis.com/v1beta",
+                                     headers: ["x-goog-api-key": k], format: .gemini)
+        case "gemini-web":
+            throw MemoryError.invalid("Gemini Code Assist OAuth does not expose the public embedding endpoint")
+        case "openai":
+            guard let k = key(id) else { throw HarnessError.missingKey(id) }
+            return EmbeddingEndpoint(baseURL: "https://api.openai.com/v1", headers: ["authorization": "Bearer \(k)"], format: .openai)
+        case "openrouter":
+            guard let k = key(id) else { throw HarnessError.missingKey(id) }
+            return EmbeddingEndpoint(baseURL: "https://openrouter.ai/api/v1", headers: ["authorization": "Bearer \(k)"], format: .openai)
+        case "anthropic", "claude-api", "claude", "codex-cli", "codex":
+            throw MemoryError.invalid("Provider \(id) does not support embeddings")
+        default:
+            guard let c = settings.providers[id] else { throw HarnessError.unknownProvider(id) }
+            let k = key(id)
+            if c.requireApiKey == true && k == nil { throw HarnessError.missingKey(id) }
+            var headers = c.headers ?? [:]
+            if let k { headers["authorization"] = "Bearer \(k)" }
+            return EmbeddingEndpoint(baseURL: c.baseUrl.hasSuffix("/") ? String(c.baseUrl.dropLast()) : c.baseUrl,
+                                     headers: headers, format: .openai)
+        }
+    }
+
     /// Providers that stay out of the model picker. `anthropic` is an alias of `claude-api`: both reach the same endpoint
     /// with the same key and list the same models, so only `claude-api` is offered. `resolve` still accepts `anthropic/…`,
     /// so saved sessions that name it keep running.

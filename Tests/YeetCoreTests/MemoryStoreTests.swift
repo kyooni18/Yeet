@@ -43,6 +43,32 @@ struct MemoryStoreTests {
         }
     }
 
+    @Test func embeddingProfilesAreImmutableAndVectorsCoverTheWholeRecord() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try MemoryStore(directory: root)
+        let manager = try MemoryAccess.localManagement(workspaceId: "ws")
+        let profile = EmbeddingProfile(id: "p", execution: .managedLocal, model: "m", source: "m@r", resolvedModel: "r",
+                                       dimensions: 2, preprocessingRevision: "v1")
+        // The fingerprint is persisted with every vector, so its encoding must not drift.
+        #expect(try profile.fingerprint() == profile.fingerprint())
+        try await store.registerProfile(manager, profile)
+        var changed = profile
+        changed.dimensions = 3
+        await #expect(throws: (any Error).self) { try await store.registerProfile(manager, changed) }
+
+        let record = try await store.save(manager, Self.explicit("alpha beta"))
+        // A leaf set that leaves a suffix uncovered is refused instead of silently indexing part of the text.
+        await #expect(throws: (any Error).self) {
+            try await store.putVectors(manager, id: record.id, revision: record.revision, profile: profile,
+                                       leaves: [EmbeddedLeaf(start: 0, end: 5, text: "alpha", vector: [1, 0])])
+        }
+        try await store.putVectors(manager, id: record.id, revision: record.revision, profile: profile,
+                                   leaves: [EmbeddedLeaf(start: 0, end: 10, text: "alpha beta", vector: [1, 0])])
+        let hits = try await store.recall(manager, query: "zzz", semantic: (profile, [1, 0]), limit: 5)
+        #expect(hits.map(\.record.id) == [record.id])
+    }
+
     @Test func deletedSourceNeverReturns() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

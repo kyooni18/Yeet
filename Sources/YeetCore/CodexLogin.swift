@@ -76,7 +76,7 @@ public enum CodexLogin {
         return removed
     }
 
-    private static func updateCredentials(directory: URL, _ change: (inout [String: [String: Any]]) -> Void) throws {
+    static func updateCredentials(directory: URL, _ change: (inout [String: [String: Any]]) -> Void) throws {
         try PrivateFiles.prepareDirectory(directory)
         let url = directory.appendingPathComponent("credentials.json")
         var root = (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }

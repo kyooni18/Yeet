@@ -198,8 +198,6 @@ public enum MemoryError: Error, Equatable, CustomStringConvertible {
     case queryTooLarge
     case emptySearchQuery
     case protectedCaptureUnavailable
-    /// Embedding profiles are not ported yet. Settings that name one are refused, not guessed at.
-    case embeddingProfilesUnsupported
     case newerDatabase
     case captureCapacity
     case workspaceIdentityRequired
@@ -222,7 +220,6 @@ public enum MemoryError: Error, Equatable, CustomStringConvertible {
         case .emptySearchQuery: return "empty_search_query"
         case .protectedCaptureUnavailable:
             return "protected_capture_unavailable: local-only capture requires guarded local execution"
-        case .embeddingProfilesUnsupported: return "embedding profiles are not supported by this build"
         case .newerDatabase: return "memory database requires a newer Yeet version"
         case .captureCapacity: return "session_capture_capacity"
         case .workspaceIdentityRequired: return "workspace identity is required"
