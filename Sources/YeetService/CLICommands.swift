@@ -25,7 +25,7 @@ public struct CLICommands {
 
     /// Subcommands `src/cli.rs` dispatches that are not ported yet. They are refused by name, not as unknown.
     private static let unportedCommands: Set<String> = [
-        "mcpserver", "search", "sandbox",
+        "mcpserver", "search",
     ]
 
     public let config: ConfigStore
@@ -326,6 +326,7 @@ public struct CLICommands {
             return try await memory(rest)
         case "mcp":
             return try await mcp(rest)
+        case "sandbox": return try sandbox(rest)
         case "install": return try install(rest, uninstall: false)
         case "uninstall": return try install(rest, uninstall: true)
         case "auth":
@@ -364,26 +365,6 @@ public struct CLICommands {
             }
         }
         report = Self.withSessionFields(report, session)
-        return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
-    }
-
-    /// `yeet memory`: prints the usage for no arguments, `help` or `--help`. `reconcile` retries the eligible committed runs
-    /// of this workspace's sessions into the memory store and prints how many were captured. It never backfills history from
-    /// before whole-session capture was enabled. The other `memory` subcommands are not ported yet.
-    private func memory(_ args: [String]) async throws -> [String] {
-        if args.isEmpty || args == ["help"] || args == ["--help"] {
-            return MemoryHelp.text.components(separatedBy: "\n")
-        }
-        guard args == ["reconcile"] else {
-            throw CLIError("Usage: yeet memory reconcile (other memory subcommands are not ported yet)")
-        }
-        let sessions = SessionStore(configDirectory: config.directory)
-        let store = try MemoryStore(directory: config.directory.appendingPathComponent("memory", isDirectory: true))
-        let captured = try await store.reconcileWorkspace(sessions: sessions, workspace: workspace)
-        let report = JSONValue.object([
-            JSONMember("captured", .integer(Int64(captured))),
-            JSONMember("historicalBackfill", .bool(false)),
-        ])
         return String(decoding: report.prettyData(), as: UTF8.self).components(separatedBy: "\n")
     }
 

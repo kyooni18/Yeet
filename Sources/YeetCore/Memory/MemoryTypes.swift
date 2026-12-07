@@ -382,7 +382,7 @@ extension MemoryRecord {
             indexingStatus: try fields.string("indexingStatus"))
     }
 
-    var json: JSONValue {
+    public var json: JSONValue {
         .object([
             JSONMember("id", .string(id)),
             JSONMember("revision", .unsignedInteger(revision)),
@@ -422,7 +422,7 @@ extension MemoryKindSettings {
 }
 
 extension MemorySettings {
-    init(json value: JSONValue) throws {
+    public init(json value: JSONValue) throws {
         let fields = try MemoryFields(value, "memory settings")
         try fields.rejectUnknown(["revision", "explicit", "wholeSession"])
         self.init(
@@ -431,7 +431,7 @@ extension MemorySettings {
             wholeSession: try MemoryKindSettings(json: fields.value("wholeSession")))
     }
 
-    var json: JSONValue {
+    public var json: JSONValue {
         .object([
             JSONMember("revision", .unsignedInteger(revision)),
             JSONMember("explicit", explicit.json),
