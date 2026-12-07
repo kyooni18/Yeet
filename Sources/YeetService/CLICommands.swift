@@ -27,7 +27,7 @@ public struct CLICommands {
     private static let unportedCommands: Set<String> = [
         "doctor", "update", "run", "agent",
         "usage",
-        "mcpserver", "search", "sandbox",
+        "mcpserver", "sandbox",
     ]
 
     public let config: ConfigStore
@@ -245,7 +245,7 @@ public struct CLICommands {
 
     /// `yeet install|uninstall [targets]` and `yeet install status`, as Rust's install.rs. Only `binary` and `remote` are
     /// ported; the others name the command that replaces them.
-    func install(_ arguments: [String], uninstall: Bool) throws -> [String] {
+    func install(_ arguments: [String], uninstall: Bool) async throws -> [String] {
         let env = ProcessInfo.processInfo.environment
         let prefix = URL(fileURLWithPath: env["YEET_PREFIX"] ?? env["PREFIX"]
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local").path)
@@ -296,7 +296,9 @@ public struct CLICommands {
                 lines.append("The Swift harness needs no separate runtime")
             case "remote":
                 lines.append("Yeet Remote ships in the yeet binary; run `yeet remote` to start it")
-            case "web", "web-search", "search", "mcp", "computer-use":
+            case "web", "web-search", "search":
+                lines += try await search([uninstall ? "remove" : "install", "all"])
+            case "mcp", "computer-use":
                 lines.append("'\(t)' is not ported to the Swift harness yet; skipped")
             default: break
             }
@@ -326,8 +328,9 @@ public struct CLICommands {
             return try await memory(rest)
         case "mcp":
             return try await mcp(rest)
-        case "install": return try install(rest, uninstall: false)
-        case "uninstall": return try install(rest, uninstall: true)
+        case "install": return try await install(rest, uninstall: false)
+        case "uninstall": return try await install(rest, uninstall: true)
+        case "search": return try await search(rest)
         case "auth":
             return try await auth(rest)
         case let command where Self.unportedCommands.contains(command):
