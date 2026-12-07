@@ -202,9 +202,9 @@ public struct CLICommands {
         var targets: [String] = []
         for word in arguments {
             switch word {
-            case "all": targets += uninstall ? ["computer-use", "mcp", "web", "runtime", "binary"]
-                                             : ["binary", "runtime", "web", "mcp", "computer-use"]
-            case "binary", "runtime", "web", "web-search", "search", "mcp", "remote", "computer-use": targets.append(word)
+            case "all": targets += uninstall ? ["computer-use", "web", "runtime", "binary"]
+                                             : ["binary", "runtime", "web", "computer-use"]
+            case "binary", "runtime", "web", "web-search", "search", "remote", "computer-use": targets.append(word)
             default:
                 throw CLIError("unknown component '\(word)'; expected binary, runtime, web, mcp, remote, computer-use, or all")
             }
@@ -241,8 +241,6 @@ public struct CLICommands {
                 lines.append(uninstall ? try uninstallComputerUse() : try installComputerUse())
             case "web", "web-search", "search":
                 lines += try await search([uninstall ? "remove" : "install", "all"])
-            case "mcp":
-                lines += try uninstall ? mcpServerStop([]) : mcpServerStart([])
             default: break
             }
         }
@@ -272,7 +270,6 @@ public struct CLICommands {
         case "mcp":
             return try await mcp(rest)
         case "sandbox": return try sandbox(rest)
-        case "mcpserver": return try await mcpserver(rest)
         case "install": return try await install(rest, uninstall: false)
         case "uninstall": return try await install(rest, uninstall: true)
         case "search": return try await search(rest)

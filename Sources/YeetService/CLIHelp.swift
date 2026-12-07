@@ -12,8 +12,8 @@ Usage:
   yeet remote auth key generate|set|clear
   yeet remote auth passkey add|clear
   yeet doctor
-  yeet install [binary|runtime|web|mcp|remote|computer-use|all]...
-  yeet uninstall [binary|runtime|web|mcp|remote|computer-use|all]...
+  yeet install [binary|runtime|web|remote|computer-use|all]...
+  yeet uninstall [binary|runtime|web|remote|computer-use|all]...
   yeet install status
   yeet update [check]
   yeet model get
@@ -59,18 +59,6 @@ Usage:
   yeet mcp resource server uri
   yeet mcp prompts [server]
   yeet mcp prompt server name [json-string-arguments]
-  yeet mcpserver start [--port PORT] [--bind HOST] [--workspace PATH] [--restrict-workspace|--no-restrict-workspace] [--public-url URL] [--auth key|oauth|none]
-  yeet mcpserver status [--port PORT]
-  yeet mcpserver stop [--port PORT]
-  yeet mcpserver restart [--port PORT] [...]
-  yeet mcpserver attach [--port PORT] stdio NAME COMMAND [ARGS...]
-  yeet mcpserver attach [--port PORT] http NAME URL [--header Name=Value]...
-  yeet mcpserver detach [--port PORT] NAME
-  yeet mcpserver attachments [--port PORT]
-  yeet mcpserver import [--port PORT] FILE
-  yeet mcpserver external [--port PORT]
-  yeet mcpserver auth [status|mode|key] ...
-  yeet mcpserver stdio [WORKSPACE|--workspace PATH] [--restrict-workspace]
   yeet sandbox [show|path|reset|scratch|workspace|network|env|secret|limits] ...
   yeet search [backend [builtin|mcp [SERVER]]|install [all|native|searxng|agent-reach]|status|test|path|remove [all|searxng|agent-reach]]
 
