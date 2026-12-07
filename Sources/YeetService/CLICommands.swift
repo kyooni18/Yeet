@@ -478,35 +478,18 @@ public struct CLICommands {
     /// read or change skill files still run in the sidecar, so they are refused by name.
     private func skill(_ args: [String]) throws -> [String] {
         let sub = args.first ?? "list"
-        let registry = SkillRegistry.fromEnvironment(configDirectory: config.directory, projectRoot: workspace)
-        func lines(_ text: String) -> [String] { text.components(separatedBy: "\n") }
-        do {
-            switch sub {
-            case "list":
+        switch sub {
+        case "list":
+            let registry = SkillRegistry.fromEnvironment(configDirectory: config.directory, projectRoot: workspace)
+            do {
                 return try registry.list().map { "\($0.name)\t\($0.description)" }
-            case "show":
-                guard args.count > 1 else { throw CLIError("Usage: yeet skill show name") }
-                return lines(try registry.load(args[1]).instructions)
-            case "read":
-                guard args.count > 2 else { throw CLIError("Usage: yeet skill read name path") }
-                return lines(try registry.readFile(skill: args[1], path: args[2]))
-            case "validate":
-                guard args.count > 1 else { throw CLIError("Usage: yeet skill validate path") }
-                return try SkillRegistry.validate(source: URL(fileURLWithPath: args[1], relativeTo: workspace).absoluteURL)
-                    .map { "\($0.name)\t\($0.description)" }
-            case "install":
-                guard args.count > 1 else { throw CLIError("Usage: yeet skill install path|git-url|zip") }
-                let source = args[1].contains("://") || args[1].hasPrefix("git@") || args[1].hasPrefix("/")
-                    ? args[1] : workspace.appendingPathComponent(args[1]).path
-                return try registry.install(source: source).map { "installed\t\($0)" }
-            case "remove", "uninstall":
-                guard args.count > 1 else { throw CLIError("Usage: yeet skill remove name") }
-                return [try registry.remove(args[1]) ? "removed" : "not found"]
-            default:
-                throw CLIError("Usage: yeet skill [list|show|read|validate|install|remove] ...")
+            } catch let error as SkillError {
+                throw CLIError("Error: \(error.description)")
             }
-        } catch let error as SkillError {
-            throw CLIError("Error: \(error.description)")
+        case "show", "read", "validate", "install", "remove", "uninstall":
+            throw CLIError("'skill \(sub)' is not ported to the Swift harness yet")
+        default:
+            throw CLIError("Usage: yeet skill [list|show|read|validate|install|remove] ...")
         }
     }
 

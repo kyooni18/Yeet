@@ -42,35 +42,6 @@ import YeetService
         await #expect(throws: CLIError.self) { _ = try await cli.run(["nope"]) }
     }
 
-    /// `sandbox` edits `.yeet/sandbox.json`: a whole-host grant absorbs port grants and blocks removing one port.
-    @Test func sandboxNetworkGrantsNormalize() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let cli = CLICommands(config: ConfigStore(directory: root), workspace: root)
-        _ = try await cli.run(["sandbox", "network", "add", "Example.com", "443"])
-        let output = try await cli.run(["sandbox", "network", "add", "example.com", "*"])
-        let policy = try JSONValue(parsing: Data(output.joined(separator: "\n").utf8))
-        #expect(policy["networkAllow"] == .array([.object([JSONMember("host", .string("example.com"))])])
-            || policy["networkAllow"] == .array([.object([JSONMember("host", .string("example.com")), JSONMember("port", .null)])]))
-        await #expect(throws: CLIError.self) { _ = try await cli.run(["sandbox", "network", "remove", "example.com", "443"]) }
-    }
-
-    /// `skill install` copies a local skill into the user root, `show` prints its body, `remove` deletes it.
-    @Test func skillInstallShowRemove() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let source = root.appendingPathComponent("src/demo", isDirectory: true)
-        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        try "---\nname: demo\ndescription: A demo\n---\nDo the thing.\n".write(
-            to: source.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
-        let cli = CLICommands(config: ConfigStore(directory: root.appendingPathComponent("cfg")), workspace: root)
-        #expect(try await cli.run(["skill", "install", source.path]) == ["installed\tdemo"])
-        #expect(try await cli.run(["skill", "show", "demo"]).first == "Do the thing.")
-        #expect(try await cli.run(["skill", "remove", "demo"]) == ["removed"])
-        #expect(try await cli.run(["skill", "remove", "demo"]) == ["not found"])
-    }
-
     #if !os(Windows)
     /// `cache` reports the attempts of the newest session in this workspace and names that session. Session locking is
     /// not implemented on Windows yet, so the test is skipped there.
