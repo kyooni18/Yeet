@@ -105,7 +105,20 @@ func stdinLines() -> AsyncStream<String> {
 public enum YeetKill {
     public static func run(_ arguments: [String]) -> [String] {
         #if os(Windows)
-        return ["yeet kill is not supported on Windows yet."]
+        // taskkill /F ends them at once (no SIGTERM for console programs). No /T: this process may be a descendant of
+        // a target, such as a shell job of a running TUI.
+        let me = pid_t(ProcessInfo.processInfo.processIdentifier)
+        let targets = processes().filter { $0.pid != me }
+        guard !targets.isEmpty else { return ["No other yeet processes are running."] }
+        var lines = targets.map { "\($0.pid)  \($0.command)" }
+        if arguments.contains("--dry-run") { return ["Would stop:"] + lines }
+        let task = HostCommand.process("taskkill.exe", ["/F"] + targets.flatMap { ["/PID", String($0.pid)] })
+        task.standardOutput = FileHandle.nullDevice; task.standardError = FileHandle.nullDevice
+        try? task.run(); task.waitUntilExit()
+        let alive = Set(processes().map(\.pid))
+        let stopped = targets.filter { !alive.contains($0.pid) }.count
+        lines.insert("Stopped \(stopped) of \(targets.count) yeet process\(targets.count == 1 ? "" : "es"):", at: 0)
+        return lines
         #else
         let me = getpid()
         let targets = processes().filter { $0.pid != me }
@@ -121,7 +134,30 @@ public enum YeetKill {
         #endif
     }
 
-    #if !os(Windows)
+    /// Parses `tasklist /FO CSV /NH` rows (`"yeet.exe","1234","Console","1","12,345 K"`), skipping other lines such as
+    /// the `INFO: No tasks...` notice.
+    static func parseTasklist(_ text: String) -> [(pid: pid_t, command: String)] {
+        text.split(whereSeparator: \.isNewline).compactMap { line in
+            let row = line.trimmingCharacters(in: .whitespaces)
+            guard row.count >= 2, row.hasPrefix("\""), row.hasSuffix("\"") else { return nil }
+            let fields = row.dropFirst().dropLast().components(separatedBy: "\",\"")
+            guard fields.count >= 2, fields[0].lowercased() == "yeet.exe", let pid = pid_t(fields[1]) else { return nil }
+            return (pid, fields[0])
+        }
+    }
+
+    #if os(Windows)
+    static func processes() -> [(pid: pid_t, command: String)] {
+        let process = HostCommand.process("tasklist.exe", ["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq yeet.exe"])
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return [] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return parseTasklist(String(decoding: data, as: UTF8.self))
+    }
+    #else
     /// Processes whose executable is named `yeet`.
     static func processes() -> [(pid: pid_t, command: String)] {
         let process = Process()
