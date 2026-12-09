@@ -99,12 +99,15 @@ extension ShellJobs {
         Thread.detachNewThread { [weak self] in
             process.waitUntilExit()
             let pid = process.processIdentifier
-            job.lock.withLock { job.exit = process.terminationStatus; job.signaled = process.terminationReason == .uncaughtSignal }
             // Descendants that still hold the pipes would block the readers; end the tree first, as POSIX does with killpg.
             Self.taskkill(pid)
             readers.wait()
-            if let f = try? String(contentsOf: job.scratch.appendingPathComponent("cwd"), encoding: .utf8), !f.isEmpty {
-                job.lock.withLock { job.cwdEnd = URL(fileURLWithPath: f.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            let f = try? String(contentsOf: job.scratch.appendingPathComponent("cwd"), encoding: .utf8)
+            // `exit` marks the job finished, so set it only once cwdEnd is known: taskkill takes long enough that a
+            // waiter would otherwise apply the cwd before it is read and keep the old directory.
+            job.lock.withLock {
+                if let f, !f.isEmpty { job.cwdEnd = URL(fileURLWithPath: f.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                job.exit = process.terminationStatus; job.signaled = process.terminationReason == .uncaughtSignal
             }
             try? FileManager.default.removeItem(at: job.scratch)
             job.lock.withLock { job.finished = Date() }
