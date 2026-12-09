@@ -108,8 +108,10 @@ jobs:
         include:
           - os: windows-latest
             label: windows-x64
+            arch: amd64
           - os: windows-11-arm
             label: windows-arm64
+            arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -117,6 +119,7 @@ jobs:
         with:
           branch: swift-6.4.2-release
           tag: 6.4.2-RELEASE
+          build_arch: ${{ matrix.arch }}
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
