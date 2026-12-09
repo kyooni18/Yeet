@@ -12,9 +12,6 @@ if (!swiftVersion) throw new Error("Unable to read CLICommands.version from Sour
 const versions = new Map([
   ["Sources/YeetService/CLICommands.swift", swiftVersion],
   ["web/package.json", JSON.parse(read("web/package.json")).version],
-  ["native/package.json", JSON.parse(read("native/package.json")).version],
-  ["native/src-tauri/tauri.conf.json", JSON.parse(read("native/src-tauri/tauri.conf.json")).version],
-  ["native/src-tauri/Cargo.toml", /^version\s*=\s*"([^"]+)"/m.exec(read("native/src-tauri/Cargo.toml"))?.[1]],
 ]);
 
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
