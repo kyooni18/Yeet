@@ -7,6 +7,9 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if os(Windows)
+import WinSDK
+#endif
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -219,13 +222,54 @@ public struct MCPAuth: Sendable {
 }
 
 #if os(Windows)
-/// MCP OAuth login needs a loopback socket listener, which is not implemented on Windows yet.
+/// A one-shot HTTP listener on `127.0.0.1` for the OAuth redirect, over Winsock.
 final class LoopbackListener: @unchecked Sendable {
-    let port = 0
+    private let listener: WinsockListener
+    var port: Int { listener.port }
     let state: String
-    init(state: String) throws { self.state = state; throw MCPError("MCP login is not supported on Windows yet") }
-    func close() {}
-    func waitForCode(timeout: TimeInterval) async throws -> String { throw MCPError("MCP login is not supported on Windows yet") }
+
+    init(state: String) throws {
+        self.state = state
+        guard let listener = WinsockListener.open(port: 0, backlog: 4) else { throw MCPError("Could not open the OAuth callback listener") }
+        self.listener = listener
+    }
+
+    func close() { listener.close() }
+
+    /// Accepts connections until one carries the code for this state, or the timeout passes.
+    func waitForCode(timeout: TimeInterval) async throws -> String {
+        let listener = listener, state = state
+        return try await withCheckedThrowingContinuation { continuation in
+            let deadline = Date().addingTimeInterval(timeout)
+            Thread.detachNewThread {
+                while true {
+                    let remaining = deadline.timeIntervalSinceNow
+                    guard remaining > 0 else { return continuation.resume(throwing: MCPError("MCP login timed out")) }
+                    let client: SOCKET
+                    switch listener.accept(waitingAtMost: remaining) {
+                    case .timedOut: continue
+                    case .closed: return continuation.resume(throwing: MCPError("MCP login closed"))
+                    case .client(let accepted): client = accepted
+                    }
+                    let request = WinsockListener.receive(client, maxBody: 0)
+                    guard let request, let line = WinsockListener.target(of: request.head), line.method == "GET",
+                          let components = URLComponents(string: "http://127.0.0.1" + line.target), components.path == "/callback",
+                          components.queryItems?.first(where: { $0.name == "state" })?.value == state else {
+                        WinsockListener.reply(client, status: "400 Bad Request", body: "Invalid OAuth callback")
+                        continue
+                    }
+                    let items = components.queryItems ?? []
+                    guard let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty,
+                          !items.contains(where: { $0.name == "error" }) else {
+                        WinsockListener.reply(client, status: "400 Bad Request", body: "Authorization denied")
+                        return continuation.resume(throwing: MCPError("MCP authorization denied"))
+                    }
+                    WinsockListener.reply(client, status: "200 OK", body: "Signed in to Yeet. You can close this window.")
+                    return continuation.resume(returning: code)
+                }
+            }
+        }
+    }
 }
 #else
 /// A one-shot HTTP listener on `127.0.0.1` for the OAuth redirect.

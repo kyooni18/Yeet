@@ -174,6 +174,10 @@ public enum CodexLogin {
     static func openSystemBrowser(_ url: URL) {
         #if os(macOS)
         let candidates = [("/usr/bin/open", [url.absoluteString])]
+        #elseif os(Windows)
+        // rundll32 hands the URL to the default browser without cmd.exe, whose `start` would reparse `&` in the query.
+        let system = (ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows") + "\\System32\\rundll32.exe"
+        let candidates = [(system, ["url.dll,FileProtocolHandler", url.absoluteString])]
         #else
         let candidates = [("/usr/bin/env", ["xdg-open", url.absoluteString]), ("/usr/bin/env", ["gio", "open", url.absoluteString])]
         #endif
@@ -295,15 +299,43 @@ private func sysClose(_ fd: Int32) -> Int32 {
     #endif
 }
 #else
-/// The OAuth loopback listener uses POSIX sockets; Windows sign-in is not supported yet.
+/// The OAuth redirect listener on Windows, over Winsock.
 final class Loopback: @unchecked Sendable {
-    let port = 0
+    private let listener: WinsockListener
+    var port: Int { listener.port }
+
+    private init(_ listener: WinsockListener) { self.listener = listener }
+
     static func listen(preferred: Int, fallback: Int) throws -> Loopback {
-        throw CodexCLIError("ChatGPT sign-in is not supported on Windows yet")
+        guard let listener = WinsockListener.open(port: preferred) ?? WinsockListener.open(port: fallback) else {
+            throw CodexCLIError("Port \(preferred) on 127.0.0.1 is busy; the OAuth callback cannot listen there")
+        }
+        return Loopback(listener)
     }
+
+    /// Accepts connections until one requests `path`, answers it, and returns its URL.
     func waitForCallback(path: String, timeout: TimeInterval) throws -> URL {
-        throw CodexCLIError("ChatGPT sign-in is not supported on Windows yet")
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else { throw CodexCLIError("Browser authentication timed out") }
+            switch listener.accept(waitingAtMost: left) {
+            case .timedOut: continue
+            case .closed: throw CodexCLIError("Browser authentication was cancelled")
+            case .client(let client):
+                guard let request = WinsockListener.receive(client, maxBody: 0),
+                      let target = WinsockListener.target(of: request.head)?.target else {
+                    WinsockListener.closeClient(client); continue
+                }
+                guard let url = URL(string: "http://127.0.0.1:\(port)\(target)"), url.path == path else {
+                    WinsockListener.reply(client, status: "404 Not Found", body: "Not found"); continue
+                }
+                WinsockListener.reply(client, status: "200 OK", body: "Authentication complete. You can close this window.")
+                return url
+            }
+        }
     }
-    func shutdown() {}
+
+    func shutdown() { listener.close() }
 }
 #endif
