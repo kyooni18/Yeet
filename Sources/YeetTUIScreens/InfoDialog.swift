@@ -1,7 +1,7 @@
 import Foundation
 import YeetCore
 
-/// A read-only modal that shows a titled list of lines, scrolled with the arrows. The `/help`, `/status` and `/workspace`
+/// A read-only modal that shows a titled list of lines, scrolled with the arrows. The `/help`, `/workspace` and `/provider`
 /// commands open it. It changes nothing: Esc, Enter or `q` closes it.
 public struct InfoDialog: Equatable, Sendable {
     /// What the caller does once the dialog has taken a key.

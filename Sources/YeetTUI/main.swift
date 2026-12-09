@@ -207,8 +207,10 @@ var palette: CommandPalette?
 var goalDialog: GoalDialog?
 /// The Tasks dialog `/tasks` opens.
 var tasksDialog: TasksDialog?
-/// The read-only info dialog that `/help`, `/status` and `/workspace` open. It takes the keys above the other dialogs.
+/// The read-only info dialog that `/help`, `/workspace` and `/provider` open. It takes the keys above the other dialogs.
 var info: InfoDialog?
+/// The Status window `/status` opens. It refreshes once a second while open, so it follows a live run.
+var statusDialog: StatusDialog?
 /// The searchable Model dialog opened by /model and Settings.
 var models: ModelPickerDialog?
 var modelRefresh: Task<Void, Never>?
@@ -783,8 +785,10 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     return "unknown"
 }
 
-/// The lines `/status` shows. Each value comes from the saved config or project settings, and reads as unknown when it cannot be read.
-@MainActor func statusLines() async -> [String] {
+/// The sections `/status` shows. Each value comes from the saved config, project settings or the live harness, and reads
+/// as unknown when it cannot be read.
+@MainActor func statusSections() async -> [StatusDialog.Section] {
+    typealias Row = StatusDialog.Row
     let config = ConfigStore(directory: configDirectory)
     let model = activeModel()
     let reasoningLevel = try? config.reasoningLevel()
@@ -795,27 +799,52 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     let cached = usage.cachedInputTokens
     let hitRate = usage.inputTokens > 0 ? String(format: "%.1f%%", Double(cached) * 100 / Double(usage.inputTokens)) : "n/a"
     let goal = await currentGoalMode()
-    var lines = [
-        "Model: \(model ?? "not selected")",
-        "Context: \(model.map(contextSummary(model:)) ?? "no model selected")",
-        "Tokens: input \(usage.inputTokens) · output \(usage.outputTokens) · reasoning \(usage.reasoningTokens)",
-        "Cache: read \(cached) · write \(usage.cacheWriteTokens) · hit \(hitRate)",
-        "Reasoning mode: \(reasoningLevel ?? "auto")",
-        "Goal: \(goal.rawValue.uppercased())",
-        "Permission: \(policy.map { $0.preset?.rawValue ?? "custom" } ?? "unknown")",
-        "Capabilities: \(disabled.count) turned off for this project",
-        "Workspace: \(shownWorkspace.path)",
-        "Runtime: \(runner.isBusy ? "executing" : "idle")",
-        "Permission request: \(harness.permissions.pending == nil ? "none" : "waiting for an answer")",
+
+    var modelRows = [
+        Row("Model", model ?? "not selected", tone: model == nil ? .warning : .plain),
+        Row("Context", model.map(contextSummary(model:)) ?? "no model selected", tone: model == nil ? .muted : .plain),
+        Row("Reasoning", reasoningLevel ?? "auto"),
     ]
-    if let cost { lines.append(String(format: "Estimated cost: $%.4f", cost)) }
-    if usage.requests > 0 { lines.append("Provider calls: \(usage.requests)") }
-    if let id = session?.sessionID { lines.append("Session: \(id)") }
-    if let provider = model?.split(separator: "/").first.map(String.init) {
-        let auth = CLICommands(config: config).authStatuses().first { $0.provider == provider }
-        if let auth { lines.append("Auth: \(provider) \(auth.authenticated ? "authenticated" : "not authenticated") via \(auth.method)") }
+    if let provider = model?.split(separator: "/").first.map(String.init),
+       let auth = CLICommands(config: config).authStatuses().first(where: { $0.provider == provider }) {
+        modelRows.append(Row(
+            "Auth", "\(provider) \(auth.authenticated ? "authenticated" : "not authenticated") via \(auth.method)",
+            tone: auth.authenticated ? .good : .bad))
     }
-    return lines
+
+    let pending = harness.permissions.pending != nil
+    var sessionRows = [
+        Row("Session", session?.sessionID ?? "none yet", tone: session == nil ? .muted : .plain),
+        Row("Runtime", runner.isBusy ? "executing" : "idle", tone: runner.isBusy ? .warning : .good),
+        Row("Permission ask", pending ? "waiting for an answer" : "none", tone: pending ? .warning : .muted),
+        Row("Goal", goal.rawValue.uppercased()),
+    ]
+    if let title = session?.title, !title.isEmpty {
+        sessionRows.insert(Row("Title", title), at: 1)
+    }
+
+    var usageRows = [
+        Row("Input", "\(usage.inputTokens) tokens"),
+        Row("Output", "\(usage.outputTokens) tokens"),
+        Row("Reasoning", "\(usage.reasoningTokens) tokens"),
+        Row("Cache", "read \(cached) · write \(usage.cacheWriteTokens) · hit \(hitRate)"),
+        Row("Provider calls", "\(usage.requests)"),
+    ]
+    if let cost { usageRows.append(Row("Estimated cost", String(format: "$%.4f", cost))) }
+
+    let workspaceRows = [
+        Row("Folder", shownWorkspace.path),
+        Row("Permission", policy.map { $0.preset?.rawValue ?? "custom" } ?? "unknown", tone: policy == nil ? .warning : .plain),
+        Row("Capabilities", disabled.isEmpty ? "all on" : "\(disabled.count) turned off for this project",
+            tone: disabled.isEmpty ? .good : .warning),
+    ]
+
+    return [
+        .init("Session", sessionRows),
+        .init("Model", modelRows),
+        .init("Usage", usageRows),
+        .init("Workspace", workspaceRows),
+    ]
 }
 
 /// Runs `/context [LENGTH|auto]` and returns the notice. With no argument it shows the window, `auto` clears the override,
@@ -951,7 +980,7 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     case "/help":
         info = InfoDialog(title: "Keys and commands", lines: KeyReference.helpLines)
     case "/status":
-        info = InfoDialog(title: "Status", lines: await statusLines())
+        statusDialog = StatusDialog(sections: await statusSections())
     case "/workspace":
         let words = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
         let path = words.count > 1 ? words[1].trimmingCharacters(in: .whitespaces) : ""
@@ -1292,6 +1321,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     goalDialog?.draw(into: &canvas)
     tasksDialog?.draw(into: &canvas)
     info?.draw(into: &canvas)
+    statusDialog?.draw(into: &canvas)
     palette?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
@@ -1300,7 +1330,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     if dialogOpen() {
         caret = nil
     }
-    if let models, reasoning == nil, info == nil, permissionPrompt == nil, questionPrompt == nil {
+    if let models, reasoning == nil, info == nil, statusDialog == nil, permissionPrompt == nil, questionPrompt == nil {
         caret = models.caret(width: cols, height: rows)
     }
     shownCanvas = canvas
@@ -1316,7 +1346,7 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// Whether a dialog is drawn over the tab, which takes the keys and the cursor.
 @MainActor func dialogOpen() -> Bool {
     picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil
-        || reasoning != nil || authDialog != nil || goalDialog != nil || tasksDialog != nil || info != nil || permissionPrompt != nil
+        || reasoning != nil || authDialog != nil || goalDialog != nil || tasksDialog != nil || info != nil || statusDialog != nil || permissionPrompt != nil
         || questionPrompt != nil || stopDialog != nil || palette != nil
 }
 
@@ -1555,6 +1585,17 @@ var goalForNewSession: GoalDialog.Mode = .off
                     storedMessageCount: sessions.first { $0.id == id }?.messageCount ?? 0,
                     updatedAt: sessions.first { $0.id == id }?.updatedAt)
             }
+        }
+        return .keep
+    }
+    if var open = statusDialog {
+        guard let key = modalKey(code) else { return .keep }
+        switch open.handle(key) {
+        case .close: statusDialog = nil
+        case .refresh:
+            open.update(await statusSections())
+            statusDialog = open
+        case .keep: statusDialog = open
         }
         return .keep
     }
@@ -1867,6 +1908,7 @@ loop: for await input in terminal.inputs {
                 tasksDialog?.reload(tasks, notice: kept)
                 tasksDialog?.host = schedulerHost()
             }
+            if statusDialog != nil { statusDialog?.update(await statusSections()) }
             changed = true
         }
         // A live run spins its tool rows: about twelve frames a second, unless motion is reduced.
