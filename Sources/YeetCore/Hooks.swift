@@ -90,12 +90,22 @@ public struct HookEngine: Sendable {
     }
 
     private static func runCommand(_ command: String, cwd: String, input: Data, timeoutSeconds: Int) -> String? {
-        #if os(Windows)
-        return nil
-        #else
         let process = Process()
+        #if os(Windows)
+        // Git for Windows' bash keeps POSIX hook scripts working; PowerShell otherwise.
+        if let bash = ShellJobs.gitBash {
+            process.executableURL = URL(fileURLWithPath: bash)
+            process.arguments = ["--noprofile", "--norc", "-c", command]
+        } else if let ps = HostCommand.find("pwsh.exe") ?? HostCommand.find("powershell.exe") {
+            process.executableURL = URL(fileURLWithPath: ps)
+            process.arguments = ["-NoLogo", "-NonInteractive", "-NoProfile", "-Command", command]
+        } else {
+            return nil
+        }
+        #else
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", command]
+        #endif
         process.currentDirectoryURL = URL(fileURLWithPath: cwd)
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
@@ -133,9 +143,13 @@ public struct HookEngine: Sendable {
             Thread.sleep(forTimeInterval: 0.005)
         }
         if process.isRunning {
+            #if os(Windows)
+            ShellJobs.taskkill(process.processIdentifier)
+            #else
             process.terminate()
             Thread.sleep(forTimeInterval: 0.05)
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            #endif
             process.waitUntilExit()
             return nil
         }
@@ -143,7 +157,6 @@ public struct HookEngine: Sendable {
         _ = group.wait(timeout: .now() + .seconds(1))
         guard process.terminationStatus == 0 else { return nil }
         return String(decoding: box.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        #endif
     }
 
     private final class OutputBox: @unchecked Sendable {
