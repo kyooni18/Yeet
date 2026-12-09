@@ -144,3 +144,15 @@ struct WorkspaceCatalogStateTests {
     #expect(split.json["truncated"] == .bool(true))
 }
 
+
+/// Uploaded non-image files used to be dropped silently at submit, so the model never saw them.
+@Test func attachmentsInlineTextAndRejectUnusable() throws {
+    let png = Media(.data(Data([0x89, 0x50])), mimeType: "image/png", filename: "a.png")
+    let txt = Media(.data(Data("hello".utf8)), mimeType: "text/plain", filename: "notes.txt")
+    let result = try ClientRuntime.resolveAttachments([("1", png), ("2", txt)])
+    #expect(result.images.count == 1)
+    #expect(result.inlineText.contains("<attachment name=\"notes.txt\">\nhello\n</attachment>"))
+    #expect(throws: CommandError.self) { try ClientRuntime.resolveAttachments([("3", nil)]) }
+    let bin = Media(.data(Data([0xff, 0xfe, 0x00])), mimeType: "application/octet-stream", filename: "x.bin")
+    #expect(throws: CommandError.self) { try ClientRuntime.resolveAttachments([("4", bin)]) }
+}

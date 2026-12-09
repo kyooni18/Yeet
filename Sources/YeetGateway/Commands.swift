@@ -26,7 +26,8 @@ extension ClientRuntime {
         case "submit":
             let text = try string("text")
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CommandError("The prompt is empty") }
-            try await submit(text, images: takeAttachments(command["attachment_ids"]?.array?.compactMap(\.string) ?? []))
+            let attached = try takeAttachments(command["attachment_ids"]?.array?.compactMap(\.string) ?? [])
+            try await submit(text + attached.inlineText, images: attached.images)
         case "interrupt":
             interrupt()
         case "regenerate_last", "edit_last":
@@ -210,9 +211,25 @@ extension ClientRuntime {
         }
     }
 
-    /// Attachments the client uploaded for this prompt (images only).
-    func takeAttachments(_ ids: [String]) -> [Media] {
-        ids.compactMap { AttachmentStore.shared.take($0) }.filter(\.isImage)
+    /// Attachments the client uploaded for this prompt. Images go to the model as media; UTF-8 text files are inlined
+    /// into the prompt. Anything else, or an ID that is unknown or already used, fails the submit instead of being
+    /// dropped silently.
+    func takeAttachments(_ ids: [String]) throws -> (images: [Media], inlineText: String) {
+        try Self.resolveAttachments(ids.map { ($0, AttachmentStore.shared.take($0)) })
+    }
+
+    static func resolveAttachments(_ items: [(id: String, media: Media?)]) throws -> (images: [Media], inlineText: String) {
+        var images: [Media] = []
+        var inline = ""
+        for (id, media) in items {
+            guard let media else { throw CommandError("Attachment \(id) is no longer available; attach it again") }
+            if media.isImage { images.append(media); continue }
+            let name = media.filename ?? "attachment"
+            guard case .data(let data) = media.source, let body = String(data: data, encoding: .utf8), !body.contains("\0")
+            else { throw CommandError("\(name) can't be sent: only images and UTF-8 text files are supported") }
+            inline += "\n\n<attachment name=\"\(name)\">\n\(body)\n</attachment>"
+        }
+        return (images, inline)
     }
 
     // MARK: Capabilities
