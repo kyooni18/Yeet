@@ -1,4 +1,7 @@
 import Foundation
+#if os(Windows)
+import WinSDK
+#endif
 import GenericAI
 import YeetCore
 
@@ -140,8 +143,8 @@ extension CLICommands {
             case "--token", "--token-stdin" where sub == "login":
                 guard token == nil else { throw CLIError("Specify only one token input option") }
                 if args[index] == "--token" {
-                    guard let raw = getpass("MCP bearer token: ") else { throw CLIError("Could not read the token") }
-                    token = String(cString: raw)
+                    guard let raw = readSecret("MCP bearer token: ") else { throw CLIError("Could not read the token") }
+                    token = raw
                 } else {
                     var text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
                     while text.hasSuffix("\n") || text.hasSuffix("\r") { text.removeLast() }
@@ -249,4 +252,23 @@ extension CLICommands {
             return value.jsonString
         }
     }
+}
+
+/// Reads a line from the terminal without echoing it: `getpass` on POSIX, console mode without echo on Windows.
+private func readSecret(_ prompt: String) -> String? {
+    #if os(Windows)
+    FileHandle.standardError.write(Data(prompt.utf8))
+    let input = GetStdHandle(STD_INPUT_HANDLE)
+    var mode: DWORD = 0
+    let isConsole = GetConsoleMode(input, &mode)
+    if isConsole { SetConsoleMode(input, mode & ~DWORD(ENABLE_ECHO_INPUT)) }
+    defer {
+        if isConsole { SetConsoleMode(input, mode) }
+        FileHandle.standardError.write(Data("\n".utf8))
+    }
+    return readLine(strippingNewline: true)
+    #else
+    guard let raw = getpass(prompt) else { return nil }
+    return String(cString: raw)
+    #endif
 }
