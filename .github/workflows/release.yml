@@ -100,8 +100,39 @@ jobs:
         with:
           label: ${{ matrix.label }}
 
+  package-windows:
+    needs: prepare-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows-x64
+          - os: windows-11-arm
+            label: windows-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: compnerd/gha-setup-swift@main
+        with:
+          branch: swift-6.4.2-release
+          tag: 6.4.2-RELEASE
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/setup-mun
+      - name: Package
+        shell: pwsh
+        env:
+          YEET_VERSION: ${{ github.ref_name }}
+        run: ./Scripts/package-release.ps1
+      - uses: ./.github/actions/publish-package
+        with:
+          label: ${{ matrix.label }}
+
   finalize:
-    needs: [package-macos, package-linux]
+    needs: [package-macos, package-linux, package-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

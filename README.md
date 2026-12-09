@@ -11,7 +11,13 @@ it through the Remote protocol. Build and install `yeet` and the Web UI from a c
 ./install.sh            # yeet into ~/.local/bin, the Web UI into ~/.local/share/yeet/webui
 ```
 
-On Windows, from PowerShell in a checkout (Swift 6 for Windows required):
+On Windows (x64 or arm64), install the latest release from PowerShell, no toolchain needed:
+
+```powershell
+iwr https://raw.githubusercontent.com/kyooni18/Yeet/main/install.ps1 -UseBasicParsing | iex
+```
+
+Or build from a checkout with Swift 6 for Windows:
 
 ```powershell
 ./install.ps1 -Build     # yeet.exe into ~\.local\bin, the Web UI into ~\.local\share\yeet\webui

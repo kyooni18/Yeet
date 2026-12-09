@@ -1,106 +1,87 @@
+# Builds a Windows release archive of the Swift `yeet`: bin\yeet.exe with the Swift runtime DLLs beside it,
+# plus the Remote web UI in share\yeet\webui. The Windows counterpart of Scripts/package-release.sh.
+#   YEET_VERSION  release version (default: the source version)
+#   YEET_SIGN_PFX / YEET_SIGN_PASSWORD  optional Authenticode signing of yeet.exe
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Version = if ($env:YEET_VERSION) {
-    $env:YEET_VERSION.TrimStart('v')
-} else {
-    $Cargo = Get-Content -Raw (Join-Path $Root "Cargo.toml")
-    $Match = [regex]::Match($Cargo, '(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"')
-    if (-not $Match.Success) { throw "Unable to determine package version from Cargo.toml." }
-    $Match.Groups[1].Value
+$Out = if ($env:YEET_PACKAGE_OUT) { $env:YEET_PACKAGE_OUT } else { Join-Path $Root ".build\packages" }
+$Version = if ($env:YEET_VERSION) { $env:YEET_VERSION } else {
+    $Match = Select-String -Path (Join-Path $Root "Sources\YeetService\CLICommands.swift") -Pattern 'static let version = "([^"]+)"'
+    if (-not $Match) { throw "Unable to determine the source version." }
+    $Match.Matches[0].Groups[1].Value
 }
-node (Join-Path $Root "Scripts\verify-release-version.mjs") $Version
-if ($LASTEXITCODE -ne 0) { throw "Release versions are inconsistent." }
-$HostLine = (& rustc -vV | Where-Object { $_ -like 'host: *' } | Select-Object -First 1)
-if (-not $HostLine) { throw "Unable to determine Rust host target." }
-$Target = $HostLine.Substring(6).Trim()
+$Version = $Version.TrimStart('v')
+
+$Target = switch ($env:PROCESSOR_ARCHITECTURE) {
+    "AMD64" { "x86_64-pc-windows-msvc" }
+    "ARM64" { "aarch64-pc-windows-msvc" }
+    default { throw "Unsupported host architecture $env:PROCESSOR_ARCHITECTURE" }
+}
 $Name = "yeet-$Version-$Target"
-$Out = if ($env:YEET_PACKAGE_OUT) { $env:YEET_PACKAGE_OUT } else { Join-Path $Root "target\packages" }
-$StageBase = Join-Path $Root "target\package-stage"
-$Stage = Join-Path $StageBase $Name
-$RuntimeDist = Join-Path $Root "RuntimeSource\dist"
+$Stage = Join-Path $Root ".build\package-stage\$Name"
 
 Push-Location $Root
-$PreviousExperimentalWebUI = $env:YEET_EXPERIMENTAL_WEBUI
-$PreviousFrontendDist = $env:YEET_FRONTEND_DIST
 try {
-    npm --prefix RuntimeSource ci
-    if ($LASTEXITCODE -ne 0) { throw "RuntimeSource dependency install failed." }
-    npm --prefix RuntimeSource run build
-    if ($LASTEXITCODE -ne 0) { throw "Runtime build failed." }
-    node (Join-Path $Root "RuntimeSource\scripts\build-native.mjs")
-    if ($LASTEXITCODE -ne 0) { throw "Native runtime build failed." }
-    npm --prefix web ci
-    if ($LASTEXITCODE -ne 0) { throw "WebUI dependency install failed." }
-    npm --prefix web run build
-    if ($LASTEXITCODE -ne 0) { throw "WebUI build failed." }
-    $env:YEET_EXPERIMENTAL_WEBUI = "1"
-    $env:YEET_FRONTEND_DIST = Join-Path $Root "web\dist"
-    cargo build --release --locked
-    if ($LASTEXITCODE -ne 0) { throw "Rust release build failed." }
+    node Scripts\verify-release-version.mjs $Version
+    if ($LASTEXITCODE -ne 0) { throw "Release versions are inconsistent." }
 
-    $BuiltBinary = Join-Path $Root "target\release\yeet.exe"
+    # The VS STL may expect a newer Clang than the Swift toolchain ships; they are compatible.
+    $Flags = @("-Xcc", "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "-Xcxx", "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH")
+    swift build -c release --product yeet @Flags
+    if ($LASTEXITCODE -ne 0) { throw "swift build failed." }
+    $BinPath = (swift build -c release --show-bin-path @Flags | Out-String).Trim()
+    $Built = Join-Path $BinPath "yeet.exe"
+
     if ($env:YEET_SIGN_PFX) {
         if (-not $env:YEET_SIGN_PASSWORD) { throw "YEET_SIGN_PASSWORD is required when YEET_SIGN_PFX is set." }
-        $SignTool = if ($env:YEET_SIGNTOOL) {
-            $env:YEET_SIGNTOOL
-        } else {
-            $Found = Get-Command signtool.exe -ErrorAction SilentlyContinue
-            if (-not $Found) { throw "signtool.exe was not found. Set YEET_SIGNTOOL explicitly." }
-            $Found.Source
-        }
+        $SignTool = if ($env:YEET_SIGNTOOL) { $env:YEET_SIGNTOOL } else { (Get-Command signtool.exe).Source }
         $Timestamp = if ($env:YEET_SIGN_TIMESTAMP_URL) { $env:YEET_SIGN_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
-        & $SignTool sign /fd SHA256 /f $env:YEET_SIGN_PFX /p $env:YEET_SIGN_PASSWORD /tr $Timestamp /td SHA256 $BuiltBinary
+        & $SignTool sign /fd SHA256 /f $env:YEET_SIGN_PFX /p $env:YEET_SIGN_PASSWORD /tr $Timestamp /td SHA256 $Built
         if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
-        & $SignTool verify /pa /v $BuiltBinary
-        if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed." }
     }
+
+    Push-Location web
+    try {
+        bun install
+        if ($LASTEXITCODE -ne 0) { throw "Web UI dependency install failed." }
+        bun run build
+        if ($LASTEXITCODE -ne 0) { throw "Web UI build failed." }
+    } finally { Pop-Location }
 
     if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
-    New-Item -ItemType Directory -Force (Join-Path $Stage "bin") | Out-Null
-    $RuntimeStage = Join-Path $Stage "share\yeet\runtime"
-    New-Item -ItemType Directory -Force $RuntimeStage | Out-Null
+    $Bin = New-Item -ItemType Directory -Force (Join-Path $Stage "bin")
+    New-Item -ItemType Directory -Force (Join-Path $Stage "share\yeet") | Out-Null
     New-Item -ItemType Directory -Force $Out | Out-Null
-    Copy-Item -Force $BuiltBinary (Join-Path $Stage "bin\yeet.exe")
-    Copy-Item -Recurse -Force $RuntimeDist (Join-Path $RuntimeStage "dist")
-    Copy-Item -Recurse -Force "RuntimeSource\skills" (Join-Path $RuntimeStage "skills")
-    Copy-Item -Force "RuntimeSource\package.json" (Join-Path $RuntimeStage "package.json")
-    Copy-Item -Force (Join-Path $Root "RuntimeSource\yeet-runtime.exe") (Join-Path $RuntimeStage "yeet-runtime.exe")
-    Copy-Item -Force "README.md", "CHANGELOG.md", "LICENSE.txt", "install.ps1" $Stage
-    $BundledPdfSkill = Join-Path $RuntimeStage "skills\pdf\SKILL.md"
-    if (-not (Test-Path $BundledPdfSkill -PathType Leaf)) {
-        throw "Staged release is missing bundled PDF skill."
+    Copy-Item $Built $Bin
+    # Bundle the Swift runtime so the binary runs on machines without the toolchain.
+    Get-ChildItem $BinPath -Filter *.dll | Copy-Item -Destination $Bin
+    $Core = Get-Command swiftCore.dll -ErrorAction SilentlyContinue
+    $Runtime = if ($Core) { Split-Path $Core.Source } else {
+        Get-ChildItem "$env:LOCALAPPDATA\Programs\Swift\Runtimes" -Recurse -Filter swiftCore.dll | Select-Object -First 1 | Split-Path
     }
-    if (Test-Path "docs\PLATFORM_SUPPORT.md") {
-        New-Item -ItemType Directory -Force (Join-Path $Stage "docs") | Out-Null
-        Copy-Item -Force "docs\PLATFORM_SUPPORT.md" (Join-Path $Stage "docs\PLATFORM_SUPPORT.md")
-    }
+    if (-not $Runtime) { throw "Swift runtime DLLs not found." }
+    Get-ChildItem $Runtime -Filter *.dll | Copy-Item -Destination $Bin
+    Copy-Item -Recurse web\dist (Join-Path $Stage "share\yeet\webui")
+    Copy-Item README.md, CHANGELOG.md, LICENSE.txt, install.ps1 $Stage
 
-    $StagedBinary = Join-Path $Stage "bin\yeet.exe"
-    $ActualVersion = (& $StagedBinary --version).Trim()
-    if ($LASTEXITCODE -ne 0 -or $ActualVersion -ne $Version) {
-        throw "Staged Yeet version '$ActualVersion' does not match release version '$Version'."
-    }
-    $PreviousConfigDir = $env:YEET_CONFIG_DIR
-    $SmokeConfig = Join-Path $Root "target\release-smoke-config-$Target"
-    if (Test-Path $SmokeConfig) { Remove-Item -Recurse -Force $SmokeConfig }
+    $Staged = Join-Path $Bin "yeet.exe"
+    $Actual = (& $Staged --version | Out-String).Trim()
+    if ($Actual -ne $Version) { throw "Staged yeet reports '$Actual', expected '$Version'." }
+    $Smoke = Join-Path $Root ".build\release-smoke-config"
+    $env:YEET_CONFIG_DIR = $Smoke
     try {
-        $env:YEET_CONFIG_DIR = $SmokeConfig
-        & $StagedBinary doctor | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Staged Yeet doctor smoke test failed." }
+        & $Staged model get | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Staged yeet smoke test failed." }
     } finally {
-        $env:YEET_CONFIG_DIR = $PreviousConfigDir
-        if (Test-Path $SmokeConfig) { Remove-Item -Recurse -Force $SmokeConfig }
+        Remove-Item Env:YEET_CONFIG_DIR
+        if (Test-Path $Smoke) { Remove-Item -Recurse -Force $Smoke }
     }
 
     $Archive = Join-Path $Out "$Name.zip"
     if (Test-Path $Archive) { Remove-Item -Force $Archive }
     Compress-Archive -Path $Stage -DestinationPath $Archive -CompressionLevel Optimal
     $Hash = (Get-FileHash $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    Set-Content -Encoding ascii -NoNewline -Path "$Archive.sha256" -Value "$Hash  $([IO.Path]::GetFileName($Archive))`n"
+    Set-Content -Encoding ascii -NoNewline -Path "$Archive.sha256" -Value "$Hash  $Name.zip`n"
     Write-Host "Created $Archive"
-} finally {
-    $env:YEET_EXPERIMENTAL_WEBUI = $PreviousExperimentalWebUI
-    $env:YEET_FRONTEND_DIST = $PreviousFrontendDist
-    Pop-Location
-}
+} finally { Pop-Location }
