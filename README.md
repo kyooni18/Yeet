@@ -11,6 +11,12 @@ it through the Remote protocol. Build and install `yeet` and the Web UI from a c
 ./install.sh            # yeet into ~/.local/bin, the Web UI into ~/.local/share/yeet/webui
 ```
 
+On Windows, from PowerShell in a checkout (Swift 6 for Windows required):
+
+```powershell
+./install.ps1 -Build     # yeet.exe into ~\.local\bin, the Web UI into ~\.local\share\yeet\webui
+```
+
 It needs Swift 6 and the GenericAI package checked out next to this repository (`../GenericAI`). The release notes below
 describe the earlier Rust releases.
 
@@ -162,7 +168,7 @@ To redeploy only the WebUI after changing `web/`, without rebuilding the binary 
 
 It builds `web/` and swaps the result into `~/.local/share/yeet/webui`. A Yeet binary built from this source or later serves that directory instead of its embedded copy, reading it on each page load. `--build` keeps the directory in step with the binary it installs.
 
-On Windows, run `./install.ps1 -Build -ExperimentalWebUI` in PowerShell. The server and legacy TUI remain available without the experimental WebUI. `yeet install web` installs web search, not the Remote WebUI.
+On Windows, run `./install.ps1 -Build` in PowerShell; it builds the Web UI too unless `-NoWeb` is passed. `yeet install web` installs web search, not the Remote WebUI.
 
 Yeet Remote is built into the Yeet binary and is workspace-neutral: the Remote server itself owns no project directory and never derives one from the shell current directory. Each browser client restores or selects its own workspace, falling back to the user's home directory.
 
