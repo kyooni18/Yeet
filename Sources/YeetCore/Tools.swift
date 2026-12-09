@@ -63,8 +63,10 @@ public struct Workspace: Sendable {
     /// `realpath(3)` (Foundation's `resolvingSymlinksInPath` maps `/private/var` back to `/var`, which Seatbelt rejects).
     static func canonical(_ url: URL) -> URL {
         #if os(Windows)
-        // No realpath(3) on Windows: symlinks and junctions are not resolved, so escapes via reparse points are not caught.
-        return url.standardizedFileURL
+        // GetFinalPathNameByHandleW resolves links and 8.3 short names (C:\Users\RUNNER~1), so the workspace root and
+        // a directory the shell reports compare in one form. A path that does not exist yet keeps its lexical form.
+        guard let real = try? SessionFiles.canonicalPath(url) else { return url.standardizedFileURL }
+        return URL(fileURLWithPath: real)
         #else
         guard let p = realpath(url.path, nil) else { return url.standardizedFileURL }
         defer { free(p) }
