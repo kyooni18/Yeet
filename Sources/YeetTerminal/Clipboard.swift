@@ -93,7 +93,11 @@ public enum Clipboard {
     }
 
     private static func executable(_ name: String, _ environment: [String: String]) -> String? {
+        #if os(Windows)
+        let paths = (environment["PATH"] ?? environment["Path"] ?? "").split(separator: ";")
+        #else
         let paths = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":")
+        #endif
         for directory in paths {
             let path = "\(directory)/\(name)"
             if FileManager.default.isExecutableFile(atPath: path) { return path }

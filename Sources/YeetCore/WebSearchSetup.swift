@@ -263,9 +263,7 @@ public enum WebSearchSetup {
 
     /// Runs an installer step with a 180 second deadline, as Rust `run` does.
     static func run(_ command: [String], _ purpose: String) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = command
+        let process = HostCommand.process(command[0], Array(command.dropFirst()))
         do { try process.run() } catch { throw WebError("\(purpose): \(describe(error))") }
         let deadline = Date().addingTimeInterval(180)
         while process.isRunning {
@@ -282,7 +280,6 @@ public enum WebSearchSetup {
 
     static func commandAvailable(_ name: String) -> Bool {
         if name.contains("/") { return WebSearchPaths.isFile(URL(fileURLWithPath: name)) }
-        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        return path.split(separator: ":").contains { WebSearchPaths.isFile(URL(fileURLWithPath: String($0)).appendingPathComponent(name)) }
+        return HostCommand.find(name) != nil
     }
 }

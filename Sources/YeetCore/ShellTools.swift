@@ -41,7 +41,7 @@ extension BuiltinTools {
 
     public static func runShell(_ ws: Workspace, _ jobs: ShellJobs) -> Tool {
         let schema = """
-        {"type":"object","properties":{"command":{"type":"string","minLength":1},"executable":{"type":"string","minLength":1},"args":{"type":"array","items":{"type":"string"}},"shell":{"type":"string","enum":["auto","bash","zsh","sh"]},"loadConfig":{"type":"boolean"},"login":{"type":"boolean"},"purpose":{"type":"string"},"workingDirectory":{"type":"string"},"timeoutSeconds":{"type":"integer","minimum":1,"maximum":86400},"yieldSeconds":{"type":"integer","minimum":1,"maximum":86400},"background":{"type":"boolean"},"pty":{"type":"boolean"}},"additionalProperties":false}
+        {"type":"object","properties":{"command":{"type":"string","minLength":1},"executable":{"type":"string","minLength":1},"args":{"type":"array","items":{"type":"string"}},"shell":{"type":"string","enum":["auto","bash","zsh","sh","powershell"]},"loadConfig":{"type":"boolean"},"login":{"type":"boolean"},"purpose":{"type":"string"},"workingDirectory":{"type":"string"},"timeoutSeconds":{"type":"integer","minimum":1,"maximum":86400},"yieldSeconds":{"type":"integer","minimum":1,"maximum":86400},"background":{"type":"boolean"},"pty":{"type":"boolean"}},"additionalProperties":false}
         """
         return Tool("run_shell", runShellDescription, parameters: rawSchema(schema)) { (a: JSON) in
             func err(_ m: String) -> Workspace.Denied { Workspace.Denied(description: m) }
@@ -60,8 +60,10 @@ extension BuiltinTools {
                 if a["args"] != nil { throw err("args requires executable") }
                 guard !command.isEmpty, !command.contains("\0") else { throw err("command must be a non-empty string without NUL") }
             }
-            let shell = a["shell"]?.string ?? "auto"
-            guard ["auto", "bash", "zsh", "sh"].contains(shell) else { throw err("shell must be auto, bash, zsh, or sh") }
+            let requestedShell = a["shell"]?.string ?? "auto"
+            guard ["auto", "bash", "zsh", "sh", "powershell"].contains(requestedShell) else { throw err("shell must be auto, bash, zsh, sh, or powershell") }
+            // Resolved now, so the approval classifier below knows whether the command is POSIX shell syntax.
+            let shell = requestedShell == "auto" ? ShellJobs.autoShell : requestedShell
             // The saved policy is read now, so an edit to `.yeet/sandbox.json` applies to this command. `unlimited` runs
             // unsandboxed without asking, and so does a command an allowed prefix covers (both as in Yeet). Other restricted
             // commands ask, unless the policy auto-approves.
@@ -69,7 +71,9 @@ extension BuiltinTools {
             let byRule = direct == nil && policy.mode == .sandboxed && ShellPolicy.allowedByRule(command, policy.allowedCommands)
             let unrestricted = policy.mode == .unlimited || byRule
             // Approval gate (direct execution is always "restricted", as in Yeet).
-            let op: String? = direct != nil ? "direct process execution" : ws.requiresApproval(command)
+            // The classifier parses POSIX shell syntax only, so every PowerShell command is treated as restricted.
+            let op: String? = direct != nil ? "direct process execution"
+                : shell == "powershell" ? "PowerShell command" : ws.requiresApproval(command)
             if ws.enforceShellPolicy, let op, !unrestricted, !policy.autoApprove {
                 let approved: Bool
                 if let approve = ws.approveRestricted { approved = await approve(command, op) }

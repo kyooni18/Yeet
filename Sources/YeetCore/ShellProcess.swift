@@ -1,8 +1,7 @@
 import Foundation
 
 // Process management for shell jobs. Each POSIX job runs in its own process group, so stop, timeout and shutdown
-// signal the whole tree. Windows has no process-group equivalent here yet: jobs are refused, and process-tree kill
-// (Job Objects or taskkill) is not implemented.
+// signal the whole tree. On Windows the tree is ended with `taskkill /T`.
 #if !os(Windows)
 extension ShellJobs {
     func spawn(_ job: Job, _ exe: String, _ args: [String], _ env: [String: String], _ cwd: URL) throws {
@@ -74,11 +73,54 @@ extension ShellJobs {
 }
 #else
 extension ShellJobs {
-    // Windows: `ShellJobs.start` refuses before any process is started, so these are not reached in practice.
+    /// Windows: Foundation's `Process`, with the whole tree stopped through `taskkill /T` (there are no process groups).
     func spawn(_ job: Job, _ exe: String, _ args: [String], _ env: [String: String], _ cwd: URL) throws {
-        throw Workspace.Denied(description: "Shell jobs are not supported on Windows yet")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: exe)
+        process.arguments = args
+        process.environment = env
+        process.currentDirectoryURL = cwd
+        process.standardInput = FileHandle.nullDevice
+        let out = Pipe(), err = Pipe()
+        process.standardOutput = out; process.standardError = err
+        do { try process.run() } catch {
+            throw Workspace.Denied(description: "Failed to start \(exe): \(error.localizedDescription)")
+        }
+        job.pid = process.processIdentifier
+        let readers = DispatchGroup()
+        for (pipe, name) in [(out, "stdout"), (err, "stderr")] {
+            readers.enter()
+            Thread.detachNewThread {
+                let handle = pipe.fileHandleForReading
+                while let chunk = try? handle.read(upToCount: 8192), !chunk.isEmpty { job.append(name, chunk) }
+                readers.leave()
+            }
+        }
+        Thread.detachNewThread { [weak self] in
+            process.waitUntilExit()
+            let pid = process.processIdentifier
+            job.lock.withLock { job.exit = process.terminationStatus; job.signaled = process.terminationReason == .uncaughtSignal }
+            // Descendants that still hold the pipes would block the readers; end the tree first, as POSIX does with killpg.
+            Self.taskkill(pid)
+            readers.wait()
+            if let f = try? String(contentsOf: job.scratch.appendingPathComponent("cwd"), encoding: .utf8), !f.isEmpty {
+                job.lock.withLock { job.cwdEnd = URL(fileURLWithPath: f.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            }
+            try? FileManager.default.removeItem(at: job.scratch)
+            job.lock.withLock { job.finished = Date() }
+            self?.prune()
+        }
     }
-    func kill(group pid: pid_t, escalate: Bool) {}
-    func forceKill(group pid: pid_t) {}
+
+    /// Windows has no SIGTERM: a stop ends the tree at once, so `escalate` changes nothing.
+    func kill(group pid: pid_t, escalate: Bool) { Self.taskkill(pid) }
+    func forceKill(group pid: pid_t) { Self.taskkill(pid) }
+
+    static func taskkill(_ pid: pid_t) {
+        guard pid > 0 else { return }
+        let task = HostCommand.process("taskkill.exe", ["/T", "/F", "/PID", String(pid)])
+        task.standardOutput = FileHandle.nullDevice; task.standardError = FileHandle.nullDevice
+        try? task.run(); task.waitUntilExit()
+    }
 }
 #endif

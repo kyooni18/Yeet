@@ -24,6 +24,18 @@ $BinDir = Join-Path $Prefix "bin"
 
 function Die([string]$Message) { throw "Yeet installer: $Message" }
 
+# Windows cannot overwrite an .exe or .dll that is running (for example `yeet update` itself), but it can rename it:
+# move the old file aside first, then move the new one in.
+function Replace-File([string]$Source, [string]$Target) {
+    if (Test-Path $Target) {
+        $Old = "$Target.old"
+        Remove-Item -Force $Old -ErrorAction SilentlyContinue
+        if (Test-Path $Old) { $Old = "$Target.$([guid]::NewGuid().ToString('N')).old" }
+        Move-Item -Force $Target $Old
+    }
+    Move-Item -Force $Source $Target
+}
+
 function Install-Bin([string]$Binary) {
     if (-not (Test-Path $Binary -PathType Leaf)) { Die "missing $Binary" }
     foreach ($Name in @("yeet")) {
@@ -33,10 +45,14 @@ function Install-Bin([string]$Binary) {
     # Stage beside the destination, then replace, so a partial copy never shadows a working install.
     $Staging = Join-Path $BinDir "yeet.exe.new"
     Copy-Item -Force $Binary $Staging
-    Move-Item -Force $Staging (Join-Path $BinDir "yeet.exe")
+    Replace-File $Staging (Join-Path $BinDir "yeet.exe")
     # Swift runtime DLLs shipped beside the binary (release bundles) must sit next to yeet.exe.
     Get-ChildItem -Path (Split-Path -Parent $Binary) -Filter *.dll -ErrorAction SilentlyContinue |
-        ForEach-Object { Copy-Item -Force $_.FullName $BinDir }
+        ForEach-Object {
+            $DllStaging = Join-Path $BinDir "$($_.Name).new"
+            Copy-Item -Force $_.FullName $DllStaging
+            Replace-File $DllStaging (Join-Path $BinDir $_.Name)
+        }
     Write-Host "Installed $(Join-Path $BinDir 'yeet.exe')"
 }
 

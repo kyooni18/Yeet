@@ -81,7 +81,7 @@ public struct MCPConfigStore: Sendable {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: temporary.path, contents: Data((value.jsonString + "\n").utf8),
                                        attributes: [.posixPermissions: 0o600])
-        _ = try FileManager.default.replaceItemAt(file, withItemAt: temporary)
+        try replaceFile(file, with: temporary)
     }
 
     public func set(_ server: MCPServerConfiguration) throws {

@@ -34,11 +34,7 @@ enum PrivateFiles {
         ) else {
             throw FileWriteError(path: temporary.path)
         }
-        if FileManager.default.fileExists(atPath: target.path) {
-            _ = try FileManager.default.replaceItemAt(target, withItemAt: temporary)
-        } else {
-            try FileManager.default.moveItem(at: temporary, to: target)
-        }
+        try replaceFile(target, with: temporary)
         try setMode(target, 0o600)
     }
 }

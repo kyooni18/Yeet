@@ -1,4 +1,5 @@
 import Foundation
+import YeetCore
 
 /// `yeet install|uninstall computer-use`: the independent Open Computer Use runtime under `<config>/computer-use`, as
 /// `src/computer_use.rs`. npm installs it into a staging folder first, so a failed install keeps the previous runtime.
@@ -62,9 +63,7 @@ extension CLICommands {
 
     private static func execute(_ program: String, _ arguments: [String], capture: Bool,
                                 what: String) throws -> (status: Int32, stdout: String, stderr: String) {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        task.arguments = [program] + arguments
+        let task = HostCommand.process(program, arguments)
         let out = Pipe(), err = Pipe()
         if capture { task.standardOutput = out; task.standardError = err }
         do { try task.run() } catch { throw CLIError("\(what): \(error.localizedDescription)") }

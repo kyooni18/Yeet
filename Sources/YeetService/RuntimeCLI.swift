@@ -63,10 +63,15 @@ extension CLICommands {
         // install.sh at the release tag downloads, verifies and installs the release bundle for this OS/arch.
         let prefix = env["YEET_PREFIX"] ?? env["PREFIX"]
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local").path
+        #if os(Windows)
+        let script = "irm 'https://raw.githubusercontent.com/\(repository)/\(tag)/install.ps1' | iex"
+        let task = HostCommand.process("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+        #else
         let script = "curl -fsSL 'https://raw.githubusercontent.com/\(repository)/\(tag)/install.sh' | sh"
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/sh")
         task.arguments = ["-c", script]
+        #endif
         var childEnv = env
         childEnv["YEET_VERSION"] = tag
         childEnv["YEET_REPO"] = repository

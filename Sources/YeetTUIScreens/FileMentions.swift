@@ -1,4 +1,5 @@
 import Foundation
+import YeetCore
 
 /// The workspace's files for `@` mentions. They are listed once, off the main thread: `git ls-files` (tracked and
 /// untracked, ignoring what `.gitignore` ignores) in a repository, else a walk of the folder that skips hidden and build
@@ -69,9 +70,7 @@ public final class WorkspaceFiles: @unchecked Sendable {
     }
 
     private static func gitFiles(_ root: URL) -> [String]? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["git", "-C", root.path, "ls-files", "--cached", "--others", "--exclude-standard", "-z"]
+        let process = HostCommand.process("git", ["-C", root.path, "ls-files", "--cached", "--others", "--exclude-standard", "-z"])
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice

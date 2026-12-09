@@ -73,7 +73,6 @@ public final class ShellJobs: @unchecked Sendable {
                           var networkAllow: Set<SandboxPolicy.NetworkEndpoint> = [] }
 
     func start(_ o: StartOptions) throws -> Job {
-        guard Platform.hasPOSIXProcesses else { throw Workspace.Denied(description: "Shell jobs are not supported on Windows yet") }
         // Seatbelt cannot enforce a network allowlist yet, so a sandboxed command that asks for one is refused, as in Rust.
         if o.sandboxed && !o.networkAllow.isEmpty {
             throw Workspace.Denied(description: "This sandbox backend cannot safely enforce the requested network allowlist yet.")
@@ -114,16 +113,23 @@ public final class ShellJobs: @unchecked Sendable {
     func launch(_ o: StartOptions, cwdFile: URL?) throws -> (String, [String]) {
         if let (e, a) = o.direct {
             let suffix = e.hasSuffix(Platform.executableSuffix) ? "" : Platform.executableSuffix   // "" on POSIX
+            #if os(Windows)
+            if let found = URL(fileURLWithPath: e).path.contains(":") ? e : HostCommand.find(e) { return (found, a) }
+            throw Workspace.Denied(description: "\(e) was not found on PATH")
+            #endif
             let path = e.hasPrefix("/") ? e : (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")
                 .split(separator: Character(Platform.pathListSeparator))
                 .map { "\($0)/\(e)\(suffix)" }.first { Platform.isExecutable($0) } ?? "/usr/bin/env"
             return path == "/usr/bin/env" ? (path, [e] + a) : (path, a)
         }
+        let want = o.shell == "auto" ? Self.autoShell : o.shell
+        #if os(Windows)
+        return try Self.windowsLaunch(want, o, cwdFile: cwdFile)
+        #endif
         var script = o.command
         if let f = cwdFile {
             script += "\n__yeet_status=$?\nprintf '%s' \"$(pwd -P)\" > '\(f.path.replacingOccurrences(of: "'", with: "'\\''"))'\nexit $__yeet_status"
         }
-        let want = o.shell == "auto" ? "bash" : o.shell
         switch want {
         case "bash": return ("/bin/bash", (o.loadConfig ? [] : ["--noprofile", "--norc"]) + (o.login ? ["-l"] : []) + ["-c", script])
         case "zsh": return ("/bin/zsh", (o.loadConfig ? [] : ["-f"]) + (o.login ? ["-l"] : []) + ["-c", script])
@@ -132,6 +138,55 @@ public final class ShellJobs: @unchecked Sendable {
         default: throw Workspace.Denied(description: "Requested shell '\(o.shell)' is unavailable")
         }
     }
+
+    /// `auto` is bash. On Windows that is Git for Windows' bash when it is on PATH (never WSL's `System32\bash.exe`,
+    /// which runs inside Linux with different paths), and PowerShell otherwise.
+    public static var autoShell: String {
+        #if os(Windows)
+        return gitBash == nil ? "powershell" : "bash"
+        #else
+        return "bash"
+        #endif
+    }
+
+    #if os(Windows)
+    static var gitBash: String? {
+        guard let bash = HostCommand.find("bash.exe"), !bash.lowercased().contains("\\windows\\system32\\") else {
+            // Git for Windows' default location, for installs that only put git.exe (cmd\) on PATH.
+            let fallback = (ProcessInfo.processInfo.environment["ProgramFiles"] ?? "C:\\Program Files") + "\\Git\\bin\\bash.exe"
+            return Platform.isExecutable(fallback) ? fallback : nil
+        }
+        return bash
+    }
+
+    static func windowsLaunch(_ shell: String, _ o: StartOptions, cwdFile: URL?) throws -> (String, [String]) {
+        switch shell {
+        case "bash", "sh":
+            guard let bash = gitBash else {
+                throw Workspace.Denied(description: "bash is unavailable: install Git for Windows, or use shell \"powershell\"")
+            }
+            var script = o.command
+            if let f = cwdFile {
+                // `pwd -W` prints the Windows form (C:/...) that the next job's working directory needs.
+                script += "\n__yeet_status=$?\nprintf '%s' \"$(pwd -W)\" > '\(f.path.replacingOccurrences(of: "'", with: "'\\''"))'\nexit $__yeet_status"
+            }
+            return (bash, (o.loadConfig ? [] : ["--noprofile", "--norc"]) + (o.login ? ["-l"] : []) + ["-c", script])
+        case "powershell":
+            guard let exe = HostCommand.find("pwsh.exe") ?? HostCommand.find("powershell.exe") else {
+                throw Workspace.Denied(description: "PowerShell was not found on PATH")
+            }
+            var script = o.command
+            if let f = cwdFile {
+                let target = f.path.replacingOccurrences(of: "'", with: "''")
+                script += "\n$__yeetStatus = if ($?) { if ($LASTEXITCODE) { $LASTEXITCODE } else { 0 } } else { if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 } }"
+                    + "\n[IO.File]::WriteAllText('\(target)', (Get-Location).ProviderPath)\nexit $__yeetStatus"
+            }
+            return (exe, ["-NoLogo", "-NonInteractive"] + (o.loadConfig ? [] : ["-NoProfile"]) + ["-Command", script])
+        default:
+            throw Workspace.Denied(description: "Requested shell '\(shell)' is unavailable on Windows; use bash or powershell")
+        }
+    }
+    #endif
 
     func stop(_ job: Job) { job.lock.withLock { job.cancel = true }; if job.running { kill(group: job.pid, escalate: true) } }
 

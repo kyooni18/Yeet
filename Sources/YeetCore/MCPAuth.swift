@@ -54,7 +54,7 @@ public struct MCPAuth: Sendable {
                                              attributes: [.posixPermissions: 0o600]) else {
             throw MCPError("Could not write \(file.path)")
         }
-        _ = try FileManager.default.replaceItemAt(file, withItemAt: temporary)
+        try replaceFile(file, with: temporary)
     }
 
     /// The token for `name` when it was issued for `url`, refreshed first when it expires within 30 seconds.

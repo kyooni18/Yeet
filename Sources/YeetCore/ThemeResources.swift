@@ -254,7 +254,7 @@ public struct ThemeFile: Equatable, Sendable {
     }
 
     private static func expandHome(_ path: String) -> String {
-        let home = ProcessInfo.processInfo.environment["HOME"]
+        let home = Optional(FileManager.default.homeDirectoryForCurrentUser.path)
         if path == "~" { return home ?? path }
         if path.hasPrefix("~/"), let home { return join(home, String(path.dropFirst(2))) }
         return path

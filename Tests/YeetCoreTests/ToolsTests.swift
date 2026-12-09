@@ -126,7 +126,7 @@ final class Env: @unchecked Sendable {
             #expect(throws: Workspace.Denied.self) { try sandboxed.jobs.start(ShellJobs.StartOptions(command: "echo hi", cwd: sandboxed.ws.root)) }
         }
         let open = try Env(sandbox: false)
-        #expect((open.tools["run_shell"] != nil) == Platform.hasPOSIXProcesses)
+        #expect((open.tools["run_shell"] != nil) == true)
     }
 
     /// A sandboxed command that asks for a network allowlist is refused before anything launches (Rust refuses it too).
@@ -138,7 +138,7 @@ final class Env: @unchecked Sendable {
         }
     }
 
-    @Test(.enabled(if: Platform.hasPOSIXProcesses)) func cwdPersistsAndCdRewrite() async throws {
+    @Test func cwdPersistsAndCdRewrite() async throws {
         let e = try Env(approve: true)
         _ = await e.sh("mkdir sub")
         let r = await e.sh("cd sub && pwd")
@@ -226,12 +226,12 @@ final class Env: @unchecked Sendable {
     }
 
     /// A workspace with no `.yeet/sandbox.json` runs shell commands unlimited, as Rust does: no approval is asked.
-    @Test(.enabled(if: Platform.hasPOSIXProcesses)) func missingPolicyRunsUnlimited() async throws {
+    @Test func missingPolicyRunsUnlimited() async throws {
         let e = try Env(policy: nil)
         #expect(await e.sh("rm -f nothing; echo done")["stdout"]?.string == "done\n")
     }
 
-    @Test(.enabled(if: Platform.hasPOSIXProcesses)) func shellPolicyEnforcedByTool() async throws {
+    @Test func shellPolicyEnforcedByTool() async throws {
         let e = try Env()
         let denied = await e.call("run_shell", ["command": "rm -rf nothing"])
         #expect(denied.isError && denied.text.contains("requires approval (rm)"))

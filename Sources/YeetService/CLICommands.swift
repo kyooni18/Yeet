@@ -140,9 +140,7 @@ public struct CLICommands {
                 if noBrowser {
                     throw CLIError("Headless Claude login is managed by Claude Code. Run `claude auth login` on this host or set CLAUDE_CODE_OAUTH_TOKEN.")
                 }
-                let task = Process()
-                task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-                task.arguments = ["claude", "auth", "login"]
+                let task = HostCommand.process("claude", ["auth", "login"])
                 try task.run(); task.waitUntilExit()
                 guard task.terminationStatus == 0 else { throw CLIError("claude auth login failed") }
                 return ["claude: authenticated via browser"]

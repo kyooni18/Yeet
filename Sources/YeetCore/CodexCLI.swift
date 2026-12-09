@@ -31,9 +31,7 @@ public enum CodexCLI {
     }()
 
     static func runCodex(_ arguments: [String], capture: Bool) throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["codex"] + arguments
+        let process = HostCommand.process("codex", arguments)
         let pipe = Pipe()
         process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
         try process.run()
