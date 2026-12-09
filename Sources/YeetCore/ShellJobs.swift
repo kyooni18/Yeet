@@ -160,15 +160,17 @@ public final class ShellJobs: @unchecked Sendable {
     }
 
     static func windowsLaunch(_ shell: String, _ o: StartOptions, cwdFile: URL?) throws -> (String, [String]) {
+        // The native form (C:\\...): Foundation's `URL.path` is not a path bash or PowerShell can always open.
+        let cwdPath = cwdFile?.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? cwdFile?.path
         switch shell {
         case "bash", "sh":
             guard let bash = gitBash else {
                 throw Workspace.Denied(description: "bash is unavailable: install Git for Windows, or use shell \"powershell\"")
             }
             var script = o.command
-            if let f = cwdFile {
+            if let f = cwdPath {
                 // `pwd -W` prints the Windows form (C:/...) that the next job's working directory needs.
-                script += "\n__yeet_status=$?\nprintf '%s' \"$(pwd -W)\" > '\(f.path.replacingOccurrences(of: "'", with: "'\\''"))'\nexit $__yeet_status"
+                script += "\n__yeet_status=$?\nprintf '%s' \"$(pwd -W)\" > '\(f.replacingOccurrences(of: "'", with: "'\\''"))'\nexit $__yeet_status"
             }
             return (bash, (o.loadConfig ? [] : ["--noprofile", "--norc"]) + (o.login ? ["-l"] : []) + ["-c", script])
         case "powershell":
@@ -176,8 +178,8 @@ public final class ShellJobs: @unchecked Sendable {
                 throw Workspace.Denied(description: "PowerShell was not found on PATH")
             }
             var script = o.command
-            if let f = cwdFile {
-                let target = f.path.replacingOccurrences(of: "'", with: "''")
+            if let f = cwdPath {
+                let target = f.replacingOccurrences(of: "'", with: "''")
                 script += "\n$__yeetStatus = if ($?) { if ($LASTEXITCODE) { $LASTEXITCODE } else { 0 } } else { if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 } }"
                     + "\n[IO.File]::WriteAllText('\(target)', (Get-Location).ProviderPath)\nexit $__yeetStatus"
             }
