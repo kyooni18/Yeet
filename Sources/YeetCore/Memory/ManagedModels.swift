@@ -11,6 +11,8 @@ import FoundationNetworking
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #endif
 
 /// One pinned artifact of a local embedding model.
@@ -219,7 +221,14 @@ public struct ManagedModels: Sendable {
         guard fd >= 0 else {
             throw MemoryError.invalid(create ? "could not open model lock" : "local model is not installed or verification failed")
         }
-        guard flock(fd, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) == 0 else {
+        #if os(Windows)
+        var overlapped = OVERLAPPED()
+        let flags = DWORD(LOCKFILE_FAIL_IMMEDIATELY) | (exclusive ? DWORD(LOCKFILE_EXCLUSIVE_LOCK) : 0)
+        let locked = LockFileEx(HANDLE(bitPattern: _get_osfhandle(fd)), flags, 0, 1, 0, &overlapped)
+        #else
+        let locked = flock(fd, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) == 0
+        #endif
+        guard locked else {
             close(fd)
             throw MemoryError.invalid(busy)
         }
