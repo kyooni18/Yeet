@@ -144,7 +144,7 @@ final class Env: @unchecked Sendable {
         let r = await e.sh("cd sub && pwd")
         #expect(r["cdNote"]?.string?.contains("Moved the leading cd") == true && r["stdout"]?.string?.hasSuffix("/sub\n") == true)
         let n = await e.sh("pwd")
-        #expect(n["stdout"]?.string?.hasSuffix("/sub\n") == true)                 // persisted from the previous call
+        #expect(n["stdout"]?.string?.hasSuffix("/sub\n") == true, "first: \(r)\nnext: \(n)")  // persisted from the previous call
         let x = await e.sh("pwd", ["workingDirectory": "."])
         #expect(x["stdout"]?.string?.hasSuffix("/sub\n") == false)                // explicit cwd, not persisted
     }
