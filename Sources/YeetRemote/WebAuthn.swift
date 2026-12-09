@@ -29,9 +29,9 @@ indirect enum CBOR: Equatable {
     var bytes: [UInt8]? { if case .bytes(let b) = self { b } else { nil } }
     var integer: Int? {
         switch self {
-        case .unsigned(let v): Int(v)
-        case .negative(let v): Int(v)
-        default: nil
+        case .unsigned(let v): return Int(exactly: v)
+        case .negative(let v): return Int(exactly: v)
+        default: return nil
         }
     }
 
@@ -59,11 +59,24 @@ indirect enum CBOR: Equatable {
         }
         switch major {
         case 0: return .unsigned(value)
-        case 1: return .negative(-1 - Int64(value))
-        case 2: return .bytes(try take(Int(value)))
-        case 3: return .text(String(decoding: try take(Int(value)), as: UTF8.self))
-        case 4: return .array(try (0..<value).map { _ in try decode(data, &offset) })
-        case 5: return .map(try (0..<value).map { _ in (try decode(data, &offset), try decode(data, &offset)) })
+        case 1:
+            // -1 - value overflows Int64 when value is UInt64.max; reject instead of trapping.
+            guard value <= UInt64(Int64.max) else { throw AuthError("negative CBOR integer out of range") }
+            return .negative(-1 - Int64(value))
+        case 2:
+            guard value <= UInt64(data.count - offset) else { throw AuthError("truncated CBOR") }
+            return .bytes(try take(Int(value)))
+        case 3:
+            guard value <= UInt64(data.count - offset) else { throw AuthError("truncated CBOR") }
+            return .text(String(decoding: try take(Int(value)), as: UTF8.self))
+        case 4:
+            // Each item costs at least one byte, so a count beyond the remaining bytes is truncated input.
+            // Checking up front also keeps huge declared counts from burning CPU on a doomed decode.
+            guard value <= UInt64(data.count - offset) else { throw AuthError("truncated CBOR") }
+            return .array(try (0..<value).map { _ in try decode(data, &offset) })
+        case 5:
+            guard value <= UInt64((data.count - offset) / 2) else { throw AuthError("truncated CBOR") }
+            return .map(try (0..<value).map { _ in (try decode(data, &offset), try decode(data, &offset)) })
         case 7: return .simple(UInt8(truncatingIfNeeded: value))
         default: throw AuthError("unsupported CBOR type")
         }

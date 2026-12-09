@@ -179,7 +179,9 @@ public final class RemoteAuth: @unchecked Sendable {
         let transaction = Self.randomToken("reg")
         return lock.withLock {
             if document["passkey_user_id"] as? String == nil { document["passkey_user_id"] = UUID().uuidString.lowercased() }
-            let user = UUID(uuidString: document["passkey_user_id"] as! String) ?? UUID()
+            // The document is ours, but it is read back from disk: never force-cast a field a
+            // tampered or future-format file could have replaced with a non-string.
+            let user = (document["passkey_user_id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID()
             let userID = withUnsafeBytes(of: user.uuid) { Array($0) }
             pending[transaction] = (challenge, enrollment, Self.now + Self.enrollSeconds)
             return ["transaction": transaction, "options": ["publicKey": [

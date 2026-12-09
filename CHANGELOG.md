@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Bound Argon2 verification work (`YeetRemote`). `Argon2.verify` took its memory/pass/lane parameters and tag length straight from the stored PHC string with only lower bounds, so a tampered or foreign auth document could make one login attempt allocate gigabytes or burn unbounded CPU in `derive`. Parameters are now capped (m, t, p, tag length, salt length) before deriving — every hash this build writes (`m=19456,t=2,p=1`, 32-byte tag) is unaffected — and `derive`/`hashPrime` precondition on positive work/output for direct callers. Also replaced a force-cast of the persisted `passkey_user_id` in passkey registration with a safe optional cast.
+
+- Harden numeric conversions against hostile input. `JSON.int` (YeetGateway) returned `Int(v)` unchecked, trapping on non-finite, out-of-range, or fractional doubles from model tool arguments and gateway messages; it now returns `nil` for those, and callers fall back to their defaults. The CBOR reader (YeetRemote/WebAuthn) trapped or looped on attacker-controlled counts: negative integers past `Int64.max`, byte/text lengths past input size, and array/map counts past remaining bytes are now rejected as truncated input, and oversized unsigned values read back as a `nil` integer instead of trapping. The Remote Files preview now reads at most 64 KiB instead of loading the whole file to show its first 200 lines.
+
 ## [0.2.6] - 2026-12-07
 
 - Port the remaining Rust `yeet` CLI commands to the Swift harness: `doctor`, `update`, `run`, `agent`, `usage`, `sandbox`, `memory`, `search`, the remaining `skill` and `mcp` subcommands, and the `web` and `computer-use` install targets. The `mcpserver` command and `mcp` install target are dropped.

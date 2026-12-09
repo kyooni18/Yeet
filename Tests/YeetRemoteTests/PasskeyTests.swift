@@ -7,6 +7,7 @@ import Foundation
 import Testing
 @testable import YeetRemote
 
+
 /// A software authenticator enrolls a passkey and then signs in with it, through the same JSON the Web UI sends.
 @Test func passkeyEnrollmentAndLogin() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -59,3 +60,54 @@ import Testing
         try auth.finishAuthentication(transaction: again["transaction"] as! String, credential: credential, enrollment: nil)
     }
 }
+
+/// CBOR counts and bounds come from an unauthenticated peer during passkey enrollment/login.
+/// Huge declared lengths must be rejected as truncated input, not trapped on or looped over.
+@Test func cborRejectsHugeCountsAndOverflows() throws {
+    func decodes(_ bytes: [UInt8]) throws -> CBOR {
+        var offset = 0
+        return try CBOR.decode(bytes, &offset)
+    }
+    // negative(UInt64.max) would overflow Int64 in -1 - value.
+    #expect(throws: (any Error).self) { _ = try decodes([0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]) }
+    // byte string declaring 2^64-1 bytes with none following: previously Int(value) trapped on 64-bit overflow paths.
+    #expect(throws: (any Error).self) { _ = try decodes([0x5b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]) }
+    // array declaring 2^64-1 items: previously looped decrementing toward a truncated read.
+    #expect(throws: (any Error).self) { _ = try decodes([0x9b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]) }
+    // map declaring 2^64-1 pairs.
+    #expect(throws: (any Error).self) { _ = try decodes([0xbb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]) }
+    // A large unsigned value reads back as nil integer rather than trapping in Int(v).
+    let huge = try decodes([0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])
+    #expect(huge.integer == nil)
+    // Ordinary values still work.
+    #expect(try decodes([0x20]).integer == -1)
+    #expect(try decodes([0x26]).integer == -7)
+    #expect(try decodes([0x01]).integer == 1)
+}
+/// The PHC parameters come from the auth document on disk. A tampered or foreign document must
+/// not be able to make one login attempt allocate unbounded Argon2 memory or burn unbounded CPU:
+/// `verify` now caps m/t/p, the expected tag length, and the salt length before deriving.
+@Test func argon2VerifyRejectsOversizedParameters() {
+    let salt = Argon2.phc([UInt8](repeating: 9, count: 16))
+    let tag = Argon2.phc([UInt8](repeating: 3, count: 32))
+    func phc(m: Int, t: Int, p: Int, salt: String = salt, tag: String = tag) -> String {
+        "$argon2id$v=19$m=\(m),t=\(t),p=\(p)$\(salt)$\(tag)"
+    }
+    // Legitimate parameters (defaults) verify against the right password and fail against a wrong one.
+    let good = Argon2.hash("correct horse battery", salt: [UInt8](repeating: 9, count: 16))
+    #expect(Argon2.verify("correct horse battery", phc: good))
+    #expect(!Argon2.verify("wrong password", phc: good))
+    // Absurd work factors are refused before deriving (these would otherwise allocate gigabytes).
+    #expect(!Argon2.verify("correct horse battery", phc: phc(m: 1 << 30, t: 2, p: 1)))
+    #expect(!Argon2.verify("correct horse battery", phc: phc(m: 19456, t: 1_000_000, p: 1)))
+    #expect(!Argon2.verify("correct horse battery", phc: phc(m: 19456, t: 2, p: 10_000)))
+    #expect(!Argon2.verify("correct horse battery", phc: phc(m: 19456, t: 2, p: 1,
+                                                             tag: Argon2.phc([UInt8](repeating: 3, count: 4096)))))
+    #expect(!Argon2.verify("correct horse battery", phc: phc(m: 19456, t: 2, p: 1,
+                                                             salt: Argon2.phc([UInt8](repeating: 9, count: 4096)))))
+    // Malformed parameter strings still fail closed.
+    #expect(!Argon2.verify("x", phc: "$argon2id$v=19$m=abc,t=2,p=1$\(salt)$\(tag)"))
+    #expect(!Argon2.verify("x", phc: "not a phc string"))
+    #expect(!Argon2.verify("x", phc: ""))
+}
+

@@ -21,6 +21,13 @@ enum Argon2 {
         }
         guard let m = values["m"], let t = values["t"], let p = values["p"], p > 0, t > 0, m >= 8 * p,
               let salt = unphc(String(parts[3])), let expected = unphc(String(parts[4])) else { return false }
+        // The PHC string comes from the auth document on disk, so its parameters are not trusted:
+        // cap the work `derive` will do before allocating. `hash` only ever writes `defaults`
+        // (m=19456, t=2, p=1, 32-byte tag), so these bounds accept every legitimate hash this
+        // build produces, plus stronger ones a future build might write, while keeping a
+        // tampered document from turning one login attempt into a huge allocation/CPU burn.
+        guard m <= 1_048_576, t <= 64, p <= 64, expected.count >= 4, expected.count <= 128,
+              salt.count >= 4, salt.count <= 1024 else { return false }
         let tag = derive(Array(password.utf8), salt: salt, parameters: Parameters(memory: m, passes: t, lanes: p),
                          length: expected.count)
         return zip(tag, expected).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0 && tag.count == expected.count
@@ -40,6 +47,11 @@ enum Argon2 {
     static func le32(_ value: Int) -> [UInt8] { (0..<4).map { UInt8((value >> (8 * $0)) & 0xff) } }
 
     static func derive(_ password: [UInt8], salt: [UInt8], parameters: Parameters, length: Int) -> [UInt8] {
+        // Defence in depth for direct callers: the segment arithmetic below assumes at least
+        // 4*p blocks and a positive output length. `verify` bounds these from untrusted input;
+        // `hash` passes its own constants, so refusing an empty tag here changes nothing valid.
+        precondition(parameters.memory >= 0 && parameters.passes > 0 && parameters.lanes > 0 && length > 0,
+                     "Argon2 parameters must describe positive work and output")
         let p = parameters.lanes, t = parameters.passes
         var h0Input = le32(p) + le32(length) + le32(parameters.memory) + le32(t) + le32(0x13) + le32(2)
         h0Input += le32(password.count) + password + le32(salt.count) + salt + le32(0) + le32(0)
@@ -131,6 +143,9 @@ enum Argon2 {
 
     /// H′: the variable-length hash.
     static func hashPrime(_ input: [UInt8], _ length: Int) -> [UInt8] {
+        // Callers pass 32 (hash) or a PHC-bounded expected length (verify). Refuse non-positive
+        // output instead of deriving a negative suffix length into Blake2b.
+        precondition(length > 0, "Argon2 variable-length hash needs a positive output length")
         if length <= 64 { return Blake2b.hash(le32(length) + input, length: length) }
         let r = (length + 31) / 32 - 2
         var v = Blake2b.hash(le32(length) + input, length: 64)

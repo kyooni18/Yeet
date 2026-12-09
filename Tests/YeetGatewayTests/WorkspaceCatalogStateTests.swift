@@ -81,3 +81,66 @@ struct WorkspaceCatalogStateTests {
         )
     }
 }
+
+/// A hostile or buggy peer must not be able to trap the server with numbers that do not fit.
+/// `JSON.int` used to call `Int(v)` unconditionally, which crashes on non-finite or out-of-range
+/// doubles; tool arguments and gateway messages are model/peer controlled, so this is reachable.
+@Test func jsonIntRejectsNonFiniteAndOutOfRange() {
+    #expect(JSON.number(.nan).exactInt == nil)
+    #expect(JSON.number(.infinity).exactInt == nil)
+    #expect(JSON.number(-.infinity).exactInt == nil)
+    #expect(JSON.number(1e300).exactInt == nil)
+    #expect(JSON.number(-1e300).exactInt == nil)
+    // Fractional values are not integers; previously Int(v) silently truncated them.
+    #expect(JSON.number(1.5).exactInt == nil)
+    #expect(JSON.number(42.0).exactInt == 42)
+    #expect(JSON.number(-7.0).exactInt == -7)
+    #expect(JSON.number(Double(Int.max)).exactInt == nil)
+    #expect(JSON.string("42").exactInt == nil)
+}
+
+
+/// The Files preview must stay bounded: it reads at most `previewBytes` instead of loading the
+/// whole selected file, reports `truncated` once that prefix is full, and still decodes text
+/// whose cut lands inside a multi-byte scalar instead of misreporting it as binary.
+@Test func workspacePreviewIsBoundedAndTolerant() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+    func preview(_ name: String, _ contents: String) throws -> (json: JSON, lines: Int?) {
+        let file = directory.appendingPathComponent(name)
+        try contents.write(to: file, atomically: true, encoding: .utf8)
+        let result = WorkspaceViews.preview(file)
+        return (result.0, result.1)
+    }
+
+    // Small text file: exact lines and count, not truncated.
+    let small = try preview("small.txt", "one\ntwo\nthree\n")
+    #expect(small.json["truncated"] == .bool(false))
+    #expect(small.lines == 3)
+    #expect(small.json["lines"]?.array?.count == 3)
+
+    // Binary content (NUL within the sniff window) reports the Binary message and no lines.
+    let binary = directory.appendingPathComponent("blob.bin")
+    try Data([0x41, 0x00, 0x42]).write(to: binary)
+    let binPreview = WorkspaceViews.preview(binary)
+    #expect(binPreview.0["message"] == .string("Binary file"))
+    #expect(binPreview.1 == nil)
+
+    // A file larger than the 64 KiB prefix is truncated, and the reported count is the count
+    // within the prefix (a lower bound), never more lines than the prefix contains.
+    let manyLines = (0..<(WorkspaceViews.previewBytes)).map { _ in "x" }.joined(separator: "\n")
+    let large = try preview("large.txt", manyLines)
+    #expect(large.json["truncated"] == .bool(true))
+    #expect((large.lines ?? 0) > 0)
+    #expect((large.lines ?? 0) <= WorkspaceViews.previewBytes)
+    #expect(large.json["lines"]?.array?.count == WorkspaceViews.previewLines)
+
+    // Multi-byte scalars straddling the cut: pad so the prefix ends mid-scalar, still text.
+    let padded = String(repeating: "a", count: WorkspaceViews.previewBytes - 1) + "é" + "tail"
+    let split = try preview("split.txt", padded)
+    #expect(split.json["message"] == .null)
+    #expect(split.json["truncated"] == .bool(true))
+}
+

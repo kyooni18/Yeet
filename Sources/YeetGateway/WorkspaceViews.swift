@@ -100,17 +100,34 @@ enum WorkspaceViews {
     }
 
     /// The first lines of a text file and its line count. A binary file has no lines and a message instead.
+    ///
+    /// Reads at most `previewBytes` of content, so selecting a huge file does not load it whole just to show
+    /// the first 200 lines. The line count is exact only within that prefix; a larger file reports the count
+    /// in the prefix, which the clients already treat as a lower bound once `truncated` is set.
     static func preview(_ file: URL) -> (JSON, Int?) {
-        guard let data = try? Data(contentsOf: file) else {
+        guard let handle = try? FileHandle(forReadingFrom: file) else {
             return (["lines": [], "truncated": false, "message": "The file cannot be read"], nil)
         }
-        guard !data.prefix(8192).contains(0), let text = String(data: data, encoding: .utf8) else {
+        defer { try? handle.close() }
+        // `readData(ofLength:)` returns fewer bytes at EOF and never more than asked; it is the
+        // oldest Foundation spelling of a bounded read, so there is no newer-API risk here.
+        let readData = handle.readData(ofLength: previewBytes)
+        var data = readData
+        // The prefix can end inside a multi-byte scalar; drop up to 3 trailing bytes so a large text
+        // file is not misreported as binary just because the cut landed mid-character.
+        var attempts = 0
+        while attempts < 3, !data.isEmpty, String(data: data, encoding: .utf8) == nil {
+            data.removeLast()
+            attempts += 1
+        }
+        guard !readData.prefix(8192).contains(0), let text = String(data: data, encoding: .utf8) else {
             return (["lines": [], "truncated": false, "message": "Binary file"], nil)
         }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         if lines.last == "" { lines.removeLast() }
+        let isTruncated = readData.count >= previewBytes
         let count = lines.count
-        let truncated = count > previewLines || data.count > previewBytes
+        let truncated = count > previewLines || isTruncated
         let shown = lines.prefix(previewLines).map { JSON.string($0) }
         return (["lines": .array(Array(shown)), "truncated": .bool(truncated), "message": .null], count)
     }

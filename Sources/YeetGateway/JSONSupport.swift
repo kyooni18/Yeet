@@ -11,7 +11,15 @@ extension JSON {
     public static func int(_ value: Int) -> JSON { .number(Double(value)) }
     public static func uint(_ value: UInt64) -> JSON { .number(Double(value)) }
 
-    public var int: Int? { if case .number(let v) = self { return Int(v) }; return nil }
+    public var int: Int? { exactInt }
+
+    /// The number as an `Int` when it is finite, whole and in range; `nil` otherwise. Named apart from GenericAI's
+    /// `JSON.int` (which traps) so tests can reach this one unambiguously.
+    var exactInt: Int? {
+        guard case .number(let v) = self, v.isFinite, v.rounded() == v,
+              v >= Double(Int.min), v < -Double(Int.min) else { return nil }
+        return Int(v)
+    }
     public var isNull: Bool { if case .null = self { return true }; return false }
 
     /// Compact JSON text for the wire.
