@@ -207,10 +207,33 @@ var palette: CommandPalette?
 var goalDialog: GoalDialog?
 /// The Tasks dialog `/tasks` opens.
 var tasksDialog: TasksDialog?
-/// The read-only info dialog that `/help`, `/workspace` and `/provider` open. It takes the keys above the other dialogs.
-var info: InfoDialog?
-/// The Status window `/status` opens. It refreshes once a second while open, so it follows a live run.
-var statusDialog: StatusDialog?
+/// What a section window shows, so it can be rebuilt while open.
+enum SectionWindow { case status, workspace, providers, help }
+/// The read-only section window `/status`, `/workspace`, `/provider`, `/help` and F1 open. It takes the keys above the
+/// other dialogs. Status and Workspace rebuild once a second while open, so they follow a live run.
+var sectionDialog: SectionDialog?
+var sectionWindow: SectionWindow?
+
+@MainActor func sections(for window: SectionWindow) async -> [SectionDialog.Section] {
+    switch window {
+    case .status: return await statusSections()
+    case .workspace: return await workspaceSections()
+    case .providers: return await customProviderSections()
+    case .help: return KeyReference.helpSections
+    }
+}
+
+@MainActor func openSection(_ window: SectionWindow) async {
+    let title: String
+    switch window {
+    case .status: title = "Status"
+    case .workspace: title = "Workspace"
+    case .providers: title = "Custom providers"
+    case .help: title = "Keys and commands"
+    }
+    sectionWindow = window
+    sectionDialog = SectionDialog(title: title, sections: await sections(for: window), refreshable: window != .help)
+}
 /// The searchable Model dialog opened by /model and Settings.
 var models: ModelPickerDialog?
 var modelRefresh: Task<Void, Never>?
@@ -748,23 +771,46 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
 }
 
 /// The custom OpenAI-compatible providers in config.json, sorted by id. Adding or editing them is not ported.
-@MainActor func customProviderLines() async -> [String] {
+@MainActor func customProviderSections() async -> [SectionDialog.Section] {
     let providers = await harness.settings.providers
-    guard !providers.isEmpty else { return ["No custom providers are configured in config.json."] }
+    guard !providers.isEmpty else {
+        return [.init("Providers", [.init("", "No custom providers are configured in config.json.", tone: .muted)])]
+    }
     return providers.sorted { $0.key < $1.key }.map { entry in
-        let key = entry.value.requireApiKey == true ? "  API key required" : ""
-        return "\(entry.key)  \(entry.value.baseUrl)\(key)"
+        .init(entry.key, [
+            .init("Base URL", entry.value.baseUrl),
+            .init("API key", entry.value.requireApiKey == true ? "required" : "not required",
+                  tone: entry.value.requireApiKey == true ? .warning : .muted),
+        ])
     }
 }
 
-/// The workspace a change command cannot make from the TUI: the tools are fixed to the directory yeet started in.
-/// The shown session's environment for the Workspace dialog, or the primary workspace when no session is open.
-@MainActor func workspaceLines() async -> [String] {
-    guard let id = session?.sessionID, let report = try? await runner.environmentReport(id) else {
-        return ["Primary workspace: \(shownWorkspace.path)", "Session cwd: \(shownWorkspace.path)", "Context roots:", "  (none)",
-                "Start a conversation to change its working directory or context roots."]
+/// The shown session's environment for the Workspace window, or the primary workspace when no session is open.
+@MainActor func workspaceSections() async -> [SectionDialog.Section] {
+    typealias Row = SectionDialog.Row
+    let usage = [
+        Row("/cd PATH", "change the working directory"),
+        Row("/workspace add PATH", "add a context root"),
+        Row("/workspace remove PATH", "remove a context root"),
+        Row("/workspace reset", "back to the primary workspace"),
+    ]
+    guard let id = session?.sessionID, let environment = try? await runner.environment(id) else {
+        return [
+            .init("Folders", [Row("Primary", shownWorkspace.path), Row("Working directory", shownWorkspace.path)]),
+            .init("Context roots", [Row("", "none", tone: .muted)]),
+            .init("Change", [Row("", "Start a conversation to change its working directory or context roots.", tone: .muted)]),
+        ]
     }
-    return report.components(separatedBy: "\n")
+    let moved = environment.workingDirectory != workspace.path
+    return [
+        .init("Folders", [
+            Row("Primary", shownWorkspace.path),
+            Row("Working directory", environment.workingDirectory, tone: moved ? .warning : .plain),
+        ]),
+        .init("Context roots", environment.roots.isEmpty
+            ? [Row("", "none", tone: .muted)] : environment.roots.map { Row("", $0) }),
+        .init("Change", usage),
+    ]
 }
 
 /// Runs `/cd PATH` or `/workspace cd|set|add|remove|reset ...` for the shown session and returns the notice.
@@ -787,8 +833,8 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
 
 /// The sections `/status` shows. Each value comes from the saved config, project settings or the live harness, and reads
 /// as unknown when it cannot be read.
-@MainActor func statusSections() async -> [StatusDialog.Section] {
-    typealias Row = StatusDialog.Row
+@MainActor func statusSections() async -> [SectionDialog.Section] {
+    typealias Row = SectionDialog.Row
     let config = ConfigStore(directory: configDirectory)
     let model = activeModel()
     let reasoningLevel = try? config.reasoningLevel()
@@ -976,17 +1022,17 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     case "/login":
         authDialog = AuthDialog(rows: authRows())
     case "/provider", "/providers":
-        info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
+        await openSection(.providers)
     case "/help":
-        info = InfoDialog(title: "Keys and commands", lines: KeyReference.helpLines)
+        await openSection(.help)
     case "/status":
-        statusDialog = StatusDialog(sections: await statusSections())
+        await openSection(.status)
     case "/workspace":
         let words = argument.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
         let path = words.count > 1 ? words[1].trimmingCharacters(in: .whitespaces) : ""
         switch words.first ?? "" {
         case "", "list", "show":
-            info = InfoDialog(title: "Workspace", lines: await workspaceLines())
+            await openSection(.workspace)
         case "cd", "set":
             notice = path.isEmpty ? "Usage: /workspace cd PATH" : await environmentNotice(.workingDirectory(path))
             return true
@@ -1008,7 +1054,7 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
             notice = await environmentNotice(.workingDirectory(argument))
             return true
         }
-        info = InfoDialog(title: "Workspace", lines: await workspaceLines())
+        await openSection(.workspace)
     case "/context":
         notice = contextNotice(argument)
         return true
@@ -1320,8 +1366,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     authDialog?.draw(into: &canvas)
     goalDialog?.draw(into: &canvas)
     tasksDialog?.draw(into: &canvas)
-    info?.draw(into: &canvas)
-    statusDialog?.draw(into: &canvas)
+    sectionDialog?.draw(into: &canvas)
     palette?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
@@ -1330,7 +1375,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     if dialogOpen() {
         caret = nil
     }
-    if let models, reasoning == nil, info == nil, statusDialog == nil, permissionPrompt == nil, questionPrompt == nil {
+    if let models, reasoning == nil, sectionDialog == nil, permissionPrompt == nil, questionPrompt == nil {
         caret = models.caret(width: cols, height: rows)
     }
     shownCanvas = canvas
@@ -1346,7 +1391,7 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// Whether a dialog is drawn over the tab, which takes the keys and the cursor.
 @MainActor func dialogOpen() -> Bool {
     picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil
-        || reasoning != nil || authDialog != nil || goalDialog != nil || tasksDialog != nil || info != nil || statusDialog != nil || permissionPrompt != nil
+        || reasoning != nil || authDialog != nil || goalDialog != nil || tasksDialog != nil || sectionDialog != nil || permissionPrompt != nil
         || questionPrompt != nil || stopDialog != nil || palette != nil
 }
 
@@ -1555,7 +1600,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     }
     // F1 opens the key reference over the tab.
     if case .code(helpKeyCode) = code, !dialogOpen() {
-        info = InfoDialog(title: "Keys and commands", lines: KeyReference.helpLines)
+        await openSection(.help)
         return .keep
     }
     // Ctrl+P opens the command palette over the tab.
@@ -1588,21 +1633,17 @@ var goalForNewSession: GoalDialog.Mode = .off
         }
         return .keep
     }
-    if var open = statusDialog {
+    if var open = sectionDialog {
         guard let key = modalKey(code) else { return .keep }
         switch open.handle(key) {
-        case .close: statusDialog = nil
+        case .close:
+            sectionDialog = nil
+            sectionWindow = nil
         case .refresh:
-            open.update(await statusSections())
-            statusDialog = open
-        case .keep: statusDialog = open
+            if let window = sectionWindow { open.update(await sections(for: window)) }
+            sectionDialog = open
+        case .keep: sectionDialog = open
         }
-        return .keep
-    }
-    if var open = info {
-        guard let key = modalKey(code) else { return .keep }
-        let outcome = open.handle(key)
-        info = outcome == .close ? nil : open
         return .keep
     }
     if var open = memories {
@@ -1784,7 +1825,7 @@ var goalForNewSession: GoalDialog.Mode = .off
         case .openAuthentication:
             authDialog = AuthDialog(rows: authRows())
         case .openCustomProviders:
-            info = InfoDialog(title: "Custom providers", lines: await customProviderLines())
+            await openSection(.providers)
         case .openMemories:
             memories = await openMemories()
         }
@@ -1908,7 +1949,9 @@ loop: for await input in terminal.inputs {
                 tasksDialog?.reload(tasks, notice: kept)
                 tasksDialog?.host = schedulerHost()
             }
-            if statusDialog != nil { statusDialog?.update(await statusSections()) }
+            if let window = sectionWindow, window == .status || window == .workspace {
+                sectionDialog?.update(await sections(for: window))
+            }
             changed = true
         }
         // A live run spins its tool rows: about twelve frames a second, unless motion is reduced.

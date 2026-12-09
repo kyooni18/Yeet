@@ -56,20 +56,10 @@ public enum KeyReference {
         ]),
     ]
 
-    /// The help text: the key groups with their keys in one column, then the slash commands.
-    public static var helpLines: [String] {
-        let width = groups.flatMap(\.bindings).map { ScreenText.columns(of: $0.keys) }.max() ?? 0
-        var lines: [String] = []
-        for group in groups {
-            lines.append(group.title)
-            for binding in group.bindings {
-                let pad = String(repeating: " ", count: max(0, width - ScreenText.columns(of: binding.keys)))
-                lines.append("  \(binding.keys)\(pad)  \(binding.action)")
-            }
-            lines.append("")
-        }
-        lines.append("Commands")
-        lines += CommandSuggestions.helpLines.map { "  " + $0 }
-        return lines
+    /// The key groups and the slash commands as sections for the help window.
+    public static var helpSections: [SectionDialog.Section] {
+        groups.map { group in
+            SectionDialog.Section(group.title, group.bindings.map { SectionDialog.Row($0.keys, $0.action) })
+        } + [SectionDialog.Section("Commands", CommandSuggestions.helpRows.map { SectionDialog.Row($0.usage, $0.description) })]
     }
 }

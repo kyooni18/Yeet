@@ -57,7 +57,8 @@ public struct CommandSuggestions: Equatable, Sendable {
         return commands.contains { $0.name == first } ? nil : first
     }
 
-    public static var helpLines: [String] { commands.map { "\($0.usage)  \($0.description)" } }
+    /// Each command's usage and what it does, for the help window.
+    static var helpRows: [(usage: String, description: String)] { commands.map { ($0.usage, $0.description) } }
 
     // The first match is highlighted until the user moves the selection.
     private var selected: Int?

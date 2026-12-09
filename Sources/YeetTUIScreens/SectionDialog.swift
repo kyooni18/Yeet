@@ -1,10 +1,10 @@
 import Foundation
 import YeetCore
 
-/// The Status window that `/status` opens: the session's model, usage, runtime and workspace in titled sections with
-/// aligned labels. It reads nothing itself; the caller builds the sections and replaces them while it is open, so the
-/// values follow a live run. It changes nothing: Esc, Enter or `q` closes it, `r` asks for a refresh.
-public struct StatusDialog: Equatable, Sendable {
+/// A read-only window of titled sections with aligned label and value rows. `/status`, `/workspace`, `/provider`, `/help`
+/// and F1 open it. It reads nothing itself: the caller builds the sections and may replace them while it is open, so a live
+/// window follows a run. It changes nothing: Esc, Enter or `q` closes it, `r` asks for a refresh.
+public struct SectionDialog: Equatable, Sendable {
     public enum Outcome: Equatable, Sendable {
         case keep
         case close
@@ -16,6 +16,7 @@ public struct StatusDialog: Equatable, Sendable {
         case plain, muted, good, warning, bad
     }
 
+    /// A label and its value. A row with an empty label is a line of text across the whole width.
     public struct Row: Equatable, Sendable {
         public let label: String
         public let value: String
@@ -38,13 +39,18 @@ public struct StatusDialog: Equatable, Sendable {
         }
     }
 
+    public let title: String
+    /// Whether `r` refreshes; a fixed window such as the key reference leaves it out of the hint.
+    public let refreshable: Bool
     public private(set) var sections: [Section]
     /// The index of the first body line shown.
     public private(set) var offset = 0
     /// When the sections were last built, shown in the hint.
     public private(set) var updatedAt: Date
 
-    public init(sections: [Section], updatedAt: Date = Date()) {
+    public init(title: String, sections: [Section], refreshable: Bool = true, updatedAt: Date = Date()) {
+        self.title = title
+        self.refreshable = refreshable
         self.sections = sections
         self.updatedAt = updatedAt
     }
@@ -60,7 +66,7 @@ public struct StatusDialog: Equatable, Sendable {
         let last = max(Self.lineCount(sections) - 1, 0)
         switch key {
         case .escape, .enter, .character("q"): return .close
-        case .character("r"): return .refresh
+        case .character("r") where refreshable: return .refresh
         case .up, .character("k"), .wheelUp: offset = max(offset - 1, 0)
         case .down, .character("j"), .wheelDown: offset = min(offset + 1, last)
         case .pageUp: offset = max(offset - pageSize, 0)
@@ -101,16 +107,16 @@ public struct StatusDialog: Equatable, Sendable {
         for row in top...bottom {
             canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
         }
-        let time = Self.clock(updatedAt)
-        SessionsDialog.drawFrame(
-            into: &canvas, box: box, heading: " Status ",
-            hint: " ↑/↓ scroll · r refresh · Esc close · updated \(time) ")
+        let hint = refreshable
+            ? " ↑/↓ scroll · r refresh · Esc close · updated \(Self.clock(updatedAt)) "
+            : " ↑/↓ scroll · Esc close "
+        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " \(title) ", hint: hint)
 
         let contentX = box.x + 2
         let contentWidth = box.width - 4
         let labelWidth = min(
             sections.flatMap(\.rows).map { ScreenText.columns(of: $0.label) }.max() ?? 0,
-            max(contentWidth / 3, 8))
+            max(contentWidth / 2, 8))
         let lines = bodyLines
         var row = top + 2
         for line in lines[min(offset, lines.count)...] where row < bottom {
@@ -121,6 +127,10 @@ public struct StatusDialog: Equatable, Sendable {
                 canvas.write(
                     ScreenText.fit(title.uppercased(), contentWidth), row: row, column: contentX,
                     style: .init(.accent, bold: true), maxWidth: contentWidth)
+            case .row(let item) where item.label.isEmpty:
+                canvas.write(
+                    ScreenText.fit(item.value, contentWidth - 1), row: row, column: contentX + 1,
+                    style: Self.style(item.tone), maxWidth: contentWidth - 1)
             case .row(let item):
                 let label = ScreenText.fit(item.label, labelWidth)
                 canvas.write(label, row: row, column: contentX + 1, style: .muted, maxWidth: labelWidth)

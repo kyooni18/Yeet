@@ -158,9 +158,15 @@ public actor SessionRunner {
 
     /// The session's environment as `/workspace` reports it (Rust `session_environment_report`).
     public func environmentReport(_ sessionID: String) async throws -> String {
+        let environment = try await environment(sessionID)
+        let roots = environment.roots.isEmpty ? "  (none)" : environment.roots.map { "  " + $0 }.joined(separator: "\n")
+        return "Primary workspace: \(workspace.path)\nSession cwd: \(environment.workingDirectory)\nContext roots:\n\(roots)"
+    }
+
+    /// A saved session's working directory and extra context roots.
+    public func environment(_ sessionID: String) async throws -> (workingDirectory: String, roots: [String]) {
         let session = try await store.load(sessionID)
-        let roots = session.contextRoots.isEmpty ? "  (none)" : session.contextRoots.map { "  " + $0 }.joined(separator: "\n")
-        return "Primary workspace: \(workspace.path)\nSession cwd: \(session.workingDirectory ?? workspace.path)\nContext roots:\n\(roots)"
+        return (session.workingDirectory ?? workspace.path, session.contextRoots)
     }
 
     /// Changes a saved session's working directory or context roots, as Rust `set_working_directory` and `add_context_root`
