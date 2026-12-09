@@ -55,7 +55,7 @@ Shell: fixed app frame; the document never scrolls, only panes do
         Interaction: native buttons, Enter/Space, expanded state and controlled-region relationship
         Mobile: >=44px disclosure targets; exception text wraps without crowding context
       EmptyState: centered greeting and workspace context
-      Working: while the session works (streaming, preparing, thinking, agents) an accent bloom rises from the bottom of the window behind every pane and breathes (2.8s, deep); background only, everything paints over it; no row or label for thinking without output
+      Working: while the session works (streaming, preparing, thinking, agents), a quiet, steady accent wash sits behind every pane; only entry and exit fade. The working label and elapsed time carry status independently of motion.
       FollowOutput: pinned only while near bottom; floating Jump to latest when reading history
     Composer: floats over the bottom of the transcript on a bottom blur; its measured height pads the transcript and positions Jump to latest; same column alignment, one bordered flat surface, auto-growing field
       Compact: 10px top, 8px sides and bottom inset; field and controls row sit 4px apart; controls are 28px on pointer, 44px on touch
@@ -107,9 +107,9 @@ VisualLanguage
   Shared reading-column tokens align conversation, tool lists, and composer text.
   Sidebar: clear session grouping, quiet selection, labeled Settings footer.
   Inspector: flat tab strip and bounded patch preview; no unnecessary nested surfaces.
-  Restrained panel entrances, hover/press/focus feedback; respect reduced motion.
+  Motion: drawers slide from their edge over one shared scrim; sheets enter with a short rise and fade out with their backdrop. Inline disclosures fade in place, and floating glass moves without scaling or fading. Dismissed overlays release input before their exit finishes; reduced motion shows only the final states.
   Touch targets >=44px; safe-area padding; no horizontal document overflow.
   Navigation and workspace drawers are mutually exclusive on narrow screens.
   Corners: three radii by role (inline 6, control 8, surface 12); no pills or glow rings.
-  Activity: small hollow spinner ring with transparent center; respect reduced motion.
+  Activity: small hollow ring briefly rotates at the start of work, then stays still; reduced motion shows a static ring throughout.
   Copy: omit explanatory subtitles and helper paragraphs; retain labels, live context, errors and consequential warnings.

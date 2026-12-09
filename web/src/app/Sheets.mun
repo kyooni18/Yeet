@@ -1,11 +1,10 @@
 import { Icon, Transition } from "@mun/core"
 import { ActionButton, Segmented, StopSlider } from "./Common.mun"
 import { workIcon } from "./workIcons"
-import { SheetBlur } from "./Blur.mun"
 import { remoteStore } from "@/store/remoteStore"
 import { color, mono } from "./theme"
 import { remote, sheet, connected, openSheet, shortModel, modelName, providerName, settingsEditorValue, toolbarControl, isTouch } from "./state"
-import { snappy } from "./motion"
+import { material, interactive, sheetEntrance, disclosureTransition } from "./motion"
 import { surface, look, interactProps } from "./surfaces"
 import { FeatureSheet, sheetTitle } from "./FeatureSheets.mun"
 import { modalRef } from "./modal"
@@ -91,12 +90,12 @@ struct Switch: View {
         .style({ borderRadius: "50%", flex: "none" })
         .background(on ? color.accentInk : color.muted)
         .offset(on ? 14 : 0, 0)
-        .animation(snappy, value: on)
+        .animation(interactive, value: on)
       Spacer()
     }
     .padding(2)
     .background(on ? color.accent : color.raised)
-    .animation(snappy, value: on)
+    .animation(interactive, value: on)
     .style({ width: "34px", height: "20px", borderRadius: "999px", flex: "none" })
   }
 }
@@ -194,7 +193,7 @@ struct SettingsEditor: View {
       }
     }
     .style({ width: "100%", minWidth: "0" })
-    .transition(Transition.opacity.animation(snappy))
+    .transition(disclosureTransition)
   }
 }
 
@@ -229,7 +228,7 @@ export struct SheetLayer: View {
       Rectangle()
         .style({ position: "absolute", inset: "0", background: "var(--scrim)" })
         .onTapGesture(() => openSheet("none"))
-        .transition(Transition.opacity.animation(snappy))
+        .transition(Transition.opacity.animation(material))
       VStack(alignment: .stretch, spacing: 12) {
         HStack(spacing: 0) {
           Text(sheetTitle()).style({ fontWeight: "var(--w-emphasis)" })
@@ -250,7 +249,7 @@ export struct SheetLayer: View {
       .background(color.panel)
       .shadow("rgba(0, 0, 0, 0.18)", 24, 0, 8)
       .style({ borderRadius: "var(--r-surface)", maxWidth: "calc(100vw - 24px)", position: "relative" })
-      .transition(Transition.opacity.combined(Transition.scale(0.94)).combined(Transition.move("bottom", 14)).animation(snappy))
+      .transition(sheetEntrance)
     }
     .style({ position: "fixed", inset: "0", width: "100%", height: "100%", zIndex: "var(--z-sheet)" })
   }

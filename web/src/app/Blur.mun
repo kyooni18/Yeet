@@ -73,6 +73,6 @@ export struct SheetBlur: View {
     }
     .allowsHitTesting(false)
     .style({ position: "fixed", inset: "0px", zIndex: "calc(var(--z-sheet) - 1)", visibility: open ? "visible" : "hidden", transition: open ? "visibility 0s" : "visibility 0s linear " + materialMs + "ms" })
-    .withProps({ "aria-hidden": "true" })
+    .withProps({ className: "sheet-blur", "aria-hidden": "true" })
   }
 }

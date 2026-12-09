@@ -1,11 +1,12 @@
 import { Transition } from "@mun/core"
-import { snappy } from "./motion"
+import { snappy, material, floatingTransition, disclosureTransition } from "./motion"
 import { SIDEBAR_WIDTH, INSPECTOR_WIDTH, slideDistance } from "./panes"
 import { color } from "./theme"
-import { connection, page, sheet, sidebarOpen, inspectorOpen, isWide, isDesktop, toast } from "./state"
+import { connection, page, sheet, sidebarOpen, inspectorOpen, isWide, isDesktop, toast, activeDrawer, closeDrawer } from "./state"
 import { AuthView } from "./Auth.mun"
-import { Sidebar, Scrim } from "./Sidebar.mun"
-import { WorkspacePanel, InspectorScrim } from "./Inspector.mun"
+import { Sidebar } from "./Sidebar.mun"
+import { WorkspacePanel } from "./Inspector.mun"
+import { DrawerScrim } from "./Common.mun"
 import { Chat, WorkingWash, working } from "./Chat.mun"
 import { TitleBar, StatusBar } from "./Frame.mun"
 import { FilesPage, DiffPage } from "./Pages.mun"
@@ -48,7 +49,7 @@ struct Toast: View {
       .cornerRadius(8)
       .withProps({ className: "toast" })
       .style({ boxShadow: "var(--shadow-float)", zIndex: "var(--z-toast)", isolation: "isolate" })
-      .transition(Transition.scale(0.9).combined(Transition.move("bottom", 14)).animation(snappy))
+      .transition(floatingTransition)
   }
 }
 
@@ -63,7 +64,7 @@ struct Shell: View {
       if working() === true {
         WorkingWash()
           .id("working-wash")
-          .transition(Transition.opacity.animation(snappy))
+          .transition(disclosureTransition)
       }
       Element("div", {}) {
         if sidebarOpen.value {
@@ -76,20 +77,15 @@ struct Shell: View {
       // desktop) keeps its space free in the main area (remote.css: --pane-leading/--pane-trailing);
       // a drawer overlays it behind a scrim.
       .withProps({ className: "pane-slot pane-slot--leading" })
-      if !isWide.value {
-        Scrim(open: sidebarOpen.value).id("scrim")
-      }
+      DrawerScrim(open: !!activeDrawer(), close: closeDrawer)
       VStack(alignment: .stretch, spacing: 0) {
         TitleBar()
         Content()
         StatusBar()
       }
       .id("main")
-      .withProps({ id: "main", role: "main" })
+      .withProps({ id: "main", role: "main", tabindex: "-1" })
       .style({ flex: "1", minWidth: "0", height: "100%" })
-      if !isDesktop.value {
-        InspectorScrim(open: inspectorOpen.value).id("inspector-scrim")
-      }
       Element("div", {}) {
         if inspectorOpen.value {
           WorkspacePanel()
@@ -100,10 +96,10 @@ struct Shell: View {
       .withProps({ className: "pane-slot pane-slot--trailing" })
       SheetBlur(open: sheet.value !== "none").id("sheet-blur")
       if sheet.value !== "none" {
-        // The dialog scales in on its own; the layer as a whole (tint and dialog) fades out,
+        // The dialog slides in on its own; the layer as a whole (tint and dialog) fades out,
         // in step with the blur, because removing it would otherwise cut every child at once.
         SheetLayer().id("sheet")
-          .transition(Transition.asymmetric(Transition.identity, Transition.opacity).animation(snappy))
+          .transition(Transition.asymmetric(Transition.identity, Transition.opacity).animation(material))
       }
       if toast.value {
         Toast().id("toast")

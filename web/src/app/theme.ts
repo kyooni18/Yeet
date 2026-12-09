@@ -40,7 +40,7 @@ export const color = {
   btnBottom: 'var(--btn-bottom)',
   btnEdge: 'var(--btn-edge)',
   btnDrop: 'var(--btn-drop)',
-  pressed: 'color-mix(in srgb, var(--text) 10%, transparent)',
+  pressed: 'var(--pressed)',
   accentTop: 'var(--accent-top)',
   accentBottom: 'var(--accent-bottom)',
   accentEdge: 'var(--accent-edge)',

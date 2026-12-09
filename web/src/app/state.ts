@@ -1,6 +1,7 @@
 import { State, withAnimation } from '@mun/core'
 import { snappy } from './motion'
-import { releaseModal } from './modal'
+import { releaseModal, setSheetOrigin } from './modal'
+import { releaseDrawer, type DrawerId } from './drawer'
 import type { ToolbarControl } from '@/remote/protocol'
 import { remoteStore } from '@/store/remoteStore'
 import { bindElement } from './dom'
@@ -277,12 +278,26 @@ syncRunClock(busy.value)
 
 export const connected = () => connection.value === 'connected'
 
+export function activeDrawer(): DrawerId | null {
+  if (inspectorOpen.value && !isDesktop.value) return 'workspace-panel'
+  if (sidebarOpen.value && !isWide.value) return 'sidebar'
+  return null
+}
+
+export function closeDrawer() {
+  const drawer = activeDrawer()
+  if (drawer === 'workspace-panel') toggleInspector(false)
+  else if (drawer === 'sidebar') toggleSidebar(false)
+}
+
 export function toggleSidebar(open = !sidebarOpen.value) {
   // Only the docked sidebar's state is a preference; the narrow drawer always starts closed.
   if (isWide.value && open !== sidebarOpen.value) {
     preferredSidebar = open
     savePanePreference(SIDEBAR_KEY, open)
   }
+  if (!open) releaseDrawer('sidebar')
+  else if (!isWide.value) releaseDrawer('workspace-panel')
   withAnimation(snappy, () => {
     sidebarOpen.value = open
     if (open && !isWide.value) inspectorOpen.value = false
@@ -299,6 +314,8 @@ export function refreshInspector() {
 export function toggleInspector(open = !inspectorOpen.value) {
   preferredInspector = open
   savePanePreference(INSPECTOR_KEY, open)
+  if (!open) releaseDrawer('workspace-panel')
+  else if (!isWide.value) releaseDrawer('sidebar')
   withAnimation(snappy, () => {
     inspectorOpen.value = open
     if (open && !isWide.value) sidebarOpen.value = false
@@ -328,6 +345,7 @@ export function openSheet(next: Sheet) {
   if (next === 'capabilities') remoteStore.send({ type: 'request_capabilities' })
   if (next === 'permissions') remoteStore.send({ type: 'request_sandbox' })
   if (next !== 'none') {
+    if (sheet.value === 'none') setSheetOrigin(activeDrawer())
     if (!isWide.value) toggleSidebar(false)
     if (!isDesktop.value && inspectorOpen.value) toggleInspector(false)
   }
@@ -789,26 +807,30 @@ export function startRemote(onEditDraft: (text: string) => void) {
   })
   const media = window.matchMedia('(min-width: 900px)')
   media.addEventListener('change', () => {
+    const open = media.matches && (preferredSidebar ?? true)
+    if (!open) releaseDrawer('sidebar')
     isWide.value = media.matches
     // Crossing into a wide layout restores the user's choice instead of forcing the sidebar open.
-    withAnimation(snappy, () => { sidebarOpen.value = media.matches && (preferredSidebar ?? true) })
+    withAnimation(snappy, () => { sidebarOpen.value = open })
   })
   const touchMedia = window.matchMedia('(hover: none), (pointer: coarse)')
   touchMedia.addEventListener('change', () => { isTouch.value = touchMedia.matches })
   const desktopMedia = window.matchMedia('(min-width: 1280px)')
   desktopMedia.addEventListener('change', () => {
+    const open = desktopMedia.matches && (preferredInspector ?? true)
+    if (!open) releaseDrawer('workspace-panel')
     isDesktop.value = desktopMedia.matches
-    withAnimation(snappy, () => { inspectorOpen.value = desktopMedia.matches && (preferredInspector ?? true) })
+    withAnimation(snappy, () => { inspectorOpen.value = open })
     if (inspectorOpen.value) refreshInspector()
   })
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       if (sheet.value !== 'none') openSheet('none')
-      else if (inspectorOpen.value && !isDesktop.value) toggleInspector(false)
-      else if (sidebarOpen.value && !isWide.value) toggleSidebar(false)
+      else closeDrawer()
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
       event.preventDefault()
+      if (sheet.value !== 'none') return
       if (event.shiftKey) toggleInspector()
       else toggleSidebar()
     }

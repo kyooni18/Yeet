@@ -9,3 +9,9 @@ export function bindElement(setup: (element: HTMLElement) => () => void) {
     cleanup = element ? setup(element) : undefined
   }
 }
+
+/** Native controls and explicitly focusable regions, in document tab order. */
+export function tabStops(element: HTMLElement) {
+  return [...element.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]')]
+    .filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && !node.closest('[inert]') && node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible')
+}

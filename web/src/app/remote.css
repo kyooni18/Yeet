@@ -41,6 +41,7 @@
   --glass-ink: #ffffff;
   --btn-top: #ffffff; --btn-bottom: #efede9; --btn-edge: rgba(46, 52, 54, 0.08);
   --btn-hi: rgba(255, 255, 255, 0.95); --btn-drop: rgba(40, 36, 30, 0.12);
+  --pressed: color-mix(in srgb, var(--text) 10%, transparent);
   --well: color-mix(in srgb, var(--text) 5%, var(--panel)); --well-shadow: rgba(40, 36, 30, 0.16);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.08);
@@ -147,6 +148,20 @@ button, input, textarea, select { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: default; text-align: left; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; opacity: 0.45; }
 button svg { flex-shrink: 0; }
+.segment-key {
+  color: var(--muted); border-radius: var(--r-inline);
+  transition: color var(--motion-fast), background-color var(--motion-fast), box-shadow var(--motion-fast);
+}
+.segment-key[aria-pressed="true"] {
+  color: var(--text); font-weight: var(--w-emphasis);
+  background-image: linear-gradient(var(--btn-top), var(--btn-bottom));
+  box-shadow: 0 1px 4px var(--btn-drop);
+}
+@media (hover: hover) {
+  .segment-key:not(:disabled):hover { color: var(--text); background-color: var(--hover); }
+}
+.segment-key:not(:disabled):active { color: var(--text); background-color: var(--pressed); }
+.segment-key[aria-pressed="true"]:not(:disabled):active { box-shadow: inset 0 0 0 32px var(--pressed); }
 /* Icons size themselves from Icon(..., { width, height }); this is the default for unsized ones. */
 svg[data-mun="VectorSymbol"] { flex: none; }
 svg[data-mun="VectorSymbol"]:not([width]) { width: 18px; height: 18px; }
@@ -155,6 +170,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 ::selection { background: color-mix(in srgb, var(--focus) 25%, transparent); }
 #main, #sidebar, #workspace-panel { min-height: 0; }
 #main { isolation: isolate; }
+/* Programmatic focus fallback when a sheet's invoking control no longer exists. */
+#main:focus-visible { outline-offset: -2px; }
 .section-label { font-size: 12px; font-weight: var(--w-emphasis); color: var(--muted); padding: 0 10px; }
 .section-heading { font-size: 14px; font-weight: var(--w-emphasis); }
 
@@ -166,6 +183,7 @@ textarea.form-field { resize: vertical; min-height: 96px; }
 .form-notice { padding: 10px 12px; border-left: 2px solid var(--focus); background: var(--panel); font-size: 13px; overflow-wrap: anywhere; }
 .feature-card { padding: 14px; border: 1px solid var(--line); border-radius: var(--r-control); min-width: 0; }
 .sheet-dialog { overflow: hidden; }
+.sheet-blur [data-pb-amount] > div { transition-timing-function: var(--material, ease-out) !important; }
 .sheet-dialog > :first-child { flex-shrink: 0; }
 .sheet-scroll { overscroll-behavior: contain; scrollbar-gutter: stable; padding: 4px 8px 12px 2px; }
 .sheet-dialog [data-mun="Toggle"] { display: flex; align-items: center; gap: 10px; font-size: 13px; min-height: 32px; }
@@ -267,6 +285,9 @@ meter::-webkit-meter-optimum-value { background: var(--muted); border-radius: 4p
 meter::-moz-meter-bar { background: var(--muted); border-radius: 4px; }
 .drawer-scrim-layer { position: fixed; inset: 0; z-index: var(--z-scrim); width: 100%; height: 100%; }
 .drawer-scrim { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; cursor: default; }
+/* Mün keeps outgoing DOM for the visual transition. No descendant can take a click
+   through a transition snapshot, even if its live view opted into pointer events. */
+[data-mun-transition-layer] * { pointer-events: none !important; }
 /* Pane slots take no flex space; each pane slides by transform. The main area makes room for
    a docked pane with padding that moves on the same spring, so nothing sits under a pane. */
 .app-shell { --pane-leading: 0px; --pane-trailing: 0px; }
@@ -357,7 +378,7 @@ meter::-moz-meter-bar { background: var(--muted); border-radius: 4px; }
   .diff-files { width: 100% !important; max-height: 28vh; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
 }
 
 /* Status belongs beside the conversation; workspace choice belongs to its draft. */

@@ -5,7 +5,7 @@ import { color, mono } from "./theme"
 import {
   isWide, isTouch, isRoomy, connected, openSheet, contextPercentLabel, shortModel, modelName, reasoningLabel, statusSnapshot, conversationRef, workspaceLine, elapsed, showJumpToLatest, jumpToLatest, conversationView, transcriptItems, streaming, runtimeState, contextDescription, isWorking, isThinking, composerView, streamingText, hasConversation, isReplying, showWorkingRow, conversationError, hiddenTranscriptCount, showEarlierTranscript, transcriptKey,
 } from "./state"
-import { snappy, interactive, breatheRef } from "./motion"
+import { snappy, interactive, floatingTransition, disclosureTransition } from "./motion"
 import { interactProps, isHovered, look, surface, disclosureRow, controlSide } from "./surfaces"
 import {
   text, attachments, canAttach, setText, primary, primaryEnabled, cancelEdit, chooseSuggestion, suggestions, onKeyDown,
@@ -138,7 +138,7 @@ struct Trace: View {
         .padding({ top: 8, bottom: 8, leading: isRoomy() ? 8 : 14 })
         .withProps({ className: "trace-disclosure__details", id: traceRegion(trace.id), role: "region", "aria-label": traceLabel(trace) + " details" })
         .style({ width: "auto", minWidth: "0", margin: isRoomy() ? "0 0 8px 15px" : "0 8px 8px 15px", borderLeft: "1px solid " + color.line })
-        .transition(Transition.opacity.combined(Transition.move("top", 4)).animation(snappy))
+        .transition(disclosureTransition)
       }
     }
     .withProps({ className: "trace-disclosure" })
@@ -228,7 +228,7 @@ struct Activity: View {
           .padding({ top: 2, bottom: 2, leading: 10 })
           .withProps({ id: traceRegion(group.id), className: "activity-group__events activity-group__events--nested", role: "group", "aria-label": "Tool calls" })
           .style({ width: "auto", minWidth: "0", margin: "0 0 4px 12px", borderLeft: "1px solid " + color.line })
-          .transition(Transition.opacity.combined(Transition.move("top", 4)).animation(snappy))
+          .transition(disclosureTransition)
         }
       }
       .withProps({ className: "activity-group__narration" })
@@ -440,7 +440,7 @@ struct Permission: View {
     .background(FloatingGlass(radius: 16, tint: color.glass))
     .cornerRadius(16)
     .style({ isolation: "isolate" })
-    .transition(Transition.scale(0.96).combined(Transition.move("bottom", 10)).animation(snappy))
+    .transition(floatingTransition)
   }
 }
 
@@ -477,7 +477,7 @@ struct Question: View {
     .background(FloatingGlass(radius: 16, tint: color.glass))
     .cornerRadius(16)
     .style({ isolation: "isolate" })
-    .transition(Transition.scale(0.96).combined(Transition.move("bottom", 10)).animation(snappy))
+    .transition(floatingTransition)
   }
 }
 
@@ -507,7 +507,7 @@ struct Suggestions: View {
     .background(FloatingGlass(radius: 16, tint: color.glass))
     .cornerRadius(16)
     .style({ isolation: "isolate" })
-    .transition(Transition.scale(0.96).combined(Transition.move("bottom", 8)).animation(snappy))
+    .transition(floatingTransition)
   }
 }
 
@@ -539,7 +539,7 @@ struct AttachmentStrip: View {
         .padding({ top: 4, bottom: 4, leading: 10, trailing: 8 })
         .background(color.raised)
         .style({ borderRadius: "var(--r-control)", maxWidth: "240px" })
-        .transition(Transition.scale(0.9).combined(Transition.opacity).animation(snappy))
+        .transition(disclosureTransition)
       }
       Spacer()
     }
@@ -637,18 +637,12 @@ struct Composer: View {
   }
 }
 
-/** While the session works an accent bloom rises from the bottom of the window, behind
- * every pane, and breathes. The outer layer fades in and out with the view; the inner one
- * breathes. Background only: everything paints over it and clicks pass through. */
+/** Quiet, steady backdrop for a running session. Only the change of state fades;
+ * animating the whole backdrop continuously would keep the frosted bars repainting. */
 export struct WorkingWash: View {
   var body: some View {
-    ZStack() {
-      ZStack() {}
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background("radial-gradient(130% 70% at 50% 100%, color-mix(in srgb, var(--accent) 26%, transparent) 0, color-mix(in srgb, var(--accent) 9%, transparent) 45%, transparent 75%)")
-        .withProps({ ref: breatheRef })
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    Element("div", {})
+    .background("radial-gradient(130% 70% at 50% 100%, color-mix(in srgb, var(--accent) 14%, transparent) 0, color-mix(in srgb, var(--accent) 5%, transparent) 45%, transparent 75%)")
     .allowsHitTesting(false)
     .withProps({ className: "working-wash", "aria-hidden": "true" })
   }
@@ -672,7 +666,7 @@ export struct Chat: View {
           Spacer()
         }
         .withProps({ className: "jump-latest-anchor" })
-        .transition(Transition.opacity.combined(Transition.move("bottom", 10)).animation(snappy))
+        .transition(floatingTransition)
       }
       ComposerBlur()
       Composer()
