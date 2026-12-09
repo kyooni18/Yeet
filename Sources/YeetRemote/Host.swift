@@ -8,11 +8,6 @@ extension YeetHost {
     /// `yeet remote [--bind host:port] [--origin https://host] [--set-key [key]] [--enroll]`.
     public static func remote(_ arguments: [String]) async throws {
         let configDirectory = Self.configDirectory
-        #if os(Windows)
-        if arguments.first == "status" || arguments.first == "stop" || arguments.contains("--background") {
-            throw MCPError("Background Yeet Remote is not supported on Windows yet; run `yeet remote` in a terminal")
-        }
-        #else
         switch arguments.first {
         case "status":
             if let pid = RemoteBackground.runningPID(configDirectory) { print("Yeet Remote is running (pid \(pid)).") }
@@ -23,7 +18,7 @@ extension YeetHost {
                 print("Yeet Remote is not running in the background.")
                 return
             }
-            kill(pid, SIGTERM)
+            RemoteBackground.stop(pid)
             try? FileManager.default.removeItem(at: RemoteBackground.pidFile(configDirectory))
             print("Stopped Yeet Remote (pid \(pid)).")
             return
@@ -34,7 +29,6 @@ extension YeetHost {
             try RemoteBackground.start(configDirectory, arguments: arguments.filter { $0 != "--background" })
             return
         }
-        #endif
         let gateway = Gateway(configDirectory: configDirectory)
         // A long-running host runs the scheduled tasks too; the scheduler's lease keeps them in one process.
         let scheduler = TaskScheduler(configDirectory: configDirectory)
@@ -86,6 +80,8 @@ enum RemoteBackground {
               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0, kill(pid, 0) == 0 else { return nil }
         return pid
     }
+
+    static func stop(_ pid: pid_t) { kill(pid, SIGTERM) }
 
     static func start(_ config: URL, arguments: [String]) throws {
         if let pid = runningPID(config) { throw MCPError("Yeet Remote is already running (pid \(pid)); stop it with `yeet remote stop`") }
