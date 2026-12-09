@@ -153,7 +153,7 @@ public actor MCPConnections {
     }
 
     public func closeAll() async {
-        for client in clients.values { await client.close() }
+        for client in clients.values { await client.shutdown() }
         clients = [:]
         toolServers = [:]
         statuses = []
@@ -165,7 +165,7 @@ public actor MCPConnections {
             do {
                 return .success((client, try await client.tools()))
             } catch {
-                await client.close()
+                await client.shutdown()
                 throw error
             }
         } catch {
@@ -181,8 +181,19 @@ public actor MCPConnections {
                 switch server.transport {
                 case .stdio(let command, let arguments, let environment, let directory):
                     #if os(Windows)
-                    _ = (command, arguments, environment, directory)
-                    throw MCPError("stdio MCP servers are not supported on Windows yet")
+                    let bridge = try MCPStdioBridge(command: command, arguments: arguments, environment: environment,
+                                                    directory: directory)
+                    do {
+                        // The connect timeout cancels this task; the server must not outlive it.
+                        let client = try await withTaskCancellationHandler {
+                            try await MCPClient.http(bridge.url)
+                        } onCancel: { bridge.stop() }
+                        MCPStdioBridge.register(bridge, for: client)
+                        return client
+                    } catch {
+                        bridge.stop()
+                        throw error
+                    }
                     #else
                     if let directory {
                         // The server starts in its configured directory.

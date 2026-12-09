@@ -58,7 +58,7 @@ public enum WebSearchSetup {
             var failure: String?
             do {
                 let (client, tools) = try await connect(settings.server, configDirectory: configDirectory)
-                await client.close()
+                await client.shutdown()
                 let missing = missingWebTools(tools.map(\.name))
                 if !missing.isEmpty { failure = "MCP server is missing required tools: \(missing.joined(separator: ", "))" }
             } catch { failure = describe(error) }
@@ -137,7 +137,7 @@ public enum WebSearchSetup {
         let query = "Yeet web search connection test"
         if settings.backend == .mcp {
             let (client, tools) = try await connect(settings.server, configDirectory: configDirectory)
-            defer { Task { await client.close() } }
+            defer { Task { await client.shutdown() } }
             let missing = missingWebTools(tools.map(\.name))
             if !missing.isEmpty {
                 throw WebError("MCP server \(settings.server) is missing \(missing.joined(separator: ", "))")

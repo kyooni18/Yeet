@@ -210,10 +210,10 @@ extension CLICommands {
         let client = try await MCPConnections.client(for: authorized)
         do {
             let result = try await body(client)
-            await client.close()
+            await client.shutdown()
             return result
         } catch {
-            await client.close()
+            await client.shutdown()
             throw error
         }
     }
