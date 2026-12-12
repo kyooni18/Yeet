@@ -128,7 +128,7 @@ public enum BuiltinTools {
     /// Pass the same `jobs` registry you keep (e.g. `Harness.shellJobs`) so background jobs are tracked and cleaned up.
     public static func all(_ ws: Workspace, jobs: ShellJobs? = nil) -> [Tool] {
         let j = jobs ?? ShellJobs(workspace: ws)
-        var tools: [Tool] = [readFileTool(ws), listFilesTool(ws), searchWorkspaceTool(ws), outlineTool(ws), findSymbolTool(ws)]
+        var tools: [Tool] = [readFileTool(ws), viewImageTool(ws), listFilesTool(ws), searchWorkspaceTool(ws), outlineTool(ws), findSymbolTool(ws)]
         if ws.shellRunnable { tools += [runShell(ws, j), shellJob(j)] }
         if ws.allowWrites { tools.append(applyFileEditsTool(ws)) }
         return tools

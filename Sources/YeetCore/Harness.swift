@@ -709,9 +709,29 @@ public actor Harness {
                 }
                 return acc.sorted { $0.0 < $1.0 }.map(\.1)
             }
-            messages.append(.tool(results))
+            // Images a tool returned travel as a user turn after the tool messages: not every wire format carries media in
+            // a tool result (Chat Completions drops it).
+            let (textOnly, images) = Self.separateToolImages(results)
+            messages.append(.tool(textOnly))
+            if !images.isEmpty { messages.append(Message(.user, parts: images)) }
             if let context = await runHooks(.postToolRound, cwd: hookCwd) { pendingNote = .user(context) }
         }
+    }
+
+    /// Takes the media out of tool results. The results keep their text; the media comes back as parts of one user turn,
+    /// labelled with the tool and call, which every wire format carries.
+    static func separateToolImages(_ results: [ToolResult]) -> (results: [ToolResult], images: [Part]) {
+        var images: [Part] = []
+        let textOnly = results.map { result -> ToolResult in
+            let media = result.content.filter { if case .media = $0 { true } else { false } }
+            guard !media.isEmpty else { return result }
+            images.append(.text("Image from \(result.name ?? "tool") (call \(result.callID)):"))
+            images += media
+            var copy = result
+            copy.content = result.content.filter { if case .media = $0 { false } else { true } }
+            return copy
+        }
+        return (textOnly, images)
     }
 
     /// Runs the hooks for `event` on a detached task, so a slow hook does not hold the other calls to this harness.

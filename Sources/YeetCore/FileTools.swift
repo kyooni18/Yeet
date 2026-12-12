@@ -97,6 +97,29 @@ extension BuiltinTools {
         }
     }
 
+    // MARK: view_image
+
+    /// The largest image `view_image` attaches: the same cap as `/image` and remote uploads.
+    static let maxImageBytes = 20 * 1024 * 1024
+    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
+
+    /// Attaches an image file so the model can see it. The image itself goes to the model with the next message
+    /// (`Harness` moves it out of the tool result); read_file cannot show images.
+    public static func viewImageTool(_ ws: Workspace) -> Tool {
+        Tool("view_image", "Attach an image file (png, jpg, gif or webp) so you can see it in the next message. `path` is absolute or relative to the working directory. read_file cannot show images; use this for screenshots, diagrams and photos.",
+             parameters: .object(["path": .string("Image file path")])) { (a: JSON) in
+            guard let path = a["path"]?.string else { throw FileKit.Err("missing string argument path") }
+            let url = try await ws.resolveAccess(path, reason: "The model wants to view \(path), which is outside the workspace.")
+            guard imageExtensions.contains(url.pathExtension.lowercased()) else {
+                throw FileKit.Err("view_image needs a png, jpg, gif or webp file: \(path)")
+            }
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            guard bytes <= maxImageBytes else { throw FileKit.Err("image is larger than 20 MiB: \(path)") }
+            let media = try Media(contentsOf: url)
+            return [Part.text("Attached \(path) (\(bytes) bytes). It is in the next message."), Part.media(media)] as [Part]
+        }
+    }
+
     // MARK: list_files / search_workspace
 
     public static func listFilesTool(_ ws: Workspace) -> Tool {

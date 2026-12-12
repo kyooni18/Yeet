@@ -69,7 +69,7 @@ public struct ProjectCapabilities: Equatable, Sendable {
     /// `skill_run_script` runs through the shell, so it follows `builtin:shell`.
     public static func capability(forTool tool: String) -> String? {
         switch tool {
-        case "read_file", "list_files": "builtin:file-read"
+        case "read_file", "list_files", "view_image": "builtin:file-read"
         case "apply_file_edits": "builtin:file-write"
         case "search_workspace": "builtin:workspace-search"
         case "outline", "find_symbol": "builtin:code-symbols"

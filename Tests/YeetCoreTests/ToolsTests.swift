@@ -26,6 +26,18 @@ final class Env: @unchecked Sendable {
 }
 
 @Suite(.serialized) struct ToolsTests {
+    @Test func viewImageAttachesImagesOnly() async throws {
+        let e = try Env()
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: e.ws.root.appendingPathComponent("pic.png"))
+        let shot = await e.call("view_image", ["path": "pic.png"])
+        let attached = shot.content.contains { part in
+            if case .media(let m) = part { return m.mimeType == "image/png" }
+            return false
+        }
+        #expect(attached)
+        #expect(await e.call("view_image", ["path": "notes.txt"]).text.contains("needs a png, jpg, gif or webp file"))
+    }
+
     @Test func readSearchList() async throws {
         let e = try Env()
         _ = await e.call("apply_file_edits", ["changes": [["path": "src/a.txt", "fileOp": ["kind": "create", "text": "one\n  two\nthree\n"]]]])

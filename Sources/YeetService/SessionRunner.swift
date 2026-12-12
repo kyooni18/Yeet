@@ -514,6 +514,7 @@ public actor SessionRunner {
     static func toolLabels(_ name: String) -> (active: String, done: String) {
         switch name {
         case "read_file", "read_files": ("Reading file", "Read file")
+        case "view_image": ("Viewing image", "Viewed image")
         case "run_shell": ("Running command", "Ran command")
         case "shell_job": ("Checking command", "Checked command")
         case "apply_file_edits": ("Editing files", "Edited files")

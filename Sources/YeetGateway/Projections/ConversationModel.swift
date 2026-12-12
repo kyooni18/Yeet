@@ -220,6 +220,7 @@ enum ConversationToolKind {
 /// failed phrases belong to the compact (TUI) labels, which are not ported here.
 private let conversationToolSpecs: [String: (ConversationToolKind, String)] = [
     "read_file": (.read, "Read file"),
+    "view_image": (.read, "View image"),
     "search_workspace": (.search, "Code search"),
     "apply_file_edits": (.edit, "Edit files"),
     "run_shell": (.shell, "Command"),

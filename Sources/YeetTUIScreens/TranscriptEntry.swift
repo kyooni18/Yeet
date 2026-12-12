@@ -99,7 +99,7 @@ public struct TranscriptEntry: Equatable, Sendable {
         switch bare {
         case "run_shell", "shell_job", "request_shell_permission": return "\u{f120}"
         case "apply_file_edits": return "\u{f040}"
-        case "read_file", "read_files", "read_artifact", "outline", "read_document", "artifact_info": return "\u{f15c}"
+        case "read_file", "read_files", "view_image", "read_artifact", "outline", "read_document", "artifact_info": return "\u{f15c}"
         case "search_workspace", "find_symbol", "search_artifact": return "\u{f002}"
         case "list_files": return "\u{f07b}"
         case "web_search", "web_read": return "\u{f0ac}"
