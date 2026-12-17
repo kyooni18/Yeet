@@ -36,15 +36,8 @@ export const color = {
   glassToast: 'var(--glass-toast)',
   glassInk: 'var(--glass-ink)',
   // Button material (values defined per theme in remote.css).
-  btnTop: 'var(--btn-top)',
-  btnBottom: 'var(--btn-bottom)',
   btnEdge: 'var(--btn-edge)',
-  btnDrop: 'var(--btn-drop)',
   pressed: 'var(--pressed)',
-  accentTop: 'var(--accent-top)',
-  accentBottom: 'var(--accent-bottom)',
-  accentEdge: 'var(--accent-edge)',
-  accentGlow: 'var(--accent-glow)',
 }
 export const mono = 'var(--mono)'
 

@@ -146,10 +146,9 @@ struct SettingControl: View {
                   .fontSize(12)
                   .foregroundStyle(color.text)
                   .padding({ top: 4, bottom: 4, leading: 12, trailing: 12 })
-                  .background(LinearGradient(colors: [Color(color.btnTop), Color(color.btnBottom)], startPoint: .top, endPoint: .bottom))
+                  .background(color.field)
                   .border(color.btnEdge, 1)
                   .cornerRadius(8)
-                  .shadow(color.btnDrop, 6, 0, 2)
                   .style({ flex: "none" })
               } else {
                 Text(control.value || "›")

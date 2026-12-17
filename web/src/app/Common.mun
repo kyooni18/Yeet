@@ -100,24 +100,11 @@ function lookOf(kind: string, enabled: boolean): string {
   return kind === "primary" && !enabled ? "disabled" : kind
 }
 
-function sheenTop(kind: string): string {
-  return kind === "disabled" ? color.field : kind === "primary" ? color.accentTop : kind === "quiet" ? "transparent" : color.btnTop
+function actionFill(kind: string): string {
+  if (kind === "quiet" || kind === "glass") return "transparent"
+  return kind === "primary" ? color.accent : color.field
 }
 
-function edgeColor(kind: string): string {
-  return kind === "disabled" ? "transparent" : kind === "primary" ? color.accentEdge : kind === "quiet" ? "transparent" : color.btnEdge
-}
-
-function dropColor(kind: string, pressed: boolean): string {
-  return pressed || kind === "quiet" || kind === "disabled" ? "transparent" : kind === "primary" ? color.accentGlow : color.btnDrop
-}
-
-function sheenBottom(kind: string): string {
-  return kind === "disabled" ? color.field : kind === "primary" ? color.accentBottom : kind === "quiet" ? "transparent" : color.btnBottom
-}
-
-/** The button material, written entirely in modifiers: a two-colour sheen, a hairline
- * edge, a cast shadow, and hover and pressed overlays. `kind` is primary, secondary or quiet. */
 export struct ActionButton: View {
   let title: String
   let kind: String
@@ -149,10 +136,9 @@ export struct ActionButton: View {
       .foregroundStyle(textColor(lookOf(kind, enabled), isHovered(key.value)))
       .padding({ top: verticalPadding(small), bottom: verticalPadding(small), leading: small ? 10 : 14, trailing: small ? 10 : 14 })
       .style({ flex: "none", justifyContent: block ? "flex-start" : "center", alignItems: "center", display: "inline-flex", width: block ? "100%" : "auto", isolation: "isolate", position: "relative" })
-      .background(LinearGradient(colors: [Color(sheenTop(lookOf(kind, enabled))), Color(sheenBottom(lookOf(kind, enabled)))], startPoint: .top, endPoint: .bottom))
-      .border(edgeColor(lookOf(kind, enabled)), 1)
+      .background(actionFill(lookOf(kind, enabled)))
+      .border(kind === "secondary" || kind === "danger" ? color.btnEdge : "transparent", 1)
       .cornerRadius(pill ? 999 : 8)
-      .shadow(dropColor(lookOf(kind, enabled), isPressed(key.value)), 8, 0, isPressed(key.value) ? 0 : 3)
       .overlay(RoundedRectangle(pill ? 999 : 8).fill(isPressed(key.value) ? color.pressed : isHovered(key.value) ? color.hover : "transparent").allowsHitTesting(false))
       .offset(0, isPressed(key.value) ? 0.5 : 0)
       .opacity(enabled || kind === "primary" ? 1 : 0.45)
