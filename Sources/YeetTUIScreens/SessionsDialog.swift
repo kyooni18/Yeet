@@ -78,6 +78,9 @@ public struct SessionsDialog: Equatable, Sendable {
             case .clearLine:
                 filter = ""
                 index = 0
+            case .paste(let text):
+                filter += text.filter { !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
+                index = 0
             case .character(let character):
                 filter.append(character)
                 index = 0
@@ -126,27 +129,38 @@ public struct SessionsDialog: Equatable, Sendable {
         for row in top...bottom {
             canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
         }
+        let shown = filtered
+        let hint: String
+        if searching {
+            hint = " Ctrl+U clear · Enter/Esc finish "
+        } else if index >= shown.count {
+            hint = " Enter new · / search · q close "
+        } else {
+            hint = " Enter open · / search · j/k move · e manage · n new · q close "
+        }
         Self.drawFrame(
-            into: &canvas, box: box, heading: " Sessions ", hint: " j/k move · Enter open · e manage · n new · q close ")
+            into: &canvas, box: box, heading: " Sessions ", hint: ScreenText.fit(hint, box.width - 2))
 
-        // The content sits inside the border and one column of padding on each side.
         let contentX = box.x + 2
         let contentWidth = box.width - 4
         let contentRight = contentX + contentWidth
-        let shown = filtered
-
-        var column = Self.put(" Search  ", row: top + 1, column: contentX, style: .bold, limit: contentRight, into: &canvas)
-        let label = filter.isEmpty ? (searching ? "type query · Enter/Esc normal" : "/ to search") : filter
-        column = Self.put(label, row: top + 1, column: column, style: .plain, limit: contentRight, into: &canvas)
-        Self.put(
-            "  ·  \(shown.count)/\(items.count)  ·  j/k g/G", row: top + 1, column: column, style: .muted,
-            limit: contentRight, into: &canvas)
+        let count = "\(shown.count)/\(items.count)"
+        let countX = contentRight - ScreenText.columns(of: count)
+        let limit = countX >= contentX + 12 ? countX - 1 : contentRight
+        if limit < contentRight {
+            Self.put(count, row: top + 1, column: countX, style: .muted, limit: contentRight, into: &canvas)
+        }
+        let column = Self.put("Search  ", row: top + 1, column: contentX, style: .bold, limit: limit, into: &canvas)
+        let label = searching ? filter + "▏" : (filter.isEmpty ? "/ to search" : filter)
+        Self.put(Self.truncateMiddle(label, limit - column), row: top + 1, column: column,
+                 style: .plain, limit: limit, into: &canvas)
 
         // The list starts below the search row and its blank line, and ends above the bottom border.
         let listTop = top + 3
         let listHeight = bottom - listTop
         if items.isEmpty {
             Self.put("No saved sessions.", row: listTop, column: contentX, style: .plain, limit: contentRight, into: &canvas)
+            guard !searching else { return }
             Self.put(
                 "Press Enter to start a new session.", row: listTop + 1, column: contentX, style: .muted,
                 limit: contentRight, into: &canvas)
@@ -155,7 +169,7 @@ public struct SessionsDialog: Equatable, Sendable {
         if shown.isEmpty {
             Self.put("No matching sessions.", row: listTop, column: contentX, style: .plain, limit: contentRight, into: &canvas)
             Self.put(
-                "Press Enter for a new session, or / to edit the filter.", row: listTop + 1, column: contentX,
+                searching ? "Try another search or press Ctrl+U to clear." : "Press / to edit the filter or Enter to start a new session.", row: listTop + 1, column: contentX,
                 style: .muted, limit: contentRight, into: &canvas)
             return
         }

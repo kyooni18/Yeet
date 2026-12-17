@@ -30,4 +30,19 @@ import YeetCore
         #expect(dialog.filter == "empty")
         #expect(dialog.handle(.character("q")) == .close)
     }
+
+    @Test func pastedSearchKeepsTheEndAndCountVisibleAndCanBeCleared() {
+        var dialog = SessionsDialog(items: [item("a", "First")], currentSessionID: nil)
+        _ = dialog.handle(.character("/"))
+        _ = dialog.handle(.paste(String(repeating: "검색", count: 20) + "end\n"))
+        var canvas = ScreenCanvas(width: 48, height: 16)
+        dialog.draw(into: &canvas, now: Date())
+        let text = (0..<canvas.height).map { canvas.text(row: $0) }.joined(separator: "\n")
+        #expect(text.contains("end▏"))
+        #expect(text.contains("0/1"))
+        #expect(text.contains("Ctrl+U"))
+        #expect(!text.contains("Enter open"))
+        _ = dialog.handle(.clearLine)
+        #expect(dialog.filtered.map(\.id) == ["a"])
+    }
 }
