@@ -78,7 +78,7 @@ public enum WorkbenchChrome {
             let tab = tabs[slot.index]
             let style = tab.isActive ? ScreenLine.Style.bold : .muted
             if tab.isActive {
-                canvas.fill(row: 0, column: slot.column, width: slot.width, style: ScreenLine.Style(on: .surface))
+                canvas.fill(row: 0, column: slot.column, width: slot.width, style: ScreenLine.Style(on: .selected))
             }
             canvas.write(tab.label, row: 0, column: slot.column, style: style,
                          maxWidth: tab.isClosable ? slot.width - 2 : slot.width)
@@ -147,15 +147,16 @@ public enum WorkbenchChrome {
             return
         }
         let left = (goal ? goalStatus + " · " : "") + (running ? runningStatus : location)
+        let statusStyle: ScreenLine.Style = running || goal ? .bold : .muted
         // Below 100 columns the Rust status row drops the clock and keeps only the location, so the location gets the room.
         guard width >= 100 else {
-            canvas.write(" " + ScreenText.fit(left, max(0, width - 3)), row: row, column: 0)
+            canvas.write(" " + ScreenText.fit(left, max(0, width - 3)), row: row, column: 0, style: statusStyle)
             return
         }
         let clock = clock(now)
         let clockWidth = ScreenText.columns(of: clock)
         canvas.write(" " + ScreenText.fit(left, max(0, width - clockWidth - 3)), row: row, column: 0,
-                     style: running || goal ? .bold : .plain)
+                     style: statusStyle)
         canvas.write(clock, row: row, column: max(0, width - clockWidth - 1), style: .muted)
     }
 

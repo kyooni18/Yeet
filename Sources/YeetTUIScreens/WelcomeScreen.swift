@@ -63,7 +63,7 @@ public struct WelcomeScreen: Equatable, Sendable {
         // The body ends one row above the composer's input row, which has one blank row under it, as the Rust session view lays out.
         drawWordmark(into: &canvas, top: 1, height: max(0, height - 5), width: width, column: column)
         let composerTop = ComposerRow.drawComposer(
-            into: &canvas, bottom: height - 3, width: width, anchor: column.x + 1, composer: composer, placeholder: nil)
+            into: &canvas, bottom: height - 3, width: width, anchor: column.x + 1, composer: composer, placeholder: ComposerRow.placeholder)
         let input = ComposerRow.layout(width: width, anchor: column.x + 1)
         if let label = composer.searchLabel {
             canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
@@ -99,7 +99,8 @@ public struct WelcomeScreen: Equatable, Sendable {
             let columns = ScreenText.columns(of: line)
             // Rust's centring rounds the spare columns up on the left, so a line one column short sits a column right.
             let start = column.x + max(0, (column.width - columns + 1) / 2)
-            canvas.write(line, row: first + index, column: start, style: .bold, maxWidth: max(0, width - start))
+            canvas.write(line, row: first + index, column: start, style: index == lines.count - 1 ? .plain : ScreenLine.Style(.accentHot, bold: true),
+                         maxWidth: max(0, width - start))
         }
     }
 }

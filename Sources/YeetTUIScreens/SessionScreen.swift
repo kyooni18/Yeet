@@ -256,13 +256,13 @@ public struct SessionScreen: Equatable, Sendable {
         if !model.isEmpty, width >= 100, height >= 5 {
             let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
             canvas.write("│" + body + "│", row: height - 5 - (portrait ? 1 : 0) - extra, column: chipColumn,
-                         maxWidth: max(0, transcriptWidth))
+                         style: .muted, maxWidth: max(0, transcriptWidth))
         }
         if height >= 3 {
             let anchor = Self.composerAnchor(width: width, height: height)
             let composerTop = ComposerRow.drawComposer(
                 into: &canvas, bottom: height - 3 - (portrait ? 1 : 0), origin: side, width: width - side, anchor: anchor,
-                composer: composer, placeholder: nil)
+                composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer)
             if focus == .composer {
                 let input = ComposerRow.layout(origin: side, width: width - side, anchor: anchor)
                 if let label = composer.searchLabel {

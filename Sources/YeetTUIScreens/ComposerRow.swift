@@ -60,22 +60,29 @@ enum ComposerRow {
     @discardableResult
     static func drawComposer(
         into canvas: inout ScreenCanvas, bottom: Int, origin: Int = 0, width: Int, anchor: Int, composer: Composer,
-        placeholder: String?
+        placeholder: String?, focused: Bool = true
     ) -> Int {
         let layout = layout(origin: origin, width: width, anchor: anchor)
         let markerColumn = layout.textColumn - marker.count
         let room = max(1, layout.room)
         let rows = composer.rows(room: room)
         let top = bottom - rows + 1
-        canvas.write(marker, row: top, column: markerColumn, maxWidth: max(0, layout.room + marker.count))
+        // Keep the editable area distinct from the transcript without consuming extra rows.
+        let surface = ScreenLine.Style(on: focused ? .raised : .surface)
+        for row in top...bottom where layout.room > 0 {
+            canvas.fill(row: row, column: markerColumn - 1, width: origin + width - markerColumn - 1, style: surface)
+        }
+        let markerStyle = focused ? ScreenLine.Style(.accentHot, bold: true) : .muted
+        canvas.write(marker, row: top, column: markerColumn, style: markerStyle, maxWidth: max(0, layout.room + marker.count))
         if composer.isEmpty, composer.search == nil {
-            canvas.write(placeholder ?? "", row: top, column: layout.textColumn, maxWidth: layout.room)
+            canvas.write(placeholder ?? "", row: top, column: layout.textColumn, style: .muted, maxWidth: layout.room)
         } else {
             for (index, line) in composer.view(room: room, rows: rows).lines.enumerated() {
                 canvas.write(line, row: top + index, column: layout.textColumn, maxWidth: layout.room)
             }
         }
-        canvas.write("→", row: bottom, column: origin + width - 5)
+        canvas.write("→", row: bottom, column: origin + width - 5,
+                     style: composer.isEmpty || !focused ? .muted : ScreenLine.Style(.accentHot, bold: true))
         return top
     }
 

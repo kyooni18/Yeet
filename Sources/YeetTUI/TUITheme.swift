@@ -22,7 +22,7 @@ struct TUITheme: Equatable {
         isLight = b.background.luminance > 0.5
         let mix = Self.mix
         foregrounds = [
-            .text: b.text, .muted: mix(b.text, b.background, 0.45), .dim: mix(b.text, b.background, 0.2),
+            .text: b.text, .muted: mix(b.text, b.background, isLight ? 0.30 : 0.35), .dim: mix(b.text, b.background, 0.2),
             .accent: b.accent, .accentHot: mix(b.accent, b.text, 0.3),
             .border: mix(b.background, b.text, 0.2), .borderDim: mix(b.background, b.text, 0.1),
             .warning: b.warning, .success: b.success, .error: b.error, .user: mix(b.text, b.background, 0.08),
@@ -36,7 +36,7 @@ struct TUITheme: Equatable {
             .code: isLight ? mix(b.background, shade, 0.04) : mix(b.background, RGB(0, 0, 0), 0.3),
             .selected: mix(b.background, b.accent, isLight ? 0.18 : 0.22),
             .added: mix(b.background, b.success, 0.12), .removed: mix(b.background, b.error, 0.12),
-            .user: mix(b.background, shade, 0.05),
+            .user: mix(b.background, b.accent, isLight ? 0.09 : 0.13),
         ]
     }
 
