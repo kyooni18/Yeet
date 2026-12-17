@@ -6,7 +6,7 @@ import { Spinner, IconButton, ActionButton } from "./Common.mun"
 import { interactProps, look, surface, rowHeight } from "./surfaces"
 import { SIDEBAR_WIDTH } from "./panes"
 import {
-  runtimeState, workspaceChanges, activeAgents, connection, page, isWide, connected, openPage, openSheet, newSession, openSession, toggleSidebar, age, sessionQuery, filteredSessions, visibleSessions, sessionsExpanded, SESSION_PREVIEW_COUNT, manageSession, spansWorkspaces,
+  runtimeState, workspaceChanges, activeAgents, connection, page, isWide, connected, openPage, openSheet, newSession, openSession, toggleSidebar, age, sessionQuery, clearSessionSearch, filteredSessions, visibleSessions, sessionsExpanded, SESSION_PREVIEW_COUNT, manageSession, spansWorkspaces,
 } from "./state"
 
 /** One source-list row: icon, title, optional count. Selection is a fill plus weight. */
@@ -145,6 +145,17 @@ struct Navigation: View {
   }
 }
 
+function sessionHeading(): string {
+  if (!sessionQuery.value.trim()) return "Recent sessions"
+  return connected() ? "Search results (" + filteredSessions().length + ")" : "Search results"
+}
+
+function sessionEmptyMessage(): string {
+  if (connection.value === "connecting" || connection.value === "reconnecting") return connectionState() + "…"
+  if (!connected()) return "Sessions unavailable"
+  return sessionQuery.value.trim() ? "No matching sessions" : "Your sessions will appear here"
+}
+
 struct Sessions: View {
   var body: some View {
     VStack(alignment: .stretch, spacing: 4) {
@@ -156,8 +167,8 @@ struct Sessions: View {
           .withProps({ className: "session-search", type: "search" })
       }
       .withProps({ className: "search-field" })
-      Text(sessionQuery.value ? "Search results" : "Recent sessions")
-        .withProps({ className: "section-label sidebar-section" })
+      Text(sessionHeading())
+        .withProps({ className: "section-label sidebar-section", role: "status" })
       ForEach(visibleSessions(), { id: session => session.id }) { session in
         SessionRow(session: session, showWorkspace: spansWorkspaces())
       }
@@ -165,9 +176,12 @@ struct Sessions: View {
         ActionButton(title: sessionsExpanded.value ? "Show fewer sessions" : "Show all " + filteredSessions().length + " sessions", kind: "quiet", small: true, enabled: true, action: () => { sessionsExpanded.value = !sessionsExpanded.value }, block: true)
       }
       if filteredSessions().length === 0 {
-        Text(sessionQuery.value ? "No matching sessions" : "Your sessions will appear here")
+        Text(sessionEmptyMessage())
           .foregroundStyle(color.muted)
           .withProps({ className: "sidebar-empty" })
+        if sessionQuery.value.trim() {
+          ActionButton(title: "Clear search", kind: "quiet", small: true, enabled: true, action: { clearSessionSearch() }, block: true)
+        }
       }
     }
   }

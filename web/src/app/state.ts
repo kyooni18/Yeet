@@ -431,11 +431,16 @@ export function workspaceLine(): string {
   return [path, branch].filter(Boolean).join(' · ')
 }
 
+export function clearSessionSearch() {
+  sessionQuery.value = ''
+  document.querySelector<HTMLInputElement>('.session-search')?.focus()
+}
+
 export function filteredSessions() {
   const needle = sessionQuery.value.trim().toLowerCase()
   const sessions = sessionCatalog.value
   if (!needle) return sessions
-  return sessions.filter(session => [session.title, session.model, session.workspace_label, session.workspace_path]
+  return sessions.filter(session => [session.title, session.model, session.workspace_label, session.workspace_path, session.id]
     .some(value => (value || '').toLowerCase().includes(needle)))
 }
 
@@ -826,7 +831,11 @@ export function startRemote(onEditDraft: (text: string) => void) {
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       if (sheet.value !== 'none') openSheet('none')
-      else closeDrawer()
+      else if (event.target instanceof HTMLInputElement && event.target.matches('.session-search') && sessionQuery.value) {
+        if (event.isComposing) return
+        event.preventDefault()
+        clearSessionSearch()
+      } else closeDrawer()
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
       event.preventDefault()
