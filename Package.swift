@@ -24,6 +24,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/kyooni18/GenericAI.git", from: "0.1.2"),
+        // The generic terminal layer and screen kit. A path dependency while Tessera lives beside Yeet.
+        .package(path: "../Tessera"),
         // CryptoKit is Apple-only; swift-crypto supplies the same SHA-256 API on Linux and Windows.
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
@@ -66,12 +68,11 @@ let package = Package(
         ),
         // The pure-Swift terminal layer: raw mode, input parsing (kitty keys, SGR mouse, bracketed paste), and a diffing
         // renderer with truecolor and synchronized output.
-        .target(name: "YeetTerminal"),
         // The screens' state and lines, free of terminal calls so they can be tested.
-        .target(name: "YeetTUIScreens", dependencies: ["YeetCore"]),
+        .target(name: "YeetTUIScreens", dependencies: ["YeetCore", .product(name: "Tessera", package: "Tessera"), .product(name: "TesseraTerminal", package: "Tessera")]),
         .executableTarget(
             name: "YeetTUI",
-            dependencies: ["CYeetTUI", "YeetTerminal", "YeetTUIScreens", "YeetCore", "YeetService", "YeetGateway", .product(name: "GenericAI", package: "GenericAI")]
+            dependencies: ["CYeetTUI", .product(name: "TesseraTerminal", package: "Tessera"), .product(name: "Tessera", package: "Tessera"), "YeetTUIScreens", "YeetCore", "YeetService", "YeetGateway", .product(name: "GenericAI", package: "GenericAI")]
                 + (withRemote ? ["YeetRemote"] : []),
             swiftSettings: withRemote ? [.define("YEET_REMOTE")] : []
         ),
@@ -100,7 +101,6 @@ let package = Package(
             "YeetRemote", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
         ]),
         .testTarget(name: "YeetServiceTests", dependencies: ["YeetService", "YeetCore"]),
-        .testTarget(name: "YeetTerminalTests", dependencies: ["YeetTerminal"]),
         .testTarget(name: "YeetTUIScreensTests", dependencies: ["YeetTUIScreens", "YeetCore"]),
     ]
 )

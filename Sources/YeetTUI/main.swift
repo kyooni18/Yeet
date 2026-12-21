@@ -7,7 +7,7 @@ import YeetGateway
 import YeetRemote
 #endif
 import YeetService
-import YeetTerminal
+import TesseraTerminal
 import YeetTUIScreens
 
 // `yeet` with no arguments runs the TUI. `yeet remote` serves Yeet Remote over HTTP, `yeet gateway` the gateway over stdio
