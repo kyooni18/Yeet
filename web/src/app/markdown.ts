@@ -9,11 +9,19 @@ style.replaceSync(`
   .body > :first-child { margin-top: 0; }
   .body > :last-child { margin-bottom: 0; }
   p, ul, ol, pre, blockquote, table { margin: 0 0 0.75em; }
-  pre { padding: 10px 12px; border-radius: var(--r-inline, 6px); background: var(--panel); overflow-x: auto; font: 12.5px/1.5 var(--mono); }
+  ul, ol { padding-inline-start: 1.5em; }
+  li + li { margin-top: 0.25em; }
+  li > :last-child { margin-bottom: 0; }
+  pre { padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-inline, 6px); background: var(--panel); overflow-x: auto; font: 13px/1.55 var(--mono); }
   code { font-family: var(--mono); font-size: 0.92em; }
-  h1, h2, h3, h4 { margin: 1em 0 0.5em; font-size: 1.05em; font-weight: var(--w-emphasis, 400); }
+  pre code { font: inherit; }
+  :not(pre) > code { padding: 0.1em 0.3em; border-radius: var(--r-inline); background: var(--hover); }
+  h1, h2, h3, h4, h5, h6 { margin: 1.25em 0 0.4em; line-height: 1.35; font-size: 1em; font-weight: var(--w-emphasis); }
+  h1 { font-size: 1.35em; }
+  h2 { font-size: 1.2em; }
+  h3 { font-size: 1.08em; }
   strong, b { font-weight: var(--w-emphasis, 400); }
-  a { color: inherit; }
+  a { color: inherit; text-underline-offset: 0.18em; }
   blockquote { padding-left: 12px; border-left: 2px solid var(--line); color: var(--muted); }
   table { border-collapse: collapse; }
   th, td { padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }

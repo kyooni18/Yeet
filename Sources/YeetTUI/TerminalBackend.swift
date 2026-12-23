@@ -1,6 +1,6 @@
 import CYeetTUI
 import Foundation
-import YeetTerminal
+import TesseraTerminal
 import YeetTUIScreens
 
 /// What wakes the loop: a key (in the `yeet_tui_read_key` numbering the handlers read), a resize, a Ctrl+Z suspend, or a
@@ -114,7 +114,7 @@ enum LoopInput: Sendable {
     func paint(_ canvas: ScreenCanvas, caret: Caret?) {
         switch kind {
         case .vt(let session):
-            let frame = frame(of: canvas)
+            let frame = theme.frame(of: canvas, monochrome: renderer.colorDepth == .none)
             let cursor = caret.map { TerminalCursor(row: $0.row, column: $0.column, shape: .blinkingBar) }
             if frame == lastFrame && cursor == lastCursor { return }
             session.write(renderer.render(frame, cursor: cursor))
@@ -151,7 +151,7 @@ enum LoopInput: Sendable {
 
     /// Posts a desktop notification through the terminal, with a bell.
     func notify(title: String, body: String) {
-        if case .vt(let session) = kind { session.write(TerminalIntegration.notification(title: title, body: body)) }
+        if case .vt(let session) = kind { session.write(TerminalIntegration.notification(title: title, body: body, appID: "yeet")) }
     }
 
     /// Reports pointer movement with no button held, which a menu needs to follow the pointer.
@@ -242,47 +242,7 @@ enum LoopInput: Sendable {
     }
 
     /// The readline and editor keys, which the legacy codes cannot carry. Ctrl+U, Ctrl+W and the plain keys keep their codes.
-    nonisolated static func editKey(for key: KeyEvent) -> ScreenKey? {
-        let mods = key.modifiers
-        switch key.code {
-        case .enter where mods.contains(.shift) || mods.contains(.alt):
-            return .newline
-        case .backspace where mods.contains(.alt) || mods.contains(.ctrl):
-            return .deleteWordBackward
-        case .delete:
-            return mods.contains(.alt) || mods.contains(.ctrl) ? .deleteWordForward : .deleteForward
-        case .left where mods.contains(.alt) || mods.contains(.ctrl):
-            return .wordLeft
-        case .right where mods.contains(.alt) || mods.contains(.ctrl):
-            return .wordRight
-        case .char(let character):
-            let lower = Character(character.lowercased())
-            if mods == .ctrl || mods == [.ctrl, .shift] {
-                switch lower {
-                case "j": return .newline
-                case "a": return .lineStart
-                case "e": return .lineEnd
-                case "k": return .killToEnd
-                case "r": return .historySearch
-                case "_", "/", "-", "7": return .undo
-                case "z" where mods.contains(.shift): return .redo
-                default: return nil
-                }
-            }
-            if mods.contains(.alt), !mods.contains(.ctrl) {
-                switch lower {
-                case "b": return .wordLeft
-                case "f": return .wordRight
-                case "d": return .deleteWordForward
-                case "z": return mods.contains(.shift) || character == "Z" ? .redo : .undo
-                default: return nil
-                }
-            }
-            return nil
-        default:
-            return nil
-        }
-    }
+    nonisolated static func editKey(for key: KeyEvent) -> ScreenKey? { ScreenKey.editing(key) }
 
     nonisolated static func code(for key: KeyEvent) -> Int32? {
         let mods = key.modifiers.subtracting(.shift)
@@ -322,27 +282,6 @@ enum LoopInput: Sendable {
     }
 
     // MARK: Output
-
-    private func frame(of canvas: ScreenCanvas) -> TerminalFrame {
-        var frame = TerminalFrame(columns: canvas.width, rows: canvas.height)
-        let monochrome = renderer.colorDepth == .none
-        for row in 0..<canvas.height {
-            for column in 0..<canvas.width {
-                let cell = canvas[row, column]
-                var style = CellStyle(foreground: .rgb(theme.rgb(cell.style.foreground)),
-                                      background: .rgb(theme.rgb(cell.style.background ?? .background)))
-                if cell.style.isBold { style.attributes.insert(.bold) }
-                if cell.style.isItalic { style.attributes.insert(.italic) }
-                if cell.style.isUnderlined { style.attributes.insert(.underline) }
-                if cell.style.isStruck { style.attributes.insert(.strikethrough) }
-                if cell.style.isDim { style.attributes.insert(.dim) }
-                style.link = cell.style.link
-                if monochrome && cell.style.isHighlighted { style.attributes.insert(.reverse) }
-                frame[row, column] = TerminalCell(cell.text, style)
-            }
-        }
-        return frame
-    }
 
     /// The colour pair of a foreground on a background, numbered from 1. Pair 0 is the terminal's own colours.
     private static func colorPair(_ foreground: ScreenLine.Style.Foreground, _ background: ScreenLine.Style.Background) -> Int32 {

@@ -39,8 +39,8 @@ export function ink(state: Interaction): string {
 }
 
 /** Selection is carried by weight as well as fill. */
-export function weight(state: Interaction): 'regular' | null {
-  return state.selected ? 'regular' : null
+export function weight(state: Interaction): 'semibold' | null {
+  return state.selected ? 'semibold' : null
 }
 
 /** Value for `.animation(interactive, value:)`: any interaction change animates. */

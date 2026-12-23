@@ -291,12 +291,14 @@ struct Message: View {
       if item.prompt {
         Chip(title: item.prompt.expanded ? "Show less" : "Show full prompt", action: { remoteStore.sendConversationUi({ type: "toggle", value: item.id }) }, aria: item.prompt.expanded ? "Collapse prompt" : "Expand prompt")
       }
-      MessageControls(controls: item.controls, trailing: item.entry.kind.type === "user")
-        .opacity(isHovered("message:" + item.id) || !isWide.value ? 1 : 0)
-        .animation(interactive, value: isHovered("message:" + item.id))
+      if item.controls.length > 0 {
+        MessageControls(controls: item.controls, trailing: item.entry.kind.type === "user")
+          .opacity(isHovered("message:" + item.id) || !isWide.value ? 1 : 0)
+          .animation(interactive, value: isHovered("message:" + item.id))
+      }
     }
     .withProps(interactProps("message:" + item.id))
-    .style({ alignItems: item.entry.kind.type === "user" ? "flex-end" : "stretch" })
+    .style({ width: "100%", alignItems: item.entry.kind.type === "user" ? "flex-end" : "stretch" })
   }
 }
 
@@ -365,7 +367,7 @@ struct Working: View {
 struct EmptyState: View {
   var body: some View {
     VStack(alignment: .center, spacing: 4) {
-      Text(connected() ? "What should we work on?" : "Waiting for Yeet…").fontSize(16).style({ fontWeight: "var(--w-emphasis)" })
+      Text(connected() ? "What should we work on?" : "Waiting for Yeet…").fontSize(22).style({ fontWeight: "var(--w-emphasis)" })
       Text(workspaceLine()).fontSize(13).foregroundStyle(color.muted)
     }
     .withProps({ className: "empty-conversation" })
@@ -626,7 +628,7 @@ struct Composer: View {
       }
       .padding({ top: 10, bottom: 8, leading: 14, trailing: 8 })
       .background(dropping.value ? "color-mix(in srgb, var(--focus) 8%, var(--composer))" : color.composer)
-      .style({ boxShadow: dropping.value ? "var(--shadow-pane-drop)" : composerFocused.value ? "var(--shadow-pane-focus)" : "var(--shadow-pane)" })
+      .style({ boxShadow: dropping.value ? "var(--composer-drop)" : composerFocused.value ? "var(--composer-focus)" : "var(--composer-edge)" })
       .animation(interactive, value: [dropping.value, composerFocused.value].join("|"))
       .withProps({ className: "composer-surface", onClick: focusComposer, ...dropHandlers, ...focusHandlers })
       .style({ width: "100%", minWidth: "0" })
