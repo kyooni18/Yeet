@@ -13,6 +13,8 @@ public final class RemoteServer: @unchecked Sendable {
     let gateway: Gateway
     let webDirectory: URL?
     static let maxBody = 25 * 1024 * 1024
+    /// Sign-in requests are small; only a signed-in attachment upload may use `maxBody`.
+    static let maxSmallBody = 64 * 1024
     static let maxMessage = 16 * 1024 * 1024
     private let connectionIDs = ManagedAtomicCounter()
 
@@ -52,9 +54,10 @@ public final class RemoteServer: @unchecked Sendable {
                         if protocols.contains("yeet.remote.v1") { response.add(name: "Sec-WebSocket-Protocol", value: "yeet.remote.v1") }
                         return channel.eventLoop.makeSucceededFuture(response)
                     },
-                    upgradePipelineHandler: { channel, _ in
+                    upgradePipelineHandler: { channel, head in
                         channel.pipeline.removeHandler(http).flatMap { _ in
-                            channel.pipeline.addHandler(SocketHandler(server: self, id: self.connectionIDs.next()))
+                            channel.pipeline.addHandler(SocketHandler(server: self, id: self.connectionIDs.next(),
+                                                                      cookie: head.headers.first(name: "cookie")))
                         }
                     })
                 return channel.pipeline.configureHTTPServerPipeline(
@@ -122,7 +125,7 @@ public final class RemoteServer: @unchecked Sendable {
                                "enrollmentValid": request.query["enroll"].map(auth.enrollmentValid) ?? false])
         case (.POST, "/api/auth/key"):
             guard originOK else { return .error(.forbidden, "browser origin is not allowed") }
-            if auth.loginThrottled {
+            if !auth.takeGuess() {
                 var response = Response.error(.tooManyRequests, "too many failed access-key attempts; retry in a minute")
                 response.headers.add(name: "Retry-After", value: "60")
                 return response
@@ -248,6 +251,8 @@ final class HTTPHandler: ChannelInboundHandler, RemovableChannelHandler, @unchec
     private var head: HTTPRequestHead?
     private var body: [UInt8] = []
     private var tooLarge = false
+    private var limit = RemoteServer.maxSmallBody
+    private var keepsBody = true
 
     init(server: RemoteServer) { self.server = server }
 
@@ -257,8 +262,12 @@ final class HTTPHandler: ChannelInboundHandler, RemovableChannelHandler, @unchec
             self.head = head
             body = []
             tooLarge = false
+            let upload = head.uri.hasPrefix("/api/attachments")
+            limit = upload ? RemoteServer.maxBody : RemoteServer.maxSmallBody
+            keepsBody = !upload || server.auth.isAuthorized(cookie: head.headers.first(name: "cookie")) // Otherwise a 401, with nothing stored.
         case .body(var buffer):
-            if body.count + buffer.readableBytes > RemoteServer.maxBody { tooLarge = true } else if let bytes = buffer.readBytes(length: buffer.readableBytes) {
+            if !keepsBody { return }
+            if tooLarge || body.count + buffer.readableBytes > limit { tooLarge = true; body = [] } else if let bytes = buffer.readBytes(length: buffer.readableBytes) {
                 body += bytes
             }
         case .end:
@@ -304,16 +313,24 @@ final class SocketHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias OutboundOut = WebSocketFrame
     let server: RemoteServer
     let id: Int
+    let cookie: String?
+    private var sessionCheck: RepeatedTask?
     private var pending: [UInt8] = []
     private var queue: AsyncStream<String>.Continuation?
 
-    init(server: RemoteServer, id: Int) {
+    init(server: RemoteServer, id: Int, cookie: String?) {
         self.server = server
         self.id = id
+        self.cookie = cookie
     }
 
     func handlerAdded(context: ChannelHandlerContext) {
         let channel = context.channel
+        let server = self.server, cookie = self.cookie
+        // A socket ends with the session that opened it, also when it only listens.
+        sessionCheck = channel.eventLoop.scheduleRepeatedTask(initialDelay: .seconds(5), delay: .seconds(5)) { _ in
+            if !server.auth.isAuthorized(cookie: cookie) { channel.close(promise: nil) }
+        }
         let (stream, continuation) = AsyncStream<String>.makeStream()
         queue = continuation
         let gateway = server.gateway
@@ -338,11 +355,13 @@ final class SocketHandler: ChannelInboundHandler, @unchecked Sendable {
     }
 
     func channelInactive(context: ChannelHandlerContext) {
+        sessionCheck?.cancel()
         queue?.finish()
         queue = nil
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        guard server.auth.isAuthorized(cookie: cookie) else { context.close(promise: nil); return }
         var frame = unwrapInboundIn(data)
         switch frame.opcode {
         case .text, .continuation:

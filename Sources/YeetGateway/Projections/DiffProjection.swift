@@ -38,7 +38,7 @@ public enum DiffAction: Sendable, Equatable {
 
     public init?(json: JSON) {
         let value = json["value"]
-        guard let view = value?["view"]?.double.map({ UInt64($0) }) else { return nil }
+        guard let view = value?["view"]?.exactUInt else { return nil }
         switch json["type"]?.string {
         case "select_file": guard let target = value?["target"]?.string else { return nil }; self = .selectFile(view: view, target: target)
         case "set_full": guard let full = value?["full"]?.bool else { return nil }; self = .setFull(view: view, full: full)

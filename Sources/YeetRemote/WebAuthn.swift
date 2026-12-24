@@ -36,7 +36,8 @@ indirect enum CBOR: Equatable {
     }
 
     /// Decodes one item, advancing `offset`.
-    static func decode(_ data: [UInt8], _ offset: inout Int) throws -> CBOR {
+    static func decode(_ data: [UInt8], _ offset: inout Int, depth: Int = 0) throws -> CBOR {
+        guard depth < 16 else { throw AuthError("CBOR is nested too deeply") }
         func byte() throws -> UInt8 {
             guard offset < data.count else { throw AuthError("truncated CBOR") }
             defer { offset += 1 }
@@ -73,10 +74,10 @@ indirect enum CBOR: Equatable {
             // Each item costs at least one byte, so a count beyond the remaining bytes is truncated input.
             // Checking up front also keeps huge declared counts from burning CPU on a doomed decode.
             guard value <= UInt64(data.count - offset) else { throw AuthError("truncated CBOR") }
-            return .array(try (0..<value).map { _ in try decode(data, &offset) })
+            return .array(try (0..<value).map { _ in try decode(data, &offset, depth: depth + 1) })
         case 5:
             guard value <= UInt64((data.count - offset) / 2) else { throw AuthError("truncated CBOR") }
-            return .map(try (0..<value).map { _ in (try decode(data, &offset), try decode(data, &offset)) })
+            return .map(try (0..<value).map { _ in (try decode(data, &offset, depth: depth + 1), try decode(data, &offset, depth: depth + 1)) })
         case 7: return .simple(UInt8(truncatingIfNeeded: value))
         default: throw AuthError("unsupported CBOR type")
         }

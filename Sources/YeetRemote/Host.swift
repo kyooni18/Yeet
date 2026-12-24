@@ -59,7 +59,9 @@ extension YeetHost {
         let auth = try RemoteAuth(configDirectory: configDirectory, publicOrigin: publicOrigin)
         if setKey { print("Remote access key: \(try auth.setAccessKey(key))") }
         if enroll { print("Passkey enrollment link (10 minutes): \(try auth.issueEnrollment())") }
-        if !loopback && !auth.required { throw CocoaError(.userCancelled, userInfo: [NSLocalizedDescriptionKey: "Set an access key (--set-key) or enroll a passkey before binding beyond loopback"]) }
+        // A public origin means a tunnel or proxy in front: loopback alone no longer says who is asking.
+        let localOrigin = ["127.0.0.1", "localhost", "::1", "[::1]"].contains(publicOrigin?.host ?? "")
+        if !(loopback && localOrigin) && !auth.required { throw CocoaError(.userCancelled, userInfo: [NSLocalizedDescriptionKey: "Set an access key (--set-key) or enroll a passkey before binding beyond loopback or using a public --origin"]) }
         let server = RemoteServer(gateway: gateway, auth: auth, webDirectory: RemoteServer.installedWebUI())
         print("Yeet Remote listening on http://\(bind)" + (publicOrigin.map { " (origin \($0.absoluteString))" } ?? ""))
         fflush(nil) // Linux keeps stdout fully buffered into the background log.

@@ -61,8 +61,8 @@ public enum SettingsAction: Sendable, Equatable {
         switch json["type"]?.string {
         case "select": self = .select(value?.string)
         case "move_selection":
-            guard let delta = value?.double else { return nil }
-            self = .moveSelection(Int(delta))
+            guard let delta = value?.exactInt else { return nil }
+            self = .moveSelection(delta)
         case "activate":
             guard let id = value?.string else { return nil }
             self = .activate(id)

@@ -25,7 +25,7 @@ public struct ComposerContext: Sendable, Equatable {
     init(json: JSON?) {
         workspace = json?["workspace"]?.string ?? ""
         sessionID = json?["session_id"]?.string
-        unsavedGeneration = json?["unsaved_generation"]?.double.map { UInt64(max(0, $0)) } ?? 0
+        unsavedGeneration = json?["unsaved_generation"]?.exactUInt ?? 0
     }
 
     var json: JSON {
@@ -104,7 +104,7 @@ public struct EditorSnapshot: Sendable, Equatable {
     public init(json: JSON?) {
         context = ComposerContext(json: json?["context"])
         text = json?["text"]?.string ?? ""
-        revision = json?["revision"]?.double.map { UInt64(max(0, $0)) } ?? 0
+        revision = json?["revision"]?.exactUInt ?? 0
         mode = ComposerMode(json: json?["mode"])
         attachments = (json?["attachments"]?.array ?? []).map(ComposerAttachment.init(json:))
     }

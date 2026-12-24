@@ -21,6 +21,8 @@ public final class RemoteAuth: @unchecked Sendable {
     private var document: [String: Any] = [:]
     private var sessions: [String: UInt64] = [:]
     private var enrollments: [String: UInt64] = [:]
+    /// Set once a link was issued, so its expiry does not open a server that was started behind it.
+    private var enrolling = false
     private var pending: [String: (challenge: [UInt8], enrollment: String?, expires: UInt64)] = [:]
     private var failures: [UInt64] = []
 
@@ -33,7 +35,13 @@ public final class RemoteAuth: @unchecked Sendable {
                                                 attributes: [.posixPermissions: 0o700])
         self.publicOrigin = publicOrigin
         webauthn = publicOrigin.flatMap { origin in origin.host.map { WebAuthn(rpID: $0, origin: origin) } }
-        document = Self.readJSON(authPath) ?? ["version": 1, "passkeys": [Any]()]
+        if let stored = Self.readJSON(authPath), Self.isAuthDocument(stored) {
+            document = stored
+        } else if access(authPath.path, F_OK) != 0 && errno == ENOENT {
+            document = ["version": 1, "passkeys": [Any]()]
+        } else { // Never read a damaged file as "no key is set": that would let everyone in.
+            throw AuthError("\(authPath.path) cannot be read; restore it, or delete it to set up Remote again")
+        }
         let now = Self.now
         sessions = ((Self.readJSON(sessionsPath)?["sessions"] as? [String: Any]) ?? [:])
             .compactMapValues { ($0 as? NSNumber)?.uint64Value }.filter { $0.value > now }
@@ -46,6 +54,11 @@ public final class RemoteAuth: @unchecked Sendable {
 
     static func readJSON(_ url: URL) -> [String: Any]? {
         (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
+    static func isAuthDocument(_ object: [String: Any]) -> Bool {
+        let key = object["key_hash"], passkeys = object["passkeys"]
+        return (key == nil || key is NSNull || key is String) && (passkeys == nil || passkeys is [[String: Any]])
     }
 
     static func writePrivate(_ object: Any, to url: URL) throws {
@@ -69,7 +82,7 @@ public final class RemoteAuth: @unchecked Sendable {
     // MARK: Status
 
     public var required: Bool {
-        lock.withLock { pruneLocked(); return keyHash != nil || !passkeys.isEmpty || !enrollments.isEmpty }
+        lock.withLock { pruneLocked(); return keyHash != nil || !passkeys.isEmpty || enrolling }
     }
 
     var methods: (key: Bool, passkey: Bool) {
@@ -93,7 +106,11 @@ public final class RemoteAuth: @unchecked Sendable {
         let authority = url.port.map { "\(originHost):\($0)" } ?? originHost
         if let publicOrigin, let publicHost = publicOrigin.host,
            authority == (publicOrigin.port.map { "\(publicHost):\($0)" } ?? publicHost) { return true }
-        if !required { return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(originHost) }
+        if !required { // Without a key, another page on this machine (another port) must not drive it either.
+            let brackets = CharacterSet(charactersIn: "[]")
+            func bare(_ text: String) -> String { text.lowercased().components(separatedBy: brackets).joined() }
+            return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(originHost) && host.map(bare) == bare(authority)
+        }
         return host?.lowercased() == authority.lowercased()
     }
 
@@ -124,17 +141,20 @@ public final class RemoteAuth: @unchecked Sendable {
 
     // MARK: Access key
 
-    var loginThrottled: Bool {
-        lock.withLock { failures = failures.filter { $0 + 60 > Self.now }; return failures.count >= Self.maxFailures }
+    /// Counts a guess before its slow check, so parallel guesses share one limit; a correct key clears the count.
+    func takeGuess() -> Bool {
+        lock.withLock {
+            failures = failures.filter { $0 + 60 > Self.now }
+            guard failures.count < Self.maxFailures else { return false }
+            failures.append(Self.now)
+            return true
+        }
     }
 
     /// A session token for a correct key, nil otherwise.
     func verifyAccessKey(_ key: String) -> String? {
         guard let hash = lock.withLock({ keyHash }) else { return nil }
-        guard Argon2.verify(key, phc: hash) else {
-            lock.withLock { failures.append(Self.now) }
-            return nil
-        }
+        guard Argon2.verify(key, phc: hash) else { return nil }
         return lock.withLock { failures.removeAll(); return issueSessionLocked() }
     }
 
@@ -148,6 +168,8 @@ public final class RemoteAuth: @unchecked Sendable {
         try lock.withLock {
             document["key_hash"] = hash
             try Self.writePrivate(document, to: authPath)
+            sessions = [:] // A changed key signs every browser out.
+            try Self.writePrivate(["version": 1, "sessions": sessions], to: sessionsPath)
         }
         return value
     }
@@ -158,7 +180,7 @@ public final class RemoteAuth: @unchecked Sendable {
     public func issueEnrollment() throws -> String {
         guard let publicOrigin else { throw AuthError("passkeys require --origin https://host when not using localhost") }
         let token = Self.randomToken("enroll")
-        lock.withLock { pruneLocked(); enrollments[token] = Self.now + Self.enrollSeconds }
+        lock.withLock { pruneLocked(); enrolling = true; enrollments[token] = Self.now + Self.enrollSeconds }
         var base = publicOrigin.absoluteString
         if base.hasSuffix("/") { base.removeLast() }
         return "\(base)/enroll?token=\(token)"

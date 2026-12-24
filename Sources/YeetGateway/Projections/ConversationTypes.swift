@@ -251,7 +251,7 @@ public enum ConversationAction: Equatable, Sendable {
             guard let value else { return nil }
             if value.isNull { self = .select(nil) } else if let v = value.string { self = .select(v) } else { return nil }
         case "move_selection":
-            guard let v = value?.double, v.rounded() == v else { return nil }; self = .moveSelection(Int(v))
+            guard let v = value?.exactInt else { return nil }; self = .moveSelection(v)
         case "set_expand_all": guard let v = value?.bool else { return nil }; self = .setExpandAll(v)
         case "set_inspect_work": guard let v = value?.bool else { return nil }; self = .setInspectWork(v)
         case "copy": guard let v = value?.string else { return nil }; self = .copy(v)

@@ -20,7 +20,32 @@ extension JSON {
               v >= Double(Int.min), v < -Double(Int.min) else { return nil }
         return Int(v)
     }
+
+    /// The number as a `UInt64` when it is finite, whole, not negative and in range; `nil` otherwise. For numbers a client sent:
+    /// `UInt64(_:)` on a `Double` stops the process when the value does not fit.
+    public var exactUInt: UInt64? {
+        guard case .number(let v) = self else { return nil }
+        return UInt64(exactly: v)
+    }
     public var isNull: Bool { if case .null = self { return true }; return false }
+
+    /// How deep `text` nests arrays and objects. Decoding recurses, and a few hundred levels overflow a task's stack.
+    static func nesting(_ text: String) -> Int {
+        var depth = 0, deepest = 0, inString = false, escaped = false
+        for byte in text.utf8 {
+            if inString {
+                if escaped { escaped = false } else if byte == UInt8(ascii: "\\") { escaped = true } else if byte == UInt8(ascii: "\"") { inString = false }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "["), UInt8(ascii: "{"): depth += 1; deepest = max(deepest, depth)
+            case UInt8(ascii: "]"), UInt8(ascii: "}"): depth -= 1
+            default: break
+            }
+        }
+        return deepest
+    }
 
     /// Compact JSON text for the wire.
     public var wireText: String { jsonString }

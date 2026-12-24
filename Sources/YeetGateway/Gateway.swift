@@ -36,7 +36,7 @@ public actor Gateway {
     /// Handles one client message.
     public func receive(_ id: Int, text: String) async {
         guard let connection = connections[id] else { return }
-        guard let message = JSON(parsing: text), let type = message["type"]?.string else {
+        guard JSON.nesting(text) <= 64, let message = JSON(parsing: text), let type = message["type"]?.string else {
             if connection.runtime == nil {
                 return fail(id, RemoteProtocol.error("hello_required", "the first message must be hello", fatal: true))
             }
@@ -101,8 +101,8 @@ public actor Gateway {
         }
         guard let send = connections[id]?.send else { return }
         connections[id]?.runtime = runtime
-        await runtime.attach(id, lastSequence: message["last_sequence"]?.double.map { UInt64($0) },
-                             lastRevision: message["last_revision"]?.double.map { UInt64($0) },
+        await runtime.attach(id, lastSequence: message["last_sequence"]?.exactUInt,
+                             lastRevision: message["last_revision"]?.exactUInt,
                              sessionID: message["session_id"]?.string, send: { send($0) })
     }
 

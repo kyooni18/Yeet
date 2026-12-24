@@ -95,7 +95,8 @@ extension ClientRuntime {
             update { $0["openai_flex"] = .bool(enabled) }
         case "set_context_length":
             guard let model = state["active_model"]?.string, !model.isEmpty else { throw CommandError("No model is selected") }
-            let length = command["length"]?.double.map { UInt64($0) }
+            let length = command["length"]?.exactUInt
+            if length == nil, let sent = command["length"], !sent.isNull { throw CommandError("The context length must be a whole number") }
             try ConfigStore(directory: configDirectory).setContextLengthOverride(model: model, length: length)
             refreshSettings()
         case "set_appearance":
