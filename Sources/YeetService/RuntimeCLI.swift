@@ -119,6 +119,7 @@ extension CLICommands {
                 switch event {
                 case .text(let chunk): Self.writeStdout(chunk)
                 case .toolCall(let call): Self.writeStdout("\n[tool] \(call.name)\n")
+                case .cutOff(let cut, continuing: false): FileHandle.standardError.write(Data("\n\(cut).\n".utf8))
                 default: break
                 }
             }
@@ -216,6 +217,8 @@ extension CLICommands {
         }.first ?? ""
         var error: String?
         if case .failed(let message)? = outcome.get()?.status { error = message }
+
+        if let cutOff = outcome.get()?.cutOff { FileHandle.standardError.write(Data("\(cutOff)\n".utf8)) }
 
         var lines: [String] = []
         if json {

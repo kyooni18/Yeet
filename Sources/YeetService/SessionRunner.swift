@@ -24,10 +24,13 @@ public struct RunOutcome: Sendable, Equatable {
 
     public let sessionID: String
     public let status: Status
+    /// Says why the final reply was cut off, when it was.
+    public let cutOff: String?
 
-    public init(sessionID: String, status: Status) {
+    public init(sessionID: String, status: Status, cutOff: String? = nil) {
         self.sessionID = sessionID
         self.status = status
+        self.cutOff = cutOff
     }
 }
 
@@ -247,6 +250,12 @@ public actor SessionRunner {
         var streamed = ""
         var finalText: String?
         var roundText = ""
+        // A continued reply arrives in several turns but is saved and shown as one. `carried` waits for the next turn,
+        // and `prefix` is what came before the text of the current one.
+        var carried = ""
+        var prefix = ""
+        // Says that the final reply was cut off; saved after it.
+        var cutNotice: String?
         // The streamed reply of each round is saved under this id, announced before its first chunk.
         var roundID = UUID().uuidString.lowercased()
         var toolCalls: [String: ToolActivity] = [:]
@@ -323,9 +332,12 @@ public actor SessionRunner {
                         streamed += chunk
                         onUpdate(.text(chunk))
                     case .discardText:
-                        streamed = ""
-                        roundText = ""
+                        // Only the last turn's text goes; the parts it continued stay.
+                        streamed = prefix
+                        roundText = prefix
+                        carried = prefix
                         onUpdate(.discardText)
+                        if !prefix.isEmpty { onUpdate(.text(prefix)) }
                         await logEvent("agent-text-discarded", session.id, token.id, [], failure: &logFailure)
                     case .toolCall(let call):
                         if !roundText.isEmpty {
@@ -334,6 +346,8 @@ public actor SessionRunner {
                         }
                         roundText = ""
                         streamed = ""
+                        carried = ""
+                        prefix = ""
                         let activity = ToolActivity(index: session.conversation.count, callID: call.id, name: call.name,
                                                     arguments: call.arguments.jsonString)
                         let labels = Self.toolLabels(call.name)
@@ -362,16 +376,23 @@ public actor SessionRunner {
                             JSONMember("callId", .string(result.callID)), JSONMember("succeeded", .bool(!result.isError)),
                         ], failure: &logFailure)
                     case .turn(let number, let response):
-                        roundText = response.message.text
-                        running.append(response.message)
+                        prefix = carried
+                        carried = ""
+                        roundText = prefix + response.message.text
+                        if !response.message.parts.isEmpty { running.append(response.message) }
                         await logEvent("agent-model-turn", session.id, token.id, [JSONMember("turn", .integer(Int64(number)))],
                                        failure: &logFailure)
                     case .compacted(let before, let after):
                         await logEvent("agent-compacted", session.id, token.id, [
                             JSONMember("beforeTokens", .integer(Int64(before))), JSONMember("afterTokens", .integer(Int64(after))),
                         ], failure: &logFailure)
+                    case .cutOff(let cut, let continuing):
+                        if continuing { carried = roundText } else { cutNotice = "\(cut)." }
+                        await logEvent("agent-reply-cut-off", session.id, token.id, [
+                            JSONMember("reason", .string(cut.description)), JSONMember("continuing", .bool(continuing)),
+                        ], failure: &logFailure)
                     case .finished(let result):
-                        finalText = result.messages.last(where: { $0.role == .assistant })?.text
+                        finalText = result.messages.last(where: { $0.role == .assistant }).map { prefix + $0.text }
                         finished = result
                         lastHistory = result.messages
                     default:
@@ -386,9 +407,15 @@ public actor SessionRunner {
                     session.conversation.append(Self.assistantEntry(reply, id: roundID))
                     roundID = UUID().uuidString.lowercased()
                 }
+                if let notice = cutNotice {
+                    session.conversation.append(Self.entry("system", [JSONMember("content", .string(notice))]))
+                }
+                cutNotice = nil
                 finalText = nil
                 streamed = ""
                 roundText = ""
+                carried = ""
+                prefix = ""
                 let (next, step) = try await harness.goalCheckpoint(run, history: result.messages, model: session.model,
                                                                  infinite: infinite)
                 goal = next
@@ -428,14 +455,15 @@ public actor SessionRunner {
         }
         let reply = finalText ?? streamed
         if !reply.isEmpty { session.conversation.append(Self.assistantEntry(reply, id: roundID)) }
+        if let cutNotice { session.conversation.append(Self.entry("system", [JSONMember("content", .string(cutNotice))])) }
         // The model history keeps every tool call and result for the next turn. A run that did not finish keeps its input
         // and the text it produced, so the prompt is not lost.
         if let lastHistory {
             session.modelHistory = ModelHistory.encode(lastHistory)
         } else if !running.isEmpty {
-            let last = running.last
-            let pending = !reply.isEmpty && !(last?.role == .assistant && last?.text == reply)
-            session.modelHistory = ModelHistory.encode(running + (pending ? [.assistant(reply)] : []))
+            // `roundText` is already in `running`.
+            let pending = reply.hasPrefix(roundText) ? String(reply.dropFirst(roundText.count)) : reply
+            session.modelHistory = ModelHistory.encode(running + (pending.isEmpty ? [] : [.assistant(pending)]))
         } else if !inputHistory.isEmpty {
             session.modelHistory = ModelHistory.encode(inputHistory + (reply.isEmpty ? [] : [.assistant(reply)]))
         }
@@ -472,7 +500,7 @@ public actor SessionRunner {
         // The session is saved and this run no longer writes it, so another run may claim it.
         claim.release()
         runs.release(token)
-        onUpdate(.settled(RunOutcome(sessionID: session.id, status: status)))
+        onUpdate(.settled(RunOutcome(sessionID: session.id, status: status, cutOff: cutNotice)))
     }
 
     private struct ToolActivity {

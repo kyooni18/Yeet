@@ -70,6 +70,9 @@ public actor Harness {
         case compacted(beforeTokens: Int, afterTokens: Int)
         /// The streamed text of a reply was not kept; the run reissues the turn or fails.
         case discardText
+        /// The reply of the last `.turn` was cut off. When `continuing`, the next turn goes on from its text;
+        /// otherwise the run ends with it.
+        case cutOff(CutOff, continuing: Bool)
         case finished(Result)
     }
 
@@ -83,12 +86,13 @@ public actor Harness {
     public enum ToolDecision: Sendable { case allow, deny(String) }
 
     public enum HarnessError: Error, CustomStringConvertible {
-        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText, malformedToolArguments, emptyResponse
+        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText, malformedToolArguments, emptyResponse, cutOff(CutOff)
         public var description: String {
             switch self {
             case .toolMarkupAsText: "The model wrote tool calls as plain text instead of issuing them"
             case .emptyResponse: "The model returned an empty response (no text and no tool calls)"
             case .malformedToolArguments: "The model repeatedly emitted malformed structured tool-call arguments"
+            case .cutOff(let cut): cut.description
             case .noModel: "No model given and no defaultModel configured"
             case .badModel(let m): "Model must use provider/model form, got: \(m)"
             case .unknownProvider(let p): "Unknown provider: \(p)"
@@ -466,7 +470,8 @@ public actor Harness {
 
     /// Recovers calls a provider wrote as text: `<tool_call>` blocks holding JSON, or a `<function=name>` block with
     /// `<parameter=name>` values. Blocks that do not parse are skipped (Rust `recover_text_tool_calls`).
-    static func recoverTextToolCalls(_ text: String) -> [ToolCall] {
+    /// In a `truncated` reply a bare `<function=` block counts only when its closing tag arrived.
+    static func recoverTextToolCalls(_ text: String, truncated: Bool = false) -> [ToolCall] {
         var blocks: [Substring] = []
         var cursor = text.startIndex
         while let open = text.range(of: "<tool_call>", range: cursor..<text.endIndex),
@@ -474,7 +479,7 @@ public actor Harness {
             blocks.append(text[open.upperBound..<close.lowerBound])
             cursor = close.upperBound
         }
-        if blocks.isEmpty, text.contains("<function=") { blocks.append(text[...]) }
+        if blocks.isEmpty, text.contains("<function="), !truncated || text.contains("</function>") { blocks.append(text[...]) }
         return blocks.compactMap(parseTextToolCallBlock)
     }
 
@@ -532,6 +537,9 @@ public actor Harness {
         "recovered-" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
     }
 
+    /// How often a paused turn is continued before the run gives up on it.
+    static let pauseContinuationLimit = 5
+
     private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
                       _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
         let s = settings
@@ -576,6 +584,10 @@ public actor Harness {
         var stopContinuations = 0
         var lengthContinuations = 0
         var emptyRepairs = 0
+        // Continuations of cut-off replies since the last tool round.
+        var pauses = 0
+        var interruptions = 0
+        var contextCompactions = 0
         // Whether the run yielded any assistant text or tool call. A run that produces nothing is a dead model turn,
         // not a finished answer, so it is surfaced as an error rather than a silent completion.
         var produced = false
@@ -624,15 +636,77 @@ public actor Harness {
                 case .done(let r): response = r
                 }
             }
-            guard let r = response else { throw GenericAIError.noResponse }
+            guard var r = response else { throw GenericAIError.noResponse }
             usage += r.usage; record(r.usage, modelId); lastInput = r.usage.inputTokens
             budget.observeUsage(r.usage)
             finish = r.finishReason
+            let cut = CutOff(finish)
+            // Tool calls of these replies never run: they may be incomplete, or the model was not done deciding.
+            // The calls leave the transcript too, because a call without a result makes the next request invalid.
+            var droppedCalls = false
+            var droppedText = false
+            if let cut, cut.dropsToolCalls {
+                let text = r.message.text
+                if !Self.recoverTextToolCalls(text).isEmpty || Self.hasUnexecutedToolMarkup(text) {
+                    droppedCalls = true
+                    droppedText = true
+                    r.message.parts = []
+                } else if !r.message.toolCalls.isEmpty {
+                    droppedCalls = true
+                    r.message.parts.removeAll { if case .toolCall = $0 { true } else { false } }
+                }
+                // Reasoning that led only to a dropped call cannot be replayed without it.
+                while case .reasoning? = r.message.parts.last { r.message.parts.removeLast() }
+            }
             messages.append(r.message)
             if !r.message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { produced = true }
             out.yield(.turn(turn, r))
+            if droppedText { out.yield(.discardText) }
+            if let cut, cut.dropsToolCalls {
+                let hasText = !r.message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if !hasText { messages.removeLast() }
+                var note: String?
+                switch cut {
+                case .paused where pauses < Self.pauseContinuationLimit:
+                    pauses += 1
+                    note = "Your previous turn was paused before it was finished."
+                case .interrupted where interruptions < 1:
+                    interruptions += 1
+                    note = "Your previous response was interrupted before it was finished."
+                case .contextFull where contextCompactions < 1:
+                    if let c = try await compact(messages, model: modelId) {
+                        contextCompactions += 1
+                        out.yield(.compacted(beforeTokens: c.before, afterTokens: c.after))
+                        messages = c.messages; lastInput = 0
+                        budget.recordRollover()
+                        note = "Your previous response stopped because the context window was full. Earlier messages are now summarized."
+                    }
+                default: break
+                }
+                if var note {
+                    if hasText { note += " Continue where it stopped without repeating it." }
+                    if droppedCalls { note += " Its tool calls did not run; issue them again if they are still needed." }
+                    out.yield(.cutOff(cut, continuing: true))
+                    // With nothing kept and nothing dropped there is nothing to explain: the request is just repeated.
+                    if hasText || droppedCalls { pendingNote = .user(note) }
+                    continue
+                }
+                // Text that ends the run is kept and marked as cut off. Without text, with work left undone, or with no
+                // room to go on, the run has failed. A filtered empty reply gets the empty-reply repair below.
+                if droppedCalls || cut == .contextFull || (!hasText && cut != .filtered) { throw HarnessError.cutOff(cut) }
+                if !hasText { messages.append(r.message) }
+            }
             // Arguments that are not a JSON object never run. The turn is reissued once, as Rust's coordinator does.
-            if r.message.toolCalls.contains(where: { $0.arguments.object == nil }) {
+            // In a cut-off reply, a last call with no arguments was probably cut before they arrived.
+            var incompleteCall = r.message.toolCalls.contains { $0.arguments.object == nil }
+            if cut != nil, case .toolCall(let last)? = r.message.parts.last, last.arguments.object?.isEmpty == true {
+                incompleteCall = true
+            }
+            if cut != nil, r.message.toolCalls.isEmpty, !Self.recoverTextToolCalls(r.message.text).isEmpty,
+               Self.recoverTextToolCalls(r.message.text, truncated: true).isEmpty {
+                incompleteCall = true
+            }
+            if incompleteCall {
                 messages.removeLast()
                 out.yield(.discardText)
                 guard malformedRepairs < 1 else { throw HarnessError.malformedToolArguments }
@@ -663,18 +737,13 @@ public actor Harness {
                 // Output cut at the token limit continues once, keeping the partial reply (Rust `LENGTH_CONTINUATION_LIMIT`).
                 if case .length = finish, lengthContinuations < 1 {
                     lengthContinuations += 1
+                    out.yield(.cutOff(.length, continuing: true))
                     pendingNote = .user("Your previous response hit the output-token limit. Continue where it stopped without repeating it.")
                     continue
                 }
                 // Replies stopped early (Rust `stopped_early`) finish without the Stop hook.
-                let stoppedEarly: Bool
-                switch finish {
-                case .length, .contentFilter: stoppedEarly = true
-                case .other(let reason): stoppedEarly = reason == "context_length" || reason == "unknown"
-                default: stoppedEarly = false
-                }
                 // A Stop hook's output keeps the turn going, up to the limit. Its output is not repeated while unchanged.
-                if !stoppedEarly, stopContinuations < HookEngine.stopContinuationLimit, let context = await runHooks(.stop, cwd: hookCwd) {
+                if cut == nil, stopContinuations < HookEngine.stopContinuationLimit, let context = await runHooks(.stop, cwd: hookCwd) {
                     stopContinuations += 1
                     pendingNote = .user(context)
                     continue
@@ -690,9 +759,11 @@ public actor Harness {
                     pendingNote = .user("Your previous response was empty. Respond now: either answer the request directly, or call a tool to make progress.")
                     continue
                 }
+                if let cut { out.yield(.cutOff(cut, continuing: false)) }
                 return Result(messages: messages, usage: usage, turns: turn, finishReason: finish)
             }
             produced = true
+            pauses = 0; interruptions = 0; contextCompactions = 0
             for call in calls { out.yield(.toolCall(call)) }
             let gate = toolGate
             let results = await withTaskGroup(of: (Int, ToolResult).self) { g in

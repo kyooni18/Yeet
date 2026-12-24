@@ -45,6 +45,21 @@ private struct UsingTool: Provider {
     }
 }
 
+/// Streams "first " and stops at the token limit, then "second" and stops the way `finish` says.
+private struct CutOff: Provider {
+    let finish: FinishReason
+
+    func stream(_ request: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let continued = request.messages.contains { $0.role == .assistant }
+            let text = continued ? "second" : "first "
+            continuation.yield(.text(text))
+            continuation.yield(.done(ChatResponse(message: .assistant(text), finishReason: continued ? finish : .length)))
+            continuation.finish()
+        }
+    }
+}
+
 /// The text of one stored conversation entry.
 private func storedText(_ entry: JSONValue) -> String? {
     guard case .string(let text)? = entry["kind"]?["content"] else { return nil }
@@ -164,5 +179,27 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
         let secondCount = try #require(storedText(turns[3]).flatMap { Int($0) })
         // The second request carries the first exchange: the user's turn and the reply, one more message each.
         #expect(secondCount == firstCount + 2)
+    }
+
+    /// The saved reply keeps the part before a continuation, and a reply that stays cut off says so.
+    @Test func continuedReplyIsSavedWholeAndACutOneIsMarked() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let harness = Harness(settings: .init())
+        await harness.register(CutOff(finish: .stop), as: "whole")
+        await harness.register(CutOff(finish: .length), as: "cut")
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config", isDirectory: true))
+        let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
+
+        await harness.update { $0.defaultModel = "whole/m" }
+        let whole = try #require(try await settle(runner, "go"))
+        #expect(try await store.load(whole.sessionID).conversation.compactMap(storedText) == ["go", "first second"])
+
+        await harness.update { $0.defaultModel = "cut/m" }
+        let cut = try #require(try await settle(runner, "go"))
+        let texts = try await store.load(cut.sessionID).conversation.compactMap(storedText)
+        #expect(texts.count == 3 && texts[1] == "first second" && texts.last?.contains("cut off") == true)
     }
 }
