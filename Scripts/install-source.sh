@@ -11,7 +11,7 @@ need() {
   }
 }
 
-if [ -f "Cargo.toml" ] && [ -d "RuntimeSource" ] && [ -d "web" ]; then
+if [ -f "Package.swift" ] && [ -d "Sources/YeetCore" ] && [ -d "web" ]; then
   ROOT=$(pwd)
 else
   need git
@@ -22,6 +22,8 @@ else
     mkdir -p "$(dirname "$SOURCE")"
     git clone --depth 1 "$REPO" "$SOURCE"
   fi
+  # Not part of the clone command, so a checkout made before the submodule existed gets it too.
+  git -C "$SOURCE" submodule update --init --depth 1
   ROOT=$SOURCE
 fi
 

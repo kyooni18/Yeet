@@ -16,6 +16,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - name: Require a release tag
         if: github.ref_type != 'tag'
         run: echo 'Dispatch this workflow on a v<version> tag.' >&2; exit 1
@@ -51,6 +53,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
@@ -85,6 +89,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends libsqlite3-dev git curl unzip ca-certificates gh
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
@@ -115,6 +121,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: compnerd/gha-setup-swift@main
         with:
           branch: swift-6.4.2-release
