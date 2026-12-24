@@ -144,10 +144,12 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
         let (updates, continuation) = AsyncStream<RunUpdate>.makeStream()
         let id = try await runner.start("Try it") { continuation.yield($0) }
         var calls: [JSONValue] = []
+        var stream = AgentEvents(), events: [JSONValue] = []
         for await update in updates {
             if case .settled = update { break }
             if case .transcript(let entries) = update, let call = entries.last?["kind"]?["toolCall"] {
                 calls.append(call)
+                events += stream.read(entries)
             }
         }
         #expect(calls.map { $0["status"] } == [.string("running"), .string("completed")])
@@ -155,6 +157,10 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
         #expect(saved.conversation.compactMap(storedText) == ["Try it", "Checking", "Done"])
         #expect(saved.conversation.compactMap { $0["kind"]?["toolCall"] } == Array(calls.suffix(1)))
         #expect(calls.last?["result"] == .string("hello"))
+        // `yeet agent --stream-json` reads the same snapshots and says each thing once.
+        events += stream.read(saved.conversation)
+        #expect(events.map { $0["type"] } == ["text", "tool_start", "tool_end", "text"].map { .string($0) })
+        #expect(events[1]["arguments"]?["text"] == .string("hello") && events[2]["output"] == .string("hello"))
     }
 
     /// A follow-up writes into the same session, and the model reads the earlier turns before the new prompt.

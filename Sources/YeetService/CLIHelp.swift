@@ -26,7 +26,7 @@ Usage:
   yeet cache [latest|SESSION_ID]
   yeet memory help
   yeet run [--model provider/model] [--image path] [prompt]
-  yeet agent [--model provider/model] [--reasoning LEVEL] [--benchmark] [--json] [--timeout-seconds N] [prompt]
+  yeet agent [--model provider/model] [--reasoning LEVEL] [--benchmark] [--json|--stream-json] [--timeout-seconds N] [prompt]
   yeet auth status [provider]
   yeet usage [codex|claude|gemini|provider]
   printf key | yeet auth set-key provider

@@ -133,7 +133,7 @@ extension CLICommands {
     // MARK: agent
 
     func runAgent(_ args: [String]) async throws -> [String] {
-        var model: String?, reasoning: String?, benchmark = false, json = false
+        var model: String?, reasoning: String?, benchmark = false, json = false, streaming = false
         var timeout = ProcessInfo.processInfo.environment["YEET_AGENT_TIMEOUT_SECONDS"].flatMap { UInt64($0) } ?? 3600
         var parts: [String] = []
         var index = 0
@@ -147,6 +147,7 @@ extension CLICommands {
                 reasoning = args[index + 1]; index += 2
             case "--benchmark": benchmark = true; index += 1
             case "--json": json = true; index += 1
+            case "--stream-json": json = true; streaming = true; index += 1
             case "--timeout-seconds":
                 guard index + 1 < args.count else { throw CLIError("--timeout-seconds requires an integer") }
                 guard let value = UInt64(args[index + 1]) else {
@@ -163,7 +164,7 @@ extension CLICommands {
         }
         let prompt = parts.isEmpty ? Self.readStdinPrompt() : parts.joined(separator: " ")
         guard !prompt.isEmpty else {
-            throw CLIError("Usage: yeet agent [--model provider/model] [--reasoning LEVEL] [--benchmark] [--json] [--timeout-seconds N] prompt")
+            throw CLIError("Usage: yeet agent [--model provider/model] [--reasoning LEVEL] [--benchmark] [--json|--stream-json] [--timeout-seconds N] prompt")
         }
 
         if benchmark {
@@ -178,8 +179,13 @@ extension CLICommands {
         let store = SessionStore(configDirectory: config.directory)
         let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
         let outcome = AgentOutcome()
+        let events = streaming ? AgentEventWriter() : nil
         let sessionID = try await runner.start(prompt, goalMode: benchmark ? false : nil) { update in
-            if case .settled(let result) = update { outcome.set(result) }
+            switch update {
+            case .transcript(let conversation): events?.write(conversation)
+            case .settled(let result): outcome.set(result)
+            default: break
+            }
         }
 
         let started = Date()
@@ -209,6 +215,8 @@ extension CLICommands {
         }
 
         let session = try? await store.load(sessionID)
+        // The last reply is saved when the run settles, after its last snapshot.
+        if let session { events?.write(session.conversation) }
         let response = session?.conversation.reversed().lazy.compactMap { entry -> String? in
             guard entry["kind"]?["type"] == .string("assistant"),
                   case .string(let content)? = entry["kind"]?["content"],
@@ -224,7 +232,7 @@ extension CLICommands {
         if json {
             let usage = await harness.usage
             let reasoningLevel = await harness.settings.reasoning
-            let object: JSONValue = .object([
+            let object: JSONValue = .object((streaming ? [JSONMember("type", .string("result"))] : []) + [
                 JSONMember("response", .string(response)),
                 JSONMember("model", session.map { .string($0.model) } ?? .null),
                 JSONMember("reasoning", reasoningLevel.map { .string($0) } ?? .null),
