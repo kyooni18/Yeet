@@ -7,23 +7,23 @@ import YeetCore
 /// Plan-usage windows reported by a provider's own server, as `providerUsage` in the old TypeScript runtime
 /// (`RuntimeSource/src/auth.ts`, `provider-usage.ts`). Codex (ChatGPT sign-in), Claude (subscription OAuth) and Mistral
 /// (Vibe billing) have adapters; other providers report that none is available.
-struct ProviderUsage {
-    struct Window {
-        var id: String, label: String, usedPercent: Int, resetsAt: String?
-        var remainingPercent: Int { max(0, 100 - usedPercent) }
+public struct ProviderUsage: Sendable {
+    public struct Window: Sendable {
+        public var id: String, label: String, usedPercent: Int, resetsAt: String?
+        public var remainingPercent: Int { max(0, 100 - usedPercent) }
     }
 
-    var provider: String
-    var source: String
-    var plan: String?
-    var windows: [Window] = []
-    var message: String?
+    public var provider: String
+    public var source: String
+    public var plan: String?
+    public var windows: [Window] = []
+    public var message: String?
 
     static func unavailable(_ provider: String, _ source: String, _ message: String, plan: String? = nil) -> ProviderUsage {
         ProviderUsage(provider: provider, source: source, plan: plan, message: message)
     }
 
-    static func fetch(_ raw: String, configDirectory: URL, session: URLSession = .shared) async -> ProviderUsage {
+    public static func fetch(_ raw: String, configDirectory: URL, session: URLSession = .shared) async -> ProviderUsage {
         let provider = raw.trimmingCharacters(in: .whitespaces).lowercased()
         do {
             switch provider {

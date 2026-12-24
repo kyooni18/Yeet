@@ -1430,7 +1430,9 @@ public struct SessionScreen: Equatable, Sendable {
                 continue
             }
             for part in ScreenText.wrap(line, width: max(1, bubble - 2)) {
-                rows.append(.bubble("  " + part, indent: indent))
+                // The text row is filled to the bubble's width, or the default background shows through after the text.
+                let fill = max(0, bubble - 2 - ScreenText.columns(of: part))
+                rows.append(.bubble("  " + part + String(repeating: nbsp, count: fill), indent: indent))
             }
         }
         if padded {

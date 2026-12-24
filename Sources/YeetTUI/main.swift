@@ -831,6 +831,48 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     return "unknown"
 }
 
+/// Plan usage by provider, kept for `planUsageLife` so the Status window's once-a-second rebuild never waits on, or floods,
+/// a provider's server.
+var planUsage: [String: (usage: ProviderUsage, at: Date)] = [:]
+var planUsageFetching: Set<String> = []
+let planUsageLife: TimeInterval = 120
+
+/// The rows of the provider's plan limits. A missing or old value is fetched in the background and shown on a later rebuild.
+@MainActor func planUsageRows(provider: String) -> [SectionDialog.Row] {
+    typealias Row = SectionDialog.Row
+    let cached = planUsage[provider]
+    if cached.map({ Date().timeIntervalSince($0.at) >= planUsageLife }) ?? true, !planUsageFetching.contains(provider) {
+        planUsageFetching.insert(provider)
+        Task { @MainActor in
+            let usage = await ProviderUsage.fetch(provider, configDirectory: configDirectory)
+            planUsage[provider] = (usage, Date())
+            planUsageFetching.remove(provider)
+        }
+    }
+    guard let usage = cached?.usage else { return [Row(provider, "checking…", tone: .muted)] }
+    var rows: [Row] = []
+    if let plan = usage.plan { rows.append(Row("Plan", plan)) }
+    for window in usage.windows {
+        let reset = window.resetsAt.flatMap(resetCountdown).map { " · resets in \($0)" } ?? ""
+        rows.append(Row(
+            window.label, "\(window.usedPercent)% used · \(window.remainingPercent)% left\(reset)",
+            tone: window.remainingPercent <= 10 ? .bad : window.remainingPercent <= 25 ? .warning : .good))
+    }
+    if let message = usage.message { rows.append(Row("", message, tone: .muted)) }
+    return rows
+}
+
+/// The time from now to an ISO 8601 reset, as its two largest units; nil once it has passed.
+func resetCountdown(_ iso: String) -> String? {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    guard let date = formatter.date(from: iso), date > Date() else { return nil }
+    let minutes = Int(date.timeIntervalSinceNow / 60)
+    if minutes >= 1440 { return "\(minutes / 1440)d \(minutes % 1440 / 60)h" }
+    if minutes >= 60 { return "\(minutes / 60)h \(minutes % 60)m" }
+    return "\(max(1, minutes))m"
+}
+
 /// The sections `/status` shows. Each value comes from the saved config, project settings or the live harness, and reads
 /// as unknown when it cannot be read.
 @MainActor func statusSections() async -> [SectionDialog.Section] {
@@ -876,7 +918,13 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
         Row("Cache", "read \(cached) · write \(usage.cacheWriteTokens) · hit \(hitRate)"),
         Row("Provider calls", "\(usage.requests)"),
     ]
-    if let cost { usageRows.append(Row("Estimated cost", String(format: "$%.4f", cost))) }
+    if let cost {
+        usageRows.append(Row("Estimated cost", String(format: "$%.4f", cost)))
+    } else if usage.requests == 0 {
+        usageRows.append(Row("Estimated cost", "no provider calls yet", tone: .muted))
+    } else {
+        usageRows.append(Row("Estimated cost", "unknown · no \"pricing\" entry for this model in config", tone: .muted))
+    }
 
     let workspaceRows = [
         Row("Folder", shownWorkspace.path),
@@ -885,12 +933,12 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
             tone: disabled.isEmpty ? .good : .warning),
     ]
 
-    return [
-        .init("Session", sessionRows),
-        .init("Model", modelRows),
-        .init("Usage", usageRows),
-        .init("Workspace", workspaceRows),
-    ]
+    var result: [SectionDialog.Section] = [.init("Session", sessionRows), .init("Usage and cost", usageRows)]
+    if let provider = model?.split(separator: "/").first.map(String.init) {
+        result.append(.init("Plan limits", planUsageRows(provider: provider)))
+    }
+    result += [.init("Model", modelRows), .init("Workspace", workspaceRows)]
+    return result
 }
 
 /// Runs `/context [LENGTH|auto]` and returns the notice. With no argument it shows the window, `auto` clears the override,
@@ -1640,6 +1688,7 @@ var goalForNewSession: GoalDialog.Mode = .off
             sectionDialog = nil
             sectionWindow = nil
         case .refresh:
+            if sectionWindow == .status { planUsage = [:] }
             if let window = sectionWindow { open.update(await sections(for: window)) }
             sectionDialog = open
         case .keep: sectionDialog = open

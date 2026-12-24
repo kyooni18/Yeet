@@ -98,7 +98,8 @@ import Testing
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         let nbsp = String(repeating: "\u{a0}", count: 14)
         #expect(canvas.text(row: 2).hasPrefix(String(repeating: " ", count: 84) + nbsp))
-        #expect(canvas.text(row: 3).hasPrefix(String(repeating: " ", count: 86) + "Refresh it"))
+        // The text row is filled to the bubble's right edge, as the blank rows are.
+        #expect(canvas.text(row: 3).hasPrefix(String(repeating: " ", count: 86) + "Refresh it\u{a0}\u{a0}"))
         #expect(canvas.text(row: 6).hasPrefix("  Done."))
         #expect(canvas.text(row: 23).hasPrefix("  │  claude-sonnet-5-5 (auto)  │"))
         #expect(canvas.text(row: 25).hasPrefix("  +"))
