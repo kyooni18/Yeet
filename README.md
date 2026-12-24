@@ -23,8 +23,17 @@ Or build from a checkout with Swift 6 for Windows:
 ./install.ps1 -Build     # yeet.exe into ~\.local\bin, the Web UI into ~\.local\share\yeet\webui
 ```
 
-It needs Swift 6 and the GenericAI package checked out next to this repository (`../GenericAI`). The release notes below
-describe the earlier Rust releases.
+Building needs Swift 6.2 or newer and two more packages:
+
+- GenericAI, the provider layer, is a Git submodule in `third_party/GenericAI`. Clone with `--recurse-submodules`, or run
+  `git submodule update --init` in an existing checkout and after a pull that moves the pin. GitHub's source archives
+  leave submodules out, so they cannot be built.
+- Tessera, the terminal layer, is checked out next to this repository (`../Tessera`).
+
+When both repositories have new commits, push GenericAI before Yeet. Otherwise the pinned commit does not exist on GitHub,
+and every clone and CI run fails.
+
+The release notes below describe the earlier Rust releases.
 
 Prebuilt macOS and Linux releases require Node.js 20 or newer at runtime, but they do not require Rust, npm, or a local Yeet source checkout.
 
@@ -47,7 +56,7 @@ Homebrew supplies the Node.js runtime dependency automatically. Linux releases a
 To explicitly build and install the current source checkout instead of downloading a release:
 
 ```sh
-git clone https://github.com/kyooni18/Yeet.git
+git clone --recurse-submodules https://github.com/kyooni18/Yeet.git
 cd Yeet
 ./install.sh --build
 ```

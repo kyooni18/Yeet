@@ -1,5 +1,12 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+// GenericAI is a Git submodule. A clone without submodules, and GitHub's source archives, leave its folder empty.
+guard FileManager.default.fileExists(atPath: Context.packageDirectory + "/third_party/GenericAI/Package.swift") else {
+    fatalError("third_party/GenericAI is empty. Run `git submodule update --init` in the Yeet checkout. "
+        + "GitHub's source archives leave submodules out, so build from a Git clone.")
+}
 
 // PDCursesMod has one terminal backend per platform: the VT backend for macOS and Linux, the console backend for Windows.
 // The manifest is evaluated on the host, which is the target for native builds.
@@ -23,7 +30,8 @@ let package = Package(
         .executable(name: "yeet", targets: ["YeetTUI"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/kyooni18/GenericAI.git", from: "0.1.2"),
+        // The provider layer, a Git submodule pinned to one commit.
+        .package(path: "third_party/GenericAI"),
         // The generic terminal layer and screen kit. A path dependency while Tessera lives beside Yeet.
         .package(path: "../Tessera"),
         // CryptoKit is Apple-only; swift-crypto supplies the same SHA-256 API on Linux and Windows.

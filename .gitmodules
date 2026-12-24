@@ -1,0 +1,3 @@
+[submodule "third_party/GenericAI"]
+	path = third_party/GenericAI
+	url = https://github.com/kyooni18/GenericAI.git
