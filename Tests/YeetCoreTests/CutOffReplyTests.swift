@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import GenericAI
 import Testing
 @testable import YeetCore
@@ -41,6 +44,39 @@ private func reply(_ text: String, call: JSON? = nil, _ finish: FinishReason) ->
     var parts: [Part] = text.isEmpty ? [] : [.text(text)]
     if let call { parts.append(.toolCall(ToolCall(id: "1", name: "edit", arguments: call))) }
     return ChatResponse(message: Message(.assistant, parts: parts), finishReason: finish)
+}
+
+/// Answers Anthropic requests with a paused turn first and a finished one after that.
+private final class PausingAnthropic: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var bodies: [Data] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        var sent = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while case let n = stream.read(&buffer, maxLength: buffer.count), n > 0 { sent.append(contentsOf: buffer[..<n]) }
+        }
+        Self.bodies.append(sent)
+        let (text, reason) = Self.bodies.count == 1 ? ("Searching", "pause_turn") : ("Found it", "end_turn")
+        let events = [
+            #"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":null,"usage":{"input_tokens":5,"output_tokens":1}}}"#,
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"\#(text)"}}"#,
+            #"{"type":"content_block_stop","index":0}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"\#(reason)","stop_sequence":null},"usage":{"output_tokens":3}}"#,
+            #"{"type":"message_stop"}"#,
+        ]
+        let http = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                   headerFields: ["Content-Type": "text/event-stream"])!
+        client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(events.map { "data: \($0)\n\n" }.joined().utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
 }
 
 @Suite struct CutOffReplyTests {
@@ -87,6 +123,20 @@ private func reply(_ text: String, call: JSON? = nil, _ finish: FinishReason) ->
         let stuck = try await h2.complete("go", model: "mock/m").result
         let count = await script2.requests.count
         #expect(count > 1 && count < 10 && stuck.finishReason == .other("pause_turn"))
+    }
+
+    /// From Anthropic's wire format to the end of the run: GenericAI has to pass the pause on for the turn to continue.
+    @Test func anthropicPauseContinuesTheTurn() async throws {
+        PausingAnthropic.bodies = []
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PausingAnthropic.self]
+        let h = Harness(settings: .init())
+        await h.register(HTTPProvider(name: "mock", baseURL: URL(string: "https://anthropic.invalid/v1")!, format: .anthropic(),
+                                      auth: .header("x-api-key", "test"), session: URLSession(configuration: config)), as: "mock")
+        let (text, r) = try await h.complete("go", model: "mock/m")
+        #expect(text == "Found it" && r.turns == 2 && r.finishReason == .stop)
+        #expect(PausingAnthropic.bodies.count == 2)
+        #expect(PausingAnthropic.bodies.last.map { String(decoding: $0, as: UTF8.self).contains("Searching") } == true)
     }
 
     @Test func fullContextIsCompactedOnceThenFails() async throws {

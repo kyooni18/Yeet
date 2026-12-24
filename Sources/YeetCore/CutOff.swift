@@ -6,7 +6,7 @@ public enum CutOff: Sendable, Equatable, CustomStringConvertible {
 
     /// GenericAI passes reasons it has no case for through as `.other`, in the provider's own words. Reasons not listed
     /// here count as a normal finish, because some servers name a normal stop in their own way (`eos_token`).
-    /// GenericAI 0.1.2 reports Anthropic's `pause_turn` as `.stop`, so a pause is seen only when it comes as `.other`.
+    /// Anthropic's `pause_turn` is one of them: the turn is unfinished and goes on when the reply is sent back.
     public init?(_ finish: FinishReason) {
         switch finish {
         case .stop, .toolCalls: return nil
