@@ -100,12 +100,12 @@ public struct SectionDialog: Equatable, Sendable {
     }
 
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 70, percentY: 80)
+        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 86, percentY: 80)
         guard box.width >= 12, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
         for row in top...bottom {
-            canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
+            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
         let hint = refreshable
             ? " ↑/↓ scroll · r refresh · Esc close · updated \(Self.clock(updatedAt)) "
@@ -114,9 +114,11 @@ public struct SectionDialog: Equatable, Sendable {
 
         let contentX = box.x + 2
         let contentWidth = box.width - 4
+        // The label column takes what its longest label needs, up to 34 columns, so a few long command usages do not push
+        // every description to the right half of the window.
         let labelWidth = min(
             sections.flatMap(\.rows).map { ScreenText.columns(of: $0.label) }.max() ?? 0,
-            max(contentWidth / 2, 8))
+            34, max(contentWidth / 2, 8))
         let lines = bodyLines
         var row = top + 2
         for line in lines[min(offset, lines.count)...] where row < bottom {

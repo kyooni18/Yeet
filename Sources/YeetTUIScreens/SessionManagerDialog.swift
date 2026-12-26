@@ -132,7 +132,7 @@ public struct SessionManagerDialog: Equatable, Sendable {
         let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 88, percentY: 72)
         guard box.width >= 6, box.height >= 6 else { return }
         for row in box.y..<(box.y + box.height) {
-            canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
+            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
         SessionsDialog.drawFrame(into: &canvas, box: box, heading: heading, hint: "")
 

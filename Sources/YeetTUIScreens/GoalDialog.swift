@@ -58,7 +58,7 @@ public struct GoalDialog: Equatable, Sendable {
         let top = box.y
         let bottom = box.y + box.height - 1
         for row in top...bottom {
-            canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
+            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
         SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Goal ", hint: " ↑/↓ select · Enter apply · Esc close ")
         let x = box.x + 2

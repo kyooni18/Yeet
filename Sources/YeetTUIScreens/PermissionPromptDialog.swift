@@ -50,7 +50,7 @@ public struct PermissionPromptDialog: Equatable, Sendable {
         guard let layout = layout(width: canvas.width, height: canvas.height) else { return }
         let box = layout.box
         for row in box.y..<(box.y + box.height) {
-            canvas.fill(row: row, column: box.x, width: box.width, style: ScreenLine.Style(on: .background))
+            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
         let hints = [" y allow once · a allow for this session · n deny ", " y once · a session · n deny ", " y/a/n "]
         SessionsDialog.drawFrame(

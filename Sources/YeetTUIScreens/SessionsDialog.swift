@@ -119,6 +119,10 @@ public struct SessionsDialog: Equatable, Sendable {
         index = 0
     }
 
+    /// The fill under every modal: opaque, so no background of the screen behind (a code block, a table) shows through the
+    /// frame. A `.plain` fill would keep those backgrounds, since a cell without one keeps its own.
+    static let modalSurface = ScreenLine.Style(on: .background)
+
     /// Paints the picker over `canvas`. The modal's cells are cleared first, as the Rust backdrop clears its area, so the
     /// screen behind shows only outside the frame. `now` dates the relative ages.
     public func draw(into canvas: inout ScreenCanvas, now: Date) {
@@ -127,7 +131,7 @@ public struct SessionsDialog: Equatable, Sendable {
         let top = box.y
         let bottom = box.y + box.height - 1
         for row in top...bottom {
-            canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
+            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
         let shown = filtered
         let hint: String
@@ -252,11 +256,14 @@ public struct SessionsDialog: Equatable, Sendable {
     }
 
     /// The rounded frame: the heading on the top edge and, when given, the key hints on the bottom edge.
-    static func drawFrame(into canvas: inout ScreenCanvas, box: Box, heading: String, hint: String) {
+    static func drawFrame(into canvas: inout ScreenCanvas, box: Box, heading headingText: String, hint hintText: String) {
         let top = box.y
         let bottom = box.y + box.height - 1
         let left = box.x
         let right = box.x + box.width - 1
+        // A title or hint wider than the frame is cut with an ellipsis; without that it would run over the right edge.
+        let heading = ScreenText.fit(headingText, max(box.width - 3, 0))
+        let hint = ScreenText.fit(hintText, max(box.width - 3, 0))
 
         canvas.write("╭", row: top, column: left)
         canvas.write(heading, row: top, column: left + 1, style: .bold)

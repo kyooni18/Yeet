@@ -109,7 +109,7 @@ public struct CommandPalette: Equatable, Sendable {
         let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 70, percentY: 60)
         guard box.width >= 12, box.height >= 6 else { return }
         let top = box.y, bottom = box.y + box.height - 1
-        for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: .plain) }
+        for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface) }
         SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Commands ",
                                  hint: " Type to search · ↑/↓ choose · Enter run · Esc close ")
         let x = box.x + 2, width = box.width - 4

@@ -27,8 +27,10 @@ public struct PermissionsDialog: Equatable, Sendable {
     /// The status line: the result of the last change, or nil to show the current policy.
     public private(set) var notice: String?
 
+    /// Opens on the preset the saved policy equals, so Enter confirms what is already in force.
     public init(policy: SandboxPolicy) {
         self.policy = policy
+        selected = policy.preset ?? .safe
     }
 
     /// The presets in the Rust order, with the descriptions the Rust toolbar shows.
@@ -75,45 +77,64 @@ public struct PermissionsDialog: Equatable, Sendable {
         return .keep
     }
 
-    /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.
+    /// The list rows: each preset's name line, then its description wrapped under it, so every word of it reads at any width.
+    /// A preset's rows are highlighted together.
+    static func listLines(current: SandboxPolicy.Preset?, selected: SandboxPolicy.Preset, width: Int) -> [(text: String, selected: Bool)] {
+        var lines: [(text: String, selected: Bool)] = []
+        for entry in rows {
+            let isSelected = entry.preset == selected
+            let marker = isSelected ? "▸ " : "  "
+            let name = entry.preset.rawValue.capitalized.padding(toLength: 12, withPad: " ", startingAt: 0)
+            let state = entry.preset == current ? "current" : ""
+            lines.append((marker + name + state, isSelected))
+            for detail in ScreenText.wrap(entry.detail, width: max(width - 4, 1)) {
+                lines.append(("    " + detail, isSelected))
+            }
+        }
+        return lines
+    }
+
+    /// Paints the dialog over `canvas`, as tall as its content up to the window and centred. The modal's cells are cleared
+    /// first, so the screen behind shows only outside the frame.
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 84, percentY: 60)
+        let frame = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 84, percentY: 100)
+        let contentX = frame.x + 2
+        let contentWidth = frame.width - 4
+        let list = Self.listLines(current: policy.preset, selected: selected, width: contentWidth)
+        let status = ScreenText.wrap(notice ?? "Presets replace the whole sandbox policy in .yeet/sandbox.json", width: contentWidth)
+        // Top border, the current line, the list, a blank row, the status and the bottom border.
+        // Every preset must be reachable, so the box grows to its content and only a window shorter than that cuts it.
+        let height = min(frame.height, list.count + status.count + 4)
+        let box = SessionsDialog.Box(x: frame.x, y: (canvas.height - height) / 2, width: frame.width, height: height)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
         for row in top...bottom {
-            canvas.fill(row: row, column: box.x, width: box.width, style: .plain)
+            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
         SessionsDialog.drawFrame(
             into: &canvas, box: box, heading: " Sandbox & permissions ",
-            hint: " ↑/↓ navigate · Enter apply preset · r refresh · Esc close ")
+            hint: " ↑/↓ move · Enter apply · r refresh · Esc close ")
 
-        let contentX = box.x + 2
-        let contentWidth = box.width - 4
-        let listTop = top + 2
-        var row = listTop
         Self.write(
             "Current: \(currentName)", row: top + 1, column: contentX, width: contentWidth,
             style: ScreenLine.Style(.accent, bold: true), into: &canvas)
-        for entry in Self.rows where row < bottom - 1 {
-            let isSelected = entry.preset == selected
-            let isCurrent = entry.preset == policy.preset
-            if isSelected {
+        let statusTop = bottom - status.count
+        var row = top + 2
+        for line in list where row < statusTop - 1 {
+            if line.selected {
                 canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
             }
-            let marker = isSelected ? "▸ " : "  "
-            let name = entry.preset.rawValue.capitalized.padding(toLength: 12, withPad: " ", startingAt: 0)
-            let state = isCurrent ? "current" : ""
-            let style = isSelected ? ScreenLine.Style.selected : ScreenLine.Style.plain
-            let line = marker + name + state.padding(toLength: 10, withPad: " ", startingAt: 0) + " · " + entry.detail
-            Self.write(line, row: row, column: contentX, width: contentWidth, style: style, into: &canvas)
+            Self.write(
+                line.text, row: row, column: contentX, width: contentWidth,
+                style: line.selected ? .selected : .plain, into: &canvas)
             row += 1
         }
-
-        let status = notice ?? "Presets replace the whole sandbox policy in .yeet/sandbox.json"
-        Self.write(
-            status, row: bottom - 1, column: contentX, width: contentWidth,
-            style: notice == nil ? .muted : .bold, into: &canvas)
+        for (offset, text) in status.enumerated() where statusTop + offset < bottom {
+            Self.write(
+                text, row: statusTop + offset, column: contentX, width: contentWidth,
+                style: notice == nil ? .muted : .bold, into: &canvas)
+        }
     }
 
     /// Writes `text` clipped to `width`, starting at `column`.

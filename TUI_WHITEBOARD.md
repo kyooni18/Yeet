@@ -185,3 +185,11 @@ spacing and line breaks kept (`▍` starts a line, `┊` continues a wrapped one
 When it does not fit, the reason stays put, the command scrolls (↑↓, j/k,
 PgUp/PgDn, Home/End, wheel) and a row says how many rows are above and below.
 The answer keys stay on the frame at every size.
+
+# TUI dialog surface
+
+Every modal (help, settings, the permissions and sandbox dialogs, the command palette, pickers and their editors) paints
+its frame with `SessionsDialog.modalSurface`, an opaque background. A plain fill keeps the background of the cell under it,
+so a code block or table behind a dialog showed through as grey blocks. The Permissions dialog opens on the preset in force,
+wraps each description under its name and grows to its content, so all three presets fit a 60x20 window. Dialog titles and
+hints are cut to the frame with an ellipsis, never drawn over its right edge.

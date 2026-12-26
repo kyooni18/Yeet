@@ -83,7 +83,7 @@ public struct AuthDialog: Equatable, Sendable {
         let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 90, percentY: 78)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y, bottom = box.y + box.height - 1
-        for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: .plain) }
+        for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface) }
         let hint = keyProvider != nil ? " Enter save · Esc cancel "
             : working ? " signing in… · Esc close "
             : " ↑/↓ navigate · Enter/l sign in · k API key · x sign out · r refresh · Esc close "
