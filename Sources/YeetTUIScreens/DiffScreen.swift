@@ -21,6 +21,10 @@ public struct DiffScreen: Equatable, Sendable {
     public private(set) var base = ""
     public private(set) var addedTotal = 0
     public private(set) var removedTotal = 0
+    /// Why the last key did nothing, shown on the summary row until the next key, such as a deleted file that Files cannot open.
+    public private(set) var notice: String?
+    /// The absolute path that the last Enter or `o` asked the Files tab to show. The caller takes it once with `takeFileRequest`.
+    private var fileRequest: String?
 
     /// One row of the rail, a directory or a changed file. A blank row separates the top-level groups. The name is kept apart
     /// from its icon and indent so that it alone can be cut to the rail's width.
@@ -79,9 +83,10 @@ public struct DiffScreen: Equatable, Sendable {
         return path.split(separator: "/").last.map(String.init) ?? "Diff"
     }
 
-    /// Handles one key and returns true when Escape asks to leave the diff tab. Enter and `o` open the file in Files, which is not
-    /// ported yet, so they do nothing here.
+    /// Handles one key and returns true when Escape asks to leave the diff tab. Enter and `o` ask for the selected file to be
+    /// shown in Files; the caller takes that request with `takeFileRequest` and opens the tab.
     public mutating func handle(_ key: ScreenKey) -> Bool {
+        notice = nil
         switch key {
         case .escape:
             return true
@@ -113,11 +118,30 @@ public struct DiffScreen: Equatable, Sendable {
             if let index = lines.indices.first(where: { $0 > scroll && lines[$0].hasPrefix("@@") }) { scroll = index }
         case .character("p"):
             if let index = lines.indices.last(where: { $0 < scroll && lines[$0].hasPrefix("@@") }) { scroll = index }
+        case .enter, .character("o"):
+            requestSelectedFile()
         default:
             break
         }
         settle()
         return false
+    }
+
+    /// The absolute path of the selected file, once, when Enter or `o` asked for it; nil when nothing was asked.
+    public mutating func takeFileRequest() -> String? {
+        defer { fileRequest = nil }
+        return fileRequest
+    }
+
+    /// The root-relative path of the selected file becomes a request for Files. A file that is deleted from the working tree
+    /// has nothing to open, so the summary row says so instead.
+    private mutating func requestSelectedFile() {
+        guard let path = selectedPath else { return }
+        guard isFile(path) else {
+            notice = "Deleted: no file to open in Files"
+            return
+        }
+        fileRequest = root + "/" + path
     }
 
     /// Draws the whole screen: the tab row, the rail, the patch, the summary, the inspector, the composer and the status row.
@@ -140,7 +164,7 @@ public struct DiffScreen: Equatable, Sendable {
         let patch = renderPatch(inset: inset, width: mainWidth)
         drawPatch(into: &canvas, x: mainX, width: mainWidth, top: 4, height: max(body - 6, 0), inset: inset, rows: patch.rows)
         let hunks = lines.filter { $0.hasPrefix("@@") }.count
-        let summary = " \(hunks) hunks · +\(patch.additions) -\(patch.deletions) · \(stateLabel) "
+        let summary = notice.map { " \($0) " } ?? " \(hunks) hunks · +\(patch.additions) -\(patch.deletions) · \(stateLabel) "
         canvas.write(
             summary, row: mainBottom - 3, column: mainX + 1, style: .plain,
             maxWidth: min(summary.count, max(mainWidth - 2, 0)))
@@ -540,8 +564,11 @@ public struct DiffScreen: Equatable, Sendable {
             ("", .plain),
             (branch, .muted),
             ("", .plain),
-            ("f context · n/p hunk", .muted),
-            ("←/→ file · Enter open", .muted),
+            // One key or action to a row: the inspector's text is about 14 columns wide at 100, so a longer hint is cut.
+            ("f context", .muted),
+            ("n/p hunk", .muted),
+            ("←/→ file", .muted),
+            ("Enter open", .muted),
         ]
         for (offset, row) in rows.prefix(max(height - 1, 0)).enumerated() {
             canvas.write(row.text, row: 2 + offset, column: innerX, style: row.style, maxWidth: innerWidth)

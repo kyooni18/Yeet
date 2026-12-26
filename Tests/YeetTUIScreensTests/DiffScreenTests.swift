@@ -28,4 +28,30 @@ import Testing
         #expect(canvas.text(row: 3).contains("청구내역/정산_합계_검증_total.py"))
         #expect((0..<20).contains { canvas.text(row: $0).contains("+30 -12") })
     }
+    /// Enter asks for a changed file to be shown in Files by its absolute path, even when the path is nested and holds Korean.
+    /// A deleted file has nothing to open, so the summary says so and no request is made.
+    @Test func enterRequestsTheChangedFileAndNamesADeletedOne() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        let folder = root + "/청구내역"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: folder + "/정산_합계_검증_total.py", contents: Data("a = 1\n".utf8))
+        defer { try? FileManager.default.removeItem(atPath: root) }
+
+        var changed = DiffScreen(
+            location: "~/Code", root: root, paths: ["청구내역/정산_합계_검증_total.py"], statuses: [" M"],
+            lines: ["@@ -1 +1 @@", "-a = 0", "+a = 1"])
+        _ = changed.handle(.enter)
+        let request = changed.takeFileRequest()
+        #expect(request == folder + "/정산_합계_검증_total.py")
+        #expect(changed.takeFileRequest() == nil)
+
+        var deleted = DiffScreen(
+            location: "~/Code", root: root, paths: ["청구내역/정산_합계_검증_total.py", "src/gone.py"], statuses: [" M", " D"],
+            selected: 1, lines: ["@@ -1 +0,0 @@", "-gone = 1"])
+        _ = deleted.handle(.character("o"))
+        #expect(deleted.takeFileRequest() == nil)
+        #expect(deleted.notice == "Deleted: no file to open in Files")
+        _ = deleted.handle(.down)
+        #expect(deleted.notice == nil)
+    }
 }

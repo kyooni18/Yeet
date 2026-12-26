@@ -159,7 +159,10 @@ public enum WorkbenchChrome {
 
 
     /// The workspace path with the home folder written as `~`, as the status row shows it.
+    /// The path as the screens show it, with `~` for the home folder. The process can report a folder name in decomposed
+    /// Hangul (jamo), which the terminal draws as separate letters, so the text is composed first.
     public static func displayPath(_ path: String) -> String {
+        let path = path.precomposedStringWithCanonicalMapping
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         if path == home { return "~" }
         if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }

@@ -1968,8 +1968,14 @@ var repaintQueued = false
             }
         }
     case .diff(let index):
-        if diffs.indices.contains(index), diffs[index].handle(key) {
+        guard diffs.indices.contains(index) else { break }
+        if diffs[index].handle(key) {
             place = .session
+        } else if let file = diffs[index].takeFileRequest() {
+            // Enter or `o` on a changed file opens its folder in Files with the file selected, from the diff's own repository.
+            let root = URL(fileURLWithPath: diffs[index].root)
+            files = FilesScreen(workspace: shownWorkspace.path, git: GitSnapshot.load(workspace: root), revealing: file)
+            place = .files
         }
     case .files:
         // Esc returns to the session tab from the Files browser, as it does from a diff; the other keys move through the folders.

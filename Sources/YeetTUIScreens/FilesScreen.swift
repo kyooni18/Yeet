@@ -27,8 +27,11 @@ public struct FilesScreen: Equatable, Sendable {
     /// The workspace the rail's RECENT names are relative to.
     public let workspace: String
 
-    /// The Files tab opened on `workspace`, with its git state read once.
-    public init(workspace: String, git: GitSnapshot) {
+    /// The Files tab opened on `workspace`, with its git state read once. With `file` (an absolute path), the tab opens the
+    /// folder that holds it with the file under the cursor, as Enter on a diff file does.
+    public init(workspace: String, git: GitSnapshot, revealing file: String? = nil) {
+        // The process can report the folder name decomposed (jamo); the rail and the location line draw it composed.
+        let workspace = workspace.precomposedStringWithCanonicalMapping
         self.workspace = workspace
         self.dir = workspace
         self.entries = Self.listing(workspace)
@@ -37,6 +40,15 @@ public struct FilesScreen: Equatable, Sendable {
         self.branch = git.branch
         self.commit = git.commit
         self.recent = [workspace]
+        if let file { reveal(file) }
+    }
+
+    /// Enters the folder that holds `file` and puts the cursor on it. A name the folder does not list leaves the cursor at the top.
+    private mutating func reveal(_ file: String) {
+        let folder = (file as NSString).deletingLastPathComponent
+        if folder != dir { enter(folder) }
+        let name = (file as NSString).lastPathComponent
+        cursor = entries.firstIndex { $0.name == name } ?? 0
     }
 
     public var selected: Entry? { entries.indices.contains(cursor) ? entries[cursor] : nil }

@@ -227,3 +227,8 @@ Below 60 columns there is no rail, and the totals are not on screen.
 
 Under the heading, the selected file's name is bold and, when the file sits in a folder, its full path from the repository
 root is muted on the next row. A changed line wider than the patch pane wraps onto the rows below it (see U15).
+Enter or `o` on a changed file opens the Files tab in that file's folder with the file under the cursor (U17). The diff keeps
+its file, hunk and scroll; the tab cycle returns to it unchanged. A file deleted from the working tree has nothing to open, so
+the summary row says "Deleted: no file to open in Files" until the next key. The inspector's keys are one per row, so they fit
+its 14 columns at 100. Below 60 columns the inspector is not drawn and so does not show these keys. Paths the process reports
+are composed before they are drawn, so a Korean folder name shows as syllables in the footer, the Files rail and the location line.
