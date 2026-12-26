@@ -239,7 +239,6 @@ public struct SessionScreen: Equatable, Sendable {
         let scrolled = scrollY != nil && emptyState == nil
         let taskCount = taskRowCount(portrait: portrait)
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
-        var below = 0
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
             Self.drawContentGuides(into: &canvas, width: width, height: height, top: top, capacity: capacity, side: side)
@@ -251,12 +250,10 @@ public struct SessionScreen: Equatable, Sendable {
             }
             drawScrollbar(into: &canvas, column: left + transcriptWidth, top: top, capacity: view.viewport,
                           total: rows.count, position: view.top)
-            below = rows.count - min(rows.count, view.top + view.viewport)
         }
         // The task row sits one blank row under the transcript.
         if taskCount > 0 {
-            Self.drawTask(taskBlock(scrolled: scrolled, maxScroll: view.maxTop, below: below), into: &canvas, row: top + view.viewport + 1,
-                          left: left, width: width)
+            Self.drawTask(taskBlock(), into: &canvas, row: top + view.viewport + 1, left: left, width: width)
         }
         if height >= 3 {
             let anchor = Self.composerAnchor(width: width, height: height)
@@ -277,12 +274,10 @@ public struct SessionScreen: Equatable, Sendable {
             }
         }
         if height >= 1 {
-            if notice == nil, scrolled, view.maxTop > view.top {
-                Self.drawLinesBelow(into: &canvas, row: height - 1, width: width, remaining: view.maxTop - view.top)
-            } else {
-                WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice,
-                                           goal: isGoal)
-            }
+            // Scrolled back, the status row counts the lines below the view; the location and the clock stay.
+            let linesBelow = notice == nil && scrolled && view.maxTop > view.top ? view.maxTop - view.top : nil
+            WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice,
+                                       goal: isGoal, linesBelow: linesBelow)
         }
         return canvas
     }
@@ -431,20 +426,18 @@ public struct SessionScreen: Equatable, Sendable {
         let detailLine: String?
     }
 
-    /// The rows the task block takes under the transcript: one while scrolled back, two for a failed or interrupted turn, and
-    /// none otherwise. The portrait shape draws no task row, and an empty session draws none either.
+    /// The rows the task block takes under the transcript: two for a failed or interrupted turn, none otherwise. It does not
+    /// depend on scrolling, so scrolling back never moves a row. The portrait shape draws no task row, and an empty session
+    /// draws none either.
     private func taskRowCount(portrait: Bool) -> Int {
         guard !portrait, emptyState == nil else { return 0 }
-        if scrollY != nil { return 1 }
         return turnPhase == "failed" || turnPhase == "interrupted" ? 2 : 0
     }
 
-    /// The task block for the turn's phase, as the Rust task module words it.
-    private func taskBlock(scrolled: Bool, maxScroll: Int, below: Int = 0) -> TaskBlock {
+    /// The task block for the turn's phase, as the Rust task module words it. The scroll position is not here: the status row
+    /// carries it.
+    private func taskBlock() -> TaskBlock {
         let counts = turnCounts
-        let history = maxScroll > 0
-            ? (below > 0 ? "Reading history · ↓ \(below) more, End latest" : "Reading history")
-            : "History Ctrl+End latest"
         let (marker, headline, detail): (String, String, String) = switch turnPhase ?? "" {
         case "failed":
             (
@@ -454,13 +447,11 @@ public struct SessionScreen: Equatable, Sendable {
                     : "Current turn failed"
             )
         case "interrupted": ("—", "Interrupted", "Current turn interrupted")
-        case "done": ("✓", "Complete", scrolled ? history : "")
-        default: ("○", "Ready", scrolled ? history : "")
+        case "done": ("✓", "Complete", "")
+        default: ("○", "Ready", "")
         }
-        let detailLine = !scrolled && (turnPhase == "failed" || turnPhase == "interrupted") ? detail : nil
-        let inline = detailLine == nil ? detail : ""
-        let tail = [Self.metricsText(counts), inline].filter { !$0.isEmpty }.joined(separator: " · ")
-        return TaskBlock(marker: marker, headline: headline, tail: tail, detailLine: detailLine)
+        let detailLine = turnPhase == "failed" || turnPhase == "interrupted" ? detail : nil
+        return TaskBlock(marker: marker, headline: headline, tail: Self.metricsText(counts), detailLine: detailLine)
     }
 
     private static func drawTask(_ block: TaskBlock, into canvas: inout ScreenCanvas, row: Int, left: Int, width: Int) {
@@ -523,14 +514,6 @@ public struct SessionScreen: Equatable, Sendable {
         if counts.failed > 0 { parts.append("\(counts.failed) ERR") }
         if counts.cancelled > 0 { parts.append("\(counts.cancelled) cancelled") }
         return parts.joined(separator: " · ")
-    }
-
-    /// The status row while the view is scrolled back: how many lines lie below, with Ctrl+End, shortened to fit the width.
-    /// It replaces the location and the clock, as the Rust status line does.
-    private static func drawLinesBelow(into canvas: inout ScreenCanvas, row: Int, width: Int, remaining: Int) {
-        let candidates = ["\(remaining) lines below · Ctrl+End latest", "\(remaining) below · Ctrl+End", "Ctrl+End"]
-        let text = candidates.first { ScreenText.columns(of: " \($0) ") <= width } ?? candidates[2]
-        canvas.write(text, row: row, column: 0, style: .bold, maxWidth: width)
     }
 
     /// Where the terminal caret goes on the session canvas: on the composer's input row, at the draft's caret. Nil unless the

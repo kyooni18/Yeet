@@ -183,6 +183,15 @@ and offers no stop or detach key, since this process has neither. The line is
 always there, so no row moves when a run starts or ends. The status row keeps
 the location and the clock.
 
+Scrolled back, the status row also shows how many lines lie below and the key
+to the latest (`10 lines below · Ctrl+End latest`), between the location and
+the clock; the location gives way first, and a narrow row shortens the wording
+but keeps the key. Only the status row counts the lines, so the task row does
+not repeat them. Scrolling never changes the number of rows the transcript
+keeps: only a failed or interrupted turn takes two task rows, scrolled or not.
+Ctrl+End returns to the latest line from either focus; End does so only while
+the transcript has focus, where the composer uses it for its own caret.
+
 Keys are listed in one table, `KeyReference` in `YeetTUIScreens`; F1 and
 `/help` show it above the slash commands, so a changed binding is changed
 there too. Ctrl+P opens the command palette: one fuzzy search over the slash

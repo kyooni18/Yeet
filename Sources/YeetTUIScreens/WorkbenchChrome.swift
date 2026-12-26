@@ -129,9 +129,11 @@ public enum WorkbenchChrome {
     }
 
     /// Draws the status row: the notice when there is one, and otherwise the location on the left and the clock on the right.
+    /// The status row: the location, the clock, and, while the transcript is scrolled back, how many lines lie below with the key
+    /// to the latest. The count sits between the location and the clock, so the location stays and gives way first.
     public static func drawStatus(
         into canvas: inout ScreenCanvas, row: Int, width: Int, location: String, now: Date, notice: String? = nil,
-        goal: Bool = false
+        goal: Bool = false, linesBelow: Int? = nil
     ) {
         canvas.fill(row: row, column: 0, width: width, style: .plain)
         if let notice {
@@ -146,15 +148,29 @@ public enum WorkbenchChrome {
         let left = (goal ? goalStatus + " · " : "") + location
         let statusStyle: ScreenLine.Style = goal ? .bold : .muted
         // Below 100 columns the Rust status row drops the clock and keeps only the location, so the location gets the room.
-        guard width >= 100 else {
-            canvas.write(" " + ScreenText.fit(left, max(0, width - 3)), row: row, column: 0, style: statusStyle)
-            return
-        }
-        let clock = clock(now)
+        let clock = width >= 100 ? clock(now) : ""
         let clockWidth = ScreenText.columns(of: clock)
-        canvas.write(" " + ScreenText.fit(left, max(0, width - clockWidth - 3)), row: row, column: 0,
-                     style: statusStyle)
-        canvas.write(clock, row: row, column: max(0, width - clockWidth - 1), style: .muted)
+        // Everything before the clock ends one column short of it, and the location is cut to what that leaves.
+        var pathEnd = width - clockWidth - 2
+        if let linesBelow {
+            let text = linesBelowText(linesBelow, room: pathEnd - 1)
+            let start = max(0, pathEnd - ScreenText.columns(of: text))
+            canvas.write(text, row: row, column: start, style: .bold, maxWidth: max(0, width - start))
+            pathEnd = start - 2
+        }
+        canvas.write(" " + ScreenText.fit(left, max(0, pathEnd - 1)), row: row, column: 0, style: statusStyle)
+        if !clock.isEmpty {
+            canvas.write(clock, row: row, column: max(0, width - clockWidth - 1), style: .muted)
+        }
+    }
+
+    /// The scroll position in the status row. The longest wording that keeps at least 30 columns for the location wins; the key
+    /// to the latest stays in every wording, since it is the one thing the owner needs to get back.
+    static func linesBelowText(_ count: Int, room: Int) -> String {
+        let candidates = [
+            "\(count) lines below · Ctrl+End latest", "\(count) below · Ctrl+End latest", "\(count) below · Ctrl+End", "Ctrl+End",
+        ]
+        return candidates.first { ScreenText.columns(of: $0) <= room - 30 } ?? candidates[candidates.count - 1]
     }
 
 

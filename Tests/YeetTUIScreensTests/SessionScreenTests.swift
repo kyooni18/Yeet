@@ -45,7 +45,7 @@ import Testing
         #expect(visible(screen) == ["", "line 3", "", "line 4", ""])
 
         screen.handle(.home, width: 40, height: 12)
-        #expect(visible(screen) == ["line 1", "", "line 2", "", ""])
+        #expect(visible(screen) == ["line 1", "", "line 2", "", "line 3"])
 
         screen.handle(.end, width: 40, height: 12)
         #expect(visible(screen) == ["line 4", "", "line 5", "", "line 6"])
@@ -190,17 +190,26 @@ import Testing
         #expect((12...21).allSatisfy { Array(canvas.text(row: $0))[98] == "┃" })
     }
 
-    /// Scrolled back, the transcript gives up its last row to a task row that reads the history, and the status row counts
-    /// the lines below the view in place of the location.
-    @Test func scrolledSessionShowsHistoryAndTheLinesBelow() {
+    /// Scrolled back, the status row counts the lines below the view and keeps the location; no task row appears, so the
+    /// transcript keeps its rows. The count also fits a 60-column screen with the location still shown.
+    @Test func scrolledSessionCountsTheLinesBelowBesideTheLocation() {
         var screen = SessionScreen(
             sessionID: "s", title: "Long", model: "", entries: (1...21).map { TranscriptEntry(.assistant, "line \($0)") })
         screen.handle(.escape, width: 100, height: 28)
         screen.handle(.up, width: 100, height: 28)
         screen.handle(.up, width: 100, height: 28)
-        let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
-        #expect(canvas.text(row: 23).hasPrefix("   ○ Ready  · Reading history"))
-        #expect(canvas.text(row: 27).hasPrefix("7 lines below · Ctrl+End latest"))
+        let canvas = screen.canvas(width: 100, height: 28, location: "~/Code/Yeet", diffTitles: [])
+        #expect(!canvas.text(row: 23).contains("Reading history"))
+        #expect(canvas.text(row: 27).hasPrefix(" ~/Code/Yeet"))
+        #expect(canvas.text(row: 27).contains("6 lines below · Ctrl+End latest"))
+
+        var narrow = SessionScreen(
+            sessionID: "s", title: "Long", model: "", entries: (1...21).map { TranscriptEntry(.assistant, "line \($0)") })
+        narrow.handle(.escape, width: 60, height: 20)
+        narrow.handle(.up, width: 60, height: 20)
+        let narrowCanvas = narrow.canvas(width: 60, height: 20, location: "~/Code/Yeet", diffTitles: [])
+        #expect(narrowCanvas.text(row: 19).hasPrefix(" ~/Code/Yeet"))
+        #expect(narrowCanvas.text(row: 19).contains("below · Ctrl+End latest"))
     }
 
     /// A tool call's glyph follows its kind: a shell tool draws the terminal, a read draws the file, and an MCP call draws the gear.
@@ -376,7 +385,7 @@ import Testing
         screen.handle(.up, width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect(canvas.text(row: 2).hasPrefix("  \u{f013} Read Parser.swift · Completed"))
-        #expect(canvas.text(row: 27).hasPrefix("11 lines below · Ctrl+End latest"))
+        #expect(canvas.text(row: 27).contains("10 lines below · Ctrl+End latest"))
     }
 
     /// Enter on the selected tool row opens its duration and details under it, with the expanded chevron, and Enter again
