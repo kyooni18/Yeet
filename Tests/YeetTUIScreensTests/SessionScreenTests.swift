@@ -274,9 +274,9 @@ import Testing
         }
         #expect(TranscriptEntry.entries(from: items).map { "\($0.icon ?? "") \($0.text) · \($0.status ?? "") · \($0.expandable)" } == [
             "\u{f120} Command · swift test · Failed · true",
-            "\u{f15c} Read file · YeetCore/Parser.swift · +1 files · Completed · true",
+            "\u{f15c} Read file · YeetCore/Parser.swift · +1 file · Completed · true",
             "\u{f013} MCP · tab stops · Completed · true",
-            "\u{f040} Edit files · YeetCore/Parser.swift +2 −1 · +1 files · Completed · true",
+            "\u{f040} Edit files · YeetCore/Parser.swift +2 −1 · +1 file · Completed · true",
         ])
     }
 

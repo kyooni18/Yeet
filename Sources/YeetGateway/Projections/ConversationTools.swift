@@ -35,6 +35,10 @@ enum ConversationTools {
 
     private static func nonempty(_ value: String?) -> String? { value.flatMap { $0.isEmpty ? nil : $0 } }
 
+    /// The count of the other files in a grouped row, worded as the Rust view words it: "+1 file", "+2 files". The TUI keeps
+    /// the same wording in `TranscriptEntry.extraFiles`.
+    private static func extraFiles(_ count: Int) -> String { "+\(count) \(count == 1 ? "file" : "files")" }
+
     private static func compactPath(_ value: String) -> String {
         let normalized = value.replacingOccurrences(of: "\\", with: "/")
         let pieces = normalized.split(separator: "/", omittingEmptySubsequences: true)
@@ -105,13 +109,13 @@ enum ConversationTools {
         case "apply_file_edits":
             if let file = files.first {
                 let text = ([compactPath(file.path)] + [delta(file)].compactMap { $0 }).joined(separator: " ")
-                return files.count == 1 ? text : "\(text) · +\(files.count - 1) files"
+                return files.count == 1 ? text : "\(text) · \(extraFiles(files.count - 1))"
             }
             return fallback()
         case "read_file", "read_files", "read_artifact", "read_document":
             let paths = readPaths(args)
             if let path = paths.first {
-                return paths.count > 1 ? "\(compactPath(path)) · +\(paths.count - 1) files" : compactPath(path)
+                return paths.count > 1 ? "\(compactPath(path)) · \(extraFiles(paths.count - 1))" : compactPath(path)
             }
             return fallback()
         case "web_search", "search_workspace", "search_artifact", "search_tools":

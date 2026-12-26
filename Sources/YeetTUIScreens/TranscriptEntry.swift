@@ -265,11 +265,11 @@ public struct TranscriptEntry: Equatable, Sendable {
             let files = editedFiles(arguments: arguments, result: result)
             guard let first = files.first else { return fallback() }
             let text = [compactPath(first.path), delta(first)].compactMap { $0 }.joined(separator: " ")
-            return files.count > 1 ? "\(text) · +\(files.count - 1) files" : text
+            return files.count > 1 ? "\(text) · \(extraFiles(files.count - 1))" : text
         case "read_file", "read_files", "read_artifact", "read_document":
             let paths = readPaths(arguments)
             guard let first = paths.first else { return fallback() }
-            return paths.count > 1 ? "\(compactPath(first)) · +\(paths.count - 1) files" : compactPath(first)
+            return paths.count > 1 ? "\(compactPath(first)) · \(extraFiles(paths.count - 1))" : compactPath(first)
         case "web_search", "search_workspace", "search_artifact", "search_tools":
             return field(["query", "q", "search", "text", "pattern"]) ?? fallback()
         case "web_read":
@@ -707,6 +707,10 @@ public struct TranscriptEntry: Equatable, Sendable {
         }
         return milliseconds < 1000 ? "\(milliseconds) ms" : String(format: "%.1f s", Double(milliseconds) / 1000)
     }
+
+    /// The count of the other files in a grouped row, worded as the Rust view words it: "+1 file", "+2 files". The gateway
+    /// keeps the same wording in `ConversationTools`.
+    static func extraFiles(_ count: Int) -> String { "+\(count) \(count == 1 ? "file" : "files")" }
 
     /// The last two parts of a path, with backslashes read as slashes, as the Rust view shortens it. A short path stays whole.
     static func compactPath(_ value: String) -> String {
