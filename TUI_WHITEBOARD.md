@@ -120,6 +120,12 @@ colours, kitty keyboard protocol with modifyOtherKeys as the fallback, SGR
 mouse, bracketed paste and focus events. The terminal is restored on exit,
 signals and Ctrl+Z. `YEET_TUI_BACKEND=pdcurses` keeps the old renderer for now.
 
+Keys and run updates are applied in queue order. They request a shared repaint
+behind events already waiting, so a burst of typing does not draw every
+intermediate character before Enter can send. Mouse hit testing flushes any
+pending paint first. Workspace file discovery and the scheduler start after
+the welcome frame.
+
 Keys are listed in one table, `KeyReference` in `YeetTUIScreens`; F1 and
 `/help` show it above the slash commands, so a changed binding is changed
 there too. Ctrl+P opens the command palette: one fuzzy search over the slash

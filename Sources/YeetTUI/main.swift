@@ -65,7 +65,6 @@ let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
 let mailbox = RunMailbox()
 // Scheduled tasks run while the TUI is open (Rust runs them in its background daemon). Only one process owns the scheduler.
 let scheduler = TaskScheduler(configDirectory: configDirectory)
-scheduler.start()
 var sessions: [SessionSummary] = []
 var loadError: String?
 do {
@@ -179,7 +178,6 @@ enum LoopFlow: Equatable {
 
 /// The view state the loop draws. `session` is the conversation the session tab shows, or nil for the welcome; `place` is the
 /// tab on screen; `live` holds the runs in flight, and `stopDialog` is the confirmation Ctrl-C opens over a running reply.
-WorkspaceFiles.shared.load(root: workspace)
 let promptHistory = PromptHistory(configDirectory: configDirectory, workspace: workspace)
 var welcome = WelcomeScreen(location: location)
 welcome.setHistory(promptHistory.load())
@@ -265,7 +263,7 @@ var noticeShownAt = Date()
     notice = nil
     return true
 }
-var lastTickSecond = 0
+var lastTickSecond = Int(Date().timeIntervalSince1970)
 /// The spinner frame the screen was last drawn with while a run is live.
 var lastSpinnerFrame = 0
 /// The mouse selection over the screen, and the screen it was last drawn on, which the selected text is read from.
@@ -1389,6 +1387,7 @@ var goalForNewSession: GoalDialog.Mode = .off
 
 /// Paints the tab shown with the picker and the manager over it, and places the cursor where the view takes text.
 @MainActor func redraw() {
+    repaintNeeded = false
     let (cols, rows) = terminal.size
     let tabs = WorkbenchChrome.tabs(
         sessionTitle: sessionTabTitle(), diffTitles: diffs.map(\.title), active: place, hasFiles: files != nil)
@@ -1440,6 +1439,16 @@ var goalForNewSession: GoalDialog.Mode = .off
     }
     terminal.paint(canvas, caret: caret)
     terminal.setTitle(windowTitle())
+}
+
+// Consume input in order and draw the resulting state once for a burst of keys or run updates.
+var repaintNeeded = false
+var repaintQueued = false
+@MainActor func requestRepaint() {
+    repaintNeeded = true
+    guard !repaintQueued else { return }
+    repaintQueued = true
+    terminal.enqueueRepaint()
 }
 
 /// Whether a dialog is drawn over the tab, which takes the keys and the cursor.
@@ -1976,10 +1985,15 @@ var goalForNewSession: GoalDialog.Mode = .off
 
 mailbox.onPost = { [terminal] in terminal.wake() }
 redraw()
+WorkspaceFiles.shared.load(root: workspace)
+scheduler.start()
 /// Set when Ctrl-D leaves the loop while a reply runs, so the run is detached rather than stopped.
 var detach = false
 loop: for await input in terminal.inputs {
     switch input {
+    case .repaint:
+        repaintQueued = false
+        if repaintNeeded { redraw() }
     case .wake:
         let updates = mailbox.drain()
         for update in updates {
@@ -2017,15 +2031,16 @@ loop: for await input in terminal.inputs {
                 changed = true
             }
         }
-        if changed { redraw() }
+        if changed { requestRepaint() }
     case .key(let code) where contextMenu != nil:
         await handleMenuKey(.code(code))
-        redraw()
+        requestRepaint()
     case .edit(let key) where contextMenu != nil:
         await handleMenuKey(.edit(key))
-        redraw()
+        requestRepaint()
     case .key(3) where selection.map({ !$0.isEmpty }) ?? false:
         // Ctrl-C with text selected copies it, as a terminal does, and lets the selection go.
+        if repaintNeeded { redraw() }
         _ = copySelection()
         selection = nil
         redraw()
@@ -2041,20 +2056,23 @@ loop: for await input in terminal.inputs {
     case .key(let code):
         selection = nil
         if await handleKey(.code(code)) == .quit { break loop }
-        redraw()
+        requestRepaint()
     case .edit(let key):
         selection = nil
         if await handleKey(.edit(key)) == .quit { break loop }
-        redraw()
+        requestRepaint()
     case .mouse(let mouse):
+        // Hit testing uses the canvas and its layout for the current view state.
+        if repaintNeeded { redraw() }
         if await handleMouse(mouse) { redraw() }
     case .resize:
         terminal.invalidate()
         redraw()
     case .background(let color):
         terminalBackground = color
+        let previousTheme = terminal.theme
         applyTheme()
-        redraw()
+        if terminal.theme != previousTheme { requestRepaint() }
     case .focus(let focused):
         terminalFocused = focused
     case .suspend:

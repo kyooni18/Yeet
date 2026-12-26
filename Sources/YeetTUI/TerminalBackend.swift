@@ -3,8 +3,7 @@ import Foundation
 import TesseraTerminal
 import YeetTUIScreens
 
-/// What wakes the loop: a key (in the `yeet_tui_read_key` numbering the handlers read), a resize, a Ctrl+Z suspend, or a
-/// wake to drain run updates and count the ages up.
+/// Terminal input and loop work, including wakes to drain run updates and repaints after queued input.
 enum LoopInput: Sendable {
     case key(Int32)
     /// An editing key with no legacy code: word motions, undo, a line break in the composer, or a bracketed paste whole.
@@ -18,6 +17,7 @@ enum LoopInput: Sendable {
     case focus(Bool)
     case suspend
     case wake
+    case repaint
 }
 
 /// The terminal the TUI draws on. It is the pure-Swift VT session by default; `YEET_TUI_BACKEND=pdcurses`, and Windows until
@@ -101,6 +101,11 @@ enum LoopInput: Sendable {
     /// Wakes the loop now, from any thread: a run update was posted.
     nonisolated func wake() {
         continuation.yield(.wake)
+    }
+
+    /// Schedules a paint behind inputs that are already waiting.
+    func enqueueRepaint() {
+        continuation.yield(.repaint)
     }
 
     var size: (columns: Int, rows: Int) {
