@@ -56,7 +56,14 @@ supported. Plain Ctrl+V is not bound. Ctrl+C copies an active
 transcript selection. Otherwise it stops a run owned by this TUI in place,
 including a run waiting for approval, preserving the current draft and focus.
 The partial reply and the latest preview lines from a cancelled command are
-kept in the transcript. Repeating Ctrl+C is safe after the run settles.
+kept in the transcript. With no run and no selection, Ctrl+C closes an open
+dialog or menu, else clears the composer draft (saved to prompt history, so
+Up brings it back), else shows "Press Ctrl+C again to quit" and quits on a
+second press while that notice is up. A press within one second of a stop
+request is ignored, so mashing the key on a run does not quit. Ctrl and Alt
+shortcuts also work with the Korean two-set input source, which kitty-protocol
+terminals report as jamo. `yeet agent` cancels its run on Ctrl+C, stops its
+shell jobs and exits 130.
 Ctrl+D detaches an active run or exits when idle. During a run, the
 transcript's q key opens a compact, opaque quit confirmation. It names both
 outcomes: y/Enter stops the run, saves partial output and exits. n/Esc returns

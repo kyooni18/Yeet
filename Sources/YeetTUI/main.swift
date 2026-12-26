@@ -45,7 +45,8 @@ Detachment.launch()
 // Esc focuses the transcript for arrow keys and j/k, and `i` or Tab returns to the draft. Esc also returns from a diff or the
 // Files tab to the session tab. Ctrl-N starts a new conversation, `≥` and `≤` cycle the tabs, `˘` and `¯` move a diff tab, and
 // Ctrl-W closes the tab shown, where the session tab stays. Ctrl-D detaches while a reply runs, which then carries on in the
-// background, and quits otherwise. Ctrl-C interrupts an owned run in place. A resize redraws. A
+// background, and quits otherwise. Ctrl-C interrupts an owned run in place; with none it closes what is open, else clears the
+// draft, else quits on a second press. A resize redraws. A
 // failure to list the sessions shows as the notice of the welcome. A tool that needs leave to act outside the project, or to run
 // a restricted command, opens a permission prompt over the tab: `y` allows it once, `a` for the session, and `n` or Esc refuses.
 let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath()
@@ -248,6 +249,10 @@ var notice: String? = loadError.map { "Sessions did not load: \($0)" } {
 }
 /// When the notice was set. A notice is a toast: it goes after a while, longer for a long one or a failure.
 var noticeShownAt = Date()
+let quitAgainNotice = "Press Ctrl+C again to quit"
+let draftClearedNotice = "Draft cleared · ↑ brings it back"
+/// When Ctrl-C last asked a run to stop.
+var lastStopRequest: ContinuousClock.Instant?
 
 /// Clears the notice once it has been read. Returns whether it cleared, so the caller redraws.
 @MainActor func expireNotice(now: Date = Date()) -> Bool {
@@ -1991,6 +1996,38 @@ var repaintQueued = false
 }
 
 /// Whether the shown composer has focus and text, so Ctrl+W edits it rather than closing the tab.
+/// Ctrl-C with no run to stop and nothing selected. It closes what is open, else clears the draft, keeping it for ↑, else
+/// asks for a second press and quits on it.
+@MainActor func interruptWhileIdle() async -> LoopFlow {
+    // A press that was meant to stop a run can land just after the run has settled.
+    if let stopped = lastStopRequest, ContinuousClock.now - stopped < .seconds(1) { return .keep }
+    if contextMenu != nil {
+        closeContextMenu()
+        return .keep
+    }
+    if dialogOpen() || manager != nil { return await handleKey(.code(27)) }
+    if place == .session, var shown = session, !shown.draft.isEmpty {
+        promptHistory.append(shown.draft.text)
+        shown.remember(shown.draft.text)
+        welcome.remember(shown.draft.text)
+        shown.clearDraft()
+        session = shown
+        notice = draftClearedNotice
+        return .keep
+    }
+    if place == .session, session == nil, !welcome.draft.isEmpty {
+        promptHistory.append(welcome.draft.text)
+        welcome.remember(welcome.draft.text)
+        welcome.clearDraft()
+        notice = draftClearedNotice
+        return .keep
+    }
+    // The second press counts while the first one's notice is still on screen.
+    if notice == quitAgainNotice { return .quit }
+    notice = quitAgainNotice
+    return .keep
+}
+
 @MainActor func composerHasText() -> Bool {
     if let session { return session.focus == .composer && !session.draft.isEmpty }
     return !welcome.draft.isEmpty
@@ -2065,8 +2102,12 @@ loop: for await input in terminal.inputs {
         if contextMenu != nil { closeContextMenu() }
         redraw()
     case .key(3):
-        // A repeated interrupt remains safe even if the run settled between keystrokes.
-        guard runner.isBusy else { continue }
+        guard runner.isBusy else {
+            if await interruptWhileIdle() == .quit { break loop }
+            requestRepaint()
+            continue
+        }
+        lastStopRequest = .now
         stopDialog = nil
         if contextMenu != nil { closeContextMenu() }
         runner.cancel()
@@ -2084,10 +2125,12 @@ loop: for await input in terminal.inputs {
         break loop
     case .key(let code):
         selection = nil
+        if notice == quitAgainNotice { notice = nil }
         if await handleKey(.code(code)) == .quit { break loop }
         requestRepaint()
     case .edit(let key):
         selection = nil
+        if notice == quitAgainNotice { notice = nil }
         if await handleKey(.edit(key)) == .quit { break loop }
         requestRepaint()
     case .mouse(let mouse):

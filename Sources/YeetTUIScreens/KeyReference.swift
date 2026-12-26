@@ -20,7 +20,7 @@ public enum KeyReference {
             ("Ctrl+P", "command palette: commands, sessions, models, files"),
             ("F1", "this help"),
             ("Ctrl+N", "new conversation"),
-            ("Ctrl+C", "copy the selection or stop your run"),
+            ("Ctrl+C", "copy, stop, close, clear; twice quits"),
             ("Ctrl+D", "detach while a reply runs, else quit"),
             ("Ctrl+Z", "suspend to the shell"),
             ("Esc", "close a dialog, or go back to the session tab"),

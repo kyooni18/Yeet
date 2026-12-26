@@ -180,6 +180,8 @@ extension CLICommands {
         let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
         let outcome = AgentOutcome()
         let events = streaming ? AgentEventWriter() : nil
+        let interrupt = InterruptSignals()
+        defer { interrupt.restore() }
         let sessionID = try await runner.start(prompt, goalMode: benchmark ? false : nil) { update in
             switch update {
             case .transcript(let conversation): events?.write(conversation)
@@ -192,13 +194,18 @@ extension CLICommands {
         var answered: String?
         var failure: String?
         while outcome.get() == nil {
+            if interrupt.signalNumber != nil {
+                runner.cancel()
+                break
+            }
             if let pending = harness.permissions.pending, pending.id != answered {
                 guard isatty(STDIN_FILENO) == 1 else {
                     runner.cancel()
                     failure = "Headless agent is waiting for a permission and stdin is not a terminal. Run `yeet sandbox auto-approve on` or use --benchmark for an isolated benchmark container."
                     break
                 }
-                let granted = await Self.askPermission(subject: "\(pending.operation): \(pending.target)", reason: pending.reason)
+                let granted = await Self.askPermission(subject: "\(pending.operation): \(pending.target)", reason: pending.reason,
+                                                       interrupt: interrupt)
                 harness.permissions.resolve(pending.id, granted ? .once : .deny)
                 answered = pending.id
             }
@@ -209,8 +216,16 @@ extension CLICommands {
             }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
+        if let number = interrupt.signalNumber {
+            // The run saves its partial reply as it settles. Commands it left in the background stop with it.
+            for _ in 0..<500 where outcome.get() == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+            await harness.shutdownShellJobs()
+            FileHandle.standardError.write(Data("yeet: interrupted\n".utf8))
+            exit(128 + number)
+        }
         if let failure {
             for _ in 0..<500 where outcome.get() == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+            await harness.shutdownShellJobs()
             throw CLIError(failure)
         }
 
@@ -258,11 +273,19 @@ extension CLICommands {
         return lines
     }
 
-    private static func askPermission(subject: String, reason: String) async -> Bool {
+    private static func askPermission(subject: String, reason: String, interrupt: InterruptSignals) async -> Bool {
         var text = "yeet: permission requested: \(subject)\n"
         if !reason.isEmpty { text += "  \(reason)\n" }
         text += "Allow? [y/N] "
         FileHandle.standardError.write(Data(text.utf8))
+        #if !os(Windows)
+        // Ctrl-C must end the wait too, so read only once a line is there.
+        var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+        while poll(&input, 1, 0) == 0 {
+            if interrupt.signalNumber != nil { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #endif
         let answer = await Task.detached { readLine() ?? "" }.value
         return ["y", "yes"].contains(answer.trimmingCharacters(in: .whitespaces).lowercased())
     }

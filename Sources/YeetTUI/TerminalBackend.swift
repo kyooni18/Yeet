@@ -222,7 +222,8 @@ enum LoopInput: Sendable {
     /// The loop inputs for a terminal event. Keys become the codes the handlers read until they read key events whole.
     nonisolated static func inputs(for event: TerminalEvent) -> [LoopInput] {
         switch event {
-        case .key(let key):
+        case .key(let typed):
+            let key = KeyboardLayout.shortcut(typed)
             if key.modifiers == .ctrl, key.code == .char("z") { return [.suspend] }
             if let edit = editKey(for: key) { return [.edit(edit)] }
             return code(for: key).map { [.key($0)] } ?? []
