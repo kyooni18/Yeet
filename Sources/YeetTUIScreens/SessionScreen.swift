@@ -62,6 +62,7 @@ public struct SessionScreen: Equatable, Sendable {
     private var progress: [String: ToolProgress] = [:]
     /// Whether a run is writing this session now, in this process or another. The tab and the status row mark it while it does.
     public private(set) var isRunning = false
+    public private(set) var awaitingAnswer = false
     /// The run writing this session belongs to another process, so this one has no key that stops or detaches it.
     public private(set) var runsElsewhere = false
     /// Goal mode is on for this session (or for the next new one), shown on the status row.
@@ -148,6 +149,12 @@ public struct SessionScreen: Equatable, Sendable {
     public mutating func setRunning(_ running: Bool, elsewhere: Bool = false) {
         isRunning = running
         runsElsewhere = running && elsewhere
+    }
+
+    /// Marks whether a question from `ask_user` waits for the owner's answer. While it does, the run is not spinning: the
+    /// status row says so, and the question's row says so with the key that skips it.
+    public mutating func setAwaitingAnswer(_ waiting: Bool) {
+        awaitingAnswer = waiting
     }
 
 
@@ -292,9 +299,13 @@ public struct SessionScreen: Equatable, Sendable {
             canvas.write(hint, row: row, column: column, style: .muted, maxWidth: max(0, arrow + 1 - column))
             return column + ScreenText.columns(of: hint)
         }
-        let state = runsElsewhere ? "Running elsewhere" : "Running"
+        // A question the model asked stops the run until the owner answers it, so the state says so instead of spinning.
+        let waiting = awaitingAnswer
+        let state = waiting ? "Waiting for your answer" : runsElsewhere ? "Running elsewhere" : "Running"
         // What follows the state. In the transcript the way back to the draft outlasts detaching.
-        let tails: [String] = if runsElsewhere {
+        let tails: [String] = if waiting {
+            [" · Esc skips", ""]
+        } else if runsElsewhere {
             typing ? [" · Esc transcript", ""] : [" · i/Tab to type", ""]
         } else if typing {
             [" · Ctrl+C stop · Ctrl+D detach · Esc transcript", " · Ctrl+C stop · Ctrl+D detach", " · ^C stop · ^D detach",
@@ -307,7 +318,7 @@ public struct SessionScreen: Equatable, Sendable {
         let modelRoom = model.isEmpty ? 0 : min(14, ScreenText.columns(of: model + " (auto)")) + 2
         let tail = tails.first { ScreenText.columns(of: state + $0) <= available - modelRoom } ?? ""
         // A run in another process is not ticked here, so its mark stands still.
-        let mark = runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
+        let mark = waiting ? "?" : runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
         canvas.write(mark, row: row, column: max(0, column - 3), style: ScreenLine.Style(.accent, bold: true))
         canvas.write(state, row: row, column: column, style: ScreenLine.Style(.accent, bold: true), maxWidth: available)
         let stateEnd = column + ScreenText.columns(of: state)
@@ -821,7 +832,8 @@ public struct SessionScreen: Equatable, Sendable {
     private func transcriptRows(width: Int, bubbleWidth: Int? = nil, now: Date = Date()) -> TranscriptLayoutRows {
         let key = RowCache.Key(
             width: width, bubbleWidth: bubbleWidth, items: items, loadError: loadError,
-            selectedWork: selectedWork, expandedRows: expandedRows, rawRows: rawRows, expandAll: expandAll)
+            selectedWork: selectedWork, expandedRows: expandedRows, rawRows: rawRows, expandAll: expandAll,
+            awaitingAnswer: awaitingAnswer)
         var stored: TranscriptLayoutRows
         if key == rowCache.key, let value = rowCache.value {
             stored = value
@@ -922,6 +934,7 @@ public struct SessionScreen: Equatable, Sendable {
             let expandedRows: [String: Bool]
             let rawRows: [String: Bool]
             let expandAll: Bool
+            let awaitingAnswer: Bool
         }
         var key: Key?
         var value: TranscriptLayoutRows?
@@ -938,7 +951,9 @@ public struct SessionScreen: Equatable, Sendable {
         var running: [RunningSlot] = []
         var messages: [(rows: Range<Int>, text: String)] = []
         // The tool row is the stop before its raw disclosure, which Up and Down reach as the next stop.
-        func appendTool(_ entry: TranscriptEntry, width: Int, railed: Bool) {
+        func appendTool(_ call: TranscriptEntry, width: Int, railed: Bool) {
+            let entry = awaitingAnswer && call.isQuestion && call.status == "running"
+                ? call.withStatus(Self.awaitingAnswerStatus) : call
             let tool = Self.toolRows(
                 entry, width: width, selected: selectedWork == stops.count, expanded: isExpanded(entry.id),
                 rawSelected: selectedWork == stops.count + 1, rawExpanded: isRawExpanded(entry.id))
@@ -1228,6 +1243,9 @@ public struct SessionScreen: Equatable, Sendable {
         if isAttention(status) { return status.contains("Cancel") || status.contains("Interrupt") ? .muted : .error }
         return .muted
     }
+
+    /// The status of a question that waits for the owner's answer. It is not live, so no spinner shows.
+    static let awaitingAnswerStatus = "waiting for answer · Esc skips"
 
     /// The braille frames of the running spinner. The first stands in for the live frame in cached rows.
     static let spinnerFrames: [Character] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]

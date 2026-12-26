@@ -79,4 +79,28 @@ import YeetCore
         #expect(rows.contains { $0.contains("Busy one") && $0.contains("running") })
         #expect(rows.contains { $0.contains("Idle one") && !$0.contains("running") })
     }
+
+    /// A question the model asks stops the run until the owner answers. Neither the status row nor the question's row spins
+    /// or says running meanwhile; both say the answer is awaited and that Esc skips it. Once answered, the run reads as running.
+    @Test func aPendingQuestionSaysItIsWaitingForTheOwner() {
+        let question = TranscriptEntry(.tool, "Question · 어떤 데이터베이스를 쓸까요?", status: "running", isQuestion: true)
+        var screen = SessionScreen(sessionID: "q", title: "Ask", model: "fake/m", entries: [question])
+        func rows(_ width: Int, _ height: Int) -> [String] {
+            let canvas = screen.canvas(width: width, height: height, location: "~/code")
+            return (0..<height).map { text(canvas, row: $0) }
+        }
+        screen.setRunning(true)
+        #expect(rows(100, 40).contains { $0.contains("Question") && $0.contains("running") })
+
+        screen.setAwaitingAnswer(true)
+        let waiting = rows(100, 40)
+        #expect(waiting.contains { $0.contains("Question") && $0.contains("waiting for answer · Esc skips") })
+        #expect(!waiting.contains { $0.contains("Question") && $0.contains("running") })
+        #expect(waiting[38].contains("Waiting for your answer · Esc skips"))
+        #expect(!waiting[38].contains("Running"))
+        #expect(rows(60, 20)[18].contains("Waiting for your answer"))
+
+        screen.setAwaitingAnswer(false)
+        #expect(rows(100, 40)[38].contains("Running · Ctrl+C stop"))
+    }
 }

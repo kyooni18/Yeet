@@ -82,12 +82,15 @@ public struct TranscriptEntry: Equatable, Sendable {
     public let duration: String?
     /// The model's id of a tool call, which a run's progress reports name. It is not the row key.
     public let callID: String?
+    /// Whether the call is `ask_user`, which waits on the owner's answer while its status reads running.
+    public let isQuestion: Bool
 
     /// Whether a tool row has details behind its chevron: detail sections, a rich body, or a duration, as the Rust view decides.
     public var expandable: Bool { !details.isEmpty || duration != nil || !rich.isEmpty }
 
     public init(_ kind: Kind, _ text: String, status: String? = nil, icon: String? = nil, id: String? = nil,
-                rich: [RichDetail] = [], details: [ToolDetail] = [], duration: String? = nil, callID: String? = nil) {
+                rich: [RichDetail] = [], details: [ToolDetail] = [], duration: String? = nil, callID: String? = nil,
+                isQuestion: Bool = false) {
         self.kind = kind
         self.text = text
         self.status = status
@@ -97,6 +100,13 @@ public struct TranscriptEntry: Equatable, Sendable {
         self.details = details
         self.duration = duration
         self.callID = callID
+        self.isQuestion = isQuestion
+    }
+
+    /// The same entry with another status, such as a question's wait for the owner's answer.
+    func withStatus(_ status: String) -> TranscriptEntry {
+        TranscriptEntry(kind, text, status: status, icon: icon, id: id, rich: rich, details: details, duration: duration,
+                        callID: callID, isQuestion: isQuestion)
     }
 
     /// The glyph for a tool name, as the Rust `icon_for_tool` picks it: a terminal for shell tools, a file for reads, and so
@@ -748,7 +758,8 @@ public struct TranscriptEntry: Equatable, Sendable {
             id: string(call["id"]).map { "tool:\($0)" },
             rich: body.rich, details: body.details,
             duration: duration,
-            callID: string(call["callID"]) ?? string(call["id"]))
+            callID: string(call["callID"]) ?? string(call["id"]),
+            isQuestion: bareToolName(name) == "ask_user")
     }
 
     /// A message entry, or nil when its text is empty. An assistant turn that only called tools has no text to show.

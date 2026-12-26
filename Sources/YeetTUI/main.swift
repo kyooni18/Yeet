@@ -310,6 +310,7 @@ var terminalFocused = true
     let pending = harness.questions.pending
     guard pending?.id != questionPrompt?.question.id else { return false }
     questionPrompt = pending.map { QuestionDialog(question: $0) }
+    session?.setAwaitingAnswer(pending != nil)
     if pending != nil { notifyIfAway("Yeet has a question", "A tool is waiting for your answer.") }
     return true
 }
@@ -366,6 +367,7 @@ var terminalFocused = true
             streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     }
     screen.setRunning(running, elsewhere: !live.isLive(id))
+    screen.setAwaitingAnswer(questionPrompt != nil)
     screen.setHistory(promptHistory.load())
     screen.setGoal((try? await store.goalMode(id)) ?? false)
     return screen
