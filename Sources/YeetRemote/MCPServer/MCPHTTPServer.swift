@@ -148,8 +148,19 @@ final class MCPHTTPServer: @unchecked Sendable {
 
     private static let foreignOrigin = Response.error(.forbidden, "browser origin is not allowed")
 
+    /// Web apps that may call from their own pages, with their subdomains. They still need a token: there are no cookies to ride on.
+    private static let webApps = ["chatgpt.com", "openai.com"]
+
+    static func isWebApp(_ origin: String) -> Bool {
+        guard origin.hasPrefix("https://") else { return false }
+        let host = origin.dropFirst("https://".count)
+        // Only a bare name, so that no path, port or user part can end in an allowed one.
+        guard host.utf8.allSatisfy({ (97 ... 122).contains($0) || (48 ... 57).contains($0) || $0 == 45 || $0 == 46 }) else { return false }
+        return webApps.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
     private func originAllowed(_ origin: String) -> Bool {
-        if origin == oauth.publicOrigin { return true }
+        if origin == oauth.publicOrigin || Self.isWebApp(origin) { return true }
         guard let parts = URLComponents(string: origin), let host = parts.host else { return false }
         return MCPRedirect.isLoopback(host)
     }

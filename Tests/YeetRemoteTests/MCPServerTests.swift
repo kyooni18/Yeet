@@ -197,6 +197,16 @@ private struct SignIn {
     }
     #endif
 
+    @Test func onlyOpenAIsOwnSitesMayCallFromABrowser() {
+        for origin in ["https://chatgpt.com", "https://openai.com", "https://platform.openai.com"] {
+            #expect(MCPHTTPServer.isWebApp(origin), "\(origin)")
+        }
+        for origin in ["http://chatgpt.com", "https://evilchatgpt.com", "https://chatgpt.com.evil.example", "https://evil.example/.chatgpt.com",
+                       "https://evil.example?.openai.com", "https://chatgpt.com:8443", "null"] {
+            #expect(!MCPHTTPServer.isWebApp(origin), "\(origin)")
+        }
+    }
+
     /// Clients start OAuth on a 401. A large first request must get one, and with the key it must go through.
     @Test func aLargeRequestIsToldToSignInRatherThanThatItIsTooLarge() async throws {
         let folder = try temporaryFolder()

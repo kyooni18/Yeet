@@ -233,6 +233,8 @@ For apps outside this computer, such as claude.ai, put an https tunnel or revers
 yeet mcpserver --background --origin https://yeet.example.com
 ```
 
+ChatGPT works the same way: enter `https://yeet.example.com/mcp` as the server address in ChatGPT and choose OAuth. Pages on `chatgpt.com` and `openai.com` may also call the server from the browser; other sites are refused. Every request still needs a token.
+
 With `--origin`, OAuth works only through that public address, also for apps on this computer. The access key works at both addresses.
 
 `--bind HOST:PORT` changes the local address. Binding beyond loopback serves plain http to the network, so prefer the tunnel.
