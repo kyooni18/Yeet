@@ -310,6 +310,7 @@ public actor SessionRunner {
                 try? await store.saveGoalJob(session.id, goal!)
             }
             await harness.setSessionEnvironment(workingDirectory: session.workingDirectory, contextRoots: session.contextRoots)
+            let artifacts = try store.artifacts(for: session.id)
             let infinite = session.autonomyMode == .infinite
             var input = session.messages(excludingEntry: activityID)
             inputHistory = input
@@ -319,7 +320,7 @@ public actor SessionRunner {
             epochs: while true {
                 var finished: Harness.Result?
                 running = input
-                let events = await harness.run(input, model: session.model)
+                let events = await harness.run(input, model: session.model, artifacts: artifacts)
                 for try await event in events {
                     // A cancelled stream can end without throwing, so the flag is checked at every event.
                     if token.isCancelled { break }

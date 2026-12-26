@@ -128,6 +128,8 @@ public actor Harness {
     public private(set) var settingsError: Error?
     /// Registry of shell jobs started by the built-in `run_shell` tool (set by `useBuiltinTools`).
     public internal(set) var shellJobs: ShellJobs?
+    /// Fallback for runs without a session artifact store. Configured alongside the artifact tools.
+    var artifactStore: ArtifactStore?
     /// Activated skills, shared by the skill capability tools and `$skill` prompts (set by `useSkillCapabilities`).
     var skillActivations: SkillActivations?
     /// Asks the user about outside-workspace paths and restricted commands from the built-in tools; the interface answers `pending`.
@@ -385,10 +387,17 @@ public actor Harness {
     /// answers without tools, or the consuming task is cancelled. There is no turn limit, as in Yeet.
     public func run(_ input: [Message], model: String? = nil, system: String? = nil, tools extra: [Tool] = [],
                     toolChoice: ToolChoice? = nil, reasoning: String? = nil,
-                    cacheKey: String? = nil) -> AsyncThrowingStream<Event, Error> {
-        AsyncThrowingStream { continuation in
+                    cacheKey: String? = nil, artifacts: ArtifactStore? = nil) -> AsyncThrowingStream<Event, Error> {
+        let runArtifacts = artifactStore.map { artifacts ?? $0 }
+        return AsyncThrowingStream { continuation in
             let task = Task { [self] in
-                do { continuation.yield(.finished(try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation))); continuation.finish() }
+                do {
+                    let result = try await ArtifactStore.$current.withValue(runArtifacts) {
+                        try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation)
+                    }
+                    continuation.yield(.finished(result))
+                    continuation.finish()
+                }
                 catch { continuation.finish(throwing: error) }
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -582,6 +591,10 @@ public actor Harness {
         var systemTokens = Compaction.estimate([systemMessage])
         var directoryInstructions: [String: String] = [:]
         var messages = input.filter { $0.role != .system }
+        let artifacts = ArtifactStore.current
+        if let artifacts {
+            messages = messages.map { ToolRoundOutput.boundHistory($0, store: artifacts) }
+        }
         var usage = Usage.zero
         var finish: FinishReason = .stop
         var lastInput = 0
@@ -805,7 +818,8 @@ public actor Harness {
             // Images a tool returned travel as a user turn after the tool messages: not every wire format carries media in
             // a tool result (Chat Completions drops it).
             let (textOnly, images) = Self.separateToolImages(results.map(\.1))
-            messages.append(.tool(textOnly))
+            let visible = artifacts.map { ToolRoundOutput.bound(textOnly, store: $0) } ?? textOnly
+            messages.append(.tool(visible))
             if !images.isEmpty { messages.append(Message(.user, parts: images)) }
             if let context = await runHooks(.postToolRound, cwd: hookCwd) { pendingNote = .user(context) }
         }

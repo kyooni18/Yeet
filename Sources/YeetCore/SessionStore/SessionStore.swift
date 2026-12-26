@@ -13,6 +13,12 @@ public actor SessionStore {
         directory = configDirectory.appendingPathComponent("sessions", isDirectory: true)
     }
 
+    /// Stores tool output beside the session's model history so its locators survive reopening.
+    public nonisolated func artifacts(for id: String) throws -> ArtifactStore {
+        try SessionLayout.validateId(id)
+        return ArtifactStore(sessionDirectory: directory.appendingPathComponent(id, isDirectory: true))
+    }
+
     /// Creates the store directory, private to the user. Rust's `prepare` also migrates legacy layouts, backfills workspace
     /// ids, and sweeps stale materialization links. Those steps are not ported: this store reads only the current layout.
     public func prepare() throws {

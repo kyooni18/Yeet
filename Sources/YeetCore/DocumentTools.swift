@@ -115,6 +115,7 @@ enum DocumentTools {
             guard let path = a["path"]?.string else { throw ArgumentError("missing string argument path") }
             let url = try await ws.resolveAccess(path, reason: "The model wants to read \(path), which is outside the workspace.")
             let document = try DocumentReader.read(url, path: path)
+            let store = ArtifactStore.current ?? store
             let artifactId = try store.store(document.text, kind: document.kind, mediaType: document.mediaType,
                                              source: path, metadata: document.metadata)
             // The reply is clamped to 64000 characters; the Rust schema advertises 16000, and this follows the implementation.
@@ -142,6 +143,7 @@ enum DocumentTools {
             var payload = try DataAnalysis.analyze(url, path: path, options: a)
             let operation = a["operation"]?.string ?? "describe"
             let sheet: Any = a["sheet"]?.string ?? NSNull()
+            let store = ArtifactStore.current ?? store
             let artifactId = try store.store(ToolJSON.encode(payload, pretty: true), kind: "data-analysis",
                                              mediaType: "application/json", source: path,
                                              metadata: ["operation": operation, "sheet": sheet])
@@ -179,12 +181,14 @@ enum DocumentTools {
 }
 
 extension Harness {
-    /// Adds `read_document`, `analyze_data` and the artifact tools, replacing any tool of the same name. One artifact store
-    /// serves this registration and is removed when its tools are released.
+    /// Adds `read_document`, `analyze_data` and the artifact tools, replacing any tool of the same name.
+    /// Standalone runs share a temporary store until the harness is released.
     public func useDocumentTools(_ workspace: Workspace) {
         var workspace = workspace
         workspace.permissions = workspace.permissions ?? permissions
-        let built = DocumentTools.all(workspace, store: ArtifactStore())
+        let store = artifactStore ?? ArtifactStore()
+        artifactStore = store
+        let built = DocumentTools.all(workspace, store: store)
         let names = Set(built.map(\.name))
         tools = tools.filter { !names.contains($0.name) } + built
     }

@@ -2,27 +2,48 @@ import Foundation
 import GenericAI
 
 /// Full tool output kept out of the transcript and read back by id, as the Rust session artifact store does: each artifact
-/// is a `{id}.txt` content file and a `{id}.meta.json` record in a temporary directory, removed with the store.
+/// is a `{id}.txt` content file and a `{id}.meta.json` record. A standalone store uses a private temporary directory.
 public final class ArtifactStore: @unchecked Sendable {
+    @TaskLocal static var current: ArtifactStore?
+
     let root: URL
+    private let temporary: Bool
 
     public init() {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("yeet-artifacts-" + UUID().uuidString.lowercased(), isDirectory: true)
+        temporary = true
     }
 
-    deinit { try? FileManager.default.removeItem(at: root) }
+    init(sessionDirectory: URL) {
+        root = sessionDirectory.appendingPathComponent("artifacts", isDirectory: true)
+        temporary = false
+    }
+
+    deinit {
+        if temporary { try? FileManager.default.removeItem(at: root) }
+    }
 
     /// Stores `content` with its type, source and metadata, and returns the new artifact id.
     func store(_ content: String, kind: String, mediaType: String, source: String?, metadata: [String: Any]) throws -> String {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try PrivateFiles.prepareDirectory(root)
         let id = UUID().uuidString.lowercased()
-        try Data(content.utf8).write(to: root.appendingPathComponent(id + ".txt"))
         let sourceValue: Any = source.map { $0 as Any } ?? NSNull()
         let record: [String: Any] = [
             "id": id, "kind": kind, "mediaType": mediaType, "source": sourceValue,
             "characters": content.unicodeScalars.count, "lines": ArtifactText.lineCount(content), "metadata": metadata,
         ]
-        try Data(ToolJSON.encode(record).utf8).write(to: root.appendingPathComponent(id + ".meta.json"))
+        let textURL = contentURL(id)
+        let recordURL = root.appendingPathComponent(id + ".meta.json")
+        do {
+            try Data(content.utf8).write(to: textURL, options: .atomic)
+            try PrivateFiles.setMode(textURL, 0o600)
+            try Data(ToolJSON.encode(record).utf8).write(to: recordURL, options: .atomic)
+            try PrivateFiles.setMode(recordURL, 0o600)
+        } catch {
+            try? FileManager.default.removeItem(at: textURL)
+            try? FileManager.default.removeItem(at: recordURL)
+            throw error
+        }
         return id
     }
 
@@ -160,17 +181,17 @@ enum ArtifactTools {
              "Inspect artifact type, source, size, and parser/analysis metadata.",
              parameters: schema(#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}"#)) { (a: JSON) async throws -> String in
             guard let id = a["id"]?.string else { throw ArgumentError("missing string argument id") }
-            return ToolJSON.encode(try store.info(id))
+            return ToolJSON.encode(try (ArtifactStore.current ?? store).info(id))
         }
     }
 
     private static func read(_ store: ArtifactStore) -> Tool {
         Tool("read_artifact",
-             "Read lines from a stored artifact, such as truncated tool output.",
+             "Read lines from a stored artifact. Use a narrow line range or a small maxChars for large results. To continue within a range, use nextOffset as offset.",
              parameters: schema(#"{"type":"object","properties":{"id":{"type":"string"},"startLine":{"type":"integer","minimum":1},"endLine":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},"maxChars":{"type":"integer","minimum":1,"maximum":8192}},"required":["id"],"additionalProperties":false}"#)) { (a: JSON) async throws -> String in
             guard let id = a["id"]?.string else { throw ArgumentError("missing string argument id") }
-            return try store.readPage(id, start: a["startLine"]?.int, end: a["endLine"]?.int,
-                                      offset: max(a["offset"]?.int ?? 0, 0), limit: a["maxChars"]?.int ?? 8192)
+            return try (ArtifactStore.current ?? store).readPage(id, start: a["startLine"]?.int, end: a["endLine"]?.int,
+                                                                offset: max(a["offset"]?.int ?? 0, 0), limit: a["maxChars"]?.int ?? 8192)
         }
     }
 
@@ -181,7 +202,7 @@ enum ArtifactTools {
             guard let id = a["id"]?.string else { throw ArgumentError("missing string argument id") }
             guard let query = a["query"]?.string else { throw ArgumentError("missing string argument query") }
             let maxResults = min(max(a["maxResults"]?.int ?? 20, 1), 50)
-            return ToolJSON.encode(try store.search(id, query: query, maxResults: maxResults))
+            return ToolJSON.encode(try (ArtifactStore.current ?? store).search(id, query: query, maxResults: maxResults))
         }
     }
 
