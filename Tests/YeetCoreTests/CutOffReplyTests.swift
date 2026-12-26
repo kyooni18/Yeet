@@ -147,7 +147,8 @@ private final class PausingAnthropic: URLProtocol, @unchecked Sendable {
         var final: Harness.Result?
         for try await e in await h.run(history, model: "mock/m") { if case .finished(let r) = e { final = r } }
         #expect(final?.messages.last?.text == "done")
-        #expect(await script.requests.last?.messages.first?.text.hasPrefix(Compaction.header) == true)
+        let firstHistoryMessage = await script.requests.last?.messages.first { $0.role != .system }
+        #expect(firstHistoryMessage?.text.hasPrefix(Compaction.header) == true)
 
         // Nothing to compact: the run fails instead of passing half an answer off as a whole one.
         let (h2, _, _) = await harness([full])

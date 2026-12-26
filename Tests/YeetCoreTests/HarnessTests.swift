@@ -59,7 +59,68 @@ struct MalformedThenAnswer: Provider {
     func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
 }
 
+private actor InstructionProbe: Provider {
+    private(set) var requests: [ChatRequest] = []
+
+    nonisolated func stream(_ request: ChatRequest) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { stream in
+            Task {
+                await record(request)
+                stream.yield(.done(ChatResponse(message: .assistant("done"), finishReason: .stop)))
+                stream.finish()
+            }
+        }
+    }
+
+    private func record(_ request: ChatRequest) { requests.append(request) }
+    func models() async throws -> [ModelInfo] { [] }
+    func countTokens(_ request: ChatRequest) async throws -> TokenCount { throw GenericAIError.noResponse }
+}
+
 @Suite struct HarnessTests {
+    @Test func agentInstructionsAreStableRequestOnlyAndReloadOnNextTurn() async throws {
+        let fs = FileManager.default
+        let workspace = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let config = workspace.appendingPathComponent("config")
+        let cwd = workspace.appendingPathComponent("subfolder")
+        try fs.createDirectory(at: config, withIntermediateDirectories: true)
+        defer { try? fs.removeItem(at: workspace) }
+        try fs.createDirectory(at: cwd, withIntermediateDirectories: true)
+        try #"{"systemPrompt":"Configured marker."}"#.write(to: config.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+        try "Global marker.".write(to: config.appendingPathComponent("AGENT.md"), atomically: true, encoding: .utf8)
+        try "  Project marker. 한국어  \n".write(to: workspace.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+        try "Fallback marker.".write(to: workspace.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
+        try String(repeating: "oversized ", count: 7000).write(to: workspace.appendingPathComponent("YEET.md"), atomically: true, encoding: .utf8)
+
+        let h = Harness(settingsDirectory: config)
+        let probe = InstructionProbe()
+        await h.register(probe, as: "mock")
+        await h.update { $0.workspaceRoot = workspace }
+        await h.setSessionEnvironment(workingDirectory: cwd.path, contextRoots: [config.path])
+        let first = try await h.complete("first", model: "mock/m")
+        #expect(first.result.messages.map(\.role) == [.user, .assistant])
+        let replay = [.system("Old system marker.")] + first.result.messages + [.user("second")]
+        for try await _ in await h.run(replay, model: "mock/m") {}
+
+        let requests = await probe.requests
+        let system = try #require(requests.first?.messages.first)
+        #expect(system.role == .system)
+        for marker in ["You are Yeet's agent.", "Global marker.", "Project marker. 한국어", "Configured marker.",
+                       "Workspace: \(workspace.path)", "session cwd: \(Workspace.canonical(cwd).path)",
+                       "context roots: \(Workspace.canonical(config).path)", "OS:", "Date:"] {
+            #expect(system.text.components(separatedBy: marker).count == 2)
+        }
+        #expect(!system.text.contains("Fallback marker."))
+        #expect(!system.text.contains("oversized"))
+        #expect(requests.last?.messages.filter { $0.role == .system }.map { Array($0.text.utf8) } == [Array(system.text.utf8)])
+
+        try fs.removeItem(at: workspace.appendingPathComponent("AGENTS.md"))
+        _ = try await h.complete("third", model: "mock/m", system: "Per-call marker.")
+        let refreshed = try #require(await probe.requests.last?.messages.first?.text)
+        #expect(refreshed.contains("Fallback marker.") && !refreshed.contains("Project marker."))
+        #expect(refreshed.contains("Per-call marker.") && !refreshed.contains("Configured marker."))
+    }
+
     @Test func malformedArgumentsAreReissuedOnceAndTextCallsRecovered() async throws {
         let h = Harness(settings: .init())
         await h.register(MalformedThenAnswer(), as: "mock")

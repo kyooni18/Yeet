@@ -19,7 +19,7 @@ public actor Harness {
 
     public struct Settings: Sendable, Codable {
         public var defaultModel: String?          // "provider/model"
-        public var systemPrompt: String?
+        public var systemPrompt: String?           // additional agent instructions, overridden by a per-run system prompt
         public var maxTokens: Int?
         public var temperature: Double?
         public var reasoning: String?             // low | medium | high | xhigh | max (see ReasoningPolicy)
@@ -556,14 +556,17 @@ public actor Harness {
         }
         var built = Toolbox(tools.filter(enabled)); built.add(extra.filter(enabled))
         let box = built
-        var sys = system ?? s.systemPrompt
+        var promptSections = AgentInstructions.sections(config: directory, workspace: s.workspaceRoot,
+                                                        cwd: environment.workingDirectory?.path ?? hookCwd,
+                                                        roots: environment.contextRoots)
+        if let custom = system ?? s.systemPrompt, !custom.isEmpty { promptSections.append(custom) }
         // Rust `attach_skill_to_session`: skills attached in the project settings send their instructions every turn.
         if let skills = skillActivations {
             for id in projectCapabilities?.attached ?? [] where id.hasPrefix("skill:") && !disabled.contains(id) {
                 let name = String(id.dropFirst("skill:".count))
                 guard let instructions = try? skills.activateExplicit(name) else { continue }
                 let note = "Attached Skill: \(name)\n\(instructions)\nThis Skill is attached to the current session. Follow it when relevant and use its support tools only as needed; normal sandbox/approval rules apply."
-                sys = [sys, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+                promptSections.append(note)
             }
         }
         // Rust `turn_setup`: a prompt starting with `$name` activates that skill explicitly and adds its instructions.
@@ -571,8 +574,11 @@ public actor Harness {
            let skill = SkillActivations.explicitName(last.text ?? "") {
             let instructions = try skills.activateExplicit(skill)
             let note = "User-invoked Skill: \(skill)\n\(instructions)\nUse its attached support tools only as needed; normal sandbox/approval rules apply."
-            sys = [sys, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            promptSections.append(note)
         }
+        let systemMessage = Message.system(promptSections.joined(separator: "\n\n"))
+        let systemBytes = Compaction.requestBytes([systemMessage])
+        let systemTokens = Compaction.estimate([systemMessage])
         var messages = input.filter { $0.role != .system }
         var usage = Usage.zero
         var finish: FinishReason = .stop
@@ -602,9 +608,9 @@ public actor Harness {
         while true {
             try Task.checkCancellation()
             turn += 1
-            var requestBytes = Compaction.requestBytes(messages)
+            var requestBytes = systemBytes + Compaction.requestBytes(messages)
             budget.observeRequest(bytes: requestBytes)
-            let estimated = max(Compaction.estimate(messages), lastInput)
+            let estimated = max(systemTokens + Compaction.estimate(messages), lastInput)
             let rolloverDue = budget.proactiveRolloverReason(requestBytes: requestBytes,
                                                              estimatedContextTokens: UInt64(estimated),
                                                              rolloverBudget: rolloverBudget) != nil
@@ -613,14 +619,14 @@ public actor Harness {
                     out.yield(.compacted(beforeTokens: c.before, afterTokens: c.after))
                     messages = c.messages; lastInput = 0
                     budget.recordRollover()
-                    requestBytes = Compaction.requestBytes(messages)
+                    requestBytes = systemBytes + Compaction.requestBytes(messages)
                     budget.observeRequest(bytes: requestBytes)
                 }
             }
             var wire = messages
             if let p = prepare { wire = await p(wire) }
             if let note = pendingNote { wire.append(note); pendingNote = nil }
-            if let sys, !sys.isEmpty { wire.insert(.system(sys), at: 0) }
+            wire.insert(systemMessage, at: 0)
             var req = ChatRequest(model: name, messages: wire, tools: box.tools, toolChoice: box.tools.isEmpty ? nil : choice,
                                   maxTokens: s.maxTokens, temperature: s.temperature)
             ReasoningPolicy.apply(&req, provider: providerId, model: name, level: level ?? s.reasoning)
