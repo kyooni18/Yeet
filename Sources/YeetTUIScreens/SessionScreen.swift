@@ -952,8 +952,7 @@ public struct SessionScreen: Equatable, Sendable {
         var messages: [(rows: Range<Int>, text: String)] = []
         // The tool row is the stop before its raw disclosure, which Up and Down reach as the next stop.
         func appendTool(_ call: TranscriptEntry, width: Int, railed: Bool) {
-            let entry = awaitingAnswer && call.isQuestion && call.status == "running"
-                ? call.withStatus(Self.awaitingAnswerStatus) : call
+            let entry = awaitingAnswerCall(call)
             let tool = Self.toolRows(
                 entry, width: width, selected: selectedWork == stops.count, expanded: isExpanded(entry.id),
                 rawSelected: selectedWork == stops.count + 1, rawExpanded: isRawExpanded(entry.id))
@@ -967,6 +966,10 @@ public struct SessionScreen: Equatable, Sendable {
                 stops.append(Stop(row: rows.count + raw, id: entry.id, raw: true))
             }
             rows += tool.rows.map { railed ? Self.railed($0) : $0 }
+        }
+        // A question's call shows as waiting, not running, while the owner's answer is awaited.
+        func awaitingAnswerCall(_ call: TranscriptEntry) -> TranscriptEntry {
+            awaitingAnswer && call.isQuestion && call.status == "running" ? call.withStatus(Self.awaitingAnswerStatus) : call
         }
         var previousWasEntry = false
         var previousWasReasoning: Bool?
@@ -1009,7 +1012,8 @@ public struct SessionScreen: Equatable, Sendable {
                 if open {
                     rows += lines.map { Row.text("  " + $0, thought) }
                 }
-            case .narration(let id, let text, let thinking, let tools):
+            case .narration(let id, let text, let thinking, let calls):
+                let tools = calls.map(awaitingAnswerCall)
                 // The header is the first line of the assistant text, drawn raw. Its other lines follow muted, and the
                 // calls sit behind its disclosure, railed.
                 let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
