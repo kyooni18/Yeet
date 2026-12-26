@@ -26,9 +26,8 @@ import Testing
         ])
     }
 
-    /// The transcript rows of a 40 by 12 terminal, trimmed: five rows between the top margin and the composer, since a
-    /// terminal under 100 columns draws no model chip. The scrollbar's column, the last two columns of the text's margin, is
-    /// left out.
+    /// The transcript rows of a 40 by 12 terminal, trimmed: five rows between the top margin and the composer. The scrollbar's
+    /// column, the last two columns of the text's margin, is left out.
     private func visible(_ screen: SessionScreen) -> [String] {
         let canvas = screen.canvas(width: 40, height: 12, location: "", diffTitles: [])
         return (2..<7).map { String(canvas.text(row: $0).prefix(38)).trimmingCharacters(in: .whitespaces) }
@@ -91,10 +90,10 @@ import Testing
         var screen = SessionScreen(sessionID: "s", title: "Empty session", model: "", entries: [])
         let indent = String(repeating: " ", count: 14)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
-        #expect(canvas.text(row: 8).hasPrefix(indent + "New session"))
-        #expect(canvas.text(row: 10).hasPrefix(indent + "Write a message below to begin this conversation."))
+        #expect(canvas.text(row: 9).hasPrefix(indent + "New session"))
+        #expect(canvas.text(row: 11).hasPrefix(indent + "Write a message below to begin this conversation."))
         screen.setStreaming("")
-        #expect(screen.canvas(width: 100, height: 28, location: "", diffTitles: []).text(row: 8).hasPrefix(indent + "Waiting for a response"))
+        #expect(screen.canvas(width: 100, height: 28, location: "", diffTitles: []).text(row: 9).hasPrefix(indent + "Waiting for a response"))
     }
 
     @Test func runningPromptReservesTheFirstReplyRowUntilTextOrWorkArrives() {
@@ -147,7 +146,8 @@ import Testing
     }
 
     /// A 100 by 28 session matches the Rust capture: the tab row, a user bubble shrink-wrapped to its text at the right with a
-    /// blank row above and below, the assistant's line at the left, the model chip at row 23 and the composer at row 25.
+    /// blank row above and below, the assistant's line at the left, the composer at row 25, and the model on the hint row under
+    /// it, ending at the arrow's column.
     @Test func sessionMatchesTheRustLayoutAt100ByTwentyEight() {
         let screen = SessionScreen(
             sessionID: "s", title: "Refresh the index", model: "claude-sonnet-5-5",
@@ -158,10 +158,27 @@ import Testing
         // The text row is filled to the bubble's right edge, as the blank rows are.
         #expect(canvas.text(row: 3).hasPrefix(String(repeating: " ", count: 86) + "Refresh it\u{a0}\u{a0}"))
         #expect(canvas.text(row: 6).hasPrefix("  Done."))
-        #expect(canvas.text(row: 23).hasPrefix("  │  claude-sonnet-5-5 (auto)  │"))
+        let hint = canvas.text(row: 26)
+        #expect(hint.hasPrefix("     Composer · Esc transcript"))
+        #expect(hint.trimmingCharacters(in: .whitespaces).hasSuffix("claude-sonnet-5-5 (auto)") && Array(hint)[95] == ")")
+        #expect(!canvas.text(row: 23).contains("│"))
         #expect(canvas.text(row: 25).hasPrefix("  +"))
         #expect(canvas.text(row: 25).trimmingCharacters(in: .whitespaces).hasSuffix("→"))
         #expect(canvas.text(row: 0).hasPrefix(" "))
+    }
+
+    /// The model stays on screen during a conversation in a 60 by 20 terminal, on the hint row the composer already has, and a
+    /// Korean name too long for the row is cut.
+    @Test func modelShowsOnTheHintRowInANarrowTerminal() {
+        let screen = SessionScreen(
+            sessionID: "s", title: "Narrow", model: "fake/한국어-모델-이름이-아주-깁니다",
+            entries: [TranscriptEntry(.user, "hi"), TranscriptEntry(.assistant, "안녕하세요")])
+        let canvas = screen.canvas(width: 60, height: 20, location: "", diffTitles: [])
+        // The composer's one row is 17 and its hint row 18 at this height.
+        #expect(canvas.text(row: 17).contains("→"))
+        let hint = canvas.text(row: 18)
+        #expect(hint.contains("Composer · Esc transcript"))
+        #expect(hint.trimmingCharacters(in: .whitespaces).hasSuffix("(auto)"))
     }
 
     /// A transcript longer than the view shows a scrollbar past the text: a `│` track, and the `┃` thumb at the newest end.
@@ -182,7 +199,7 @@ import Testing
         screen.handle(.up, width: 100, height: 28)
         screen.handle(.up, width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
-        #expect(canvas.text(row: 22).hasPrefix("   ○ Ready  · Reading history"))
+        #expect(canvas.text(row: 23).hasPrefix("   ○ Ready  · Reading history"))
         #expect(canvas.text(row: 27).hasPrefix("7 lines below · Ctrl+End latest"))
     }
 
@@ -322,8 +339,8 @@ import Testing
     @Test func storedSessionWithoutATranscriptIsUnavailable() {
         let screen = SessionScreen(sessionID: "s", title: "Restored", model: "", entries: [], storedMessageCount: 3)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
-        #expect(canvas.text(row: 8).contains("Conversation unavailable"))
-        #expect(canvas.text(row: 10).contains("Choose the session again with Alt+S to reload it."))
+        #expect(canvas.text(row: 9).contains("Conversation unavailable"))
+        #expect(canvas.text(row: 11).contains("Choose the session again with Alt+S to reload it."))
     }
 
     /// Up selects the last tool row above the view and brings it to the top, with its status after a dot. The status row then
@@ -338,7 +355,7 @@ import Testing
         screen.handle(.up, width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect(canvas.text(row: 2).hasPrefix("  \u{f013} Read Parser.swift · Completed"))
-        #expect(canvas.text(row: 27).hasPrefix("12 lines below · Ctrl+End latest"))
+        #expect(canvas.text(row: 27).hasPrefix("11 lines below · Ctrl+End latest"))
     }
 
     /// Enter on the selected tool row opens its duration and details under it, with the expanded chevron, and Enter again
@@ -379,7 +396,7 @@ import Testing
         screen.handle(.latest, width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "")
         #expect(canvas.text(row: 2) != locked)
-        #expect((2..<22).contains { canvas.text(row: $0).contains("Newest output") })
+        #expect((2..<23).contains { canvas.text(row: $0).contains("Newest output") })
     }
 
 }

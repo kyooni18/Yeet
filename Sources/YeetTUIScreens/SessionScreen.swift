@@ -39,9 +39,9 @@ public struct SessionScreen: Equatable, Sendable {
     private static let transcriptTop = 2
     /// The first row of a portrait-shaped terminal's transcript, which the Rust view starts four rows below the tab row.
     private static let portraitTranscriptTop = 5
-    /// The rows at the foot that the transcript does not use: a blank row, the model chip, a blank row, the composer's input,
-    /// the focus hint, and the status row.
-    private static let footRows = 6
+    /// The rows at the foot that the transcript does not use: the task row or a blank row, a blank row, the composer's input,
+    /// the focus hint (which also carries the model), and the status row.
+    private static let footRows = 5
     private static let nbsp = "\u{a0}"
 
     public let sessionID: String
@@ -207,7 +207,7 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// The session screen for a `width` by `height` terminal, as the Rust session view lays it out: the tab row, the
-    /// transcript under it, the model chip and the composer at the foot, and the status row last.
+    /// transcript under it, the composer at the foot with the model on the line under it, and the status row last.
     public func canvas(
         width: Int, height: Int, now: Date = Date(), location: String, diffTitles: [String] = [], hasFiles: Bool = false
     ) -> ScreenCanvas {
@@ -227,13 +227,11 @@ public struct SessionScreen: Equatable, Sendable {
         let left = placement.left
         let transcriptWidth = placement.textWidth
         let capacity = placement.capacity
-        // The main pane starts after the sidebar, if there is one. The model chip sits two columns in from its left edge, as the
-        // Rust usage line does.
+        // The main pane starts after the sidebar, if there is one.
         let side = Self.sidebarWidth(width: width, height: height)
         if side > 0 {
             drawSidebar(into: &canvas, side: side, height: height, now: now)
         }
-        let chipColumn = side + 2
         // The task row takes rows under the transcript: while scrolled back, or for a failed or interrupted turn, as the Rust view does.
         let scrolled = scrollY != nil && emptyState == nil
         let taskCount = taskRowCount(portrait: portrait)
@@ -252,17 +250,10 @@ public struct SessionScreen: Equatable, Sendable {
                           total: rows.count, position: view.top)
             below = rows.count - min(rows.count, view.top + view.viewport)
         }
-        // The task row sits one blank row under the transcript, and the model chip's row follows it directly.
+        // The task row sits one blank row under the transcript.
         if taskCount > 0 {
             Self.drawTask(taskBlock(scrolled: scrolled, maxScroll: view.maxTop, below: below), into: &canvas, row: top + view.viewport + 1,
                           left: left, width: width)
-        }
-        // The composer grows upward from its last row, and the model chip moves up with it.
-        let extra = placement.composerExtra
-        if !model.isEmpty, width >= 100, height >= 5 {
-            let body = ScreenText.fit("  \(model) (auto)  ", max(0, transcriptWidth - 2))
-            canvas.write("│" + body + "│", row: height - 5 - (portrait ? 1 : 0) - extra, column: chipColumn,
-                         style: .muted, maxWidth: max(0, transcriptWidth))
         }
         if height >= 3 {
             let anchor = Self.composerAnchor(width: width, height: height)
@@ -273,6 +264,8 @@ public struct SessionScreen: Equatable, Sendable {
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer)
             let focusHint = focus == .composer ? "Composer · Esc transcript" : "Transcript · i/Tab to type"
             canvas.write(focusHint, row: composerBottom + 1, column: input.textColumn, style: .muted, maxWidth: input.room)
+            Self.drawModel(model, into: &canvas, row: composerBottom + 1, after: input.textColumn + ScreenText.columns(of: focusHint),
+                           arrow: width - 5)
             if focus == .composer {
                 if let label = composer.searchLabel {
                     canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
@@ -337,9 +330,7 @@ public struct SessionScreen: Equatable, Sendable {
         let portrait = isPortrait(width: width, height: height)
         let top = portrait ? portraitTranscriptTop : transcriptTop
         // The portrait composer carries one more chrome row above the status row, as the Rust portrait composer does. The model
-        // chip row exists only where the chip is drawn: the Rust usage line needs a 100-column status area.
-        let chip = width >= 100 && height >= 5
-        let foot = footRows + (portrait ? 1 : 0) - (chip ? 0 : 1)
+        let foot = footRows + (portrait ? 1 : 0)
         // The Rust view centers a content column between the shape's margins, and the transcript sits one column in from it.
         let column = contentColumn(width: width, height: height)
         let transcriptWidth = max(0, column.width - 2)
@@ -1545,6 +1536,17 @@ public struct SessionScreen: Equatable, Sendable {
         // `fit` trims, so the separator's leading space is added outside it.
         let drawnTarget = target.isEmpty || remaining < 1 ? "" : " " + fit("· \(target)", width: remaining - 1)
         return drawnAction + drawnTarget + drawnSuffix
+    }
+
+    /// Writes the model and its mode on the composer's hint row, ending at the arrow's column, in the room the hint leaves
+    /// after `hintEnd`. A name too long for that room is cut before its mode; with too little room the model is left out.
+    static func drawModel(_ model: String, into canvas: inout ScreenCanvas, row: Int, after hintEnd: Int, arrow: Int) {
+        guard !model.isEmpty else { return }
+        let suffix = " (auto)"
+        let room = arrow + 1 - hintEnd - 2
+        guard room >= suffix.count + 5 else { return }
+        let label = fit(model, width: room - suffix.count) + suffix
+        canvas.write(label, row: row, column: arrow + 1 - ScreenText.columns(of: label), style: .muted, maxWidth: room)
     }
 
     /// A label cut to a width in columns as the Rust view cuts it: runs of whitespace become one space, and a label too

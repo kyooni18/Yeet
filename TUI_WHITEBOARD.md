@@ -152,6 +152,12 @@ The welcome wordmark shows the default model or one line pointing to
 the first reply row shows a spinner and waiting text. Reply text or visible
 work takes over that row, and a settled run leaves no waiting text behind.
 
+During a conversation the session shows the model on the hint row under the
+composer, right-aligned to the arrow as `model (auto)`, at every size. It takes
+no row of its own, so the transcript keeps the space a separate chip row used.
+A long model name is cut before the ` (auto)` mode, and the hint's text keeps
+priority when the row is narrow.
+
 Keys are listed in one table, `KeyReference` in `YeetTUIScreens`; F1 and
 `/help` show it above the slash commands, so a changed binding is changed
 there too. Ctrl+P opens the command palette: one fuzzy search over the slash
