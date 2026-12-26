@@ -162,23 +162,25 @@ struct FileMentions: Equatable, Sendable {
     func draw(into canvas: inout ScreenCanvas, above row: Int, column: Int, width: Int, buffer: TextBuffer) {
         guard let token = active(buffer), width > 0 else { return }
         let found = matches(token)
-        let room = min(6, max(0, row - 2))
+        let count = SuggestionPopup.rows(above: row, count: found.count)
+        let active = min(selected, max(0, found.count - 1))
         let hint: String
         if !WorkspaceFiles.shared.isReady {
             hint = "Reading the workspace files…"
         } else if found.isEmpty {
             hint = "No file matches \(token)"
         } else {
-            hint = "↑/↓ choose · Tab or Enter insert · Esc hide"
+            hint = SuggestionPopup.hint(position: "\(active + 1) of \(found.count)",
+                                        keys: ["↑/↓ choose", "Tab or Enter insert", "Esc hide"], width: width)
         }
-        let count = min(found.count, room)
-        let start = max(0, min(selected - count + 1, found.count - count))
+        let start = max(0, min(active - count + 1, found.count - count))
         for (offset, path) in found.dropFirst(start).prefix(count).enumerated() {
             let y = row - count - 1 + offset
-            let highlighted = start + offset == selected
+            let highlighted = start + offset == active
             let style: ScreenLine.Style = highlighted ? .selected : .plain
             canvas.fill(row: y, column: column, width: width, style: style)
-            canvas.write((highlighted ? "▸ " : "  ") + path, row: y, column: column, style: style, maxWidth: width)
+            canvas.write(ScreenText.fit((highlighted ? "▸ " : "  ") + path, width),
+                         row: y, column: column, style: style, maxWidth: width)
         }
         guard row >= 1 else { return }
         canvas.fill(row: row - 1, column: column, width: width, style: .plain)

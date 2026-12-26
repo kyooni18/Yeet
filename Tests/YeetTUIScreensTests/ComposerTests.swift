@@ -88,3 +88,21 @@ import Testing
         #expect(palette.handle(.enter) == .pick(.model("openai/gpt-x")))
     }
 }
+
+@Suite struct SuggestionPopupTests {
+    /// The list keeps the composer's rows clear and shows its position, and a narrow hint drops keys but keeps the position.
+    @Test func popupSizeAndHintFitTheRow() {
+        #expect(SuggestionPopup.rows(above: 36, count: 29) == 8)
+        #expect(SuggestionPopup.rows(above: 16, count: 29) == 5)
+        #expect(SuggestionPopup.rows(above: 3, count: 29) == 1)
+        #expect(SuggestionPopup.rows(above: 36, count: 2) == 2)
+
+        let keys = ["↑/↓ browse", "Tab complete", "Enter run", "Esc hide"]
+        #expect(SuggestionPopup.hint(position: "3 of 29", keys: keys, width: 80)
+            == "3 of 29 · ↑/↓ browse · Tab complete · Enter run · Esc hide")
+        let narrow = SuggestionPopup.hint(position: "3 of 29", keys: keys, width: 30)
+        #expect(narrow == "3 of 29 · ↑/↓ browse")
+        #expect(ScreenText.columns(of: narrow) <= 30)
+        #expect(SuggestionPopup.hint(position: "3 of 29", keys: keys, width: 6) == "3 of …")
+    }
+}

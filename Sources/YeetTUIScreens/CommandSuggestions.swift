@@ -115,9 +115,9 @@ public struct CommandSuggestions: Equatable, Sendable {
 
     func draw(into canvas: inout ScreenCanvas, above row: Int, column: Int, width: Int, draft: TextBuffer) {
         let matches = matches(draft)
-        let count = min(matches.count, 4, max(0, row - 2))
+        let count = SuggestionPopup.rows(above: row, count: matches.count)
         guard count > 0, width > 0 else { return }
-        let active = selected ?? 0
+        let active = min(selected ?? 0, matches.count - 1)
         let start = max(0, active - count + 1)
         for (offset, command) in matches[start..<(start + count)].enumerated() {
             let y = row - count - 1 + offset
@@ -125,10 +125,31 @@ public struct CommandSuggestions: Equatable, Sendable {
             let style: ScreenLine.Style = highlighted ? .selected : .plain
             canvas.fill(row: y, column: column, width: width, style: style)
             let marker = highlighted ? "▸ " : "  "
-            canvas.write(marker + command.usage + "  —  " + command.description,
+            canvas.write(ScreenText.fit(marker + command.usage + "  —  " + command.description, width),
                          row: y, column: column, style: style, maxWidth: width)
         }
         canvas.fill(row: row - 1, column: column, width: width, style: .plain)
-        canvas.write("↑/↓ browse · Tab complete · Enter run · Esc hide", row: row - 1, column: column, style: .muted, maxWidth: width)
+        let hint = SuggestionPopup.hint(position: "\(active + 1) of \(matches.count)",
+                                        keys: ["↑/↓ browse", "Tab complete", "Enter run", "Esc hide"], width: width)
+        canvas.write(hint, row: row - 1, column: column, style: .muted, maxWidth: width)
+    }
+}
+
+/// The popups above the composer, the slash commands and the `@` files, share their size and their hint line.
+enum SuggestionPopup {
+    /// Rows for `count` suggestions above the composer at `row`: up to 8, a third of the screen above the composer at least
+    /// 4, and always the composer's own rows and the hint row left clear.
+    static func rows(above row: Int, count: Int) -> Int {
+        min(count, 8, max(4, row / 3), max(0, row - 2))
+    }
+
+    /// The hint row: the position in the list first, then as many keys as fit. The last key listed goes first when the row
+    /// is narrow, so the keys that run and browse outlast the ones that hide.
+    static func hint(position: String, keys: [String], width: Int) -> String {
+        for kept in stride(from: keys.count, through: 0, by: -1) {
+            let text = ([position] + keys.prefix(kept)).joined(separator: " · ")
+            if ScreenText.columns(of: text) <= width { return text }
+        }
+        return ScreenText.fit(position, width)
     }
 }

@@ -191,6 +191,12 @@ workspace files. A first word shaped like a command that no
 command answers (`/typo`, but not a path) shows a warning and keeps the draft
 instead of going to the model.
 
+The slash-command list and the `@` file list above the composer share one size
+(`SuggestionPopup`): up to eight rows, a third of the screen at most, and never
+over the composer. Its hint row starts with the position (`3 of 29`) so a
+long list says that more is below, then drops keys from the end when narrow.
+A cut description or path ends in an ellipsis.
+
 Typing `@` at the start of the composer or after whitespace opens a list of
 workspace files (from `git ls-files`, or a folder walk outside a repository),
 ranked by fuzzy match on the file name first. Tab or Enter replaces the word
