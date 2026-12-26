@@ -19,12 +19,18 @@ import Testing
 
     /// The session tab with no conversation shows the wordmark's prompt in the body, and the composer's input row with its arrow.
     @Test func welcomeShowsItsPromptOverTheComposer() {
-        let welcome = WelcomeScreen(location: "~/Code")
+        var welcome = WelcomeScreen(location: "~/Code")
         let tabs = WorkbenchChrome.tabs(sessionTitle: "New conversation", diffTitles: [], active: .session)
         let canvas = welcome.canvas(width: 100, height: 28, now: Date(timeIntervalSince1970: 0), tabs: tabs)
         #expect((0..<28).contains { canvas.text(row: $0).contains("What are we building?") })
+        #expect((0..<28).contains { canvas.text(row: $0).contains("No model set · /login, then /model") })
         #expect(canvas.text(row: 0).contains("New conversation"))
         #expect(canvas.text(row: 25).contains("→"))
+
+        welcome.model = "fake/한국어"
+        let configured = welcome.canvas(width: 60, height: 20, tabs: tabs)
+        #expect((0..<20).contains { configured.text(row: $0).contains("Model: fake/한국어") })
+        #expect(!(0..<20).contains { configured.text(row: $0).contains("/login") })
     }
 
     @Test func slashSuggestionsCompleteAndSubmitFromTheComposer() {

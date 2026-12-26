@@ -97,6 +97,29 @@ import Testing
         #expect(screen.canvas(width: 100, height: 28, location: "", diffTitles: []).text(row: 8).hasPrefix(indent + "Waiting for a response"))
     }
 
+    @Test func runningPromptReservesTheFirstReplyRowUntilTextOrWorkArrives() {
+        let prompt = TranscriptEntry(.user, "안녕하세요")
+        var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [prompt])
+        #expect(visible(screen) == ["안녕하세요", "", "", "", ""])
+
+        screen.setRunning(true)
+        let waiting = visible(screen)
+        #expect(waiting[2].contains("Waiting for a response"))
+        screen.setStreaming(" \n")
+        #expect(visible(screen)[2].contains("Waiting for a response"))
+        screen.setStreaming("반갑습니다")
+        #expect(visible(screen) == [waiting[0], waiting[1], "반갑습니다", waiting[3], waiting[4]])
+
+        screen.setStreaming(nil)
+        screen.setTranscript([prompt, TranscriptEntry(.tool, "Read notes", status: "running")])
+        #expect(visible(screen)[2].contains("Read notes"))
+        #expect(!visible(screen).contains { $0.contains("Waiting for a response") })
+
+        screen.setTranscript([prompt])
+        screen.setRunning(false)
+        #expect(visible(screen)[2].isEmpty)
+    }
+
     /// A 100 by 28 session matches the Rust capture: the tab row, a user bubble shrink-wrapped to its text at the right with a
     /// blank row above and below, the assistant's line at the left, the model chip at row 23 and the composer at row 25.
     @Test func sessionMatchesTheRustLayoutAt100ByTwentyEight() {

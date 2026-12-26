@@ -810,12 +810,23 @@ public struct SessionScreen: Equatable, Sendable {
             rowCache.key = key
             rowCache.value = stored
         }
-        guard loadError == nil, let streamingText, !streamingText.isEmpty else { return stored }
-        // The live reply follows the stored rows. Only its last paragraph is laid out again as it grows.
-        let live = streamingRows(streamingText, width: width)
-        let start = stored.rows.count + (stored.rows.isEmpty ? 0 : 1)
-        return TranscriptLayoutRows(rows: stored.rows + (stored.rows.isEmpty ? [] : [.text("")]) + live, stops: stored.stops,
-                                    messages: stored.messages + [(start..<start + live.count, streamingText)])
+        guard loadError == nil else { return stored }
+        let gap: [Row] = stored.rows.isEmpty ? [] : [.text("")]
+        if let streamingText, !streamingText.isEmpty {
+            // Only the last paragraph of the live reply is laid out again as it grows.
+            let live = streamingRows(streamingText, width: width)
+            if !live.isEmpty {
+                let start = stored.rows.count + gap.count
+                return TranscriptLayoutRows(rows: stored.rows + gap + live, stops: stored.stops,
+                                            messages: stored.messages + [(start..<start + live.count, streamingText)])
+            }
+        }
+        // Give the first response row to the waiting indicator until text or visible work takes its place.
+        if isRunning, case .entry(let last)? = items.last, last.kind == .user {
+            let waiting = Row.animated([ScreenLine("\(Self.spinnerFrames[0]) Waiting for a response…", .muted)])
+            return TranscriptLayoutRows(rows: stored.rows + gap + [waiting], stops: stored.stops, messages: stored.messages)
+        }
+        return stored
     }
 
     /// The rows of the live reply. The text up to its last paragraph break outside a code fence is laid out once and kept;

@@ -14,10 +14,13 @@ public struct WelcomeScreen: Equatable, Sendable {
     public var notice: String?
     /// The workspace the status row shows on the left.
     public let location: String
+    /// The configured default for a new conversation.
+    public var model: String?
 
-    public init(location: String, notice: String? = nil) {
+    public init(location: String, notice: String? = nil, model: String? = nil) {
         self.location = location
         self.notice = notice
+        self.model = model
     }
 
     /// Reads one key into the composer. Enter queues the trimmed prompt when the draft has text.
@@ -92,15 +95,21 @@ public struct WelcomeScreen: Equatable, Sendable {
             "  ▀    ▀▀▀▀  ▀▀▀▀    ▀  ",
         ]
         let showsWordmark = width >= 30 && height >= 9
-        let lines = showsWordmark ? wordmark + ["", "What are we building?"] : ["YEET /", "", "What are we building?"]
-        let block = showsWordmark ? 8 : 3
-        let first = top + max(0, height - block) / 2
-        for (index, line) in lines.enumerated() where index < block {
+        let fullHint = "No model set · /login, then /model"
+        let modelLine = model.map { "Model: \($0)" } ?? (ScreenText.columns(of: fullHint) <= column.width
+            ? fullHint : "/login, then /model")
+        let lines: [(String, ScreenLine.Style)] =
+            (showsWordmark ? wordmark : ["YEET /"]).map { ($0, ScreenLine.Style(.accentHot, bold: true)) }
+            + [("", .plain), ("What are we building?", .plain)]
+            + (showsWordmark ? [("", .plain)] : [])
+            + [(modelLine, .muted)]
+        let first = top + max(0, height - lines.count) / 2
+        for (index, (label, style)) in lines.prefix(height).enumerated() {
+            let line = ScreenText.fit(label, column.width)
             let columns = ScreenText.columns(of: line)
             // Rust's centring rounds the spare columns up on the left, so a line one column short sits a column right.
             let start = column.x + max(0, (column.width - columns + 1) / 2)
-            canvas.write(line, row: first + index, column: start, style: index == lines.count - 1 ? .plain : ScreenLine.Style(.accentHot, bold: true),
-                         maxWidth: max(0, width - start))
+            canvas.write(line, row: first + index, column: start, style: style)
         }
     }
 }

@@ -133,6 +133,11 @@ Esc dismisses an editor popup first, then moves focus to the transcript for
 navigation keys like j/k and q. Press i or Tab to return to the draft, which
 keeps its text while the transcript has focus.
 
+The welcome wordmark shows the default model or one line pointing to
+`/login` and `/model`. While a sent message is still the last visible entry,
+the first reply row shows a spinner and waiting text. Reply text or visible
+work takes over that row, and a settled run leaves no waiting text behind.
+
 Keys are listed in one table, `KeyReference` in `YeetTUIScreens`; F1 and
 `/help` show it above the slash commands, so a changed binding is changed
 there too. Ctrl+P opens the command palette: one fuzzy search over the slash

@@ -180,7 +180,7 @@ enum LoopFlow: Equatable {
 /// The view state the loop draws. `session` is the conversation the session tab shows, or nil for the welcome; `place` is the
 /// tab on screen; `live` holds the runs in flight, and `stopDialog` is the confirmation Ctrl-C opens over a running reply.
 let promptHistory = PromptHistory(configDirectory: configDirectory, workspace: workspace)
-var welcome = WelcomeScreen(location: location)
+var welcome = WelcomeScreen(location: location, model: await harness.settings.defaultModel)
 welcome.setHistory(promptHistory.load())
 var session: SessionScreen?
 /// The transcript last read for a session whose run another process drives.
@@ -706,6 +706,7 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     else { stored = nil }
     try config.setModel(id)
     try await harness.reload()
+    welcome.model = id
     if stored?.model != id, var changed = stored {
         changed.model = id
         try await store.save(changed)
