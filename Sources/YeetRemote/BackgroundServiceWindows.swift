@@ -19,12 +19,9 @@ func windowsQuotedArgument(_ argument: String) -> String {
 #if os(Windows)
 import WinSDK
 
-/// `yeet remote --background` on Windows: a detached process (no console, its own process group, so closing the
-/// terminal leaves it running) with stdout and stderr appended to the log. Its pid is in `<config>/remote/remote.pid`.
-enum RemoteBackground {
-    static func pidFile(_ config: URL) -> URL { config.appendingPathComponent("remote/remote.pid") }
-    static func logFile(_ config: URL) -> URL { config.appendingPathComponent("remote/remote.log") }
-
+/// `--background` on Windows: a detached process (no console, its own process group, so closing the
+/// terminal leaves it running) with stdout and stderr appended to the log. Its pid is in `pidFile`.
+extension BackgroundService {
     /// `kill(pid, 0)` has no Windows form: open the process and check it has not exited (`STILL_ACTIVE` is 259).
     static func isAlive(_ pid: pid_t) -> Bool {
         guard pid > 0,
@@ -36,13 +33,13 @@ enum RemoteBackground {
         return code == 259
     }
 
-    static func runningPID(_ config: URL) -> pid_t? {
+    func runningPID(_ config: URL) -> pid_t? {
         guard let text = try? String(contentsOf: pidFile(config), encoding: .utf8),
-              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), isAlive(pid) else { return nil }
+              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), Self.isAlive(pid) else { return nil }
         return pid
     }
 
-    static func stop(_ pid: pid_t) {
+    func stop(_ pid: pid_t) {
         let task = HostCommand.process("taskkill.exe", ["/T", "/F", "/PID", String(pid)])
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
@@ -61,16 +58,16 @@ enum RemoteBackground {
         return handle
     }
 
-    static func start(_ config: URL, arguments: [String]) throws {
-        if let pid = runningPID(config) { throw MCPError("Yeet Remote is already running (pid \(pid)); stop it with `yeet remote stop`") }
+    func start(_ config: URL, arguments: [String]) throws {
+        if let pid = runningPID(config) { throw MCPError("\(name) is already running (pid \(pid)); stop it with `yeet \(command) stop`") }
         try FileManager.default.createDirectory(at: logFile(config).deletingLastPathComponent(), withIntermediateDirectories: true)
         let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
-        guard let log = inheritableHandle(logFile(config).path, access: DWORD(truncatingIfNeeded: FILE_APPEND_DATA),
+        guard let log = Self.inheritableHandle(logFile(config).path, access: DWORD(truncatingIfNeeded: FILE_APPEND_DATA),
                                           disposition: DWORD(truncatingIfNeeded: OPEN_ALWAYS)) else {
             throw MCPError("could not open \(logFile(config).path) (error \(GetLastError()))")
         }
         defer { CloseHandle(log) }
-        guard let null = inheritableHandle("NUL", access: DWORD(truncatingIfNeeded: GENERIC_READ),
+        guard let null = Self.inheritableHandle("NUL", access: DWORD(truncatingIfNeeded: GENERIC_READ),
                                            disposition: DWORD(truncatingIfNeeded: OPEN_EXISTING)) else {
             throw MCPError("could not open NUL (error \(GetLastError()))")
         }
@@ -82,13 +79,13 @@ enum RemoteBackground {
         startup.hStdOutput = log
         startup.hStdError = log
         var info = PROCESS_INFORMATION()
-        let line = ([executable, "remote"] + arguments).map(windowsQuotedArgument).joined(separator: " ")
+        let line = ([executable, command] + arguments).map(windowsQuotedArgument).joined(separator: " ")
         var commandLine = Array(line.utf16) + [0]
         let flags = DWORD(truncatingIfNeeded: DETACHED_PROCESS) | DWORD(truncatingIfNeeded: CREATE_NEW_PROCESS_GROUP)
         let created = executable.withCString(encodedAs: UTF16.self) { application in
             CreateProcessW(application, &commandLine, nil, nil, true, flags, nil, nil, &startup, &info)
         }
-        guard created else { throw MCPError("could not start Yeet Remote (error \(GetLastError()))") }
+        guard created else { throw MCPError("could not start \(name) (error \(GetLastError()))") }
         defer { CloseHandle(info.hThread); CloseHandle(info.hProcess) }
         let pid = pid_t(truncatingIfNeeded: info.dwProcessId)
         try "\(pid)\n".write(to: pidFile(config), atomically: true, encoding: .utf8)
@@ -96,9 +93,9 @@ enum RemoteBackground {
         if WaitForSingleObject(info.hProcess, 1000) == DWORD(truncatingIfNeeded: WAIT_OBJECT_0) {
             try? FileManager.default.removeItem(at: pidFile(config))
             let text = (try? String(contentsOf: logFile(config), encoding: .utf8)) ?? ""
-            throw MCPError("Yeet Remote exited at start:\n" + text.split(whereSeparator: \.isNewline).suffix(5).joined(separator: "\n"))
+            throw MCPError("\(name) exited at start:\n" + text.split(whereSeparator: \.isNewline).suffix(5).joined(separator: "\n"))
         }
-        print("Yeet Remote is running in the background (pid \(pid)). Log: \(logFile(config).path)")
+        print("\(name) is running in the background (pid \(pid)). Log: \(logFile(config).path)")
         let text = (try? String(contentsOf: logFile(config), encoding: .utf8)) ?? ""
         if let found = text.split(whereSeparator: \.isNewline)
             .last(where: { $0.contains("listening") || $0.contains("access key") || $0.contains("enrollment") }) {

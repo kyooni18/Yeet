@@ -11,6 +11,10 @@ Usage:
   yeet remote auth status
   yeet remote auth key generate|set|clear
   yeet remote auth passkey add|clear
+  yeet mcpserver [--background] [--bind HOST:PORT] [--origin URL] [--set-key [KEY]]
+                 [--workspace PATH] [--restrict-workspace]
+  yeet mcpserver status|stop|clients
+  yeet mcpserver revoke ID|all
   yeet doctor
   yeet install [binary|runtime|web|remote|computer-use|all]...
   yeet uninstall [binary|runtime|web|remote|computer-use|all]...
@@ -71,6 +75,14 @@ State:
 Runtime:
   Yeet is Rust-native. The TypeScript provider/MCP runtime is shipped separately
   and requires Node.js 20+. Set YEET_RUNTIME_DIR and YEET_NODE to override paths.
+
+MCP server:
+  yeet mcpserver lets other AI apps use Yeet's file, command and web tools over MCP,
+  at http://127.0.0.1:7332/mcp by default. The first start prints an access key.
+  Clients send it as a bearer token, or connect with OAuth and you approve them by
+  typing it. For apps outside this computer, put an https tunnel in front and pass
+  its address as --origin. --restrict-workspace keeps clients in one folder; only a
+  sandboxed policy there (yeet sandbox) also confines the commands they run.
 
 Remote:
   Remote mode is opt-in, workspace-neutral, and runs in the current Yeet process.
