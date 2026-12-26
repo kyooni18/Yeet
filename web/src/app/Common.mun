@@ -54,7 +54,7 @@ struct SegmentKey: View {
   let enabled: Bool
   let action: () => void
   var body: some View {
-    Button(label, action)
+    Button(label, action: action)
       .disabled(!enabled)
       .withProps({ className: "segment-key", "aria-pressed": selected })
       .fontSize(12)
@@ -167,7 +167,7 @@ export struct Chip: View {
   let enabled: Bool = true
   @State var key: String = interactionKey("chip")
   var body: some View {
-    Button(title, action)
+    Button(title, action: action)
       .disabled(!enabled)
       .accessibilityLabel(aria || title)
       .fontSize(12)
