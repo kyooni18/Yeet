@@ -255,6 +255,11 @@ filtered ones, so the box holds still while a search narrows the rows. A list lo
 (Memories too). Each key is listed once: a picker's footer names its keys and its frame does not repeat the close key. The
 Tasks form and delete prompt keep the whole screen.
 
+The question prompt (`ask_user`) is as tall as its question and answers need, up to 80% of the window, so three options
+do not open a box of empty rows. Its hint keeps `Esc skip`, the key that skips the question, and drops the other hints
+first. A question longer than the box ends in an ellipsis and its answers stay whole. The box clears a one-column gutter
+on each side, so the transcript's rail beside it does not show through as a stray bar.
+
 # TUI diff review
 
 The rail is a fifth of a 100-column or wider screen (22 to 34 columns) and at least 14 columns from 60 columns. Names are cut
