@@ -163,6 +163,58 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
         #expect(events[1]["arguments"]?["text"] == .string("hello") && events[2]["output"] == .string("hello"))
     }
 
+    @Test func interruptWhileWaitingForPermissionKeepsTheSessionRunnable() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let harness = Harness(settings: .init())
+        let broker = harness.permissions
+        broker.isAnswerable = true
+        await harness.register(UsingTool(), as: "mock")
+        await harness.update { $0.defaultModel = "mock/m" }
+        await harness.setTools([Tool("echo") { _ in
+            let approved = await broker.request(kind: "test", target: "echo", operation: "echo", reason: "Approval test")
+            #expect(!approved)
+            return "Denied"
+        }])
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config", isDirectory: true))
+        let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
+        let (updates, continuation) = AsyncStream<RunUpdate>.makeStream()
+        let id = try await runner.start("Try it") { continuation.yield($0) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while broker.pending == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let request = try #require(broker.pending)
+        defer { broker.resolve(request.id, .deny) }
+
+        runner.cancel()
+        runner.cancel()
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(3))
+            continuation.finish()
+        }
+        defer { watchdog.cancel() }
+        var status: RunOutcome.Status?
+        for await update in updates {
+            if case .settled(let outcome) = update {
+                status = outcome.status
+                break
+            }
+        }
+        #expect(status == .cancelled)
+        #expect(broker.pending == nil)
+        let saved = try await store.load(id)
+        #expect(saved.conversation.compactMap(storedText) == ["Try it", "Checking"])
+        #expect(saved.conversation.compactMap { $0["kind"]?["toolCall"]?["status"] } == [.string("cancelled")])
+        let result = try #require(saved.messages.last?.toolResults.first)
+        #expect(result.callID == "call" && result.isError)
+
+        await harness.register(Replying(reply: "Follow-up"), as: "mock")
+        #expect(try await settle(runner, "Continue", in: id)?.status == .completed)
+    }
+
     /// A follow-up writes into the same session, and the model reads the earlier turns before the new prompt.
     @Test func followUpContinuesTheSession() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

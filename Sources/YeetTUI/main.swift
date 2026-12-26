@@ -45,7 +45,7 @@ Detachment.launch()
 // Esc focuses the transcript for arrow keys and j/k, and `i` or Tab returns to the draft. Esc also returns from a diff or the
 // Files tab to the session tab. Ctrl-N starts a new conversation, `≥` and `≤` cycle the tabs, `˘` and `¯` move a diff tab, and
 // Ctrl-W closes the tab shown, where the session tab stays. Ctrl-D detaches while a reply runs, which then carries on in the
-// background, and quits otherwise. Ctrl-C asks before it stops a running reply, and quits otherwise. A resize redraws. A
+// background, and quits otherwise. Ctrl-C interrupts an owned run in place. A resize redraws. A
 // failure to list the sessions shows as the notice of the welcome. A tool that needs leave to act outside the project, or to run
 // a restricted command, opens a permission prompt over the tab: `y` allows it once, `a` for the session, and `n` or Esc refuses.
 let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath()
@@ -172,7 +172,7 @@ enum LoopFlow: Equatable {
 }
 
 /// The view state the loop draws. `session` is the conversation the session tab shows, or nil for the welcome; `place` is the
-/// tab on screen; `live` holds the runs in flight, and `stopDialog` is the confirmation Ctrl-C opens over a running reply.
+/// tab on screen; `live` holds the runs in flight, and `stopDialog` confirms an explicit quit while a run is active.
 let promptHistory = PromptHistory(configDirectory: configDirectory, workspace: workspace)
 var welcome = WelcomeScreen(location: location, model: await harness.settings.defaultModel)
 welcome.setHistory(promptHistory.load())
@@ -1339,10 +1339,11 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// that reload fails, the reply on screen stays, and a notice says so.
 @MainActor func finishRun(_ outcome: RunOutcome) async {
     await refreshSessions()
+    if notice == "Stopping run…" { notice = nil }
     switch outcome.status {
     case .completed: notifyIfAway("Yeet finished", "The reply is ready.")
     case .failed(let message): notifyIfAway("Yeet run failed", message)
-    case .cancelled: break
+    case .cancelled: notice = "Run stopped"
     }
     guard var shown = session, shown.sessionID == outcome.sessionID else {
         if case .failed(let message) = outcome.status { notice = "Run failed: \(message)" }
@@ -2036,23 +2037,27 @@ loop: for await input in terminal.inputs {
             }
         }
         if changed { requestRepaint() }
+    case .key(3) where selection.map({ !$0.isEmpty }) ?? false:
+        // Ctrl-C with text selected copies it, as a terminal does, and lets the selection go.
+        if repaintNeeded { redraw() }
+        _ = copySelection()
+        selection = nil
+        if contextMenu != nil { closeContextMenu() }
+        redraw()
+    case .key(3):
+        // A repeated interrupt remains safe even if the run settled between keystrokes.
+        guard runner.isBusy else { continue }
+        stopDialog = nil
+        if contextMenu != nil { closeContextMenu() }
+        runner.cancel()
+        notice = "Stopping run…"
+        requestRepaint()
     case .key(let code) where contextMenu != nil:
         await handleMenuKey(.code(code))
         requestRepaint()
     case .edit(let key) where contextMenu != nil:
         await handleMenuKey(.edit(key))
         requestRepaint()
-    case .key(3) where selection.map({ !$0.isEmpty }) ?? false:
-        // Ctrl-C with text selected copies it, as a terminal does, and lets the selection go.
-        if repaintNeeded { redraw() }
-        _ = copySelection()
-        selection = nil
-        redraw()
-    case .key(3):
-        // Ctrl-C stops a running reply after a confirmation, and quits when nothing runs. A second Ctrl-C confirms the stop.
-        if stopDialog != nil || !runner.isBusy { break loop }
-        stopDialog = StopConfirmDialog()
-        redraw()
     case .key(4):
         // Ctrl-D detaches while a reply runs, which then carries on in the background, and quits when nothing runs.
         detach = runner.isBusy

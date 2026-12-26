@@ -20,7 +20,7 @@ public enum KeyReference {
             ("Ctrl+P", "command palette: commands, sessions, models, files"),
             ("F1", "this help"),
             ("Ctrl+N", "new conversation"),
-            ("Ctrl+C", "copy the selection, else stop the reply or quit"),
+            ("Ctrl+C", "copy the selection or stop your run"),
             ("Ctrl+D", "detach while a reply runs, else quit"),
             ("Ctrl+Z", "suspend to the shell"),
             ("Esc", "close a dialog, or go back to the session tab"),
@@ -44,6 +44,7 @@ public enum KeyReference {
             ("j/k", "scroll or select a tool row"),
             ("Ctrl+End", "jump to the latest"),
             ("i  Tab", "write a follow-up"),
+            ("q", "quit (asks first during a run)"),
         ]),
         group("Tabs", [
             ("Alt+]  Alt+[  Ctrl+PgDn  Ctrl+PgUp", "next and previous tab"),

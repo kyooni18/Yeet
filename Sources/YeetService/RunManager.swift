@@ -1,11 +1,12 @@
 import Foundation
 
-/// A top-level run that holds the run slot. Cancelling it asks the run to stop at its next event. The run then settles on
+/// A top-level run that holds the run slot. Cancelling it wakes the task even if it is waiting for its next event. It settles on
 /// its own and releases the slot.
 public final class RunToken: @unchecked Sendable {
     public let id: String
     private let lock = NSLock()
     private var cancelled = false
+    private var task: Task<Void, Never>?
 
     init(id: String) {
         self.id = id
@@ -17,10 +18,22 @@ public final class RunToken: @unchecked Sendable {
         return cancelled
     }
 
+    func attach(_ task: Task<Void, Never>) {
+        let shouldCancel = lock.withLock {
+            guard !cancelled else { return true }
+            self.task = task
+            return false
+        }
+        if shouldCancel { task.cancel() }
+    }
+
     func cancel() {
-        lock.lock()
-        defer { lock.unlock() }
-        cancelled = true
+        let task = lock.withLock {
+            cancelled = true
+            defer { self.task = nil }
+            return self.task
+        }
+        task?.cancel()
     }
 }
 
@@ -51,9 +64,8 @@ public final class RunManager: @unchecked Sendable {
 
     /// Asks the run holding the slot to stop. The slot is freed when that run releases it.
     public func cancelActive() {
-        lock.lock()
-        defer { lock.unlock() }
-        active?.cancel()
+        let token = lock.withLock { active }
+        token?.cancel()
     }
 
     /// Frees the slot when `token` still holds it. A late release from an earlier run leaves a newer run in place.

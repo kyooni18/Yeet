@@ -1,6 +1,6 @@
 import Foundation
 
-/// The confirmation Ctrl-C opens while a reply runs. Stopping cancels the reply, which keeps what it has streamed in its session,
+/// The confirmation explicit quit opens while a reply runs. Stopping cancels the reply, which keeps what it has streamed in its session,
 /// and then the TUI quits. Keeping closes the dialog, and the reply goes on. Ctrl-D detaches instead, which leaves the reply
 /// running in the background.
 public struct StopConfirmDialog: Equatable, Sendable {

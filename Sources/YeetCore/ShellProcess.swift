@@ -19,12 +19,17 @@ extension ShellJobs {
         posix_spawn_file_actions_adddup2(&fa, o[1], 1); posix_spawn_file_actions_adddup2(&fa, e[1], 2)
         for fd in [o[0], o[1], e[0], e[1]] { posix_spawn_file_actions_addclose(&fa, fd) }
         posix_spawn_file_actions_addchdir_np(&fa, cwd.path)
+        // Swift worker threads can block SIGTERM. Give the shell an unblocked mask so it can receive a stop.
+        var signalMask = sigset_t()
+        sigemptyset(&signalMask)
+        posix_spawnattr_setsigmask(&attr, &signalMask)
+        let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK
         // A server's sockets must not reach the command: it could answer on them, and would hold the port after a stop.
         #if canImport(Darwin)
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        posix_spawnattr_setflags(&attr, Int16(flags | POSIX_SPAWN_CLOEXEC_DEFAULT))
         #else
         Self.closeDescriptorsOnExec()
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP))
+        posix_spawnattr_setflags(&attr, Int16(flags))
         #endif
         posix_spawnattr_setpgroup(&attr, 0)
         let argv: [UnsafeMutablePointer<CChar>?] = ([exe] + args).map { strdup($0) } + [nil]

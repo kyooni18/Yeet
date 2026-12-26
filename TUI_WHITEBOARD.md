@@ -53,7 +53,12 @@ clipboard actions.
 Ctrl+Shift+C/V and Cmd+C/V handle copy/paste when forwarded by the terminal.
 Paste uses the same path as the context menu; terminal bracketed paste remains
 supported. Plain Ctrl+V is not bound. Ctrl+C copies an active
-transcript selection; without a selection it still interrupts/quits.
+transcript selection. Otherwise it stops a run owned by this TUI in place,
+including a run waiting for approval, preserving the current draft and focus.
+The partial reply and the latest preview lines from a cancelled command are
+kept in the transcript. Repeating Ctrl+C is safe after the run settles.
+Ctrl+D detaches an active run or exits when idle. The transcript's q key
+asks before it stops a run and exits.
 The default light palette uses dark semantic text colors (including success,
 warning, and user labels), not bright icon colors on near-white surfaces.
 

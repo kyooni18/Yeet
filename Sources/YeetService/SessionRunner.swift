@@ -126,7 +126,7 @@ public actor SessionRunner {
             try await store.save(session)
             if let goalMode { try await store.setGoalMode(session.id, enabled: goalMode) }
             let saved = session
-            Task { await self.execute(token, claim: claim, session: saved, images: images, onUpdate: onUpdate) }
+            token.attach(Task { await self.execute(token, claim: claim, session: saved, images: images, onUpdate: onUpdate) })
             return saved.id
         } catch {
             runs.release(token)
@@ -282,6 +282,7 @@ public actor SessionRunner {
         var inputHistory: [Message] = []
         var logFailure: String?
         do {
+            try Task.checkCancellation()
             // A conversation over its budget is compacted before the turn, and the checkpoint is saved with the session,
             // so later turns replay the summary instead of compacting the whole conversation again.
             let model = session.model
@@ -321,6 +322,7 @@ public actor SessionRunner {
             }
             epochs: while true {
                 var finished: Harness.Result?
+                lastHistory = nil
                 running = input
                 let events = await harness.run(input, model: session.model, artifacts: artifacts)
                 for try await event in events {
@@ -364,6 +366,7 @@ public actor SessionRunner {
                         await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
                                        failure: &logFailure)
                     case .toolProgress(let progress):
+                        toolCalls[progress.callID]?.outputTail = progress.lines
                         onUpdate(.toolProgress(progress))
                     case .toolRecord(let callID, let record):
                         toolCalls[callID]?.record = record
@@ -454,11 +457,27 @@ public actor SessionRunner {
                 input = history + [.user(instruction)]
             }
         } catch {
-            failure = String(describing: error)
+            if !token.isCancelled { failure = String(describing: error) }
         }
 
         for activity in toolCalls.values {
-            session.conversation[activity.index] = activity.entry(status: token.isCancelled ? "cancelled" : "interrupted")
+            session.conversation[activity.index] = activity.entry(
+                status: token.isCancelled ? "cancelled" : "interrupted",
+                output: token.isCancelled ? activity.outputTail.joined(separator: "\n") : nil)
+        }
+        if token.isCancelled, let assistant = running.lastIndex(where: { $0.role != .tool }) {
+            // Providers expect a result for every call in the last tool round when the user sends a follow-up.
+            let answered = Set(running[(assistant + 1)...].flatMap(\.toolResults).map(\.callID))
+            let cancelled = running[assistant].toolCalls.filter { !answered.contains($0.id) }.map {
+                Part.toolResult(ToolResult(call: $0, "Tool call cancelled by the user.", isError: true))
+            }
+            if !cancelled.isEmpty {
+                if running.last?.role == .tool { running[running.count - 1].parts += cancelled }
+                else { running.append(Message(.tool, parts: cancelled)) }
+            }
+        }
+        if token.isCancelled && inputHistory.isEmpty {
+            inputHistory = session.messages(excludingEntry: activityID)
         }
         let reply = finalText ?? streamed
         if !reply.isEmpty { session.conversation.append(Self.assistantEntry(reply, id: roundID)) }
@@ -518,6 +537,7 @@ public actor SessionRunner {
         let entryID = UUID().uuidString.lowercased()
         let started = ContinuousClock.now
         var record: String?
+        var outputTail: [String] = []
 
         func entry(status: String, output: String? = nil) -> JSONValue {
             var fields = [JSONMember("id", .string(entryID)), JSONMember("index", .integer(0)),
