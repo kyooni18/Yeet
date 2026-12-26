@@ -63,3 +63,40 @@ are preserved here and in Git instead.
 
 Related tool lifecycle contracts and their deliberate limits are documented in
 `HARNESS_TOOL_CONTRACTS.md`; restart reattachment is not guaranteed.
+
+## Next TUI goal (2026-12-27) — review a change end to end
+
+The offline Korean scenario on `8fc1edb6` exercised a long conversation, a real
+working-tree diff, approval and denial, Settings, Sessions, and failed tools at
+60×20, 100×40, and 160×45. Relay captures are in `evidence-u14/`.
+
+- **Read the whole patch.** The added line in `src/price.py` ends with
+  `and item.quantity > 0)`. No tested width showed that condition. At 160
+  columns the row still ended at `and item`. The patch reader returns the
+  complete line (porting spec Ch01 §12.2), but `DiffScreen.drawPatch` clips
+  each segment and the screen has vertical navigation only.
+- **Identify the file and the size of the change.** At 100 columns the
+  16-column file rail displayed both Korean fixture names as `정산_합` and
+  dropped the digit from the removed-line total in `6 files  +30  -`.
+  At 60 columns the rail had neither visible nested file labels nor line totals.
+  `GitSnapshot` already supplies full paths and counts, as in the same spec.
+- **Follow a file out of its patch.** At 160 columns the inspector displayed
+  `Enter open`, but Enter and `o` left the patch on screen. At 100 columns the
+  hint itself was clipped. The Rust handler in `Platforms/tui/app/diff.rs`
+  located the selected file in Files for either key. Swift has a Files tab,
+  but the diff dispatcher forwards both keys to a handler with no open action.
+- **Keep navigation responsive while reading Git.** On the same Mac, three
+  headless 100×40 runs with two changed source files took 3.30, 4.43, and
+  6.70 seconds from Enter on `/diff a.py` to the first visible patch. Right
+  to the second patch took 0.83, 1.00, and 1.69 seconds. Settings opened in
+  0.31, 0.74, and 0.94 seconds in those runs. The suite was running on the
+  same machine, so repeat in a quiet run before setting a latency target.
+  Swift reads the snapshot and patch synchronously in the key handler.
+  Ch01 §12.2 describes the Rust workbench's asynchronous Git refresh.
+
+Settings still cuts the context-window description and Sessions cuts its
+shortcut row at 60 columns. The approval command and the exit-1 outcome were
+readable. Diff review takes priority because the missing condition changes
+what the owner can conclude about the patch. Restore access to the patch
+content first, followed by the file rail, the handoff to Files, and responsive
+navigation.
