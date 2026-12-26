@@ -17,7 +17,10 @@ npm run typecheck
 npm run lint
 npm run export:web
 npm run export:native
+node --test test/query-parse.test.js
 ```
+
+`node --test test/query-parse.test.js` runs the runtime query-parse check. The package defines no test script, and that check does not need one.
 
 Expo generates iOS/Android native projects from app.json. Native exports go to dist-native; web exports go to dist. Bundling does not validate device execution or signing.
 
