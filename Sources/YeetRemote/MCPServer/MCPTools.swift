@@ -15,7 +15,9 @@ final class MCPTools: @unchecked Sendable {
     let names: Set<String>
 
     private struct Runtime { var tools: [String: Tool]; var jobs: ShellJobs }
-    private var runtimes: [String: Runtime] = [:]
+    /// Whose tools, and for which workspace: a shell keeps its directory, variables and jobs, which are that client's alone.
+    private struct Place: Hashable { var caller: String; var workspace: String }
+    private var runtimes: [Place: Runtime] = [:]
     private let lock = NSLock()
 
     init(defaultWorkspace: URL, restrictWorkspace: Bool) throws {
@@ -35,12 +37,12 @@ final class MCPTools: @unchecked Sendable {
     }
 
     /// Runs one `tools/call`. Problems a model can fix come back as a tool result with `isError`.
-    func call(_ name: String, _ arguments: [JSONMember]) async -> JSONValue {
-        do { return Self.result(try await run(name, arguments), isError: false) }
+    func call(_ name: String, _ arguments: [JSONMember], caller: String) async -> JSONValue {
+        do { return Self.result(try await run(name, arguments, caller), isError: false) }
         catch { return Self.result("\(error)", isError: true) }
     }
 
-    private func run(_ name: String, _ given: [JSONMember]) async throws -> String {
+    private func run(_ name: String, _ given: [JSONMember], _ caller: String) async throws -> String {
         var arguments = given
         let workspace = try workspaceFromArguments(&arguments)
         func has(_ key: String) -> Bool { arguments.contains { $0.key == key } }
@@ -70,7 +72,7 @@ final class MCPTools: @unchecked Sendable {
             }
         default: break
         }
-        guard let tool = runtime(workspace).tools[executionName] else { throw MCPError("\(name) is not available in this workspace") }
+        guard let tool = runtime(workspace, caller).tools[executionName] else { throw MCPError("\(name) is not available in this workspace") }
         let output = await tool(ToolCall(id: UUID().uuidString, name: executionName, arguments: JSON.from(.object(arguments))))
         guard output.isError else { return Self.compactOutput(executionName, output.text) }
         let text = output.text.hasPrefix("Error: ") ? String(output.text.dropFirst(7)) : output.text
@@ -80,11 +82,12 @@ final class MCPTools: @unchecked Sendable {
         throw MCPError(text)
     }
 
-    /// The tools for one workspace, built once. The permission broker is never answered, so a request that needs an
+    /// One client's tools for one workspace, built once. The permission broker is never answered, so a request that needs an
     /// interactive approval is refused.
-    private func runtime(_ workspace: URL) -> Runtime {
+    private func runtime(_ workspace: URL, _ caller: String) -> Runtime {
+        let place = Place(caller: caller, workspace: workspace.path)
         lock.lock(); defer { lock.unlock() }
-        if let existing = runtimes[workspace.path] { return existing }
+        if let existing = runtimes[place] { return existing }
         var ws = Workspace(root: workspace)
         ws.fixedPolicy = fixedPolicy
         ws.guardGitConfig = restrictWorkspace
@@ -102,7 +105,7 @@ final class MCPTools: @unchecked Sendable {
         }
         let tools = BuiltinTools.all(ws, jobs: jobs) + WebTools(backend: backend).tools
         let runtime = Runtime(tools: Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a }), jobs: jobs)
-        runtimes[workspace.path] = runtime
+        runtimes[place] = runtime
         return runtime
     }
 

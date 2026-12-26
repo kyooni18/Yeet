@@ -147,12 +147,85 @@ private struct SignIn {
         try SandboxPolicyStore(workspaceRoot: workspace).save(policy)
 
         let tools = try MCPTools(defaultWorkspace: Workspace(root: workspace).root, restrictWorkspace: true)
-        func refused(_ name: String, _ arguments: [JSONMember]) async -> Bool { await tools.call(name, arguments)["isError"] == .bool(true) }
+        func refused(_ name: String, _ arguments: [JSONMember]) async -> Bool { await tools.call(name, arguments, caller: "key")["isError"] == .bool(true) }
         #expect(await !refused("read_file", [.init("path", .string("inside.txt"))]))
         #expect(await refused("read_file", [.init("path", .string("../outside.txt"))]))
         #expect(await refused("read_file", [.init("path", .string("outside.txt")), .init("workspace", .string(folder.path))]))
         #expect(await refused("apply_file_edits", [.init("patch", .string("*** Begin Patch\n*** Delete File: .yeet/sandbox.json\n*** End Patch"))]))
         #expect(FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".yeet/sandbox.json").path))
+    }
+
+    /// One guesser must not lock the owner out, and the key that already works is never slowed down.
+    @Test func guessingTheKeyOnlyStopsTheGuesser() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clock = Clock()
+        let store = try MCPAuthStore(configDirectory: folder, now: { clock.now })
+        let chosen = "a key the owner chose"
+        _ = try store.setKey(chosen)
+        for number in 0 ..< 10 { #expect(try store.checkKey("a wrong guess \(number)", from: "guesser") == .wrong) }
+        #expect(try store.checkKey("another wrong guess", from: "guesser") == .throttled)
+        #expect(try store.checkKey(chosen, from: "owner") == .accepted)
+        #expect(try store.checkKey(chosen, from: "guesser") == .accepted)
+        clock.advance(61)
+        #expect(try store.checkKey("another wrong guess", from: "guesser") == .wrong)
+    }
+
+    @Test(arguments: [
+        ("https://claude.ai/api/mcp/auth_callback", true), ("http://127.0.0.1:9999/callback", true), ("http://[::1]:9999/callback", true),
+        ("cursor://anysphere.cursor-mcp/oauth/callback", true), ("com.example.app:/callback", true),
+        ("http://example.com/callback", false), ("https://user@example.com/", false), ("https://evil.example%2Fgood.example/", false),
+        ("https://example.com/#fragment", false), ("javascript:alert(1)", false), ("data:text/html,x", false),
+        ("x-safari-https://evil.example/", false), ("anyapp://open?url=https://evil.example/", false),
+    ])
+    func aCodeOnlyGoesWhereTheConsentPageCanSay(_ address: String, allowed: Bool) {
+        #expect((MCPRedirect(address) != nil) == allowed)
+    }
+
+    #if !os(Windows)
+    /// After a restart another program can have the pid in the file. It must not be reported as the server, or stopped.
+    @Test func aPidThatNowBelongsToAnotherProgramIsNotTheServer() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let service = BackgroundService.mcpServer
+        try FileManager.default.createDirectory(at: service.directory(folder), withIntermediateDirectories: true)
+        let pid = getpid(), started = try #require(BackgroundService.startTime(pid))
+        try "\(pid) \(started)\n".write(to: service.pidFile(folder), atomically: true, encoding: .utf8)
+        #expect(service.runningPID(folder) == pid)
+        try "\(pid) 1\n".write(to: service.pidFile(folder), atomically: true, encoding: .utf8)
+        #expect(service.runningPID(folder) == nil)
+    }
+    #endif
+
+    /// Clients start OAuth on a 401. A large first request must get one, and with the key it must go through.
+    @Test func aLargeRequestIsToldToSignInRatherThanThatItIsTooLarge() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try MCPAuthStore(configDirectory: folder.appendingPathComponent("config"))
+        let chosen = "a key the owner chose"
+        _ = try store.setKey(chosen)
+        let oauth = MCPOAuth(store: store, publicOrigin: nil, port: 0, access: { .init(reaches: []) })
+        let tools = try MCPTools(defaultWorkspace: Workspace(root: folder).root, restrictWorkspace: false)
+        let channel = try await MCPHTTPServer(service: MCPService(tools: tools), store: store, oauth: oauth)
+            .start(host: "127.0.0.1", port: 0, group: MultiThreadedEventLoopGroup.singleton)
+        let url = URL(string: "http://127.0.0.1:\(channel.localAddress!.port!)/mcp")!
+        func status(_ key: String?, size: Int) async throws -> Int? {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+            if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+            let padding = String(repeating: "x", count: size)
+            request.httpBody = Data(#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"padding":"\#(padding)"}}}"#.utf8)
+            return (try await URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode
+        }
+        let large = MCPHTTPServer.maxAnonymousBody * 4
+        #expect(try await status(nil, size: large) == 401)
+        #expect(try await status("a wrong guess", size: large) == 401)
+        // The key has not been checked yet, so this request is the one that waits for the slow check.
+        #expect(try await status(chosen, size: large) == 200)
+        #expect(try await status(chosen, size: MCPHTTPServer.maxBody) == 413)
+        try await channel.close()
     }
 
     #if os(macOS)

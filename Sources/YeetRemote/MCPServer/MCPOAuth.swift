@@ -154,7 +154,11 @@ final class MCPOAuth: @unchecked Sendable {
         let name = Self.cleanName(body["client_name"] as? String) ?? MCPRedirect(uris[0])!.place
         do {
             let created = now()
-            let id = try store.register(.init(name: name, redirectURIs: uris, createdAt: created))
+            guard let id = try store.register(.init(name: name, redirectURIs: uris, createdAt: created), from: request.source) else {
+                var response = Self.error(.tooManyRequests, "temporarily_unavailable", "too many clients registered; try again in 15 minutes")
+                response.headers.add(name: "Retry-After", value: "900")
+                return response
+            }
             return .json(.created, ["client_id": id, "client_id_issued_at": Int(created), "client_name": name, "redirect_uris": uris,
                                     "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
                                     "token_endpoint_auth_method": "none"])
@@ -181,7 +185,7 @@ final class MCPOAuth: @unchecked Sendable {
         guard let clientID = values["client_id"] else { return refuse("It does not say which app is asking.") }
         let client: MCPAuthStore.Client
         do {
-            if clientID.hasPrefix("https://") { client = try await documents.client(clientID) }
+            if clientID.hasPrefix("https://") { client = try await documents.client(clientID, from: request.source) }
             else if let known = try store.state().clients[clientID] { client = known }
             else { return refuse("The app is not registered here any more. Remove the connection in the app and add it again.") }
         } catch { return refuse("\(error)") }
@@ -196,7 +200,12 @@ final class MCPOAuth: @unchecked Sendable {
             response.secure(api: true)
             return response
         }
-        func fail(_ code: String, _ description: String) -> Response { answer([("error", code), ("error_description", description)]) }
+        // Anyone can register a client, so a link that only had to be opened must not lead off to its address: that would lend
+        // this server's name to any site. The owner sees what is wrong here instead.
+        func fail(_ code: String, _ description: String) -> Response {
+            redirect.kind == .loopback ? answer([("error", code), ("error_description", description)])
+                : refuse("\(client.name) sent a request this server cannot accept: \(description).")
+        }
         guard values["response_type"] == "code" else { return fail("unsupported_response_type", "response_type must be code") }
         guard let challenge = values["code_challenge"], values["code_challenge_method"] == "S256",
               Base64URL.decode(challenge)?.count == 32 else { return fail("invalid_request", "PKCE with S256 is required") }
@@ -210,12 +219,12 @@ final class MCPOAuth: @unchecked Sendable {
                                           fields: kept.compactMap { key in values[key].map { (key, $0) } }, error: error)
         }
         guard let form else { return page(.ok) }
-        if form["decision"] == "deny" { return fail("access_denied", "the owner declined") }
+        if form["decision"] == "deny" { return answer([("error", "access_denied"), ("error_description", "the owner declined")]) }
         // Pasted keys often bring a space or line break along.
         let key = (form["key"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return page(.badRequest, error: "Enter the access key.") }
         let approving = try? store.state().key
-        switch try? store.checkKey(key) {
+        switch try? store.checkKey(key, from: request.source) {
         case .accepted?: break
         case .wrong?: return page(.forbidden, error: "That is not the access key.")
         case .throttled?:
@@ -291,27 +300,39 @@ struct MCPRedirect {
     enum Kind: Equatable { case web, loopback, app }
 
     let kind: Kind
-    private let text: String
+    let text: String
     private let parts: URLComponents
 
     init?(_ text: String) {
         guard text.utf8.count <= 2048, text.utf8.allSatisfy({ $0 > 0x20 && $0 < 0x7f && $0 != 0x5c }), let parts = URLComponents(string: text),
               let scheme = parts.scheme?.lowercased(), parts.fragment == nil, parts.user == nil, parts.password == nil else { return nil }
-        let host = parts.host?.lowercased() ?? ""
+        // As written, before decoding: `evil.example%2Fgood.example` must not read as another place on the consent page.
+        let host = parts.percentEncodedHost?.lowercased() ?? ""
+        let plain = host.utf8.allSatisfy { (0x61 ... 0x7a).contains($0) || (0x30 ... 0x39).contains($0) || $0 == 0x2d || $0 == 0x2e }
         switch scheme {
         case "https":
-            guard !host.isEmpty else { return nil }
+            guard !host.isEmpty, plain || Self.isLoopback(host) else { return nil }
             kind = Self.isLoopback(host) ? .loopback : .web
         case "http":
             guard Self.isLoopback(host) else { return nil }
             kind = .loopback
-        case "javascript", "data", "vbscript", "file", "blob", "about", "ws", "wss", "ftp", "view-source", "filesystem": return nil
+        case _ where Self.isSystemScheme(scheme): return nil
         default:
-            guard text.lowercased().hasPrefix(scheme + ":/") else { return nil }
+            // An app that opens a web address inside its own would hand the code to that site.
+            guard text.lowercased().hasPrefix(scheme + ":/"), !text.dropFirst(scheme.count + 3).contains("://") else { return nil }
             kind = .app
         }
         self.text = text
         self.parts = parts
+    }
+
+    /// Schemes that a browser or the system handles itself: they run script, open another address, or reach a network share.
+    private static func isSystemScheme(_ scheme: String) -> Bool {
+        ["javascript", "data", "vbscript", "file", "blob", "about", "ws", "wss", "ftp", "ftps", "sftp", "view-source", "filesystem", "smb", "afp",
+         "nfs", "cifs", "dav", "davs", "webdav", "ssh", "telnet", "vnc", "rdp", "intent", "mailto", "tel", "sms", "facetime", "search", "search-ms",
+         "shortcuts", "itms-services"].contains(scheme)
+            || ["http", "x-safari-", "x-web-search", "googlechrome", "chrome", "firefox", "microsoft-edge", "opera", "brave", "ms-"]
+                .contains { scheme.hasPrefix($0) }
     }
 
     static func isLoopback(_ host: String) -> Bool { ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host.lowercased()) }
@@ -320,12 +341,6 @@ struct MCPRedirect {
     var place: String {
         if kind == .app { return parts.scheme! + "://" }
         return parts.host!.lowercased() + (parts.port.map { ":\($0)" } ?? "")
-    }
-
-    /// The CSP source that lets the consent form redirect there. CSP has no syntax for an IPv6 host.
-    var formSource: String {
-        let scheme = parts.scheme!.lowercased()
-        return kind == .app || parts.host!.contains(":") ? "\(scheme):" : "\(scheme)://\(place)"
     }
 
     /// Exact, except that a loopback address may use any port (RFC 8252): the app picks a free one each time.

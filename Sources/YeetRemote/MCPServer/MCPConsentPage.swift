@@ -24,10 +24,10 @@ enum MCPConsentPage {
         let caution = switch redirect.kind {
         case .web: ""
         case .loopback: "<p class=\"caution\">Access goes to a program on the computer you are using now. Allow it only if you just started this from that program.</p>"
-        case .app: "<p class=\"caution\">Access goes to whichever app on this device opens \(escape(redirect.place)) links. Allow it only if you just started this from that app.</p>"
+        case .app: "<p class=\"caution\">Access goes to whichever app on this device opens <code class=\"address\">\(breakable(redirect.text))</code>. Allow it only if you just started this from that app.</p>"
         }
         let problem = error.map { "<p class=\"error\" id=\"problem\" role=\"alert\">\(escape($0))</p>" } ?? ""
-        return page(status, title: "Connect \(client) to Yeet", formSource: redirect.formSource, body: """
+        return page(status, title: "Connect \(client) to Yeet", body: """
         <section class="field" aria-label="What it can reach">
         <div class="landing"><i class="flag" aria-hidden="true"></i><span>Access lands at</span><strong>\(breakable(redirect.place))</strong></div>
         <ol>\(reaches)</ol>
@@ -49,13 +49,15 @@ enum MCPConsentPage {
 
     /// A sign-in that cannot continue and must not be sent anywhere.
     static func problem(_ status: HTTPResponseStatus, _ title: String, _ message: String) -> RemoteServer.Response {
-        page(status, title: title, formSource: "'none'", body: """
+        page(status, title: title, extraPolicy: "; form-action 'none'", body: """
         <section class="field" aria-hidden="true"><ol><li class="reach r1"></li><li class="reach r2"></li><li class="reach r3"></li></ol></section>
         <section class="circle"><div class="stand"><h1>\(escape(title))</h1><p>\(escape(message))</p></div></section>
         """)
     }
 
-    private static func page(_ status: HTTPResponseStatus, title: String, formSource: String, body: String) -> RemoteServer.Response {
+    /// The consent page sets no `form-action`: browsers apply it to every redirect after the form, so an app's callback that
+    /// passes the visitor on to another host would be blocked, with the code already spent.
+    private static func page(_ status: HTTPResponseStatus, title: String, extraPolicy: String = "", body: String) -> RemoteServer.Response {
         var response = RemoteServer.Response(status: status)
         response.body = Array("""
         <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>\(escape(title))</title><style>\(style)</style></head><body><main>\(body)</main></body></html>
@@ -63,8 +65,7 @@ enum MCPConsentPage {
         response.headers.add(name: "Content-Type", value: "text/html; charset=utf-8")
         response.secure(api: true)
         response.headers.add(name: "Content-Security-Policy", value:
-            "default-src 'none'; style-src 'sha256-\(styleHash)'; form-action 'self' \(formSource); frame-ancestors 'none'; base-uri 'none'"
-                .replacingOccurrences(of: "'self' 'none'", with: "'none'"))
+            "default-src 'none'; style-src 'sha256-\(styleHash)'; frame-ancestors 'none'; base-uri 'none'\(extraPolicy)")
         response.headers.add(name: "X-Frame-Options", value: "DENY")
         return response
     }
@@ -94,6 +95,7 @@ enum MCPConsentPage {
     .caution{border-left:3px solid var(--flag);padding-left:.75rem}
     .note{color:var(--soft);font-size:.875rem}
     code{font:.95em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap}
+    code.address{white-space:normal;overflow-wrap:anywhere}
     label{display:block;font-weight:650;margin-bottom:.35rem}
     #key{width:100%;height:48px;padding:0 .85rem;font:inherit;color:inherit;background:transparent;border:2px solid var(--edge);border-radius:4px}
     #key[aria-invalid]{border-color:var(--flag)}

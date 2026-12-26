@@ -139,7 +139,7 @@ final class MCPService: Sendable {
     /// Whether answering can take long enough that the connection needs keeping alive.
     func isToolCall(_ message: Message) -> Bool { message.id != nil && message.method == "tools/call" }
 
-    func answer(_ message: Message) async throws(Failure) -> JSONValue {
+    func answer(_ message: Message, caller: String) async throws(Failure) -> JSONValue {
         let id = message.id ?? .null
         var result: JSONValue
         switch message.method {
@@ -153,8 +153,8 @@ final class MCPService: Sendable {
             guard let name = message.params?["name"]?.stringValue else { throw Failure(code: -32602, message: "tools/call requires a tool name", id: id) }
             guard tools.names.contains(name) else { throw Failure(code: -32602, message: "Unknown tool: \(name)", id: id) }
             switch message.params?["arguments"] {
-            case nil, .null?: result = await tools.call(name, [])
-            case .object(let members)?: result = await tools.call(name, members)
+            case nil, .null?: result = await tools.call(name, [], caller: caller)
+            case .object(let members)?: result = await tools.call(name, members, caller: caller)
             default: throw Failure(code: -32602, message: "arguments must be an object", id: id)
             }
         default: throw Failure(code: -32601, message: "Method not found: \(message.method)", status: 404, id: id)

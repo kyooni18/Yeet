@@ -56,6 +56,9 @@ final class MCPAuthStore: @unchecked Sendable {
     static let refreshGrace = 30.0
     static let maxTokens = 16
     static let maxUnapprovedClients = 256
+    /// How long a client that registered can count on being remembered while its owner finds the access key.
+    static let registrationLife = 900.0
+    static let minKeyLength = 12
     static let keyPrefix = "yeet_mcp", accessPrefix = "yeet_at", refreshPrefix = "yeet_rt", codePrefix = "yeet_ac"
     static func isOAuthToken(_ text: String) -> Bool { [accessPrefix, refreshPrefix, codePrefix].contains { text.hasPrefix($0 + "_") } }
 
@@ -63,7 +66,11 @@ final class MCPAuthStore: @unchecked Sendable {
     private let now: @Sendable () -> Double
     private let lock = NSLock()
     private var cached: (stamp: Stamp, state: State)?
-    private var guesses: [Double] = []
+    /// Slow key checks. The total also bounds how much memory and time Argon2 can be made to use.
+    private var guesses = MCPRateLimit(perSource: 10, total: 120, window: 60)
+    private var registrations = MCPRateLimit(perSource: 20, total: 256, window: registrationLife)
+    /// Digests of keys that were wrong for `hash`, so a client that keeps sending an old key costs nothing.
+    private var refused: (hash: String, digests: Set<String>) = ("", [])
     /// The last Argon2 key that verified: the hash it matched and the SHA-256 of the key.
     private var verified: (hash: String, digest: String)?
 
@@ -142,7 +149,7 @@ final class MCPAuthStore: @unchecked Sendable {
 
     /// Sets the access key, or makes one, and returns it. Every client approved with the old key is signed out.
     func setKey(_ chosen: String?) throws -> String {
-        if let chosen, chosen.count < 12 { throw MCPError("the access key must be at least 12 characters") }
+        if let chosen, chosen.count < Self.minKeyLength { throw MCPError("the access key must be at least \(Self.minKeyLength) characters") }
         if let chosen, Self.isOAuthToken(chosen) {
             throw MCPError("the access key cannot start like an OAuth token")
         }
@@ -167,23 +174,24 @@ final class MCPAuthStore: @unchecked Sendable {
         guard key.kind == "argon2" else { return false }
         let known = lock.withLock { verified }
         if let known, known.hash == key.hash, Self.same(known.digest, digest) { return true }
-        return nil
+        if candidate.count < Self.minKeyLength || candidate.utf8.count > 1024 { return false }
+        return lock.withLock { refused.hash == key.hash && refused.digests.contains(digest) } ? false : nil
     }
 
     /// Checks a key, slowly for one the owner chose. A guess is counted before the check, so parallel guesses count too.
-    func checkKey(_ candidate: String) throws -> KeyCheck {
+    func checkKey(_ candidate: String, from source: String = "") throws -> KeyCheck {
         if let quick = try checkKeyQuickly(candidate) { return quick ? .accepted : .wrong }
         guard let key = try state().key else { return .wrong }
-        let allowed = lock.withLock {
-            guesses.removeAll { $0 + 60 <= now() }
-            guard guesses.count < 10 else { return false }
-            guesses.append(now())
-            return true
+        guard lock.withLock({ guesses.take(source, at: now()) }) else { return .throttled }
+        guard Argon2.verify(candidate, phc: key.hash) else {
+            lock.withLock {
+                if refused.hash != key.hash || refused.digests.count >= 256 { refused = (key.hash, []) }
+                refused.digests.insert(RemoteAuth.sessionKey(candidate))
+            }
+            return .wrong
         }
-        guard allowed else { return .throttled }
-        guard candidate.utf8.count <= 1024, Argon2.verify(candidate, phc: key.hash) else { return .wrong }
         lock.withLock {
-            guesses = []
+            guesses.forget(source)
             verified = (key.hash, RemoteAuth.sessionKey(candidate))
         }
         return .accepted
@@ -197,16 +205,21 @@ final class MCPAuthStore: @unchecked Sendable {
 
     // MARK: Clients
 
-    /// Registers a client. Clients nobody approved are forgotten, oldest first, once there are too many.
-    func register(_ client: Client) throws -> String {
+    /// Registers a client. Clients nobody approved are forgotten, oldest first, once there are too many, but never while
+    /// their owner may still be approving them: nil refuses the new one instead, as when its source registers too often.
+    func register(_ client: Client, from source: String = "") throws -> String? {
+        guard lock.withLock({ registrations.take(source, at: now()) }) else { return nil }
         let id = RemoteAuth.randomToken("yeet_client")
-        try change { state in
-            state.clients[id] = client
+        return try change { state in
             let approved = Set(state.grants.values.map(\.clientID))
             let unapproved = state.clients.filter { !approved.contains($0.key) }.sorted { $0.value.createdAt < $1.value.createdAt }
-            for (old, _) in unapproved.dropLast(Self.maxUnapprovedClients) { state.clients[old] = nil }
+            for (old, client) in unapproved.dropLast(Self.maxUnapprovedClients - 1) {
+                guard client.createdAt + Self.registrationLife <= now() else { return nil }
+                state.clients[old] = nil
+            }
+            state.clients[id] = client
+            return id
         }
-        return id
     }
 
     // MARK: Grants

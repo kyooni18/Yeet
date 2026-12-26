@@ -9,7 +9,8 @@ import WinSDK
 
 /// Clients that identify themselves by an https URL instead of registering: the URL serves a JSON document with the
 /// client's name and redirect addresses. Anyone can make this server fetch one, so it only fetches small documents from
-/// public addresses, follows no redirects, and does so a limited number of times a minute.
+/// public addresses, follows no redirects, and does so a limited number of times a minute. A name that changes its address
+/// between the check and the fetch still has to present an https certificate for that name.
 final class MCPClientDocuments: @unchecked Sendable {
     typealias Fetch = @Sendable (URL) async throws -> Data
     static let maxBytes = 64 * 1024
@@ -17,11 +18,11 @@ final class MCPClientDocuments: @unchecked Sendable {
     private let fetch: Fetch
     private let lock = NSLock()
     private var cache: [String: (client: MCPAuthStore.Client, expires: Date)] = [:]
-    private var fetches: [Date] = []
+    private var fetches = MCPRateLimit(perSource: 10, total: 60, window: 60)
 
     init(fetch: @escaping Fetch = MCPClientDocuments.download) { self.fetch = fetch }
 
-    func client(_ id: String) async throws -> MCPAuthStore.Client {
+    func client(_ id: String, from source: String = "") async throws -> MCPAuthStore.Client {
         guard id.utf8.count <= 2048, let parts = URLComponents(string: id), let url = parts.url, parts.scheme == "https",
               let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil, parts.fragment == nil,
               parts.path.count > 1, !parts.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
@@ -29,9 +30,9 @@ final class MCPClientDocuments: @unchecked Sendable {
         }
         let known: MCPAuthStore.Client? = try lock.withLock {
             if let entry = cache[id], entry.expires > Date() { return entry.client }
-            fetches.removeAll { $0.timeIntervalSinceNow < -60 }
-            guard fetches.count < 30 else { throw MCPError("Too many apps are asking at once. Wait a minute, then try again.") }
-            fetches.append(Date())
+            guard fetches.take(source, at: Date().timeIntervalSince1970) else {
+                throw MCPError("Too many apps are asking at once. Wait a minute, then try again.")
+            }
             return nil
         }
         if let known { return known }

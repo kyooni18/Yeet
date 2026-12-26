@@ -29,14 +29,26 @@ extension YeetHost {
         let options = try MCPServerOptions(arguments)
         let workspace = try MCPTools.resolveWorkspacePath(base: URL(fileURLWithPath: FileManager.default.currentDirectoryPath), options.workspace ?? ".")
         let store = try MCPAuthStore(configDirectory: configDirectory)
-        // The key is handled before going to the background, so it reaches only this terminal: not the log, not `ps`.
-        if try options.setKey || !store.hasKey {
+        // Changing the key signs every client out, so it waits until the server is sure to start. It never reaches the log or `ps`.
+        func prepareKey() throws {
+            guard try options.setKey || !store.hasKey else { return }
             let replaced = try store.hasKey
             let key = try store.setKey(options.key)
             print(options.key == nil ? "Access key: \(key)\nIt is shown only now. Clients send it as a bearer token, or you type it to approve one."
                                      : replaced ? "Access key changed; every connected client was signed out." : "Access key set.")
         }
-        if options.background { return try background.start(configDirectory, arguments: options.childArguments(workspace: workspace)) }
+        if let pid = background.runningPID(configDirectory), options.background || options.onlySetsKey {
+            guard options.onlySetsKey else {
+                throw MCPError("\(background.name) is already running (pid \(pid)); stop it with `yeet mcpserver stop`")
+            }
+            try prepareKey()
+            return print("The server in the background (pid \(pid)) uses it from now on.")
+        }
+        if options.background {
+            try await MCPHTTPServer.checkAddress(host: options.host, port: options.port, group: MultiThreadedEventLoopGroup.singleton)
+            try prepareKey()
+            return try background.start(configDirectory, arguments: options.childArguments(workspace: workspace))
+        }
 
         #if canImport(Darwin)
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -46,6 +58,7 @@ extension YeetHost {
         let server = MCPHTTPServer(service: MCPService(tools: tools), store: store,
                                    oauth: MCPOAuth(store: store, publicOrigin: options.origin, port: options.port, access: access))
         let channel = try await server.start(host: options.host, port: options.port, group: MultiThreadedEventLoopGroup.singleton)
+        try prepareKey()
         MCPShutdown.install { tools.shutdown() }
         print("Yeet MCP server listening on \(options.origin ?? "http://\(options.host.contains(":") ? "[\(options.host)]" : options.host):\(options.port)")\(MCPOAuth.endpoint)")
         for reach in access().reaches { print("  \(reach.title): \(reach.detail)") }
@@ -83,6 +96,13 @@ struct MCPServerOptions: Equatable {
     var workspace: String?
     var restrictWorkspace = false, background = false, setKey = false
     var key: String?
+
+    /// `--set-key`, perhaps with `--background`, and nothing about how to serve.
+    var onlySetsKey: Bool {
+        var others = self
+        (others.setKey, others.key, others.background) = (false, nil, false)
+        return setKey && (try? others == MCPServerOptions([])) == true
+    }
 
     init(_ arguments: [String]) throws {
         var rest = arguments[...]
