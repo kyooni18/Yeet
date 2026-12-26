@@ -160,6 +160,63 @@ public struct TranscriptEntry: Equatable, Sendable {
         }
     }
 
+    /// The status a shell call's row shows. A command that ran is a completed tool call whatever it returned, so its result
+    /// says how it ended: a failure with its exit code or signal, a timeout, a cancellation, or a job still running. An
+    /// exit code of 1 that only answers a question (`grep`, `diff`, `test`) reads as that answer and is not a failure.
+    static func toolOutcome(name: String?, status: String?, arguments: JSONValue?, result: String?, error: String?) -> String? {
+        let bare = bareToolName(name)
+        guard bare == "run_shell" || bare == "shell_job" else { return status }
+        if status == "Failed" {
+            return error?.prefix(40).contains("Shell command timed out") == true ? "Timed out" : status
+        }
+        guard status == "Completed", let output = toolArguments(result) else { return status }
+        if flag(output["timedOut"]) { return "Timed out" }
+        if string(output["status"]) == "cancelled" { return "Cancelled" }
+        guard case .integer(let code)? = output["exitCode"] else {
+            return string(output["state"]) == "running" ? "In background" : status
+        }
+        if code == 0 { return status }
+        let silent = trimmed(output["stderr"]) == nil
+        if code == 1, silent, let command = string(output["command"]) ?? argument(arguments, ["command"]),
+           let answer = conventionalAnswer(command, printed: trimmed(output["stdout"]) != nil) {
+            return answer
+        }
+        // The shell reports a command ended by a signal as 128 plus the signal's number.
+        let signals: [Int64: String] = [129: "SIGHUP", 130: "SIGINT", 131: "SIGQUIT", 132: "SIGILL", 134: "SIGABRT",
+                                        136: "SIGFPE", 137: "SIGKILL", 139: "SIGSEGV", 141: "SIGPIPE", 143: "SIGTERM"]
+        return "Failed (\(signals[Int64(code)] ?? "exit \(code)"))"
+    }
+
+    /// What exit code 1 means for a single command or pipeline whose last program answers with it, or nil for any other.
+    /// A list such as `a && b` could have failed anywhere, so it has no conventional answer.
+    private static func conventionalAnswer(_ command: String, printed: Bool) -> String? {
+        var quote: Character?, escaped = false, last = "", previous: Character = " "
+        for character in command.trimmingCharacters(in: .whitespacesAndNewlines) {
+            defer { previous = character }
+            if escaped { escaped = false }
+            else if character == "\\", quote != "'" { escaped = true }
+            else if let open = quote { if character == open { quote = nil } }
+            else if character == "'" || character == "\"" { quote = character }
+            else if character == ";" || character == "\n" { return nil }
+            else if character == "&", previous == "&" { return nil }
+            else if character == "|" {
+                if previous == "|" { return nil }
+                last = ""
+                continue
+            }
+            last.append(character)
+        }
+        let words = last.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard let program = words.first?.split(separator: "/").last else { return nil }
+        switch program {
+        case "grep", "egrep", "fgrep", "rg": return printed ? nil : "No matches"
+        case "git": return words.dropFirst().first == "grep" && !printed ? "No matches" : nil
+        case "diff", "cmp": return "Differs"
+        case "test", "[": return "False"
+        default: return nil
+        }
+    }
+
     /// The arguments of a stored tool call, read from their JSON text. Arguments that are not an object have none.
     static func toolArguments(_ raw: String?) -> JSONValue? {
         guard let raw, let value = try? JSONValue(parsing: Data(raw.utf8)) else { return nil }
@@ -229,6 +286,15 @@ public struct TranscriptEntry: Equatable, Sendable {
     /// removed, then the files its `changes` argument names that the result does not list.
     private static func editedFiles(arguments: JSONValue?, result: String?) -> [EditedFile] {
         var argumentFiles: [EditedFile] = []
+        // A patch names its files in its headers, which a failed edit has no other record of.
+        for line in (string(arguments?["patch"]) ?? "").split(whereSeparator: \.isNewline) {
+            for header in ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "] where line.hasPrefix(header) {
+                let path = line.dropFirst(header.count).trimmingCharacters(in: .whitespaces)
+                if path.isEmpty { continue }
+                if header == "*** Move to: ", !argumentFiles.isEmpty { argumentFiles[argumentFiles.count - 1].path = path }
+                else { argumentFiles.append(EditedFile(path: path, added: nil, removed: nil)) }
+            }
+        }
         if case .array(let changes)? = arguments?["changes"] {
             for change in changes {
                 guard let source = string(change["path"]), !source.isEmpty else { continue }
@@ -714,7 +780,9 @@ public struct TranscriptEntry: Equatable, Sendable {
             rawResult: string(call["rawResult"]), error: string(call["error"]))
         return TranscriptEntry(
             .tool, summary.map { "\(title) · \($0)" } ?? title,
-            status: toolStatus(string(call["status"])), icon: toolIcon(name: name),
+            status: toolOutcome(name: name, status: toolStatus(string(call["status"])), arguments: arguments,
+                                result: result, error: string(call["error"])),
+            icon: toolIcon(name: name),
             id: string(call["id"]).map { "tool:\($0)" },
             rich: body.rich, details: body.details,
             duration: toolDuration(call["durationMs"]))

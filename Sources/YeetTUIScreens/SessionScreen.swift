@@ -451,8 +451,9 @@ public struct SessionScreen: Equatable, Sendable {
         var counts = (running: 0, done: 0, failed: 0)
         for entry in entries.dropFirst(start) where entry.kind == .tool {
             switch entry.status {
-            case "Completed": counts.done += 1
-            case "Failed", "Cancelled", "Interrupted", "Timed out": counts.failed += 1
+            case "Completed", "No matches", "Differs", "False": counts.done += 1
+            case "Cancelled", "Interrupted", "Timed out": counts.failed += 1
+            case let status? where status.hasPrefix("Failed"): counts.failed += 1
             case "Preparing", "Awaiting approval", "running": counts.running += 1
             default: break
             }
@@ -466,7 +467,10 @@ public struct SessionScreen: Equatable, Sendable {
         var labels: [String] = []
         if tools.contains(where: { $0.status == "Awaiting approval" }) { labels.append("Awaiting approval") }
         for tool in tools {
-            guard let status = tool.status, isAttention(status), !labels.contains(status) else { continue }
+            guard var status = tool.status, isAttention(status) else { continue }
+            // The header names the kind of trouble once; each row keeps its own exit code.
+            if status.hasPrefix("Failed") { status = "Failed" }
+            guard !labels.contains(status) else { continue }
             labels.append(status)
         }
         return labels.isEmpty ? nil : labels.joined(separator: " · ")
@@ -1406,7 +1410,8 @@ public struct SessionScreen: Equatable, Sendable {
         }
         let drawnAction = fit(action, width: budget)
         let remaining = max(0, budget - ScreenText.columns(of: drawnAction))
-        let drawnTarget = target.isEmpty ? "" : fit(" · \(target)", width: remaining)
+        // `fit` trims, so the separator's leading space is added outside it.
+        let drawnTarget = target.isEmpty || remaining < 1 ? "" : " " + fit("· \(target)", width: remaining - 1)
         return drawnAction + drawnTarget + drawnSuffix
     }
 

@@ -190,6 +190,36 @@ import Testing
         ])
     }
 
+    /// A command that ran is a completed call whatever it returned, so the row reads its result: failures keep their exit
+    /// code or signal, a question answered by exit 1 stays calm, and a failed patch still names its file.
+    @Test func shellRowsSayHowTheCommandEnded() {
+        func status(_ command: String, _ result: [String: String], _ exit: Int?) -> String? {
+            var output: [JSONMember] = [JSONMember("command", .string(command))]
+            output += result.map { JSONMember($0.key, .string($0.value)) }
+            if let exit { output.append(JSONMember("exitCode", .integer(Int64(exit)))) }
+            return TranscriptEntry.toolOutcome(
+                name: "run_shell", status: "Completed", arguments: nil,
+                result: String(decoding: JSONValue.object(output).prettyData(), as: UTF8.self), error: nil)
+        }
+        #expect(status("make", [:], 0) == "Completed")
+        #expect(status("make", [:], 2) == "Failed (exit 2)")
+        #expect(status("ls /none", ["stderr": "No such file"], 1) == "Failed (exit 1)")
+        #expect(status("./run", [:], 137) == "Failed (SIGKILL)")
+        #expect(status("cat a | grep 'x|y'", [:], 1) == "No matches")
+        #expect(status("diff a b", ["stdout": "1c1"], 1) == "Differs")
+        #expect(status("grep x f && make", [:], 1) == "Failed (exit 1)")
+        #expect(status("grep x f | ./check", [:], 1) == "Failed (exit 1)")
+        #expect(status("sleep 30", ["state": "running"], nil) == "In background")
+        #expect(TranscriptEntry.toolOutcome(
+            name: "run_shell", status: "Failed", arguments: nil, result: nil,
+            error: "Error: Shell command timed out after 1 seconds.") == "Timed out")
+        let edit = TranscriptEntry.toolSummary(
+            name: "apply_file_edits",
+            arguments: .object([JSONMember("patch", .string("*** Begin Patch\n*** Update File: src/a.py\n@@\n-x\n+y\n"))]),
+            result: nil, detail: nil)
+        #expect(edit == "src/a.py")
+    }
+
     /// Assistant text that tool calls follow heads their narration group, as the Rust projection orders it.
     @Test func assistantTextBeforeToolCallsHeadsANarrationGroup() throws {
         let json = #"""
