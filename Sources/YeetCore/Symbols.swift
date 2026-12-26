@@ -171,6 +171,7 @@ extension BuiltinTools {
             let url = try await ws.resolveAccess(req, reason: "The model wants to outline \(req), which is outside the workspace.")
             guard Symbols.supports(url.path) else { return "\(req): no symbols (outline supports Rust, Swift, TypeScript, JavaScript, Python, Go, Java/Kotlin/C#, C/C++, Ruby, PHP); use read_file." }
             let source = FileKit.normalize(try Data(contentsOf: url))
+            ToolInstructions.current?.observe([url.deletingLastPathComponent()], in: ws.root)
             let syms = Symbols.outline(path: url.path, source: source)
             if syms.isEmpty { return "\(req): no declarations found." }
             return "\(req) (\(syms.count) declarations; line: signature)\n" + syms.map { String(repeating: " ", count: $0.depth == 0 ? 2 : 6) + "\($0.line): \($0.signature)\n" }.joined()

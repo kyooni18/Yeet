@@ -55,6 +55,7 @@ extension BuiltinTools {
         let url = try await ws.resolveAccess(path, reason: "The model wants to read \(path), which is outside the workspace.")
         let data = try Data(contentsOf: url)
         if data.contains(0) { throw FileKit.Err("Binary file: \(url.lastPathComponent)") }
+        ToolInstructions.current?.observe([url.deletingLastPathComponent()], in: ws.root)
         let text = FileKit.normalize(data), ls = FileKit.lines(text), n = ls.count
         let explicitEnd = endArg ?? count.map { start + $0 - 1 }
         let limit = explicitEnd != nil ? 480 : 160

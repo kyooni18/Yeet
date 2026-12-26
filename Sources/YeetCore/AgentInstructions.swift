@@ -49,24 +49,79 @@ enum AgentInstructions {
         #endif
     }
 
-    private static func instruction(named name: String, in root: URL) -> String? {
+    static func nestedSections(in directories: [URL], workspace: URL) -> [String: String] {
+        var visited = Set<String>()
+        var sections: [String: String] = [:]
+        for directory in directories {
+            // The tools already resolved these paths. Foundation can rewrite /private/var to /var.
+            var dir = directory
+            while let components = PathRules.components(below: workspace.path, dir.path, style: PathRules.native),
+                  !components.isEmpty, visited.insert(dir.path).inserted {
+                let relative = components.joined(separator: "/")
+                let files = ["AGENT.md", "AGENTS.md", "YEET.md"].compactMap {
+                    instruction(named: $0, in: dir, limit: 16 * 1024, label: "\(relative)/\($0)")
+                }
+                if !files.isEmpty {
+                    sections[relative] = "Directory instructions for \(relative)/ (apply to this subtree and take precedence over broader project instructions):\n"
+                        + files.joined(separator: "\n\n")
+                }
+                dir.deleteLastPathComponent()
+            }
+        }
+        return sections
+    }
+
+    private static func instruction(named name: String, in root: URL, limit: Int = fileLimit, label: String? = nil) -> String? {
         let file = Workspace.canonical(root.appendingPathComponent(name))
         // A checked-out symlink must not make an unrelated local file part of every model request.
         let directory = PathRules.normalize(root.path, style: PathRules.native)
         let prefix = directory.hasSuffix("/") ? directory : directory + "/"
         guard PathRules.normalize(file.path, style: PathRules.native).hasPrefix(prefix) else { return nil }
-        return read(file).map { "--- \(name) ---\n\($0)" }
+        return read(file, limit: limit).map { "--- \(label ?? name) ---\n\($0)" }
     }
 
-    private static func read(_ file: URL) -> String? {
+    private static func read(_ file: URL, limit: Int = fileLimit) -> String? {
         guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              info.isRegularFile == true, let size = info.fileSize, size <= fileLimit,
+              info.isRegularFile == true, let size = info.fileSize, size <= limit,
               let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
         // Enforce the bound on the read too, in case the file grew after the metadata check.
-        guard let data = try? handle.read(upToCount: fileLimit + 1), data.count <= fileLimit,
+        guard let data = try? handle.read(upToCount: limit + 1), data.count <= limit,
               let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else { return nil }
         return text
+    }
+}
+
+/// A tool invocation discovers instructions at the paths it actually resolved. Calls in the same round
+/// compare against the same model request, then the harness adds their discoveries to the next request.
+final class ToolInstructions: @unchecked Sendable {
+    @TaskLocal static var current: ToolInstructions?
+
+    private let sent: [String: String]
+    private let lock = NSLock()
+    private var found: [String: String] = [:]
+
+    init(sent: [String: String]) {
+        self.sent = sent
+    }
+
+    var discovered: [String: String] { lock.withLock { found } }
+
+    func observe(_ directories: [URL], in workspace: URL) {
+        _ = collect(directories, in: workspace)
+    }
+
+    func require(_ directories: [URL], in workspace: URL) throws {
+        if collect(directories, in: workspace) {
+            throw Workspace.Denied(description: "Apply the supplied directory instructions before retrying this tool call.")
+        }
+    }
+
+    private func collect(_ directories: [URL], in workspace: URL) -> Bool {
+        let unseen = AgentInstructions.nestedSections(in: directories, workspace: workspace)
+            .filter { sent[$0.key] != $0.value }
+        lock.withLock { found.merge(unseen) { _, new in new } }
+        return !unseen.isEmpty
     }
 }

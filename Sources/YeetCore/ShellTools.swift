@@ -109,6 +109,7 @@ extension BuiltinTools {
             let background = a["background"]?.bool == true
             let explicitCwd = a["workingDirectory"] != nil
             let savedCwd = jobs.shellCwd
+            try ToolInstructions.current?.require([cwd], in: ws.root)
             let job = try jobs.start(.init(command: command, direct: direct, shell: shell, loadConfig: a["loadConfig"]?.bool ?? false,
                                            login: a["login"]?.bool ?? false, cwd: cwd, timeout: timeout,
                                            allowWrite: ws.allowWrites, trackCwd: !background, sandboxed: !unrestricted,

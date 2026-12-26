@@ -576,9 +576,11 @@ public actor Harness {
             let note = "User-invoked Skill: \(skill)\n\(instructions)\nUse its attached support tools only as needed; normal sandbox/approval rules apply."
             promptSections.append(note)
         }
-        let systemMessage = Message.system(promptSections.joined(separator: "\n\n"))
-        let systemBytes = Compaction.requestBytes([systemMessage])
-        let systemTokens = Compaction.estimate([systemMessage])
+        let baseInstructions = promptSections.joined(separator: "\n\n")
+        var systemMessage = Message.system(baseInstructions)
+        var systemBytes = Compaction.requestBytes([systemMessage])
+        var systemTokens = Compaction.estimate([systemMessage])
+        var directoryInstructions: [String: String] = [:]
         var messages = input.filter { $0.role != .system }
         var usage = Usage.zero
         var finish: FinishReason = .stop
@@ -772,23 +774,37 @@ public actor Harness {
             pauses = 0; interruptions = 0; contextCompactions = 0
             for call in calls { out.yield(.toolCall(call)) }
             let gate = toolGate
-            let results = await withTaskGroup(of: (Int, ToolResult).self) { g in
+            let sentInstructions = directoryInstructions
+            let results = await withTaskGroup(of: (Int, ToolResult, [String: String]).self) { g in
                 for (i, c) in calls.enumerated() {
                     g.addTask {
-                        if let gate, case .deny(let why) = await gate(c) { return (i, ToolResult(call: c, why, isError: true)) }
-                        return (i, await box.run(c))
+                        if let gate, case .deny(let why) = await gate(c) {
+                            return (i, ToolResult(call: c, why, isError: true), [:])
+                        }
+                        let instructions = ToolInstructions(sent: sentInstructions)
+                        let result = await ToolInstructions.$current.withValue(instructions) { await box.run(c) }
+                        return (i, result, instructions.discovered)
                     }
                 }
-                var acc: [(Int, ToolResult)] = []
+                var acc: [(Int, ToolResult, [String: String])] = []
                 for await x in g {
                     out.yield(.toolResult(x.1))
                     acc.append(x)
                 }
-                return acc.sorted { $0.0 < $1.0 }.map(\.1)
+                return acc.sorted { $0.0 < $1.0 }
+            }
+            for (_, _, sections) in results {
+                directoryInstructions.merge(sections) { _, new in new }
+            }
+            if directoryInstructions != sentInstructions {
+                let sections = directoryInstructions.sorted { $0.key < $1.key }.map(\.value)
+                systemMessage = .system(([baseInstructions] + sections).joined(separator: "\n\n"))
+                systemBytes = Compaction.requestBytes([systemMessage])
+                systemTokens = Compaction.estimate([systemMessage])
             }
             // Images a tool returned travel as a user turn after the tool messages: not every wire format carries media in
             // a tool result (Chat Completions drops it).
-            let (textOnly, images) = Self.separateToolImages(results)
+            let (textOnly, images) = Self.separateToolImages(results.map(\.1))
             messages.append(.tool(textOnly))
             if !images.isEmpty { messages.append(Message(.user, parts: images)) }
             if let context = await runHooks(.postToolRound, cwd: hookCwd) { pendingNote = .user(context) }

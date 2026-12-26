@@ -420,6 +420,9 @@ extension BuiltinTools {
                                             "lines": result.count, "matchModes": modes]))
             }
             // Phase 2: write everything.
+            try ToolInstructions.current?.require(pending.flatMap {
+                [$0.target, $0.remove].compactMap { $0?.deletingLastPathComponent() }
+            }, in: ws.root)
             var files: [[String: Any]] = []
             for p in pending {
                 if let t = p.target {
