@@ -42,7 +42,7 @@ enum MCPConsentPage {
         \(problem)
         <div class="actions"><button name="decision" value="allow">Allow access</button><button class="quiet" name="decision" value="deny" formnovalidate>Decline</button></div>
         </form>
-        <p class="note">yeet mcpserver printed the key when it first started. To take access back later, run yeet mcpserver revoke.</p>
+        <p class="note"><code>yeet mcpserver</code> printed the key when it first started. To take access back later, run <code>yeet mcpserver revoke</code>.</p>
         </div></section>
         """)
     }
@@ -76,7 +76,8 @@ enum MCPConsentPage {
 
     /// Escaped, with places to wrap inside paths and host names.
     private static func breakable(_ text: String) -> String {
-        escape(text).replacingOccurrences(of: "/", with: "/<wbr>").replacingOccurrences(of: ".", with: "<wbr>.")
+        escape(text).replacingOccurrences(of: "/", with: "<wbr>/").replacingOccurrences(of: ".", with: "<wbr>.")
+            .replacingOccurrences(of: " <wbr>/", with: " /")
     }
 
     private static let styleHash = Data(SHA256.hash(data: Data(style.utf8))).base64EncodedString()
@@ -92,6 +93,7 @@ enum MCPConsentPage {
     .stand>*+*{margin-top:1.1rem}
     .caution{border-left:3px solid var(--flag);padding-left:.75rem}
     .note{color:var(--soft);font-size:.875rem}
+    code{font:.95em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap}
     label{display:block;font-weight:650;margin-bottom:.35rem}
     #key{width:100%;height:48px;padding:0 .85rem;font:inherit;color:inherit;background:transparent;border:2px solid var(--edge);border-radius:4px}
     #key[aria-invalid]{border-color:var(--flag)}
@@ -114,6 +116,7 @@ enum MCPConsentPage {
     .landing{padding-bottom:18px}.flag{margin:0 auto 6px}
     ol{display:flex;flex-direction:column-reverse}
     .reach{position:relative;padding:18px 0 14px}
+    .reach span{max-width:22rem;margin:0 auto}
     .reach:before,.circle:before{content:"";position:absolute;left:50%;top:0;width:max(210vw,1100px);aspect-ratio:1;transform:translateX(-50%);border-radius:50%}
     .reach:before{border:2px solid var(--line)}
     .reach>*{position:relative}
