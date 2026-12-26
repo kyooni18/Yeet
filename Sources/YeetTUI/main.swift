@@ -183,6 +183,7 @@ var live = LiveRuns()
 /// The stop confirmation. It takes every key while it is open, and it sits above the prompts.
 var stopDialog: StopConfirmDialog?
 var diffs: [DiffScreen] = []
+let diffMailbox = DiffMailbox()
 var files: FilesScreen?
 var place: TabPlace = .session
 var picker: SessionsDialog?
@@ -1974,7 +1975,8 @@ var repaintQueued = false
         } else if let file = diffs[index].takeFileRequest() {
             // Enter or `o` on a changed file opens its folder in Files with the file selected, from the diff's own repository.
             let root = URL(fileURLWithPath: diffs[index].root)
-            files = FilesScreen(workspace: shownWorkspace.path, git: GitSnapshot.load(workspace: root), revealing: file)
+            files = FilesScreen(
+                workspace: shownWorkspace.path, git: diffs[index].snapshot ?? GitSnapshot.load(workspace: root), revealing: file)
             place = .files
         }
     case .files:
@@ -1995,6 +1997,14 @@ var repaintQueued = false
 }
 
 mailbox.onPost = { [terminal] in terminal.wake() }
+diffMailbox.onPost = { [terminal] in terminal.wake() }
+
+/// Starts the git reads the diff tabs asked for while they handled a key or took a result.
+@MainActor func startDiffLoads() {
+    for index in diffs.indices {
+        for load in diffs[index].takeLoads() { diffMailbox.run(load) }
+    }
+}
 redraw()
 WorkspaceFiles.shared.load(root: workspace)
 scheduler.start()
@@ -2011,6 +2021,10 @@ loop: for await input in terminal.inputs {
             await apply(update.update, serial: update.serial)
         }
         var changed = !updates.isEmpty
+        for result in diffMailbox.drain() {
+            // A tab closed while its read ran matches nothing.
+            for index in diffs.indices where diffs[index].receive(result) { changed = true }
+        }
         changed = syncPrompts() || changed
         // The stop confirmation has nothing to confirm once its reply has ended.
         if stopDialog != nil && !runner.isBusy {
@@ -2094,6 +2108,7 @@ loop: for await input in terminal.inputs {
         terminal.suspend()
         redraw()
     }
+    startDiffLoads()
 }
 if detach {
     await detachRun()

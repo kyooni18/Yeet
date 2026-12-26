@@ -54,4 +54,45 @@ import Testing
         _ = deleted.handle(.down)
         #expect(deleted.notice == nil)
     }
+
+    /// Git is read after the key returns. A patch that arrives after the selection moved on must not show under the other
+    /// file's name, and a refresh keeps the selected file when a new one sorts above it.
+    @Test func lateReadsStayWithTheirFileAndRefreshKeepsTheSelection() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        git.arguments = ["git", "-C", root.path, "init", "-q"]
+        try git.run()
+        git.waitUntilExit()
+        try "첫째\n".write(to: root.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+        try "둘째\n".write(to: root.appendingPathComponent("c.txt"), atomically: true, encoding: .utf8)
+
+        var screen = DiffScreen.open(workspace: root)
+        #expect(screen.paths.isEmpty)
+        func finish() { while case let loads = screen.takeLoads(), !loads.isEmpty { loads.forEach { screen.receive($0.run()) } } }
+        finish()
+        #expect(screen.lines.contains("+첫째"))
+
+        _ = screen.handle(.right)
+        #expect(screen.lines.isEmpty)
+        let second = screen.takeLoads()
+        _ = screen.handle(.left)
+        let first = screen.takeLoads()
+        first.forEach { screen.receive($0.run()) }
+        second.forEach { screen.receive($0.run()) }
+        #expect(screen.selectedPath == "b.txt")
+        #expect(screen.lines.contains("+첫째"))
+        #expect(!screen.lines.contains("+둘째"))
+
+        _ = screen.handle(.right)
+        finish()
+        try "새\n".write(to: root.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        _ = screen.handle(.character("r"))
+        finish()
+        #expect(screen.paths == ["a.txt", "b.txt", "c.txt"])
+        #expect(screen.selectedPath == "c.txt")
+        #expect(screen.lines.contains("+둘째"))
+    }
 }

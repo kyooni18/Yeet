@@ -1,10 +1,55 @@
 import Foundation
 import YeetCore
 
+/// One git read for a diff tab. `run` blocks while git works, so it is called off the key loop.
+public struct DiffLoad: Equatable, Sendable {
+    enum Request: Equatable, Sendable {
+        case list(URL)
+        case patch(root: String, path: String, previousPath: String?, untracked: Bool, hasBase: Bool, full: Bool)
+    }
+
+    public struct Result: Sendable {
+        enum Content: Sendable {
+            case list(GitSnapshot, branch: String, base: String)
+            case patch(Swift.Result<[String], GitReview.Failure>)
+        }
+
+        let screen: UUID
+        let serial: Int
+        let content: Content
+    }
+
+    let screen: UUID
+    let serial: Int
+    let request: Request
+
+    public func run() -> Result {
+        switch request {
+        case .list(let workspace):
+            let snapshot = GitSnapshot.load(workspace: workspace)
+            let identity = GitReview.identity(root: snapshot.root)
+            return Result(screen: screen, serial: serial,
+                          content: .list(snapshot, branch: identity.branch, base: identity.base))
+        case .patch(let root, let path, let previousPath, let untracked, let hasBase, let full):
+            let outcome = Swift.Result { () throws(GitReview.Failure) -> [String] in
+                try GitReview.patch(root: root, path: path, previousPath: previousPath, untracked: untracked,
+                                    hasBase: hasBase, full: full)
+            }
+            return Result(screen: screen, serial: serial, content: .patch(outcome))
+        }
+    }
+}
+
 /// The diff view of the changed files, laid out as the Rust diff view lays it out: a rail of the changed files on the left,
 /// the unified patch of the selected file in the middle, and an inspector on the right. Scroll is an index into the patch lines,
 /// as in the Rust state, and the view moves it to the first row it draws, so the keys act on the same rows as the Rust view.
+///
+/// Git is never read on the caller's thread. A key that needs a read leaves a `DiffLoad` behind, which the caller takes with
+/// `takeLoads`, runs elsewhere and hands back to `receive`. A result that no longer matches what the screen asked for last is
+/// dropped, so a slow read cannot replace a newer one.
 public struct DiffScreen: Equatable, Sendable {
+    /// Tells this tab's reads apart from another tab's, however the tabs are moved.
+    let id = UUID()
     /// The workspace folder the diff was opened from, shown on the status row.
     public let location: String
     /// The git root the paths are relative to.
@@ -23,6 +68,17 @@ public struct DiffScreen: Equatable, Sendable {
     public private(set) var removedTotal = 0
     /// Why the last key did nothing, shown on the summary row until the next key, such as a deleted file that Files cannot open.
     public private(set) var notice: String?
+    /// The git state the rail was filled from. Files opens with it, so Enter needs no second read.
+    public private(set) var snapshot: GitSnapshot?
+    private var queued: [DiffLoad] = []
+    /// The serial of the read this tab waits for, or nil when none is on its way. The file list and the patch are read apart.
+    private var listSerial: Int?
+    private var patchSerial: Int?
+    private var serial = 0
+    /// The path to select when the file list first arrives, from `/diff path`.
+    private var wanted: String?
+    /// The path that `lines` were read for.
+    private var shownPath: String?
     /// The absolute path that the last Enter or `o` asked the Files tab to show. The caller takes it once with `takeFileRequest`.
     private var fileRequest: String?
 
@@ -66,15 +122,74 @@ public struct DiffScreen: Equatable, Sendable {
         self.removedTotal = removedTotal
     }
 
-    /// Opens the diff of the repository that holds the workspace, with the file at `path` (relative to the root) selected when
-    /// one is given. A file that is not changed is added to the list as clean, so it can still be shown.
+    /// A tab for the repository that holds the workspace, with the file at `path` (relative to the root) selected once the
+    /// changes are read. A file that is not changed is added to the list as clean, so it can still be shown.
     public static func open(workspace: URL, selecting path: String? = nil) -> DiffScreen {
-        let snapshot = GitSnapshot.load(workspace: workspace)
-        var screen = DiffScreen(location: WorkbenchChrome.displayPath(workspace.path), root: snapshot.root)
-        screen.apply(snapshot, keeping: nil)
-        if let path { screen.select(path: path) }
-        screen.settle()
+        var screen = DiffScreen(location: WorkbenchChrome.displayPath(workspace.path), root: workspace.path)
+        screen.wanted = path
+        screen.queueList(workspace: workspace)
         return screen
+    }
+
+    /// The reads asked for since the last call. The caller runs each off the key loop and passes the result to `receive`.
+    public mutating func takeLoads() -> [DiffLoad] {
+        defer { queued = [] }
+        return queued
+    }
+
+    /// Takes a finished read. A result for another tab, or one that a later key made stale, changes nothing.
+    @discardableResult
+    public mutating func receive(_ result: DiffLoad.Result) -> Bool {
+        guard result.screen == id else { return false }
+        switch result.content {
+        case .list(let snapshot, let branch, let base):
+            guard result.serial == listSerial else { return false }
+            listSerial = nil
+            apply(snapshot, branch: branch, base: base)
+        case .patch(let outcome):
+            guard result.serial == patchSerial else { return false }
+            patchSerial = nil
+            switch outcome {
+            case .success(let patch):
+                lines = patch
+                error = nil
+            case .failure(let failure):
+                lines = []
+                error = failure.message
+            }
+            scroll = min(scroll, lastLine)
+        }
+        settle()
+        return true
+    }
+
+    private var isReadingList: Bool { listSerial != nil }
+    private var isReadingPatch: Bool { patchSerial != nil }
+
+    private mutating func queueList(workspace: URL) {
+        serial += 1
+        listSerial = serial
+        queued.append(DiffLoad(screen: id, serial: serial, request: .list(workspace)))
+    }
+
+    /// Asks for the selected file's patch. Rows read for another file leave the screen at once, so they are never shown under
+    /// the wrong name. Rows of the same file stay until the new ones arrive.
+    private mutating func queuePatch() {
+        error = nil
+        guard paths.indices.contains(selected) else {
+            lines = []
+            patchSerial = nil
+            return
+        }
+        if shownPath != paths[selected] {
+            lines = []
+            shownPath = paths[selected]
+        }
+        serial += 1
+        patchSerial = serial
+        queued.append(DiffLoad(screen: id, serial: serial, request: .patch(
+            root: root, path: paths[selected], previousPath: previousPaths[selected],
+            untracked: statuses[selected] == "??", hasBase: !base.isEmpty, full: full)))
     }
 
     /// The tab title: the selected file's name, or "Diff" when nothing is selected.
@@ -109,11 +224,10 @@ public struct DiffScreen: Equatable, Sendable {
         case .character("f"):
             full.toggle()
             scroll = 0
-            patch()
+            queuePatch()
         case .character("r"):
-            reload()
-            scroll = 0
-            patch()
+            // One read of the list at a time: the one on its way is as new as another would be.
+            if !isReadingList { queueList(workspace: URL(fileURLWithPath: root)) }
         case .character("n"):
             if let index = lines.indices.first(where: { $0 > scroll && lines[$0].hasPrefix("@@") }) { scroll = index }
         case .character("p"):
@@ -164,7 +278,10 @@ public struct DiffScreen: Equatable, Sendable {
         let patch = renderPatch(inset: inset, width: mainWidth)
         drawPatch(into: &canvas, x: mainX, width: mainWidth, top: 4, height: max(body - 6, 0), inset: inset, rows: patch.rows)
         let hunks = lines.filter { $0.hasPrefix("@@") }.count
-        let summary = notice.map { " \($0) " } ?? " \(hunks) hunks · +\(patch.additions) -\(patch.deletions) · \(stateLabel) "
+        let counts = " \(hunks) hunks · +\(patch.additions) -\(patch.deletions) · \(stateLabel) "
+        // With no rows yet, the patch area says what is being read; the summary only says so over rows that stay up.
+        let reading = isReadingList || isReadingPatch
+        let summary = notice.map { " \($0) " } ?? (reading ? (lines.isEmpty ? "" : " Refreshing… ") : counts)
         canvas.write(
             summary, row: mainBottom - 3, column: mainX + 1, style: .plain,
             maxWidth: min(summary.count, max(mainWidth - 2, 0)))
@@ -202,14 +319,13 @@ public struct DiffScreen: Equatable, Sendable {
         return "staged"
     }
 
-    /// Reads the changed files again and keeps the selection on the same path when it is still listed.
-    private mutating func reload() {
+    /// Fills the rail from a fresh read, keeping the selection on the file that is selected now, and asks for its patch.
+    private mutating func apply(_ snapshot: GitSnapshot, branch: String, base: String) {
         let previous = selectedPath
-        apply(GitSnapshot.load(workspace: URL(fileURLWithPath: root)), keeping: previous)
-    }
-
-    private mutating func apply(_ snapshot: GitSnapshot, keeping previous: String?) {
-        (branch, base) = GitReview.identity(root: root)
+        self.snapshot = snapshot
+        root = snapshot.root
+        self.branch = branch
+        self.base = base
         paths = []
         statuses = []
         previousPaths = []
@@ -226,8 +342,12 @@ public struct DiffScreen: Equatable, Sendable {
             previousPaths.append(change.previousPath)
         }
         selected = min(selected, max(paths.count - 1, 0))
-        if let previous { select(path: previous) }
-        patch()
+        if let path = previous ?? wanted { select(path: path) }
+        wanted = nil
+        scroll = 0
+        let message = error
+        queuePatch()
+        if paths.isEmpty { error = message }
     }
 
     /// Selects a listed file, or adds an existing file that is not changed as a clean entry and selects it.
@@ -242,8 +362,6 @@ public struct DiffScreen: Equatable, Sendable {
         } else {
             return
         }
-        scroll = 0
-        patch()
     }
 
     private func isFile(_ path: String) -> Bool {
@@ -253,26 +371,12 @@ public struct DiffScreen: Equatable, Sendable {
 
     /// Moves the selection by one file, and clamps it to the list. Each move starts the new file at the top.
     private mutating func moveSelection(by delta: Int) {
-        if !paths.isEmpty {
-            selected = min(max(selected + delta, 0), paths.count - 1)
-        }
+        guard !paths.isEmpty else { return }
+        let next = min(max(selected + delta, 0), paths.count - 1)
         scroll = 0
-        patch()
-    }
-
-    /// Reads the patch of the selected file. The scroll stays within the patch, and a read failure becomes the error.
-    private mutating func patch() {
-        lines = []
-        guard paths.indices.contains(selected) else { return }
-        error = nil
-        do {
-            lines = try GitReview.patch(
-                root: root, path: paths[selected], previousPath: previousPaths[selected],
-                untracked: statuses[selected] == "??", hasBase: !base.isEmpty, full: full)
-        } catch {
-            self.error = error.message
-        }
-        scroll = min(scroll, lastLine)
+        guard next != selected else { return }
+        selected = next
+        queuePatch()
     }
 
     /// Moves the scroll to the first row the patch draws, as the Rust view does while it draws. Only a patch on screen moves it.
@@ -402,8 +506,12 @@ public struct DiffScreen: Equatable, Sendable {
     ) {
         if let error {
             canvas.write(error, row: top, column: x, style: .plain, maxWidth: width)
+        } else if paths.isEmpty && isReadingList {
+            canvas.write(" Reading changes…", row: top, column: x, style: .muted, maxWidth: width)
         } else if paths.isEmpty {
             canvas.write(" Working tree clean — no changes to review.", row: top, column: x, style: .muted, maxWidth: width)
+        } else if lines.isEmpty && isReadingPatch {
+            canvas.write(" Reading diff…", row: top, column: x, style: .muted, maxWidth: width)
         } else if lines.isEmpty {
             canvas.write(" No content changes for this file.", row: top, column: x, style: .muted, maxWidth: width)
         } else {
@@ -454,6 +562,7 @@ public struct DiffScreen: Equatable, Sendable {
             let name = SessionsDialog.truncateMiddle(row.name, max(width - ScreenText.columns(of: prefix), 0))
             canvas.write(prefix + name, row: 2 + offset, column: 0, style: style, maxWidth: width)
         }
+        guard snapshot != nil || !paths.isEmpty || !isReadingList else { return }
         canvas.write(" \(paths.count) files", row: countRow, column: 0, style: .muted, maxWidth: width)
         let added = " +\(addedTotal)"
         canvas.write(added, row: countRow + 1, column: 0, style: ScreenLine.Style(.success), maxWidth: width)
@@ -549,10 +658,10 @@ public struct DiffScreen: Equatable, Sendable {
         var rows: [(text: String, style: ScreenLine.Style)] = [
             (SessionsDialog.truncateMiddle(title, innerWidth), .bold),
             ("", .plain),
-            ("\(statusText)  +\(additions)  -\(deletions)", .plain),
+            (lines.isEmpty && (isReadingPatch || isReadingList) ? "" : "\(statusText)  +\(additions)  -\(deletions)", .plain),
             ("", .plain),
             ("", .plain),
-            ("\(paths.isEmpty ? 0 : selected + 1) / \(paths.count)", .plain),
+            (paths.isEmpty && isReadingList ? "" : "\(paths.isEmpty ? 0 : selected + 1) / \(paths.count)", .plain),
             ("", .plain),
             (base, .muted),
             ("", .plain),

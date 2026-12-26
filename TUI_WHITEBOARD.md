@@ -232,3 +232,9 @@ its file, hunk and scroll; the tab cycle returns to it unchanged. A file deleted
 the summary row says "Deleted: no file to open in Files" until the next key. The inspector's keys are one per row, so they fit
 its 14 columns at 100. Below 60 columns the inspector is not drawn and so does not show these keys. Paths the process reports
 are composed before they are drawn, so a Korean folder name shows as syllables in the footer, the Files rail and the location line.
+
+Git is never read on the key loop. A tab, a file step, `f` and `r` queue a `DiffLoad`; the loop runs it on a background queue
+and hands the result back to the tab, which drops it if a later key asked for something else. While there is nothing to show,
+the patch area says "Reading changes…" or "Reading diff…"; rows of another file are never left under the new name. `f` and
+`r` keep the rows of the same file up and the summary row says "Refreshing…". Enter opens Files with the diff's own snapshot.
+`/files` still reads git on the key loop.
