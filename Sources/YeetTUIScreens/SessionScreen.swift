@@ -1146,42 +1146,52 @@ public struct SessionScreen: Equatable, Sendable {
     ) -> (rows: [Row], raw: Int?) {
         let railWidth = min(width, 2)
         let inner = max(0, width - railWidth)
-        var lines: [String] = []
+        var lines: [[ScreenLine]] = []
+        func plain(_ text: String) { lines.append([ScreenLine(text)]) }
         func indented(_ text: String) {
-            lines += prefixedWrap(text, width: max(1, inner - 1)).map { " " + $0 }
+            prefixedWrap(text, width: max(1, inner - 1)).forEach { plain(" " + $0) }
         }
         func section(_ detail: ToolDetail) {
             indented("\(detail.title):")
             if detail.monospaced {
                 for line in detail.content.split(separator: "\n", omittingEmptySubsequences: false) {
-                    lines += Self.hardWrap(Self.sourceText(String(line)), width: max(1, inner - 1)).map { " " + $0 }
+                    for row in Self.hardWrap(Self.sourceText(String(line)), width: max(1, inner - 1)) {
+                        let text = " " + row
+                        lines.append([ScreenLine(text, diffRole(text).map { .init($0) } ?? .plain)])
+                    }
                 }
             } else {
                 indented(detail.content)
             }
         }
-        if let duration = entry.duration {
+        // A read and a generic tool name the duration first. A command says it after its output, and an edit and a search
+        // have no use for it.
+        let bodyRow = entry.rich.contains { if case .lines = $0 { true } else if case .command = $0 { true } else { false } }
+        if let duration = entry.duration, !bodyRow {
             indented("Duration: \(duration)")
         }
         var rawLine: Int?
         if entry.rich.isEmpty {
             entry.details.forEach(section)
         } else {
-            lines += richLines(entry.rich, inner: inner)
+            // The title row holds the whole command unless it had to be cut.
+            let titleCut = !workRow(title: "\(entry.icon ?? toolIcon) \(entry.text)", status: entry.status,
+                                    expandable: true, expanded: true, width: width).contains(entry.text)
+            lines += richLines(entry.rich, inner: inner, showCommand: titleCut)
             if !entry.details.isEmpty {
                 // The disclosure row keeps its chevron at the column the rail leaves, as the Rust work row does.
+                if !lines.isEmpty { plain("") }
                 rawLine = lines.count
-                lines.append(" \(rawExpanded ? expandedChevron : chevron) Raw input and output")
+                plain(" \(rawExpanded ? expandedChevron : chevron) Raw input and output")
                 if rawExpanded {
                     entry.details.forEach(section)
                 }
             }
         }
         let rail = ScreenText.fit("│ ", railWidth)
-        let rows = lines.enumerated().map { index, line -> Row in
-            if rawSelected && index == rawLine { return Row.text(rail + line, .selected) }
-            if let role = diffRole(line) { return Row.styled([ScreenLine(rail), ScreenLine(line, .init(role))]) }
-            return Row.text(rail + line)
+        let rows = lines.enumerated().map { index, spans -> Row in
+            if rawSelected && index == rawLine { return Row.text(rail + spans.map(\.text).joined(), .selected) }
+            return Row.styled([ScreenLine(rail)] + spans.filter { !$0.text.isEmpty })
         }
         return ([Row.text("")] + rows + [Row.text("")], rawLine.map { $0 + 1 })
     }
@@ -1247,27 +1257,83 @@ public struct SessionScreen: Equatable, Sendable {
         return live ? .animated(spans) : .styled(spans)
     }
 
-    /// The rich blocks of a tool row, as the Rust `rich_lines` draws them. A block follows the one before it after a blank row,
-    /// except a notice, which follows directly.
-    private static func richLines(_ blocks: [RichDetail], inner: Int) -> [String] {
-        var lines: [String] = []
+    /// The rich blocks of a tool row. A block follows the one before it after a blank row, except a notice, which follows
+    /// directly.
+    private static func richLines(_ blocks: [RichDetail], inner: Int, showCommand: Bool) -> [[ScreenLine]] {
+        var lines: [[ScreenLine]] = []
         for block in blocks {
             var isNotice = false
             if case .notice = block { isNotice = true }
             if !lines.isEmpty, !isNotice {
-                lines.append("")
+                lines.append([])
             }
             switch block {
             case .source(let files):
-                lines += sourceLines(files, inner: inner)
+                lines += sourceLines(files, inner: inner).map { [ScreenLine($0)] }
             case .notice(let message, let isError):
-                lines.append(" " + (isError ? "Error:" : "Note:"))
+                let style = isError ? ScreenLine.Style(.error) : .plain
+                lines.append([ScreenLine(" " + (isError ? "Error:" : "Note:"), style)])
                 for line in message.split(separator: "\n", omittingEmptySubsequences: false) {
-                    lines += ScreenText.wrap(sourceText(String(line)), width: max(1, inner - 1)).map { " " + $0 }
+                    lines += ScreenText.wrap(sourceText(String(line)), width: max(1, inner - 1))
+                        .map { [ScreenLine(" " + $0, style)] }
+                }
+            case .lines(let body):
+                lines += body.flatMap { bodyRows($0, inner: inner) }
+            case .command(let command, let body):
+                if showCommand, !command.isEmpty {
+                    let commands = command.split(separator: "\n", omittingEmptySubsequences: false)
+                    for (index, line) in commands.enumerated() {
+                        lines += bodyRows(BodyLine(String(line), lead: index == 0 ? "$ " : "  ", leadRole: .muted), inner: inner)
+                    }
+                }
+                // A command that prints a patch, such as `git diff`, reads in its colours.
+                let patch = body.contains { $0.text.hasPrefix("diff --git ") || $0.text.hasPrefix("@@ -") }
+                lines += body.flatMap { line -> [[ScreenLine]] in
+                    guard patch, line.role == .plain, let role = diffRole(" " + line.text) else {
+                        return bodyRows(line, inner: inner)
+                    }
+                    let shown: BodyRole = role == .diffAdd ? .added : role == .diffDel ? .removed : .location
+                    return bodyRows(BodyLine(line.text, shown), inner: inner)
                 }
             }
         }
         return lines
+    }
+
+    private static func bodyStyle(_ role: BodyRole) -> ScreenLine.Style {
+        switch role {
+        case .plain: return .plain
+        case .muted: return .muted
+        case .heading: return .bold
+        case .location: return .init(.accent)
+        case .added: return .init(.diffAdd)
+        case .removed: return .init(.diffDel)
+        case .error: return .init(.error)
+        }
+    }
+
+    /// One body line wrapped to the rail's room, behind its one-column indent.
+    private static func bodyRows(_ line: BodyLine, inner: Int) -> [[ScreenLine]] {
+        let room = max(1, inner - 1)
+        let lead = sourceText(line.lead), text = sourceText(line.text)
+        let style = bodyStyle(line.role), leadStyle = bodyStyle(line.leadRole)
+        let leadWidth = ScreenText.columns(of: lead)
+        if leadWidth + ScreenText.columns(of: text) <= room {
+            return [[ScreenLine(" " + lead, leadStyle), ScreenLine(text, style)]]
+        }
+        // Code keeps its spacing when it wraps, so it breaks by cells, and prose without a lead breaks at words.
+        func wrapped(_ width: Int) -> [String] {
+            lead.isEmpty && line.role != .added && line.role != .removed
+                ? wrapLine(text, width: width) : hardWrap(text, width: width)
+        }
+        if leadWidth <= room / 2 {
+            let hang = String(repeating: " ", count: leadWidth)
+            return wrapped(max(1, room - leadWidth)).enumerated().map { index, row in
+                [ScreenLine(" " + (index == 0 ? lead : hang), leadStyle), ScreenLine(row, style)]
+            }
+        }
+        return hardWrap(lead.trimmingCharacters(in: .whitespaces), width: room).map { [ScreenLine(" " + $0, leadStyle)] }
+            + wrapped(max(1, room - 4)).map { [ScreenLine("     " + $0, style)] }
     }
 
     /// The source of a read, as the Rust `source_lines` draws it: each file's path and range, its error, its numbered lines

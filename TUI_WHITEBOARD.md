@@ -68,6 +68,12 @@ sections (Input, Output/Result, Error, etc.) and duration when available.
 Grouped calls retain individual statuses in their expanded child rows.
 No new screens or native frontend layouts are introduced.
 
+An opened row shows what happened, and the JSON stays behind "Raw input and
+output": an edit draws a numbered diff per file, a search `path:line  text`, a
+command its output and then `exit N · duration` (`$ command` only when the row
+title cut it). The diff comes from a screen-only record the edit tool reports
+(`EditRecord`, saved as the call's `rawResult`), so the model never pays for it.
+
 Shell output shown in the existing tool disclosure interprets carriage returns
 as a move to the beginning of the row rather than deleting the remaining text.
 This static preview is not a terminal emulator or an interactive shell UI; ANSI

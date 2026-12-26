@@ -246,6 +246,38 @@ import Testing
         #expect(edit == "src/a.py")
     }
 
+    /// An opened edit, search or command row draws what happened, not the JSON that carried it.
+    @Test func openedToolRowsDrawDiffsMatchesAndOutput() {
+        func entry(_ name: String, _ arguments: String, _ result: String, record: String? = nil) -> TranscriptEntry {
+            var call = [JSONMember("name", .string(name)), JSONMember("arguments", .string(arguments)),
+                        JSONMember("result", .string(result)), JSONMember("status", .string("completed"))]
+            if let record { call.append(JSONMember("rawResult", .string(record))) }
+            return TranscriptEntry.toolEntry(.object(call))
+        }
+        let edit = entry(
+            "apply_file_edits", #"{"changes":[{"path":"a.py"}]}"#, #"{"ok":true}"#,
+            record: #"{"files":[{"path":"a.py","operation":"edit","added":1,"removed":1,"diff":{"hunks":[{"oldStart":9,"oldEnd":10,"newStart":9,"newEnd":10,"lines":[" def f():","-    return 1","+    return 2"]}]}}]}"#)
+        #expect(edit.rich == [.lines([
+            BodyLine("a.py  +1  −1", .heading),
+            BodyLine("def f():", lead: " 9   ", leadRole: .muted),
+            BodyLine("    return 1", .removed, lead: "10 - "),
+            BodyLine("    return 2", .added, lead: "10 + "),
+        ])])
+
+        let search = entry("search_workspace", #"{"query":"f("}"#,
+                           #"{"matches":[{"path":"a.py","line":9,"text":"  def f():"}],"truncated":false}"#)
+        #expect(search.rich == [.lines([BodyLine("def f():", lead: "a.py:9  ", leadRole: .location)])])
+
+        let command = entry("run_shell", #"{"command":"make"}"#,
+                            #"{"command":"make","stdout":"built\n","stderr":"","exitCode":2,"cwd":"/tmp/w","jobId":"j1"}"#)
+        guard case .command(let ran, let lines)? = command.rich.first else {
+            Issue.record("the command has no body")
+            return
+        }
+        #expect(ran == "make")
+        #expect(lines.map(\.text) == ["built", "exit 2"])
+    }
+
     /// Assistant text that tool calls follow heads their narration group, as the Rust projection orders it.
     @Test func assistantTextBeforeToolCallsHeadsANarrationGroup() throws {
         let json = #"""

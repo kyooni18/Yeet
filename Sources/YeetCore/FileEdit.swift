@@ -319,7 +319,7 @@ extension BuiltinTools {
                 changes = arr
             }
             // Phase 1: compute every result in memory.
-            struct Pending { var target: URL? = nil; var text: String? = nil; var remove: URL? = nil; var info: [String: Any] }
+            struct Pending { var target: URL? = nil; var text: String? = nil; var remove: URL? = nil; var info: [String: Any]; var old: [String] = []; var new: [String] = [] }
             var pending: [Pending] = [], touched = Set<String>()
             for ch in changes {
                 guard let reqPath = ch["path"]?.string else { throw FileKit.Err("Each change needs its own path: changes:[{path:\"FILE\",edits:[...]}]") }
@@ -334,7 +334,7 @@ extension BuiltinTools {
                 if op == "create" {
                     if FileManager.default.fileExists(atPath: url.path) { throw FileKit.Err("\(rel) already exists; edit it with edits or delete it first.") }
                     let text = ch["fileOp"]?["text"]?.string ?? ""
-                    pending.append(.init(target: url, text: text, info: ["path": rel, "operation": "create", "snapshot": FileKit.snapshot(FileKit.normalize(Data(text.utf8))), "lines": FileKit.lines(text).count])); continue
+                    pending.append(.init(target: url, text: text, info: ["path": rel, "operation": "create", "snapshot": FileKit.snapshot(FileKit.normalize(Data(text.utf8))), "lines": FileKit.lines(text).count], new: FileKit.lines(FileKit.normalize(Data(text.utf8))))); continue
                 }
                 guard FileManager.default.fileExists(atPath: url.path) else {
                     throw FileKit.Err("\(rel) does not exist. Relative paths resolve from the workspace root; to make a new file use fileOp:{kind:\"create\",text:\"...\"}.")
@@ -344,7 +344,11 @@ extension BuiltinTools {
                     throw FileKit.Err("\(rel) is a directory (or the workspace root); delete and move only apply to regular files.")
                 }
                 if FileKit.isLink(url) && (op == "delete" || op == "move") { throw FileKit.Err("\(rel) is a symbolic link; delete and move only apply to regular files.") }
-                if op == "delete" { pending.append(.init(remove: url, info: ["path": rel, "operation": "delete"])); continue }
+                if op == "delete" {
+                    let data = (try? Data(contentsOf: url)) ?? Data()
+                    let old = data.count <= 2_097_152 && !data.contains(0) ? FileKit.lines(FileKit.normalize(data)) : []
+                    pending.append(.init(remove: url, info: ["path": rel, "operation": "delete"], old: old)); continue
+                }
                 var dest = url
                 if op == "move" {
                     guard let d = ch["fileOp"]?["destination"]?.string else { throw FileKit.Err("move requires fileOp.destination") }
@@ -417,7 +421,7 @@ extension BuiltinTools {
                 if crlf { out = out.replacingOccurrences(of: "\n", with: "\r\n") }
                 pending.append(.init(target: dest, text: out, remove: dest == url ? nil : url,
                                      info: ["path": rel, "operation": op == "move" ? "move" : "edit", "destination": FileKit.rel(ws, dest), "snapshot": FileKit.snapshot(normalized),
-                                            "lines": result.count, "matchModes": modes]))
+                                            "lines": result.count, "matchModes": modes], old: ls, new: result))
             }
             // Phase 2: write everything.
             try ToolInstructions.current?.require(pending.flatMap {
@@ -432,6 +436,7 @@ extension BuiltinTools {
                 } else if let r = p.remove { try FileManager.default.removeItem(at: r) }
                 files.append(p.info)
             }
+            EditRecord.report(pending.map { EditRecord.file($0.info, old: $0.old, new: $0.new) })
             return FileKit.j(["files": files, "applied": files.count])
         }
     }

@@ -365,6 +365,8 @@ public actor SessionRunner {
                                        failure: &logFailure)
                     case .toolProgress(let progress):
                         onUpdate(.toolProgress(progress))
+                    case .toolRecord(let callID, let record):
+                        toolCalls[callID]?.record = record
                     case .toolResult(let result):
                         if !result.isError { goal?.recordProgress() }
                         if let last = running.last, last.role == .tool { running[running.count - 1].parts.append(.toolResult(result)) }
@@ -515,6 +517,7 @@ public actor SessionRunner {
         let arguments: String
         let entryID = UUID().uuidString.lowercased()
         let started = ContinuousClock.now
+        var record: String?
 
         func entry(status: String, output: String? = nil) -> JSONValue {
             var fields = [JSONMember("id", .string(entryID)), JSONMember("index", .integer(0)),
@@ -528,6 +531,7 @@ public actor SessionRunner {
             if let output, !output.isEmpty {
                 fields.append(JSONMember(status == "failed" ? "error" : "result", .string(output)))
             }
+            if let record { fields.append(JSONMember("rawResult", .string(record))) }
             return SessionRunner.entry("toolCall", id: entryID, [JSONMember("toolCall", .object(fields))])
         }
     }

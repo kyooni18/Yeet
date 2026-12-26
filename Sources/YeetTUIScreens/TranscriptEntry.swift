@@ -48,6 +48,10 @@ public struct SourceFile: Equatable, Sendable {
 public enum RichDetail: Equatable, Sendable {
     case source([SourceFile])
     case notice(String, isError: Bool)
+    /// An edit's diff or a search's matches.
+    case lines([BodyLine])
+    /// A command and what it printed. The command is drawn only when the row's title could not hold it.
+    case command(String, [BodyLine])
 }
 
 /// One conversation entry as the session view reads it: who spoke or what ran, and the text to show. Reasoning and activity
@@ -310,7 +314,10 @@ public struct TranscriptEntry: Equatable, Sendable {
             for entry in entries {
                 guard let path = trimmed(entry["destination"]) ?? trimmed(entry["path"]) else { continue }
                 var file = EditedFile(path: path, added: nil, removed: nil)
-                if case .array(let hunks)? = entry["diff"]?["hunks"] {
+                if case .integer(let added)? = entry["added"], case .integer(let removed)? = entry["removed"] {
+                    file.added = Int(added)
+                    file.removed = Int(removed)
+                } else if case .array(let hunks)? = entry["diff"]?["hunks"] {
                     var added = 0
                     var removed = 0
                     for hunk in hunks {
@@ -346,13 +353,13 @@ public struct TranscriptEntry: Equatable, Sendable {
     }
 
     /// The trimmed text of a value, or nil when it is not text or is empty.
-    private static func trimmed(_ value: JSONValue?) -> String? {
+    static func trimmed(_ value: JSONValue?) -> String? {
         guard let text = string(value)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return text
     }
 
     /// The first of `keys` that holds text in the arguments, trimmed and not empty.
-    private static func argument(_ arguments: JSONValue?, _ keys: [String]) -> String? {
+    static func argument(_ arguments: JSONValue?, _ keys: [String]) -> String? {
         for key in keys {
             if let text = string(arguments?[key])?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
                 return text
@@ -361,26 +368,38 @@ public struct TranscriptEntry: Equatable, Sendable {
         return nil
     }
 
-    private static func bareToolName(_ name: String?) -> String {
+    static func bareToolName(_ name: String?) -> String {
         (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
     }
 
-    /// The tools the Rust view projects as rich rows that this port still draws as generic sections: a shell call and an edit.
-    /// A read's rich body is `toolBody`'s source.
-    private static let richTools: Set<String> = ["run_shell", "shell_job", "apply_file_edits"]
-
-    /// The rich body and the detail sections of a tool call, as the Rust `project` splits them. A read's rich body is its
-    /// source, and its sections are the raw input, output, and result. Any other tool has no rich body here.
+    /// The rich body and the detail sections of a tool call. A read shows its source, an edit its diff, a search its matches
+    /// and a command its output, each with the input and output behind the raw disclosure. Any other tool has no rich body
+    /// and lists its sections.
     static func toolBody(name: String?, rawArguments: String?, arguments: JSONValue?, result: String?, rawResult: String?,
-                         error: String?) -> (rich: [RichDetail], details: [ToolDetail]) {
+                         error: String?, duration: String? = nil) -> (rich: [RichDetail], details: [ToolDetail]) {
         let bare = bareToolName(name)
-        guard bare == "read_file" || bare == "read_files" else {
-            return ([], toolDetails(name: name, rawArguments: rawArguments, arguments: arguments, result: result,
-                                    rawResult: rawResult, error: error))
+        var rich: [RichDetail] = []
+        switch bare {
+        case "read_file", "read_files":
+            rich = readSource(arguments: arguments, result: result, rawResult: rawResult)
+            if !rich.isEmpty, let message = trimmedText(error) {
+                rich.append(.notice(message, isError: true))
+            }
+        case "apply_file_edits":
+            let lines = editBody(arguments: arguments, result: result, rawResult: rawResult, error: error)
+            if !lines.isEmpty { rich = [.lines(lines)] }
+        case "search_workspace":
+            if let lines = searchBody(result: result, error: error) { rich = [.lines(lines)] }
+        case "run_shell", "shell_job":
+            if let body = commandBody(arguments: arguments, result: result, error: error, duration: duration) {
+                rich = [.command(body.command, body.lines)]
+            }
+        default:
+            break
         }
-        var rich = readSource(arguments: arguments, result: result, rawResult: rawResult)
-        if !rich.isEmpty, let message = trimmedText(error) {
-            rich.append(.notice(message, isError: true))
+        let isRead = bare == "read_file" || bare == "read_files"
+        if rich.isEmpty, !isRead {
+            return ([], toolDetails(rawArguments: rawArguments, result: result, rawResult: rawResult, error: error))
         }
         return (rich, rawSections(rawArguments: rawArguments, arguments: arguments, result: result, rawResult: rawResult))
     }
@@ -527,7 +546,7 @@ public struct TranscriptEntry: Equatable, Sendable {
         }
     }
 
-    private static func flag(_ value: JSONValue?) -> Bool {
+    static func flag(_ value: JSONValue?) -> Bool {
         if case .bool(true)? = value { return true }
         return false
     }
@@ -538,14 +557,9 @@ public struct TranscriptEntry: Equatable, Sendable {
         return text
     }
 
-    /// The sections a tool call shows when its row is expanded, as the Rust view builds them. A rich tool lists its command,
-    /// files, or output; any other tool lists its input, its output, and its error as readable sections.
-    static func toolDetails(name: String?, rawArguments: String?, arguments: JSONValue?, result: String?, rawResult: String?,
-                            error: String?) -> [ToolDetail] {
-        let bare = bareToolName(name)
-        if richTools.contains(bare) {
-            return richDetails(bare, rawArguments: rawArguments, arguments: arguments, result: result, error: error)
-        }
+    /// The sections a tool call without a rich body shows when its row is expanded, as the Rust view builds them: its
+    /// input, its output, and its error as readable sections.
+    static func toolDetails(rawArguments: String?, result: String?, rawResult: String?, error: String?) -> [ToolDetail] {
         var sections = readableSections("Input", rawArguments ?? "")
         // The Rust view shows the structured result when it parses as JSON, and the compact text otherwise.
         let output = rawResult.flatMap { isJSON($0) ? $0 : nil } ?? result
@@ -554,65 +568,6 @@ public struct TranscriptEntry: Equatable, Sendable {
         }
         if let error {
             sections.append(ToolDetail(title: "Error", content: error, isError: true))
-        }
-        return sections
-    }
-
-    /// The sections of a rich tool, as the Rust `details` builds them: the command, working directory, and output of a shell
-    /// call, the changed files of an edit, or the paths of a read. Then the input, the output, and the error, when no
-    /// section above already holds them.
-    private static func richDetails(_ bare: String, rawArguments: String?, arguments: JSONValue?, result: String?,
-                                    error: String?) -> [ToolDetail] {
-        let raw = (rawArguments ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let input = arguments.map { String(decoding: $0.prettyData(), as: UTF8.self) } ?? raw
-        var sections: [ToolDetail] = []
-        switch bare {
-        case "run_shell":
-            let output = toolArguments(result)
-            if let command = argument(output, ["command"]) ?? argument(arguments, ["command", "executable"]) {
-                sections.append(ToolDetail(title: "Command", content: command, monospaced: true))
-            }
-            if let cwd = argument(output, ["workingDirectory"]) ?? argument(arguments, ["workingDirectory", "working_directory", "cwd"]) {
-                sections.append(ToolDetail(title: "Working directory", content: cwd, monospaced: true))
-            }
-            if case .integer(let code)? = output?["exitCode"] {
-                sections.append(ToolDetail(title: "Exit code", content: String(code), isError: code != 0))
-            }
-            for (key, title) in [("stdout", "Standard output"), ("stderr", "Standard error")] {
-                if let text = string(output?[key]), !text.isEmpty {
-                    sections.append(ToolDetail(title: title, content: text, monospaced: true, isError: key == "stderr"))
-                }
-            }
-            if let job = argument(output, ["jobId"]) {
-                sections.append(ToolDetail(title: "Shell job", content: job, monospaced: true))
-            }
-            if let hint = argument(output, ["hint"]) {
-                sections.append(ToolDetail(title: "Next step", content: hint))
-            }
-        case "apply_file_edits":
-            let files = editedFiles(arguments: arguments, result: result)
-            if !files.isEmpty {
-                let lines = files.map { file in delta(file).map { "\(file.path)  \($0)" } ?? file.path }
-                sections.append(ToolDetail(title: "Changed files", content: lines.joined(separator: "\n"), monospaced: true))
-            }
-        default:
-            if !raw.isEmpty {
-                sections.append(ToolDetail(title: "Input", content: input, monospaced: true))
-            }
-            if let output = trimmedText(result) {
-                sections.append(ToolDetail(title: "Result", content: output, monospaced: bare == "shell_job"))
-            }
-        }
-        if !raw.isEmpty, raw != "{}", !sections.contains(where: { $0.title == "Input" }) {
-            sections.append(ToolDetail(title: "Input", content: input, monospaced: true))
-        }
-        // Shell JSON already has dedicated fields above; don't repeat it (and its output) as escaped text.
-        let structuredShell = bare == "run_shell" && toolArguments(result) != nil && !sections.isEmpty
-        if let output = trimmedText(result), !structuredShell, !sections.contains(where: { trimmedText($0.content) == output }) {
-            sections.append(ToolDetail(title: "Output", content: output, monospaced: true))
-        }
-        if let error = trimmedText(error) {
-            sections.append(ToolDetail(title: "Error", content: error, monospaced: bare == "run_shell", isError: true))
         }
         return sections
     }
@@ -777,10 +732,14 @@ public struct TranscriptEntry: Equatable, Sendable {
         let arguments = toolArguments(rawArguments)
         let title = toolTitle(name: name, label: string(call["label"]))
         let result = string(call["result"])
-        let summary = toolSummary(name: name, arguments: arguments, result: result, detail: string(call["detail"]))
+        let rawResult = string(call["rawResult"])
+        let summary = toolSummary(name: name, arguments: arguments,
+                                  result: bareToolName(name) == "apply_file_edits" ? rawResult ?? result : result,
+                                  detail: string(call["detail"]))
+        let duration = toolDuration(call["durationMs"])
         let body = toolBody(
             name: name, rawArguments: rawArguments, arguments: arguments, result: result,
-            rawResult: string(call["rawResult"]), error: string(call["error"]))
+            rawResult: rawResult, error: string(call["error"]), duration: duration)
         return TranscriptEntry(
             .tool, summary.map { "\(title) · \($0)" } ?? title,
             status: toolOutcome(name: name, status: toolStatus(string(call["status"])), arguments: arguments,
@@ -788,7 +747,7 @@ public struct TranscriptEntry: Equatable, Sendable {
             icon: toolIcon(name: name),
             id: string(call["id"]).map { "tool:\($0)" },
             rich: body.rich, details: body.details,
-            duration: toolDuration(call["durationMs"]),
+            duration: duration,
             callID: string(call["callID"]) ?? string(call["id"]))
     }
 

@@ -68,6 +68,8 @@ public actor Harness {
         case toolResult(ToolResult)
         /// What a running call shows meanwhile. It comes between its `.toolCall` and its `.toolResult`.
         case toolProgress(ToolProgress)
+        /// What a call did, kept for the screen and not sent to the model. It comes before the call's `.toolResult`.
+        case toolRecord(callID: String, record: String)
         case turn(Int, ChatResponse)
         case compacted(beforeTokens: Int, afterTokens: Int)
         /// The streamed text of a reply was not kept; the run reissues the turn or fails.
@@ -800,7 +802,9 @@ public actor Harness {
                         let result = await ToolProgress.$sink.withValue({ started, lines in
                             out.yield(.toolProgress(ToolProgress(callID: c.id, started: started, lines: lines)))
                         }) {
-                            await ToolInstructions.$current.withValue(instructions) { await box.run(c) }
+                            await EditRecord.$sink.withValue({ out.yield(.toolRecord(callID: c.id, record: $0)) }) {
+                                await ToolInstructions.$current.withValue(instructions) { await box.run(c) }
+                            }
                         }
                         return (i, result, instructions.discovered)
                     }

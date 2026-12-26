@@ -25,6 +25,14 @@ final class Env: @unchecked Sendable {
     }
 }
 
+/// Collects what a sendable sink is handed.
+private final class Records: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+    func add(_ value: String) { lock.withLock { values.append(value) } }
+    var all: [String] { lock.withLock { values } }
+}
+
 @Suite(.serialized) struct ToolsTests {
     @Test func viewImageAttachesImagesOnly() async throws {
         let e = try Env()
@@ -81,6 +89,23 @@ final class Env: @unchecked Sendable {
         #expect(!edit.isError)
         let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
         #expect(text.contains("BETA") && !text.replacingOccurrences(of: "\r\n", with: "").contains("\n"))
+    }
+
+    /// The screen's diff travels beside the result, so the model is not charged for it.
+    @Test func editsReportADiffOutsideTheResult() async throws {
+        let e = try Env()
+        try "a\nb\nc\nd\ne\nf\ng\n".write(to: e.ws.root.appendingPathComponent("f.txt"), atomically: true, encoding: .utf8)
+        let records = Records()
+        let result = await EditRecord.$sink.withValue({ record in records.add(record) }) {
+            await e.call("apply_file_edits", ["changes": [["path": "f.txt", "edits": [["kind": "replaceText", "oldText": "e", "newText": "E"]]]]])
+        }
+        #expect(!result.isError && !result.text.contains("hunks"))
+        let record = try #require(records.all.first.flatMap { JSON(parsing: $0) })
+        let file = record["files"]?.array?.first
+        #expect(file?["added"]?.int == 1 && file?["removed"]?.int == 1)
+        let hunk = file?["diff"]?["hunks"]?.array?.first
+        #expect(hunk?["oldStart"]?.int == 2)
+        #expect(hunk?["lines"]?.array?.compactMap(\.string) == [" b", " c", " d", "-e", "+E", " f", " g"])
     }
 
     @Test func applyFileEdits() async throws {
