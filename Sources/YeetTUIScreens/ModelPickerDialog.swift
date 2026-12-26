@@ -105,7 +105,7 @@ public struct ModelPickerDialog: Equatable, Sendable {
         }
         SessionsDialog.drawFrame(
             into: &canvas, box: box, heading: " Model ",
-            hint: " ↑/↓ navigate · Enter choose · Esc close ")
+            hint: SessionsDialog.hint(["↑/↓ navigate", "Enter choose"], close: "Esc close", width: box.width - 3))
 
         let contentX = box.x + 2
         let contentWidth = box.width - 4
@@ -134,8 +134,13 @@ public struct ModelPickerDialog: Equatable, Sendable {
             row += 1
         }
 
+        let count = "\(visible.count)/\(items.count) models"
+        let status = notice ?? (isLoading
+            ? "Refreshing available models…"
+            : SessionsDialog.joined(
+                ["/model provider/model sets an ID directly"], essential: count, essentialFirst: true, width: contentWidth))
         canvas.write(
-            ScreenText.fit(notice ?? (isLoading ? "Refreshing available models…" : "\(visible.count)/\(items.count) models · /model provider/model sets an ID directly"), contentWidth), row: bottom - 1,
+            ScreenText.fit(status, contentWidth), row: bottom - 1,
             column: contentX, style: notice == nil ? .muted : .bold, maxWidth: contentWidth)
     }
 }

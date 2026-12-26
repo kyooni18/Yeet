@@ -311,18 +311,27 @@ public struct SettingsDialog: Equatable, Sendable {
         for row in top...bottom {
             canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
-        SessionsDialog.drawFrame(
-            into: &canvas, box: box, heading: " Settings · Runtime controls ",
-            hint: " ↑/↓ navigate · Enter/Space change/open · r refresh · Esc close ")
-
         // The content sits inside the border and one column of padding on each side. The status line is the row above the
         // bottom border, and the list fills the rows above it.
         let contentX = box.x + 2
         let contentWidth = box.width - 4
         let contentRight = contentX + contentWidth
         let listTop = top + 1
-        let listBottom = bottom - 2
+        // The status rows sit above the bottom border. Two rows are kept whenever some control's detail is wider than the
+        // content, so the list does not change height as the highlight moves; a longer detail wraps onto the second row.
+        let all = controls
+        let longestDetail = all.map { ScreenText.columns(of: $0.detail) }.max() ?? 0
+        let statusRows = longestDetail > contentWidth ? 2 : 1
+        let listBottom = bottom - 1 - statusRows
         let listHeight = listBottom - listTop + 1
+
+        // The highlighted control's place among all controls, in the heading, so a scrolled list still says where it is.
+        let focused = all.first { $0.id == selectedID }
+        let place = "\((all.firstIndex { $0.id == selectedID } ?? 0) + 1)/\(all.count)"
+        SessionsDialog.drawFrame(
+            into: &canvas, box: box, heading: " Settings · Runtime controls · \(place) ",
+            hint: SessionsDialog.hint(
+                ["↑/↓ navigate", "Enter change/open", "r refresh"], close: "Esc close", width: box.width - 3))
 
         let rows = rowsForDrawing()
         let selectedRow = rows.firstIndex { $0.selected } ?? 0
@@ -337,8 +346,16 @@ public struct SettingsDialog: Equatable, Sendable {
             if entry.selected {
                 canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
             }
+            // The detail follows the value only when the whole sentence fits; the highlighted one is on the status line.
+            var pieces = entry.pieces
+            if let detail = entry.detail {
+                let used = pieces.reduce(0) { $0 + ScreenText.columns(of: $1.text) }
+                if used + ScreenText.columns(of: detail.text) <= contentWidth {
+                    pieces.append(detail)
+                }
+            }
             var column = contentX
-            for piece in entry.pieces {
+            for piece in pieces {
                 column = Self.put(
                     piece.text, row: row, column: column, style: entry.selected ? .selected : piece.style,
                     limit: contentRight, into: &canvas)
@@ -346,15 +363,19 @@ public struct SettingsDialog: Equatable, Sendable {
             row += 1
         }
 
-        let status = notice ?? "Runtime controls"
-        canvas.write(
-            ScreenText.fit(status, contentWidth), row: bottom - 1, column: contentX,
-            style: notice == nil ? .muted : .bold, maxWidth: contentWidth)
+        // The status line is the notice, or the highlighted control's full detail.
+        let status = ScreenText.wrap(notice ?? focused?.detail ?? "", width: contentWidth)
+        for position in 0..<statusRows where position < status.count {
+            canvas.write(
+                status[position], row: bottom - statusRows + position, column: contentX,
+                style: notice == nil ? .muted : .bold, maxWidth: contentWidth)
+        }
     }
 
-    /// One drawn row: its pieces, and whether the highlight is on it.
+    /// One drawn row: its pieces, its detail (drawn only when it fits), and whether the highlight is on it.
     private struct Row {
         let pieces: [Piece]
+        let detail: Piece?
         let selected: Bool
     }
 
@@ -368,7 +389,7 @@ public struct SettingsDialog: Equatable, Sendable {
     private func rowsForDrawing() -> [Row] {
         var rows: [Row] = []
         for section in sections {
-            rows.append(Row(pieces: [Piece(text: section.label, style: Style.muted)], selected: false))
+            rows.append(Row(pieces: [Piece(text: section.label, style: Style.muted)], detail: nil, selected: false))
             for control in section.controls {
                 let selected = control.id == selectedID
                 let shownValue = editor?.id == control.id ? (editor?.text ?? "") + "▏" : control.value
@@ -381,8 +402,8 @@ public struct SettingsDialog: Equatable, Sendable {
                         Piece(text: selected ? "▸ " : "  ", style: .plain),
                         Piece(text: label, style: labelStyle),
                         Piece(text: shownValue, style: valueStyle),
-                        Piece(text: " · " + control.detail, style: Style.muted),
                     ],
+                    detail: Piece(text: " · " + control.detail, style: Style.muted),
                     selected: selected))
             }
         }

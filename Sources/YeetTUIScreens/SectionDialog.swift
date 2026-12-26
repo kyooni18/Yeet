@@ -107,43 +107,88 @@ public struct SectionDialog: Equatable, Sendable {
         for row in top...bottom {
             canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
-        let hint = refreshable
-            ? " ↑/↓ scroll · r refresh · Esc close · updated \(Self.clock(updatedAt)) "
-            : " ↑/↓ scroll · Esc close "
-        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " \(title) ", hint: hint)
 
         let contentX = box.x + 2
         let contentWidth = box.width - 4
         // The label column takes what its longest label needs, up to 34 columns, so a few long command usages do not push
-        // every description to the right half of the window.
+        // every description to the right half of the window. Labels and values wrap inside their columns.
         let labelWidth = min(
             sections.flatMap(\.rows).map { ScreenText.columns(of: $0.label) }.max() ?? 0,
             34, max(contentWidth / 2, 8))
+        let valueX = contentX + 1 + labelWidth + 2
+        let valueWidth = max(contentX + contentWidth - valueX, 1)
+
         let lines = bodyLines
+        let first = min(offset, lines.count)
         var row = top + 2
-        for line in lines[min(offset, lines.count)...] where row < bottom {
-            switch line {
-            case .blank:
-                break
-            case .heading(let title):
-                canvas.write(
-                    ScreenText.fit(title.uppercased(), contentWidth), row: row, column: contentX,
-                    style: .init(.accent, bold: true), maxWidth: contentWidth)
-            case .row(let item) where item.label.isEmpty:
-                canvas.write(
-                    ScreenText.fit(item.value, contentWidth - 1), row: row, column: contentX + 1,
-                    style: Self.style(item.tone), maxWidth: contentWidth - 1)
-            case .row(let item):
-                let label = ScreenText.fit(item.label, labelWidth)
-                canvas.write(label, row: row, column: contentX + 1, style: .muted, maxWidth: labelWidth)
-                let valueX = contentX + 1 + labelWidth + 2
-                let valueWidth = max(contentX + contentWidth - valueX, 0)
-                canvas.write(
-                    ScreenText.fit(item.value, valueWidth), row: row, column: valueX,
-                    style: Self.style(item.tone), maxWidth: valueWidth)
+        var index = first
+        while index < lines.count, row < bottom {
+            let physical = Self.physicalRows(
+                lines[index], contentX: contentX, contentWidth: contentWidth, labelWidth: labelWidth,
+                valueX: valueX, valueWidth: valueWidth)
+            // A line that does not fit below the rows above waits for the next scroll, unless it is the first line shown.
+            if row + physical.count > bottom, index > first { break }
+            for (position, cells) in physical.enumerated() where row + position < bottom {
+                for cell in cells {
+                    canvas.write(cell.text, row: row + position, column: cell.column, style: cell.style, maxWidth: cell.width)
+                }
             }
-            row += 1
+            row += physical.count
+            index += 1
         }
+
+        // The heading says where the window is when the body is longer than the box.
+        let heading = index < lines.count || first > 0
+            ? " \(title) · \(first + 1)–\(index) of \(lines.count) "
+            : " \(title) "
+        let hint = SessionsDialog.hint(
+            refreshable ? ["↑/↓ scroll", "r refresh", "updated \(Self.clock(updatedAt))"] : ["↑/↓ scroll"],
+            close: "Esc close", width: box.width - 3)
+        SessionsDialog.drawFrame(into: &canvas, box: box, heading: heading, hint: hint)
+    }
+
+    /// One piece of text in a physical row, placed in its column.
+    private struct Cell {
+        let text: String
+        let column: Int
+        let width: Int
+        let style: ScreenLine.Style
+    }
+
+    /// The physical rows of one line, each as the cells drawn on it. A line with no label is one full-width text line, and a
+    /// label or value wider than its column wraps onto the rows below.
+    private static func physicalRows(
+        _ line: Line, contentX: Int, contentWidth: Int, labelWidth: Int, valueX: Int, valueWidth: Int
+    ) -> [[Cell]] {
+        switch line {
+        case .blank:
+            return [[]]
+        case .heading(let title):
+            return [[Cell(text: ScreenText.fit(title.uppercased(), contentWidth), column: contentX, width: contentWidth,
+                          style: .init(.accent, bold: true))]]
+        case .row(let item) where item.label.isEmpty:
+            return rowsOf(item.value, width: contentWidth - 1).map {
+                [Cell(text: $0, column: contentX + 1, width: contentWidth - 1, style: style(item.tone))]
+            }
+        case .row(let item):
+            let labels = rowsOf(item.label, width: labelWidth)
+            let values = rowsOf(item.value, width: valueWidth)
+            return (0..<max(labels.count, values.count)).map { position in
+                var cells: [Cell] = []
+                if position < labels.count {
+                    cells.append(Cell(text: labels[position], column: contentX + 1, width: labelWidth, style: .muted))
+                }
+                if position < values.count {
+                    cells.append(Cell(text: values[position], column: valueX, width: valueWidth, style: style(item.tone)))
+                }
+                return cells
+            }
+        }
+    }
+
+    /// `text` as one row when it fits, so its spacing stays as written (`Alt+B  Alt+F` keeps both gaps); otherwise wrapped.
+    private static func rowsOf(_ text: String, width: Int) -> [String] {
+        ScreenText.columns(of: text) <= width ? [text] : ScreenText.wrap(text, width: width)
     }
 
     static func style(_ tone: Tone) -> ScreenLine.Style {

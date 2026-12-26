@@ -138,12 +138,12 @@ public struct SessionsDialog: Equatable, Sendable {
         if searching {
             hint = " Ctrl+U clear · Enter/Esc finish "
         } else if index >= shown.count {
-            hint = " Enter new · / search · q close "
+            hint = SessionsDialog.hint(["Enter new", "/ search"], close: "q close", width: box.width - 3)
         } else {
-            hint = " Enter open · / search · j/k move · e manage · n new · q close "
+            hint = SessionsDialog.hint(
+                ["Enter open", "/ search", "j/k move", "e manage", "n new"], close: "q close", width: box.width - 3)
         }
-        Self.drawFrame(
-            into: &canvas, box: box, heading: " Sessions ", hint: ScreenText.fit(hint, box.width - 2))
+        Self.drawFrame(into: &canvas, box: box, heading: " Sessions ", hint: hint)
 
         let contentX = box.x + 2
         let contentWidth = box.width - 4
@@ -256,6 +256,28 @@ public struct SessionsDialog: Equatable, Sendable {
     }
 
     /// The rounded frame: the heading on the top edge and, when given, the key hints on the bottom edge.
+    /// The text of a frame hint for a box `width` columns wide: `optional` parts in priority order, joined with " · ", with
+    /// as many kept as fit, then `close`, which is always kept and shown last. A hint never cuts the close key short of
+    /// its own text, so `q close` or `Esc close` stays on screen at 60 columns.
+    static func hint(_ optional: [String], close: String, width: Int) -> String {
+        " " + joined(optional, essential: close, width: width - 2) + " "
+    }
+
+    /// `optional` parts in order, dropped from the end until the line fits `width`, then `essential` (placed last, or first
+    /// when `essentialFirst`). The essential part is never dropped.
+    static func joined(_ optional: [String], essential: String, essentialFirst: Bool = false, width: Int) -> String {
+        var kept: [String] = []
+        var used = ScreenText.columns(of: essential)
+        for part in optional {
+            let next = used + 3 + ScreenText.columns(of: part)
+            guard next <= width else { break }
+            kept.append(part)
+            used = next
+        }
+        let parts = essentialFirst ? [essential] + kept : kept + [essential]
+        return parts.joined(separator: " · ")
+    }
+
     static func drawFrame(into canvas: inout ScreenCanvas, box: Box, heading headingText: String, hint hintText: String) {
         let top = box.y
         let bottom = box.y + box.height - 1

@@ -45,4 +45,14 @@ import YeetCore
         _ = dialog.handle(.clearLine)
         #expect(dialog.filtered.map(\.id) == ["a"])
     }
+
+    /// At 60 columns the footer drops optional hints from the end, and `q close` is still shown.
+    @Test func footerKeepsTheCloseKeyAtSixtyColumns() {
+        let dialog = SessionsDialog(items: [item("a", "First"), item("b", "Second")], currentSessionID: nil)
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        dialog.draw(into: &canvas, now: Date())
+        let text = (0..<canvas.height).map { canvas.text(row: $0) }.joined(separator: "\n")
+        #expect(text.contains("Enter open"))
+        #expect(text.contains("q close"))
+    }
 }

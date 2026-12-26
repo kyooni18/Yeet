@@ -14,4 +14,16 @@ import Testing
         #expect(dialog.offset == 1)
         #expect(dialog.handle(.escape) == .close)
     }
+
+    /// At 60 columns a long description wraps onto the rows below instead of being cut, and the close key stays in the hint.
+    @Test func longDescriptionsWrapAtSixtyColumnsAndCloseStaysInTheHint() {
+        let dialog = SectionDialog(title: "Keys", sections: [
+            SectionDialog.Section("General", [SectionDialog.Row("Ctrl+D", "detach while a reply runs, else quit")]),
+        ])
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        dialog.draw(into: &canvas)
+        let text = (0..<canvas.height).map { canvas.text(row: $0) }.joined(separator: "\n")
+        #expect(text.contains("else quit"))
+        #expect(text.contains("Esc close"))
+    }
 }

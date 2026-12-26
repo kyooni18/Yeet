@@ -231,6 +231,15 @@ so a code block or table behind a dialog showed through as grey blocks. The Perm
 wraps each description under its name and grows to its content, so all three presets fit a 60x20 window. Dialog titles and
 hints are cut to the frame with an ellipsis, never drawn over its right edge.
 
+Footers drop hints, not the close key: `SessionsDialog.hint` keeps the optional hints in priority order and drops them from
+the end until the rest fits, so `q close` or `Esc close` is always shown (Sessions, Model, Help, Settings). A list dialog
+(Help, Settings, Model) says where it is: Help puts `1–7 of 71` in its heading when its body scrolls, Settings puts `3/12`
+(the highlighted control among all controls) there, and Model's status row keeps its count first. Help labels and
+descriptions wrap onto the rows below their column, and a label keeps its spacing (`Alt+B  Alt+F`) when it fits. Settings
+shows a control's description inline only when the whole sentence fits the row; the highlighted control's description is on
+the status row in full, wrapped onto a second status row when any description is wider than the box, so the list keeps the
+same height as the highlight moves.
+
 # TUI diff review
 
 The rail is a fifth of a 100-column or wider screen (22 to 34 columns) and at least 14 columns from 60 columns. Names are cut

@@ -44,4 +44,17 @@ import YeetCore
         select("openai_flex", in: &ready)
         #expect(ready.handle(.enter) == .apply(.openAIFlex(false)))
     }
+
+    /// At 60 columns the highlighted control's detail is wider than its row, so it wraps on the status rows and is not cut.
+    @Test func highlightedDetailWrapsOnTheStatusRowsAtSixtyColumns() {
+        var dialog = SettingsDialog(snapshot: snapshot(model: "fake/m", keyAvailable: false))
+        select("context_length", in: &dialog)
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        dialog.draw(into: &canvas)
+        let rows = (0..<canvas.height).map { canvas.text(row: $0) }
+        let first = rows.firstIndex { $0.contains("Current-model override") }
+        #expect(first != nil)
+        #expect(first.map { rows[$0 + 1].contains("default") } == true)
+        #expect(rows.contains { $0.contains("…") } == false)
+    }
 }
