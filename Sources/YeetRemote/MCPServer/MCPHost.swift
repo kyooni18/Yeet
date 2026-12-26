@@ -40,7 +40,7 @@ extension YeetHost {
         #if canImport(Darwin)
         setvbuf(stdout, nil, _IOLBF, 0)
         #endif
-        let tools = MCPTools(defaultWorkspace: workspace, restrictWorkspace: options.restrictWorkspace)
+        let tools = try MCPTools(defaultWorkspace: workspace, restrictWorkspace: options.restrictWorkspace)
         let access: @Sendable () -> MCPConsentPage.Access = { Self.access(tools) }
         let server = MCPHTTPServer(service: MCPService(tools: tools), store: store,
                                    oauth: MCPOAuth(store: store, publicOrigin: options.origin, port: options.port, access: access))
@@ -64,14 +64,12 @@ extension YeetHost {
         }
     }
 
-    /// What a client gets, told as it is: the policy confines tools only when the server also stays in one workspace.
+    /// What a client gets, told as it is. Commands are confined only by a sandboxed policy, and only when no other workspace can be named.
     static func access(_ tools: MCPTools) -> MCPConsentPage.Access {
-        let place = tools.defaultWorkspace.path
-        let policy = try? SandboxPolicyStore(workspaceRoot: tools.defaultWorkspace).load()
-        let confined = tools.restrictWorkspace && policy?.mode == .sandboxed
-        var reaches = [(title: "Read and change files", detail: confined ? "Only in \(place)" : "Anywhere your account can, starting in \(place)")]
+        let place = (tools.defaultWorkspace.path as NSString).abbreviatingWithTildeInPath
+        var reaches = [(title: "Read and change files", detail: tools.restrictWorkspace ? "Only in \(place)" : "Anywhere your account can, starting in \(place)")]
         if tools.names.contains("run_shell") {
-            reaches.append((title: "Run commands", detail: confined ? "Within the sandbox policy of that folder" : "As you, without a sandbox"))
+            reaches.append((title: "Run commands", detail: tools.isConfined ? "Within the sandbox policy of that folder" : "As you, without a sandbox"))
         }
         reaches.append((title: "Use the web", detail: "Search and read pages from this computer"))
         return .init(reaches: reaches)

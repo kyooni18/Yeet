@@ -166,7 +166,7 @@ final class MCPOAuth: @unchecked Sendable {
         guard let name else { return nil }
         let scalars = name.unicodeScalars.filter { ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }
         let clean = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
-        return clean.isEmpty ? nil : String(clean.prefix(60))
+        return clean.isEmpty ? nil : clean.count > 60 ? clean.prefix(59) + "…" : clean
     }
 
     // MARK: Authorization

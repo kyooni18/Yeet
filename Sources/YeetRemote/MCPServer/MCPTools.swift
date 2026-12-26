@@ -8,6 +8,9 @@ final class MCPTools: @unchecked Sendable {
     let defaultWorkspace: URL
     /// Only the default workspace itself: a subfolder without its own `.yeet/sandbox.json` would run unsandboxed.
     let restrictWorkspace: Bool
+    /// The policy as it was at the start when one workspace is all clients get. They can edit files there, the saved policy
+    /// included, and must not be able to free themselves that way.
+    private let fixedPolicy: SandboxPolicy?
     let definitions: [JSONValue]
     let names: Set<String>
 
@@ -15,12 +18,16 @@ final class MCPTools: @unchecked Sendable {
     private var runtimes: [String: Runtime] = [:]
     private let lock = NSLock()
 
-    init(defaultWorkspace: URL, restrictWorkspace: Bool) {
+    init(defaultWorkspace: URL, restrictWorkspace: Bool) throws {
+        fixedPolicy = restrictWorkspace ? try SandboxPolicyStore(workspaceRoot: defaultWorkspace).load() : nil
         self.defaultWorkspace = defaultWorkspace
         self.restrictWorkspace = restrictWorkspace
         definitions = Self.makeDefinitions(restrictWorkspace: restrictWorkspace)
         names = Set(definitions.compactMap { $0["name"]?.stringValue })
     }
+
+    /// Whether commands run under a sandbox policy the clients cannot change or step around.
+    var isConfined: Bool { fixedPolicy?.mode == .sandboxed }
 
     /// Ends every shell job the clients started.
     func shutdown() {
@@ -68,7 +75,7 @@ final class MCPTools: @unchecked Sendable {
         guard output.isError else { return Self.compactOutput(executionName, output.text) }
         let text = output.text.hasPrefix("Error: ") ? String(output.text.dropFirst(7)) : output.text
         if text.contains("User denied") || text.contains("denied") && text.contains("approval") {
-            throw MCPError("This needs an approval, and the MCP server has no one to ask. Allow it in the workspace's sandbox policy (autoApprove or unlimited) and retry. Original error: \(text)")
+            throw MCPError("This needs an approval, and the MCP server has no one to ask. Allow it in the workspace's sandbox policy (autoApprove or unlimited)\(restrictWorkspace ? ", restart the server" : "") and retry. Original error: \(text)")
         }
         throw MCPError(text)
     }
@@ -79,7 +86,10 @@ final class MCPTools: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if let existing = runtimes[workspace.path] { return existing }
         var ws = Workspace(root: workspace)
-        ws.permissions = PermissionBroker()
+        ws.fixedPolicy = fixedPolicy
+        // Without a broker, paths outside the workspace are refused. With one, an auto-approving or unlimited policy lets the
+        // file tools leave it, which `--restrict-workspace` rules out.
+        ws.permissions = restrictWorkspace ? nil : PermissionBroker()
         let jobs = ShellJobs(workspace: ws)
         let settings = try? ProjectSettingsStore(workspaceRoot: workspace).load()
         let searxng = settings?.web.searxngURL.flatMap { URL(string: $0) }.map { SearXNGSearch(baseURL: $0) }

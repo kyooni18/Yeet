@@ -58,7 +58,9 @@ public struct Workspace: Sendable {
 
     /// The saved sandbox policy, read on every shell call so an edit to `.yeet/sandbox.json` applies to the next command.
     /// A malformed file throws, so the call fails closed.
-    func shellPolicy() throws -> SandboxPolicy { try SandboxPolicyStore(workspaceRoot: root).load() }
+    func shellPolicy() throws -> SandboxPolicy { try fixedPolicy ?? SandboxPolicyStore(workspaceRoot: root).load() }
+    /// Used instead of the saved policy, so whoever calls the tools cannot loosen it by editing that file.
+    public var fixedPolicy: SandboxPolicy?
 
     /// `realpath(3)` (Foundation's `resolvingSymlinksInPath` maps `/private/var` back to `/var`, which Seatbelt rejects).
     static func canonical(_ url: URL) -> URL {

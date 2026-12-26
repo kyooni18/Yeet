@@ -26,6 +26,12 @@ struct BackgroundService: Sendable {
             return
         }
         stop(pid)
+        // It ends its shell jobs first; saying "stopped" before that would make an immediate restart fail.
+        let deadline = Date().addingTimeInterval(5)
+        while runningPID(config) == pid {
+            guard Date() < deadline else { return print("\(name) (pid \(pid)) was told to stop but is still running.") }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
         try? FileManager.default.removeItem(at: pidFile(config))
         print("Stopped \(name) (pid \(pid)).")
     }
