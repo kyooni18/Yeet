@@ -54,6 +54,5 @@ ENV HOME=/home/node \
 
 USER node:node
 WORKDIR /workspace
-EXPOSE 7332
 
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "yeet"]

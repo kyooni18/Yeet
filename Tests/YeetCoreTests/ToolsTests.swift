@@ -7,14 +7,12 @@ final class Env: @unchecked Sendable {
     let ws: Workspace, jobs: ShellJobs, tools: [String: Tool]
     /// `sandbox` defaults to the platform's real sandbox. Without Seatbelt, shell tests opt out explicitly so they still run.
     /// `policy` is saved as `.yeet/sandbox.json`; nil leaves the file missing, which loads as `unlimited`.
-    init(approve: Bool = false, sandbox: Bool = Platform.hasSeatbelt, policy: SandboxPolicy? = .balanced,
-         guardGitConfig: Bool = false) throws {
+    init(approve: Bool = false, sandbox: Bool = Platform.hasSeatbelt, policy: SandboxPolicy? = .balanced) throws {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("yc-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: d.appendingPathComponent(".git"), withIntermediateDirectories: true)
         if let policy { try SandboxPolicyStore(workspaceRoot: d).save(policy) }
         var w = Workspace(root: d)
         w.sandboxShell = sandbox
-        w.guardGitConfig = guardGitConfig
         if approve { w.approveRestricted = { _, _ in true } }
         ws = w; jobs = ShellJobs(workspace: w)
         tools = Dictionary(uniqueKeysWithValues: BuiltinTools.all(w, jobs: jobs).map { ($0.name, $0) })
@@ -133,12 +131,11 @@ final class Env: @unchecked Sendable {
     }
 
     /// With automatic approval nobody reads the command, so one that smuggles in a policy change must not end the sandbox.
-    /// A guarded workspace also keeps out what git would run outside it, and commits must still work there.
-    @Test(.enabled(if: Platform.hasSeatbelt), arguments: [false, true])
-    func autoApprovedCommandsCannotLeaveTheSandbox(guarded: Bool) async throws {
+    /// Commits must still work.
+    @Test(.enabled(if: Platform.hasSeatbelt)) func autoApprovedCommandsCannotLeaveTheSandbox() async throws {
         var policy = SandboxPolicy.balanced
         policy.autoApprove = true
-        let e = try Env(policy: policy, guardGitConfig: guarded)
+        let e = try Env(policy: policy)
         let saved = e.ws.root.appendingPathComponent(".yeet/sandbox.json")
         let before = try Data(contentsOf: saved)
         try FileManager.default.removeItem(at: e.ws.root.appendingPathComponent(".git"))
@@ -154,10 +151,6 @@ final class Env: @unchecked Sendable {
         }
         _ = await e.sh("git add a.txt; mv .yeet old; rm -rf .yeet")
         #expect(try Data(contentsOf: saved) == before)
-
-        let hook = await e.sh("git add a.txt; echo true > .git/hooks/pre-commit")
-        let config = await e.sh("git config core.fsmonitor ./x")
-        #expect((hook["exitCode"]?.int == 0) == !guarded && (config["exitCode"]?.int == 0) == !guarded, "\(hook) \(config)")
     }
 
     #if !os(Windows)

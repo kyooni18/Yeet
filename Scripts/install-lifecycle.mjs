@@ -43,21 +43,18 @@ export function restartPlan(rows) {
   const services = [];
   let interactive = false;
   const terminals = [];
-  let stdio = false;
   for (const p of rows) {
     if (!names.has(basename(p.executable))) continue;
     const args = p.argv.slice(1);
     if (args[0] === '__background-daemon') services.push({ args, cwd: args[1] });
     else if (args[0] === 'remote' || args[0] === '--remote') services.push({ args, cwd: p.cwd });
-    else if (args[0] === 'mcpserver' && ['__daemon', 'run', 'start'].includes(args[1])) {
-      services.push({ args: ['mcpserver', 'start', ...args.slice(2)], cwd: p.cwd });
-    } else if (args[0] === 'mcpserver' && ['stdio', 'serve'].includes(args[1])) stdio = true;
+    // Older versions had this command. The new binary does not, so it cannot be started again.
+    else if (args[0] === 'mcpserver') continue;
     else if (p.tty && p.tty !== '?') {
       interactive = true; terminals.push({ args, cwd: p.cwd });
     }
   }
-  if (!services.some(p => p.args[0] === 'mcpserver')) services.push({ args: ['mcpserver', 'start'] });
-  return { services, interactive, terminals, stdio };
+  return { services, interactive, terminals };
 }
 
 function inventory() {
@@ -228,25 +225,19 @@ async function restart(stateFile, binary) {
   for (const service of plan.supervisors ?? []) manage(service, 'start');
   for (const [i, service] of plan.services.entries()) {
     const workdir = service.cwd && existsSync(service.cwd) ? service.cwd : process.cwd();
-    if (service.args[0] === 'mcpserver') {
-      // Start is idempotent. A restored supervisor does not guarantee readiness.
-      execFileSync(binary, service.args, { cwd: workdir, env, stdio: 'inherit', timeout: 20000 });
-    } else {
-      const alreadyRunning = inventory().some(p => {
-        if (!names.has(basename(p.executable)) || p.uid !== process.getuid()) return false;
-        try { return JSON.stringify(argv(p.pid).slice(1)) === JSON.stringify(service.args); } catch { return false; }
-      });
-      if (alreadyRunning) continue;
-      const fd = openSync(join(logs, `service-${i}.log`), 'a', 0o600);
-      const child = spawn(binary, service.args, { cwd: workdir, env, detached: true, stdio: ['ignore', fd, fd] });
-      await new Promise((r, reject) => { child.once('spawn', r); child.once('error', reject); });
-      await sleep(500);
-      if (child.exitCode !== null && child.exitCode !== 0) throw new Error(`Service failed to restart; see ${logs}/service-${i}.log`);
-      child.unref(); closeSync(fd);
-    }
+    const alreadyRunning = inventory().some(p => {
+      if (!names.has(basename(p.executable)) || p.uid !== process.getuid()) return false;
+      try { return JSON.stringify(argv(p.pid).slice(1)) === JSON.stringify(service.args); } catch { return false; }
+    });
+    if (alreadyRunning) continue;
+    const fd = openSync(join(logs, `service-${i}.log`), 'a', 0o600);
+    const child = spawn(binary, service.args, { cwd: workdir, env, detached: true, stdio: ['ignore', fd, fd] });
+    await new Promise((r, reject) => { child.once('spawn', r); child.once('error', reject); });
+    await sleep(500);
+    if (child.exitCode !== null && child.exitCode !== 0) throw new Error(`Service failed to restart; see ${logs}/service-${i}.log`);
+    child.unref(); closeSync(fd);
   }
   console.log('Yeet services restarted with the replacement binary and runtime.');
-  if (plan.stdio) console.log('External MCP clients must reconnect their stdio transport to the replacement binary.');
   const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
   for (const [i, terminal] of (plan.terminals ?? []).entries()) {
     const command = `cd ${quote(terminal.cwd ?? process.cwd())} && exec ${quote(binary)} ${terminal.args.map(quote).join(' ')}`;

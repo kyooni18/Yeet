@@ -99,7 +99,7 @@ yeet install status
 
 The built-in `computer_use` tool uses [Open Computer Use](https://github.com/iFurySt/open-computer-use), installed by `yeet install computer-use`. This requires npm and installs the pinned upstream package in `<Yeet state>/computer-use`, independently of Codex. `YEET_CONFIG_DIR` controls the state directory; `YEET_NPM` overrides npm. No source checkout or separate MCP registration is required. Use `yeet install status` to check it and `yeet uninstall computer-use` to remove it. Restart active Yeet sessions after installing or removing the runtime. macOS requires 14+ with Accessibility and Screen Recording permissions; Linux and Windows need a logged-in graphical session.
 
-The [MCP server](#mcp-server) is part of the main Yeet binary and needs no install step. The Remote server and prebuilt compatibility WebUI are included in release binaries.
+The Remote server and prebuilt compatibility WebUI are included in release binaries.
 
 ## Use
 
@@ -208,40 +208,6 @@ Check status or stop the background Remote:
 yeet remote status
 yeet remote stop
 ```
-
-### MCP server
-
-`yeet mcpserver` lets other AI apps use Yeet's file, command and web tools over MCP (Streamable HTTP), at `http://127.0.0.1:7332/mcp` by default:
-
-```sh
-yeet mcpserver                 # in the foreground
-yeet mcpserver --background    # detached, like yeet remote --background
-yeet mcpserver status
-yeet mcpserver stop
-```
-
-The first start prints an access key, once. There are two ways to use it:
-
-- **Bearer token:** send `Authorization: Bearer KEY` with every request.
-- **OAuth:** give the client only the address. It registers itself and opens a page where you type the key to approve it. The client never sees the key.
-
-`--set-key` makes a new key, or takes yours (`--set-key KEY`; without a value nothing lands in your shell history), and signs out every connected client. It also works while the background server runs, which then uses the new key at once. `yeet mcpserver clients` lists clients connected with OAuth, and `yeet mcpserver revoke ID` (or `all`) disconnects them.
-
-For apps outside this computer, such as claude.ai, put an https tunnel or reverse proxy in front and pass its public address:
-
-```sh
-yeet mcpserver --background --origin https://yeet.example.com
-```
-
-ChatGPT works the same way: enter `https://yeet.example.com/mcp` as the server address in ChatGPT and choose OAuth. Pages on `chatgpt.com` and `openai.com` may also call the server from the browser; other sites are refused. Every request still needs a token.
-
-With `--origin`, OAuth works only through that public address, also for apps on this computer. The access key works at both addresses.
-
-`--bind HOST:PORT` changes the local address. Binding beyond loopback serves plain http to the network, so prefer the tunnel.
-
-A connected client acts as you. Its commands and edits follow the sandbox policy of the folder they run in (`yeet sandbox`), and without one nothing confines them. `--workspace PATH` sets the starting folder. `--restrict-workspace` keeps the file tools in that folder and fixes its policy when the server starts, but shell commands are confined only if that policy is `sandboxed`. Under `--restrict-workspace`, clients also cannot change the folder's git config or hooks.
-
-Shell commands are offered only where Yeet can sandbox them, which today means macOS. Elsewhere clients get the file and web tools.
 
 ## Maintenance
 

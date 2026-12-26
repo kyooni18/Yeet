@@ -77,8 +77,6 @@ public final class RemoteServer: @unchecked Sendable {
         var query: [String: String]
         var headers: HTTPHeaders
         var body: [UInt8]
-        /// Who sent it, as far as rate limits go. Only the MCP server fills it in.
-        var source = ""
     }
 
     struct Response {

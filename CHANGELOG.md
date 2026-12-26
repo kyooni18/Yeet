@@ -2,9 +2,7 @@
 
 ## [Unreleased]
 
-- Bring back `yeet mcpserver`, now in Swift and part of the main binary: an MCP server (Streamable HTTP, protocol 2026-07-28 and the earlier versions) for Yeet's file, command and web tools. It runs in the foreground or with `--background`, `status` and `stop` like `yeet remote`, and takes `--origin` for a public https address. Clients sign in with the access key as a bearer token or through OAuth 2.1, which `clients` and `revoke` manage. Browser pages on `chatgpt.com` and `openai.com` may call it; other sites are refused. `yeet remote stop` now also waits until the process has ended.
-
-- `yeet remote stop` and `status` no longer mistake another program for the server when its pid was reused, for example after a restart (macOS and Linux).
+- `yeet remote stop` and `status` no longer mistake another program for the server when its pid was reused, for example after a restart (macOS and Linux). `stop` now also waits until the process has ended.
 
 - Commands that run without asking can no longer write to `.yeet`, where they could have loosened their own sandbox policy. Sandboxed `git` on macOS no longer fails with "You have not agreed to the Xcode license agreements".
 

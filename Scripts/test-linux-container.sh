@@ -122,46 +122,4 @@ if [ "$NO_TTY_STATUS" -eq 0 ]; then
 fi
 printf '%s\n' "$NO_TTY_OUTPUT" | grep -F "Yeet TUI requires an interactive terminal" >/dev/null
 
-# Long-lived services must stay in the container foreground through the image's
-# actual tini -> yeet entrypoint. Wildcard binds require an explicit public URL.
-MCP_CONTAINER="yeet-mcp-smoke-$$"
-cleanup_mcp() {
-  "$DOCKER" rm -f "$MCP_CONTAINER" >/dev/null 2>&1 || true
-}
-trap cleanup_mcp EXIT INT TERM
-"$DOCKER" run -d --name "$MCP_CONTAINER" "$IMAGE" \
-  mcpserver run \
-  --bind 0.0.0.0 \
-  --port 7332 \
-  --public-url http://localhost:7332/mcp >/dev/null
-attempt=0
-while [ "$attempt" -lt 80 ]; do
-  if "$DOCKER" exec "$MCP_CONTAINER" node -e 'fetch("http://127.0.0.1:7332/health").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))' >/dev/null 2>&1; then
-    break
-  fi
-  running=$("$DOCKER" inspect -f '{{.State.Running}}' "$MCP_CONTAINER" 2>/dev/null || printf 'false')
-  if [ "$running" != "true" ]; then
-    "$DOCKER" logs "$MCP_CONTAINER" >&2 || true
-    exit 1
-  fi
-  attempt=$((attempt + 1))
-  sleep 0.1
-done
-if [ "$attempt" -ge 80 ]; then
-  "$DOCKER" logs "$MCP_CONTAINER" >&2 || true
-  exit 1
-fi
-"$DOCKER" stop -t 3 "$MCP_CONTAINER" >/dev/null
-MCP_STATE=$("$DOCKER" inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$MCP_CONTAINER")
-case "$MCP_STATE" in
-  "exited 0"|"exited 143") ;;
-  *)
-    "$DOCKER" logs "$MCP_CONTAINER" >&2 || true
-    echo "Unexpected MCP container stop state: $MCP_STATE" >&2
-    exit 1
-    ;;
-esac
-cleanup_mcp
-trap - EXIT INT TERM
-
 printf 'Yeet Linux container smoke passed: %s\n' "$IMAGE"

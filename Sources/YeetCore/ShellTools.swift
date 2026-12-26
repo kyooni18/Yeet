@@ -84,8 +84,7 @@ extension BuiltinTools {
             // and everything else stays protected. When only the policy approved it, nobody saw the command, so it must not
             // reach the policy itself: one line appended to a `git status` would otherwise switch the sandbox off.
             let metadata: MetadataAccess = direct != nil || op == nil ? .protected
-                : !(ws.enforceShellPolicy && policy.autoApprove) ? .open
-                : ws.guardGitConfig ? .gitData : .git
+                : ws.enforceShellPolicy && policy.autoApprove ? .git : .open
             // The policy's wall time caps every command; a requested timeout can only shorten it.
             let wall = Int(policy.limits.wallTimeSeconds)
             let requested = a["timeoutSeconds"]?.int ?? 0

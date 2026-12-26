@@ -44,9 +44,6 @@ public struct Workspace: Sendable {
     /// nil ⇒ restricted commands are refused. Set `enforceShellPolicy = false` to disable the classifier.
     public var approveRestricted: (@Sendable (_ command: String, _ operation: String) async -> Bool)?
     public var enforceShellPolicy = true
-    /// Keeps auto-approved commands out of git's hooks and config, which git itself would run outside the sandbox. For a
-    /// workspace whose commands come from someone the sandbox must hold, such as a remote client.
-    public var guardGitConfig = false
     /// Asks the user about paths outside the workspace and restricted commands when `approveRestricted` is nil. nil refuses them.
     public var permissions: PermissionBroker?
     /// `.allowlist` ⇒ approval for anything not recognised as read-only inspection (stricter than Yeet's denylist).
@@ -61,9 +58,7 @@ public struct Workspace: Sendable {
 
     /// The saved sandbox policy, read on every shell call so an edit to `.yeet/sandbox.json` applies to the next command.
     /// A malformed file throws, so the call fails closed.
-    func shellPolicy() throws -> SandboxPolicy { try fixedPolicy ?? SandboxPolicyStore(workspaceRoot: root).load() }
-    /// Used instead of the saved policy, so whoever calls the tools cannot loosen it by editing that file.
-    public var fixedPolicy: SandboxPolicy?
+    func shellPolicy() throws -> SandboxPolicy { try SandboxPolicyStore(workspaceRoot: root).load() }
 
     /// `realpath(3)` (Foundation's `resolvingSymlinksInPath` maps `/private/var` back to `/var`, which Seatbelt rejects).
     static func canonical(_ url: URL) -> URL {
@@ -131,9 +126,6 @@ public struct Workspace: Sendable {
 enum MetadataAccess {
     /// Neither.
     case protected
-    /// What commits, merges and fetches change in `.git` (objects, refs, the index), but nothing git runs or obeys: no
-    /// hooks, no config. `git` started outside the sandbox would execute those.
-    case gitData
     /// All of `.git`.
     case git
     /// Both: a person approved this command.
@@ -148,13 +140,6 @@ enum MetadataAccess {
         case .open: return []
         case .git: return [not("/\\.\(yeet)(/|$)")]
         case .protected: return [not("/\\.(\(git)|\(yeet))(/|$)")]
-        case .gitData:
-            // A list of what is safe, so that a spelling nobody thought of is refused.
-            let folders = "(objects|refs|logs|rr-cache|rebase-merge|rebase-apply|sequencer|lfs)(/.*)?"
-            let files = "(index|index\\.stash\\.[0-9]+|next-index-[0-9]+|sharedindex\\.[^/]+|HEAD|[A-Z]+_(HEAD|MSG|EDITMSG|MODE|RR|MERGE|AUTOSTASH)"
-                + "|BISECT_[A-Z_]+|packed-refs|packed-refs\\.new|shallow|gc\\.pid|gc\\.log)(\\.lock)?"
-            return [not("/\\.\(yeet)(/|$)"), not("/\\.\(git)/.*/\\.\(git)(/|$)"),
-                    "(require-any \(not("/\\.\(git)(/|$)")) (regex #\"/\\.git/(\(folders)|\(files))$\"))"]
         }
     }
 }

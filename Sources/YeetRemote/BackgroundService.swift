@@ -1,13 +1,12 @@
 import Foundation
 import YeetCore
 
-/// A server that `yeet <command> --background` runs detached: `yeet remote` or `yeet mcpserver`.
+/// A server that `yeet <command> --background` runs detached, such as `yeet remote`.
 struct BackgroundService: Sendable {
     let command: String
     let name: String
 
     static let remote = BackgroundService(command: "remote", name: "Yeet Remote")
-    static let mcpServer = BackgroundService(command: "mcpserver", name: "Yeet MCP server")
 
     func directory(_ config: URL) -> URL { config.appendingPathComponent(command) }
     func pidFile(_ config: URL) -> URL { directory(config).appendingPathComponent("\(command).pid") }

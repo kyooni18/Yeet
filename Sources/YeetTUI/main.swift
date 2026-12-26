@@ -23,12 +23,6 @@ if let command = CommandLine.arguments.dropFirst().first {
             #else
             FileHandle.standardError.write(Data("yeet: this build does not include Yeet Remote\n".utf8)); exit(2)
             #endif
-        case "mcpserver":
-            #if YEET_REMOTE
-            try await YeetHost.mcpServer(rest)
-            #else
-            FileHandle.standardError.write(Data("yeet: this build does not include the MCP server\n".utf8)); exit(2)
-            #endif
         case "gateway": try await YeetHost.stdio()
         case "kill": YeetKill.run(rest).forEach { print($0) }
         default:

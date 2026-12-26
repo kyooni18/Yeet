@@ -79,19 +79,19 @@ test('shutdown signals the selected processes and preserves unrelated processes'
   } finally { selected.kill(); unrelated.kill(); }
 });
 
-test('restart keeps exact arguments and paths, replaces MCP daemon mode with startup', () => {
+test('restart keeps exact arguments and paths, and skips the removed MCP server', () => {
   const plan = restartPlan([
     { executable: '/old/yeet', argv: ['yeet', '__background-daemon', '/work with spaces', 'scope'], tty: '?' },
     { executable: '/old/yeet', argv: ['yeet', 'remote', '--bind', '0.0.0.0:7331', '--origin', 'https://example.com'], tty: '?' },
     { executable: '/old/yeet', argv: ['yeet', 'mcpserver', '__daemon', '--port', '7442'], tty: '?' },
-    { executable: '/old/yeet', argv: ['yeet', 'mcpserver', 'stdio'], tty: '?' },
+    { executable: '/old/yeet', argv: ['yeet', 'mcpserver', 'stdio'], tty: 'ttys002' },
     { executable: '/old/yeet', argv: ['yeet'], tty: 'ttys001' },
   ]);
   assert.equal(plan.services[0].cwd, '/work with spaces');
   assert.deepEqual(plan.services[0].args.slice(1), ['/work with spaces', 'scope']);
-  assert.deepEqual(plan.services[2].args, ['mcpserver', 'start', '--port', '7442']);
+  assert.equal(plan.services.length, 2);
   assert.equal(plan.interactive, true);
-  assert.equal(plan.stdio, true);
+  assert.equal(plan.terminals.length, 1);
 });
 
 test('additional PATH installations receive the same binary and complete runtime', () => {
