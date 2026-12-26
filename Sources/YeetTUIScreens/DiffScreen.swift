@@ -22,9 +22,11 @@ public struct DiffScreen: Equatable, Sendable {
     public private(set) var addedTotal = 0
     public private(set) var removedTotal = 0
 
-    /// One row of the rail, a directory or a changed file. A blank row separates the top-level groups.
+    /// One row of the rail, a directory or a changed file. A blank row separates the top-level groups. The name is kept apart
+    /// from its icon and indent so that it alone can be cut to the rail's width.
     private struct RailRow {
-        let label: String
+        let prefix: String
+        let name: String
         /// The index of the changed file, or nil for a directory and a blank row.
         let index: Int?
     }
@@ -43,7 +45,8 @@ public struct DiffScreen: Equatable, Sendable {
 
     init(
         location: String, root: String, paths: [String] = [], statuses: [String] = [], previousPaths: [String?] = [],
-        selected: Int = 0, lines: [String] = [], error: String? = nil, branch: String = "", base: String = ""
+        selected: Int = 0, lines: [String] = [], error: String? = nil, branch: String = "", base: String = "",
+        addedTotal: Int = 0, removedTotal: Int = 0
     ) {
         self.location = location
         self.root = root
@@ -55,6 +58,8 @@ public struct DiffScreen: Equatable, Sendable {
         self.error = error
         self.branch = branch
         self.base = base
+        self.addedTotal = addedTotal
+        self.removedTotal = removedTotal
     }
 
     /// Opens the diff of the repository that holds the workspace, with the file at `path` (relative to the root) selected when
@@ -123,7 +128,7 @@ public struct DiffScreen: Equatable, Sendable {
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
 
         let body = height - 2
-        let railWidth = width >= 60 ? width / 6 : 0
+        let railWidth = width >= 60 ? min(max(width * 22 / 100, 14), 34) : 0
         let inspectorWidth = width >= 100 ? width * 17 / 100 : 0
         let mainX = railWidth
         let mainWidth = width - railWidth - inspectorWidth
@@ -410,27 +415,28 @@ public struct DiffScreen: Equatable, Sendable {
 
     // MARK: - Rail
 
+    /// The rail lists the files in its upper rows. Its last two body rows hold the file count and the totals of all changed
+    /// files, so they stay in one place whatever the list length, and the totals are never cut by the list.
     private func drawRail(into canvas: inout ScreenCanvas, width: Int, body: Int) {
         guard width > 0 else { return }
+        let countRow = max(body - 1, 2)
         let rows = railRows()
-        let available = max(body - 4, 0)
+        let available = max(countRow - 3, 0)
         let selectedRow = rows.firstIndex(where: { $0.index == selected }) ?? 0
         let start = max(selectedRow - max(available - 1, 0), 0)
-        var last = 2
         for (offset, row) in rows.dropFirst(start).prefix(available).enumerated() {
             let style: ScreenLine.Style = row.index == selected ? .selected : (row.index == nil ? .muted : .plain)
-            canvas.write(row.label, row: 2 + offset, column: 0, style: style, maxWidth: width)
-            last = 4 + offset
+            let prefix = row.prefix
+            let name = SessionsDialog.truncateMiddle(row.name, max(width - ScreenText.columns(of: prefix), 0))
+            canvas.write(prefix + name, row: 2 + offset, column: 0, style: style, maxWidth: width)
         }
-        let count = " \(paths.count) files  "
-        let countRow = min(last, body)
-        canvas.write(count, row: countRow, column: 0, style: .muted, maxWidth: width)
-        let added = "+\(addedTotal)  "
-        let countStart = min(ScreenText.columns(of: count), width)
-        canvas.write(added, row: countRow, column: countStart, style: ScreenLine.Style(.success), maxWidth: max(width - countStart, 0))
+        canvas.write(" \(paths.count) files", row: countRow, column: 0, style: .muted, maxWidth: width)
+        let added = " +\(addedTotal)"
+        canvas.write(added, row: countRow + 1, column: 0, style: ScreenLine.Style(.success), maxWidth: width)
+        let addedWidth = ScreenText.columns(of: added)
         canvas.write(
-            "-\(removedTotal)", row: countRow, column: min(countStart + ScreenText.columns(of: added), width),
-            style: ScreenLine.Style(.error), maxWidth: max(width - countStart - ScreenText.columns(of: added), 0))
+            " -\(removedTotal)", row: countRow + 1, column: min(addedWidth, width), style: ScreenLine.Style(.error),
+            maxWidth: max(width - addedWidth, 0))
     }
 
     /// The rail rows: a directory row for each folder that changes from the row above, a row for each file, and a blank row
@@ -446,15 +452,15 @@ public struct DiffScreen: Equatable, Sendable {
                 directory.append(folder)
                 let shared = previous.count >= directory.count && Array(previous.prefix(directory.count)) == directory
                 if !shared {
-                    if !rows.isEmpty && depth == 0 { rows.append(RailRow(label: "", index: nil)) }
-                    let label = " " + String(repeating: "  ", count: depth) + Self.expandedChevron
-                        + " " + Self.closedFolder + " " + folder
-                    rows.append(RailRow(label: label, index: nil))
+                    if !rows.isEmpty && depth == 0 { rows.append(RailRow(prefix: "", name: "", index: nil)) }
+                    let prefix = " " + String(repeating: "  ", count: depth) + Self.expandedChevron
+                        + " " + Self.closedFolder + " "
+                    rows.append(RailRow(prefix: prefix, name: folder, index: nil))
                 }
             }
             let name = parts.last ?? path
-            let label = " " + String(repeating: "  ", count: folders.count + 1) + Self.fileIcon(name) + " " + name
-            rows.append(RailRow(label: label, index: index))
+            let prefix = " " + String(repeating: "  ", count: folders.count + 1) + Self.fileIcon(name) + " "
+            rows.append(RailRow(prefix: prefix, name: name, index: index))
             previous = folders
         }
         return rows
@@ -484,11 +490,19 @@ public struct DiffScreen: Equatable, Sendable {
 
     // MARK: - Chrome
 
+    /// The file's name, and under it the full path from the repository root when the file is in a folder. A long name keeps its
+    /// start and its end, so the extension and the part that tells paired files apart both stay on screen.
     private func drawHeading(into canvas: inout ScreenCanvas, x: Int, width: Int, inset: Int) {
         let controls = width >= 44 ? 27 : 0
         let headingWidth = max(width - inset, 0)
         canvas.write(
-            title, row: 2, column: x + inset, style: .bold, maxWidth: max(headingWidth - controls, 0))
+            SessionsDialog.truncateMiddle(title, max(headingWidth - controls, 0)), row: 2, column: x + inset, style: .bold,
+            maxWidth: max(headingWidth - controls, 0))
+        if let path = selectedPath, path.contains("/") {
+            canvas.write(
+                SessionsDialog.truncateMiddle(path, headingWidth), row: 3, column: x + inset, style: .muted,
+                maxWidth: headingWidth)
+        }
         guard controls > 0 else { return }
         let start = x + width - controls - 1
         canvas.write(" full file ", row: 2, column: start, style: full ? .selected : .muted, maxWidth: 11)
@@ -509,7 +523,7 @@ public struct DiffScreen: Equatable, Sendable {
         }
         let statusText = status.trimmingCharacters(in: .whitespacesAndNewlines)
         var rows: [(text: String, style: ScreenLine.Style)] = [
-            (title, .bold),
+            (SessionsDialog.truncateMiddle(title, innerWidth), .bold),
             ("", .plain),
             ("\(statusText)  +\(additions)  -\(deletions)", .plain),
             ("", .plain),

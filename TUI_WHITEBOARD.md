@@ -217,3 +217,13 @@ its frame with `SessionsDialog.modalSurface`, an opaque background. A plain fill
 so a code block or table behind a dialog showed through as grey blocks. The Permissions dialog opens on the preset in force,
 wraps each description under its name and grows to its content, so all three presets fit a 60x20 window. Dialog titles and
 hints are cut to the frame with an ellipsis, never drawn over its right edge.
+
+# TUI diff review
+
+The rail is a fifth of a 100-column or wider screen (22 to 34 columns) and at least 14 columns from 60 columns. Names are cut
+in the middle, so a paired name such as `정산_합계_검증_discount.py` and `…_total.py` keeps both its start and its end. The
+rail's last two rows hold the file count and the totals of all changed files (`+N -M`), so they stay whole at every width.
+Below 60 columns there is no rail, and the totals are not on screen.
+
+Under the heading, the selected file's name is bold and, when the file sits in a folder, its full path from the repository
+root is muted on the next row. A changed line wider than the patch pane wraps onto the rows below it (see U15).
