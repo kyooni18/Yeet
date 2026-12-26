@@ -1612,8 +1612,13 @@ var repaintQueued = false
     }
     // The permission prompt takes every key while a tool waits on it.
     if let prompt = permissionPrompt {
-        if let key = modalKey(code), let decision = prompt.handle(key) {
-            harness.permissions.resolve(prompt.request.id, decision)
+        if let key = modalKey(code) {
+            if let decision = prompt.handle(key) {
+                harness.permissions.resolve(prompt.request.id, decision)
+            } else {
+                let (cols, rows) = terminal.size
+                permissionPrompt?.scroll(key, width: cols, height: rows)
+            }
         }
         _ = syncPrompts()
         return .keep

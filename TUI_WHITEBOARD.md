@@ -162,3 +162,12 @@ kitty, OSC 777 on urxvt/foot/VTE, OSC 9 elsewhere) followed by BEL.
 
 Themes: see `docs/THEME_ARCHITECTURE.md`. `NO_COLOR` draws attributes only,
 and `YEET_REDUCED_MOTION` holds the spinner still.
+
+# TUI approval prompt
+
+The user answers for the whole command or path, so the prompt never cuts it off.
+The box is as tall as its content, up to the window. The command wraps with its
+spacing and line breaks kept (`▍` starts a line, `┊` continues a wrapped one).
+When it does not fit, the reason stays put, the command scrolls (↑↓, j/k,
+PgUp/PgDn, Home/End, wheel) and a row says how many rows are above and below.
+The answer keys stay on the frame at every size.

@@ -77,7 +77,7 @@ extension BuiltinTools {
             if ws.enforceShellPolicy, let op, !unrestricted, !policy.autoApprove {
                 let approved: Bool
                 if let approve = ws.approveRestricted { approved = await approve(command, op) }
-                else { approved = await ws.permissions?.request(kind: "shell", target: command, operation: op, reason: "The model wants to run a command that needs approval (\(op)).") ?? false }
+                else { approved = await ws.permissions?.request(kind: "shell", target: command, operation: op, reason: "The model wants to run a command that needs approval.") ?? false }
                 guard approved else { throw err("Command requires approval (\(op)) and was not run.") }
             }
             // An approved classified command (such as `git commit`) keeps write access to `.git` and `.yeet`; direct execution
