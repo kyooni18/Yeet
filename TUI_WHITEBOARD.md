@@ -158,6 +158,15 @@ no row of its own, so the transcript keeps the space a separate chip row used.
 A long model name is cut before the ` (auto)` mode, and the hint's text keeps
 priority when the row is narrow.
 
+While a run writes the session, that same line under the composer says
+`Running` and names the keys that act on it (`Ctrl+C stop`, `Ctrl+D detach`,
+and the focus key), with the spinner in the column of the composer's `+`. A
+narrow row shortens them to `^C` and `^D` and then drops words from the end,
+keeping room for the model. A run in another process reads `Running elsewhere`
+and offers no stop or detach key, since this process has neither. The line is
+always there, so no row moves when a run starts or ends. The status row keeps
+the location and the clock.
+
 Keys are listed in one table, `KeyReference` in `YeetTUIScreens`; F1 and
 `/help` show it above the slash commands, so a changed binding is changed
 there too. Ctrl+P opens the command palette: one fuzzy search over the slash

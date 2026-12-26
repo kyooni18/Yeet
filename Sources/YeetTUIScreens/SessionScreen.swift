@@ -62,6 +62,8 @@ public struct SessionScreen: Equatable, Sendable {
     private var progress: [String: ToolProgress] = [:]
     /// Whether a run is writing this session now, in this process or another. The tab and the status row mark it while it does.
     public private(set) var isRunning = false
+    /// The run writing this session belongs to another process, so this one has no key that stops or detaches it.
+    public private(set) var runsElsewhere = false
     /// Goal mode is on for this session (or for the next new one), shown on the status row.
     public private(set) var isGoal = false
     /// The transcript row the view starts at while it is scrolled back, as the Rust view keeps it. Nil follows the newest line.
@@ -143,8 +145,9 @@ public struct SessionScreen: Equatable, Sendable {
         isGoal = goal
     }
 
-    public mutating func setRunning(_ running: Bool) {
+    public mutating func setRunning(_ running: Bool, elsewhere: Bool = false) {
         isRunning = running
+        runsElsewhere = running && elsewhere
     }
 
 
@@ -262,10 +265,8 @@ public struct SessionScreen: Equatable, Sendable {
             let composerTop = ComposerRow.drawComposer(
                 into: &canvas, bottom: composerBottom, origin: side, width: width - side, anchor: anchor,
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer)
-            let focusHint = focus == .composer ? "Composer · Esc transcript" : "Transcript · i/Tab to type"
-            canvas.write(focusHint, row: composerBottom + 1, column: input.textColumn, style: .muted, maxWidth: input.room)
-            Self.drawModel(model, into: &canvas, row: composerBottom + 1, after: input.textColumn + ScreenText.columns(of: focusHint),
-                           arrow: width - 5)
+            let hintEnd = drawHint(into: &canvas, row: composerBottom + 1, column: input.textColumn, arrow: width - 5, now: now)
+            Self.drawModel(model, into: &canvas, row: composerBottom + 1, after: hintEnd, arrow: width - 5)
             if focus == .composer {
                 if let label = composer.searchLabel {
                     canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
@@ -280,10 +281,43 @@ public struct SessionScreen: Equatable, Sendable {
                 Self.drawLinesBelow(into: &canvas, row: height - 1, width: width, remaining: view.maxTop - view.top)
             } else {
                 WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice,
-                                           running: isRunning, goal: isGoal)
+                                           goal: isGoal)
             }
         }
         return canvas
+    }
+
+    /// Draws the line under the composer and returns the column after its text. While idle it names the area that takes
+    /// keys. While a run writes the session it names the run and the keys that act on it, with the spinner in the column of
+    /// the composer's `+`. The longest wording that leaves the model its room wins, so a narrow row loses words before keys.
+    private func drawHint(into canvas: inout ScreenCanvas, row: Int, column: Int, arrow: Int, now: Date) -> Int {
+        let typing = focus == .composer
+        guard isRunning else {
+            let hint = typing ? "Composer · Esc transcript" : "Transcript · i/Tab to type"
+            canvas.write(hint, row: row, column: column, style: .muted, maxWidth: max(0, arrow + 1 - column))
+            return column + ScreenText.columns(of: hint)
+        }
+        let state = runsElsewhere ? "Running elsewhere" : "Running"
+        // What follows the state. In the transcript the way back to the draft outlasts detaching.
+        let tails: [String] = if runsElsewhere {
+            typing ? [" · Esc transcript", ""] : [" · i/Tab to type", ""]
+        } else if typing {
+            [" · Ctrl+C stop · Ctrl+D detach · Esc transcript", " · Ctrl+C stop · Ctrl+D detach", " · ^C stop · ^D detach",
+             " · ^C stop", ""]
+        } else {
+            [" · Ctrl+C stop · Ctrl+D detach · i/Tab to type", " · ^C stop · ^D detach · i/Tab to type",
+             " · ^C stop · i/Tab to type", " · i/Tab to type", ""]
+        }
+        let available = max(0, arrow + 1 - column)
+        let modelRoom = model.isEmpty ? 0 : min(14, ScreenText.columns(of: model + " (auto)")) + 2
+        let tail = tails.first { ScreenText.columns(of: state + $0) <= available - modelRoom } ?? ""
+        // A run in another process is not ticked here, so its mark stands still.
+        let mark = runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
+        canvas.write(mark, row: row, column: max(0, column - 3), style: ScreenLine.Style(.accent, bold: true))
+        canvas.write(state, row: row, column: column, style: ScreenLine.Style(.accent, bold: true), maxWidth: available)
+        let stateEnd = column + ScreenText.columns(of: state)
+        canvas.write(tail, row: row, column: stateEnd, style: .muted, maxWidth: max(0, arrow + 1 - stateEnd))
+        return stateEnd + ScreenText.columns(of: tail)
     }
 
     /// Whether the Rust responsive shape calls this terminal portrait: its corrected aspect (columns to twice the rows, times

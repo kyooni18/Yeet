@@ -26,21 +26,35 @@ import YeetCore
         #expect(rows.contains("Ctrl+D detaches instead"))
     }
 
-    /// A session with a run in flight is marked on its tab, and its status row says the run is going and which keys end it.
-    @Test func aRunningSessionIsMarkedOnItsTabAndInTheStatusRow() {
-        var screen = SessionScreen(sessionID: "a", title: "Refactor", model: "m", entries: [])
-        let idle = screen.canvas(width: 120, height: 30, location: "~/code")
-        #expect(!text(idle, row: 0).contains(WorkbenchChrome.runningMark))
-        #expect(!text(idle, row: 29).contains("Running"))
+    /// A session with a run in flight is marked on its tab, and the line under its composer says the run is going and which
+    /// keys end it. No row moves, and the status row keeps the location.
+    @Test func aRunningSessionSaysSoUnderItsComposer() {
+        var screen = SessionScreen(sessionID: "a", title: "Refactor", model: "fake/m", entries: [])
+        func rows(_ width: Int, _ height: Int) -> [String] {
+            let canvas = screen.canvas(width: width, height: height, location: "~/code")
+            return (0..<height).map { text(canvas, row: $0) }
+        }
+        let idle = rows(120, 30)
+        #expect(!idle[0].contains(WorkbenchChrome.runningMark))
+        #expect(!idle.contains { $0.contains("Running") })
 
         screen.setRunning(true)
-        let running = screen.canvas(width: 120, height: 30, location: "~/code")
-        #expect(text(running, row: 0).contains("\(WorkbenchChrome.runningMark) Refactor"))
-        #expect(text(running, row: 29).contains("Running"))
-        #expect(text(running, row: 29).contains("Ctrl+C stop"))
+        let running = rows(120, 30)
+        #expect(running[0].contains("\(WorkbenchChrome.runningMark) Refactor"))
+        #expect(running[28].contains("Running · Ctrl+C stop · Ctrl+D detach · Esc transcript"))
+        #expect(running[27] == idle[27])
+        #expect(running[29] == idle[29])
+        // A narrow row shortens the keys and keeps the model.
+        #expect(rows(60, 20)[18].contains("Running · ^C stop · ^D detach"))
+        #expect(rows(60, 20)[18].contains("fake/m (auto)"))
+
+        // This process has no key that ends another process's run.
+        screen.setRunning(true, elsewhere: true)
+        #expect(rows(120, 30)[28].contains("Running elsewhere"))
+        #expect(!rows(120, 30)[28].contains("Ctrl+C"))
 
         screen.setRunning(false)
-        #expect(!screen.canvas(width: 120, height: 30, location: "~/code").spans(row: 0).map(\.text).joined().contains(WorkbenchChrome.runningMark))
+        #expect(rows(120, 30) == idle)
     }
 
     /// The picker marks the sessions a run is writing, so a session running in the background is visible before it is opened.

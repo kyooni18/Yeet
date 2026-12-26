@@ -359,7 +359,7 @@ var terminalFocused = true
             sessionID: id, title: title, model: model, entries: [], loadError: String(describing: error),
             streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     }
-    screen.setRunning(running)
+    screen.setRunning(running, elsewhere: !live.isLive(id))
     screen.setHistory(promptHistory.load())
     screen.setGoal((try? await store.goalMode(id)) ?? false)
     return screen
@@ -382,7 +382,7 @@ var terminalFocused = true
                             turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
         shown.setStreaming(nil)
     }
-    shown.setRunning(running)
+    shown.setRunning(running, elsewhere: foreign)
     // A goal the judge accepted turns itself off when the run ends.
     shown.setGoal((try? await store.goalMode(shown.sessionID)) ?? false)
     session = shown

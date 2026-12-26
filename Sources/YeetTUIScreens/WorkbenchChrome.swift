@@ -40,8 +40,6 @@ public enum WorkbenchChrome {
     public static let diffIcon = "\u{f407}"
     /// The mark a session carries while a run is writing it, on its tab and in the picker and sidebar.
     public static let runningMark = "●"
-    /// The status row's line while a run writes the session, which names the two keys that end the view's run.
-    public static let runningStatus = "● Running · Ctrl+D detach · Ctrl+C stop"
     /// Leads the status row while Goal mode is on for the shown session.
     public static let goalStatus = "◎ Goal"
 
@@ -131,10 +129,9 @@ public enum WorkbenchChrome {
     }
 
     /// Draws the status row: the notice when there is one, and otherwise the location on the left and the clock on the right.
-    /// While a run writes the session, the left side names the run and the keys that end it in place of the location.
     public static func drawStatus(
         into canvas: inout ScreenCanvas, row: Int, width: Int, location: String, now: Date, notice: String? = nil,
-        running: Bool = false, goal: Bool = false
+        goal: Bool = false
     ) {
         canvas.fill(row: row, column: 0, width: width, style: .plain)
         if let notice {
@@ -146,8 +143,8 @@ public enum WorkbenchChrome {
             canvas.write(ScreenText.fit(notice, max(0, width - 4)), row: row, column: 3, maxWidth: max(0, width - 4))
             return
         }
-        let left = (goal ? goalStatus + " · " : "") + (running ? runningStatus : location)
-        let statusStyle: ScreenLine.Style = running || goal ? .bold : .muted
+        let left = (goal ? goalStatus + " · " : "") + location
+        let statusStyle: ScreenLine.Style = goal ? .bold : .muted
         // Below 100 columns the Rust status row drops the clock and keeps only the location, so the location gets the room.
         guard width >= 100 else {
             canvas.write(" " + ScreenText.fit(left, max(0, width - 3)), row: row, column: 0, style: statusStyle)
