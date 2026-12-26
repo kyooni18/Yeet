@@ -125,8 +125,12 @@ public struct SessionsDialog: Equatable, Sendable {
 
     /// Paints the picker over `canvas`. The modal's cells are cleared first, as the Rust backdrop clears its area, so the
     /// screen behind shows only outside the frame. `now` dates the relative ages.
+    /// The rows the picker needs for all its sessions, its frame and its message rows: each session takes two, the
+    /// "+ New session" row one. It counts every session, not the filtered ones, so the box holds still while searching.
+    var boxRows: Int { 4 + (items.isEmpty ? 2 : items.count * 2 + 1) }
+
     public func draw(into canvas: inout ScreenCanvas, now: Date) {
-        let box = Box.modal(width: canvas.width, height: canvas.height)
+        let box = Box.modal(width: canvas.width, height: canvas.height, rows: boxRows)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
@@ -179,7 +183,8 @@ public struct SessionsDialog: Equatable, Sendable {
         }
 
         let rowWidth = contentWidth - 2
-        let showDetails = listHeight >= 4
+        // Two lines a session when they all fit, or when the list has room to scroll through a few of them.
+        let showDetails = listHeight >= 4 || listHeight >= shown.count * 2 + 1
         let selected = min(index, shown.count)
         let entries = shown.enumerated().map { position, item in
             Entry(
@@ -383,8 +388,9 @@ public struct SessionsDialog: Equatable, Sendable {
         let height: Int
 
         /// The Rust `modal_rect` at `percentX` by `percentY` (82 by 76 for the picker): the share of the screen, held between
-        /// the shape's minimum and cap, centered on the screen.
-        static func modal(width: Int, height: Int, percentX: Int = 82, percentY: Int = 76) -> Box {
+        /// the shape's minimum and cap, centered on the screen. With `rows`, the box is only as tall as its content needs
+        /// (at least a few rows), still within the same cap, so a list with four rows does not open 30 rows of nothing.
+        static func modal(width: Int, height: Int, percentX: Int = 82, percentY: Int = 76, rows: Int? = nil) -> Box {
             guard width > 0, height > 0 else { return Box(x: 0, y: 0, width: width, height: height) }
             let shape = Shape(width: width, height: height)
             let widthCap: Int
@@ -412,7 +418,12 @@ public struct SessionsDialog: Equatable, Sendable {
             default: heightCap = height
             }
             let minimumHeight = shape == .tiny || shape == .shortWide ? min(height, 6) : min(height, 12)
-            let boxHeight = min(max(height * percentY / 100, minimumHeight), heightCap, height)
+            let boxHeight: Int
+            if let rows {
+                boxHeight = min(max(rows, min(height, 6)), max(height * percentY / 100, minimumHeight), heightCap, height)
+            } else {
+                boxHeight = min(max(height * percentY / 100, minimumHeight), heightCap, height)
+            }
             return Box(x: (width - boxWidth) / 2, y: (height - boxHeight) / 2, width: boxWidth, height: boxHeight)
         }
     }

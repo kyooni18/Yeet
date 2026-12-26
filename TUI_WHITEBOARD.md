@@ -240,6 +240,12 @@ shows a control's description inline only when the whole sentence fits the row; 
 the status row in full, wrapped onto a second status row when any description is wider than the box, so the list keeps the
 same height as the highlight moves.
 
+The list pickers (Sessions, Model, Memories, Tasks in its browse view) are as tall as their rows need, within the same
+percentage cap, and never shorter than a few rows (`SessionsDialog.Box.modal(rows:)`). They are sized by every item, not the
+filtered ones, so the box holds still while a search narrows the rows. A list longer than its box scrolls to the highlight
+(Memories too). Each key is listed once: a picker's footer names its keys and its frame does not repeat the close key. The
+Tasks form and delete prompt keep the whole screen.
+
 # TUI diff review
 
 The rail is a fifth of a 100-column or wider screen (22 to 34 columns) and at least 14 columns from 60 columns. Names are cut

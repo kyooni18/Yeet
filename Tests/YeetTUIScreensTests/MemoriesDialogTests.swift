@@ -15,4 +15,17 @@ import YeetCore
         #expect(!dialog.confirmingDelete)
         #expect(dialog.handle(.escape) == .close)
     }
+
+    /// A list longer than its box scrolls, so the highlighted memory is on screen rather than below the frame.
+    @Test func longListScrollsToTheHighlightedMemory() {
+        let items = (1...30).map {
+            MemoriesDialog.Item(id: "m\($0)", revision: 1, kind: "explicit", privacy: "shared", text: "Memory number \($0)")
+        }
+        var dialog = MemoriesDialog(items: items)
+        for _ in 0..<29 { _ = dialog.handle(.down) }
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        dialog.draw(into: &canvas)
+        let text = (0..<canvas.height).map { canvas.text(row: $0) }.joined(separator: "\n")
+        #expect(text.contains("Memory number 30"))
+    }
 }

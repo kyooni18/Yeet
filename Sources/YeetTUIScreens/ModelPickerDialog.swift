@@ -80,8 +80,10 @@ public struct ModelPickerDialog: Equatable, Sendable {
 
     private static let searchLabel = "Search: "
 
+    /// The box is as tall as all the models need (counted before the search, so it does not move while typing), within the
+    /// 70 percent cap; a long list scrolls inside it.
     private func box(width: Int, height: Int) -> SessionsDialog.Box {
-        SessionsDialog.Box.modal(width: width, height: height, percentX: 84, percentY: 70)
+        SessionsDialog.Box.modal(width: width, height: height, percentX: 84, percentY: 70, rows: max(items.count, 1) + 4)
     }
 
     private func searchField(width: Int) -> (text: String, caret: Int) {

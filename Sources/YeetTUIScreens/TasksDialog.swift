@@ -137,13 +137,22 @@ public struct TasksDialog: Equatable, Sendable {
         return .keep
     }
 
+    /// The rows the browse list needs: the header, one row for each task (five with its gap) or the empty message, a blank
+    /// row, and the two footer rows above the frame's blank. The form and the delete prompt keep the whole screen.
+    private var browseRows: Int? {
+        guard stage == .browse else { return nil }
+        return max(11, 8 + 5 * tasks.count)
+    }
+
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 96, percentY: 94)
-        guard box.width >= 20, box.height >= 12 else { return }
+        let box = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 96, percentY: 94, rows: browseRows)
+        guard box.width >= 20, box.height >= (browseRows == nil ? 12 : 10) else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
         for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface) }
-        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Tasks ", hint: " Esc back ")
+        // Each key is listed once: the footer rows below name the keys of their stage.
+        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Tasks ", hint: "")
         let x = box.x + 2
         let width = box.width - 4
         func write(_ text: String, _ row: Int, _ style: ScreenLine.Style = .plain) {

@@ -55,4 +55,26 @@ import YeetCore
         #expect(text.contains("Enter open"))
         #expect(text.contains("q close"))
     }
+
+    /// The box is only as tall as its sessions need, and keeps that height while a search narrows the rows.
+    @Test func boxHoldsItsFittedHeightWhileSearching() {
+        var dialog = SessionsDialog(items: [item("a", "First"), item("b", "Second")], currentSessionID: nil)
+        // A frame, a search row with its blank, two rows for each session and one for "+ New session", then the frame's bottom.
+        let fitted = 4 + 2 * 2 + 1
+        #expect(Self.frameHeight(dialog) == fitted)
+        _ = dialog.handle(.character("/"))
+        for character in "zzz" { _ = dialog.handle(.character(character)) }
+        #expect(dialog.filtered.isEmpty)
+        #expect(Self.frameHeight(dialog) == fitted)
+    }
+
+    /// Rows from the frame's top edge to its bottom edge, as drawn on a 100 by 40 screen.
+    private static func frameHeight(_ dialog: SessionsDialog) -> Int {
+        var canvas = ScreenCanvas(width: 100, height: 40)
+        dialog.draw(into: &canvas, now: Date())
+        let rows = (0..<canvas.height).map { canvas.text(row: $0) }
+        guard let top = rows.firstIndex(where: { $0.contains("╭ Sessions") }),
+              let bottom = rows.firstIndex(where: { $0.contains("╰") }) else { return -1 }
+        return bottom - top + 1
+    }
 }

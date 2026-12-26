@@ -95,7 +95,9 @@ public struct MemoriesDialog: Equatable, Sendable {
 
     /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 84, percentY: 70)
+        // Sized to all the memories (a frame, a blank row, one row each and the status row), within the 70 percent cap.
+        let box = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 84, percentY: 70, rows: max(items.count, 1) + 4)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
@@ -114,7 +116,11 @@ public struct MemoriesDialog: Equatable, Sendable {
                 ScreenText.fit("No memories are saved for this workspace.", contentWidth), row: row, column: contentX,
                 style: .muted, maxWidth: contentWidth)
         }
-        for (index, item) in items.enumerated() where row < bottom - 1 {
+        // The list scrolls to keep the highlighted memory on screen, as the model picker does.
+        let capacity = max(0, bottom - 1 - row)
+        let start = max(0, min(selected, items.count - 1) - capacity + 1)
+        for index in start..<max(start, min(items.count, start + capacity)) {
+            let item = items[index]
             let isSelected = index == selected
             if isSelected {
                 canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
