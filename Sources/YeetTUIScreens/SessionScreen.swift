@@ -40,7 +40,7 @@ public struct SessionScreen: Equatable, Sendable {
     /// The first row of a portrait-shaped terminal's transcript, which the Rust view starts four rows below the tab row.
     private static let portraitTranscriptTop = 5
     /// The rows at the foot that the transcript does not use: a blank row, the model chip, a blank row, the composer's input,
-    /// a blank row, and the status row.
+    /// the focus hint, and the status row.
     private static let footRows = 6
     private static let nbsp = "\u{a0}"
 
@@ -72,7 +72,7 @@ public struct SessionScreen: Equatable, Sendable {
     private var rawRows: [String: Bool] = [:]
     /// Whether `e` opened every tool row. It is set by `e` when no row is selected.
     private var expandAll = false
-    public private(set) var focus = SessionFocus.transcript
+    public private(set) var focus = SessionFocus.composer
     /// The prompt editor, whose text the caller sends as the next turn of this session.
     public private(set) var composer = Composer()
     /// The composer's text and caret.
@@ -162,9 +162,8 @@ public struct SessionScreen: Equatable, Sendable {
         composer.remember(prompt)
     }
 
-    /// Reads one key. In the transcript, `q` quits, `i` and Tab open the composer, and the other keys scroll; Esc, Left and
-    /// Backspace do nothing there. In the composer, Esc returns to the transcript, and the other keys edit the draft, so `q`
-    /// is text there.
+    /// Reads one key. Sessions open in the composer and keep their focus through submission and reply updates. Esc leaves
+    /// the composer after any editor popup closes. In the transcript, `q` quits and `i` or Tab returns to the draft.
     /// `width` and `height` are the terminal's size, which the transcript's layout depends on for the rows that Up and Down move
     /// through.
     @discardableResult
@@ -260,11 +259,14 @@ public struct SessionScreen: Equatable, Sendable {
         }
         if height >= 3 {
             let anchor = Self.composerAnchor(width: width, height: height)
+            let composerBottom = height - 3 - (portrait ? 1 : 0)
+            let input = ComposerRow.layout(origin: side, width: width - side, anchor: anchor)
             let composerTop = ComposerRow.drawComposer(
-                into: &canvas, bottom: height - 3 - (portrait ? 1 : 0), origin: side, width: width - side, anchor: anchor,
+                into: &canvas, bottom: composerBottom, origin: side, width: width - side, anchor: anchor,
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer)
+            let focusHint = focus == .composer ? "Composer · Esc transcript" : "Transcript · i/Tab to type"
+            canvas.write(focusHint, row: composerBottom + 1, column: input.textColumn, style: .muted, maxWidth: input.room)
             if focus == .composer {
-                let input = ComposerRow.layout(origin: side, width: width - side, anchor: anchor)
                 if let label = composer.searchLabel {
                     canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
                     canvas.write(label, row: composerTop - 1, column: input.textColumn, style: .muted, maxWidth: input.room)

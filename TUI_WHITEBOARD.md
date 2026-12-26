@@ -126,6 +126,13 @@ intermediate character before Enter can send. Mouse hit testing flushes any
 pending paint first. Workspace file discovery and the scheduler start after
 the welcome frame.
 
+New and reopened sessions focus the composer. Sending a prompt, streaming a
+reply and completing a run leave the current focus in place, so follow-ups only
+need typing and Enter. The line under the composer shows which area takes keys.
+Esc dismisses an editor popup first, then moves focus to the transcript for
+navigation keys like j/k and q. Press i or Tab to return to the draft, which
+keeps its text while the transcript has focus.
+
 Keys are listed in one table, `KeyReference` in `YeetTUIScreens`; F1 and
 `/help` show it above the slash commands, so a changed binding is changed
 there too. Ctrl+P opens the command palette: one fuzzy search over the slash

@@ -47,10 +47,11 @@ Detachment.launch()
 
 // The workbench opens on the session tab, which shows the welcome until a conversation starts: the wordmark over the composer.
 // Enter sends the composer's prompt as a new conversation. `/sessions` opens the Sessions picker, `/files` opens the Files tab,
-// and `/diff [path]` opens a diff tab; these run from either composer rather than being sent. In a session, the arrows and
-// PageUp/PageDown scroll the transcript, and `i` or Tab writes a follow-up. Esc returns from a diff or the Files tab to the
-// session tab. Ctrl-N starts a new conversation, `≥` and `≤` cycle the tabs, `˘` and `¯` move a diff tab, and Ctrl-W closes the
-// tab shown, where the session tab stays. Ctrl-D detaches while a reply runs, which then carries on in the background, and quits otherwise. Ctrl-C asks before it stops a running reply, and quits otherwise. A resize redraws. A
+// and `/diff [path]` opens a diff tab; these run from either composer rather than being sent. Sessions open ready to type.
+// Esc focuses the transcript for arrow keys and j/k, and `i` or Tab returns to the draft. Esc also returns from a diff or the
+// Files tab to the session tab. Ctrl-N starts a new conversation, `≥` and `≤` cycle the tabs, `˘` and `¯` move a diff tab, and
+// Ctrl-W closes the tab shown, where the session tab stays. Ctrl-D detaches while a reply runs, which then carries on in the
+// background, and quits otherwise. Ctrl-C asks before it stops a running reply, and quits otherwise. A resize redraws. A
 // failure to list the sessions shows as the notice of the welcome. A tool that needs leave to act outside the project, or to run
 // a restricted command, opens a permission prompt over the tab: `y` allows it once, `a` for the session, and `n` or Esc refuses.
 let workspace = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath()

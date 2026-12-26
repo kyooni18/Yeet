@@ -27,6 +27,7 @@ public enum KeyReference {
         ]),
         group("Composer", [
             ("Enter", "send"),
+            ("Esc", "dismiss editor suggestions or search, then focus the transcript"),
             ("Shift+Enter  Alt+Enter  Ctrl+J", "new line"),
             ("Ctrl+A  Ctrl+E", "start and end of the line"),
             ("Alt+←/→  Alt+B/F  Ctrl+←/→", "word back and forward"),
@@ -40,6 +41,7 @@ public enum KeyReference {
         ]),
         group("Transcript", [
             ("↑ ↓  PgUp PgDn  wheel", "scroll"),
+            ("j/k", "scroll or select a tool row"),
             ("Ctrl+End", "jump to the latest"),
             ("i  Tab", "write a follow-up"),
         ]),

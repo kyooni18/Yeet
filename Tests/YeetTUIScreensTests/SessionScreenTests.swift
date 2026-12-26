@@ -41,6 +41,7 @@ import Testing
             sessionID: "s", title: "Demo", model: "", entries: (1...6).map { TranscriptEntry(.assistant, "line \($0)") })
         #expect(visible(screen) == ["line 4", "", "line 5", "", "line 6"])
 
+        screen.handle(.escape, width: 40, height: 12)
         screen.handle(.up, width: 40, height: 12)
         #expect(visible(screen) == ["", "line 3", "", "line 4", ""])
 
@@ -54,16 +55,13 @@ import Testing
         #expect(screen.handle(.character("q"), width: 40, height: 12) == .quit)
     }
 
-    /// A live reply draws after the stored entries. The composer takes text while it has focus, so `q` is typed rather than
-    /// quitting, and Enter requests the draft. Esc returns to the transcript, and a second Esc does nothing.
-    @Test func liveReplyDrawsAndTheComposerTakesText() {
+    @Test func sessionsOpenReadyToTypeAndKeepTheChosenFocusThroughReplies() {
         var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [TranscriptEntry(.user, "hi")])
         screen.setStreaming("partial")
         #expect(visible(screen) == ["hi", "", "partial", "", ""])
 
-        screen.handle(.character("i"), width: 40, height: 12)
         for character in "hiq" {
-            screen.handle(.character(character), width: 40, height: 12)
+            #expect(screen.handle(.character(character), width: 40, height: 12) == .stay)
         }
         #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 9).hasPrefix("  +  hiq"))
 
@@ -71,11 +69,21 @@ import Testing
         #expect(screen.takeSubmitRequest() == "hiq")
         #expect(screen.takeSubmitRequest() == nil)
         screen.clearDraft()
-        #expect(screen.draft.isEmpty)
+        screen.setTranscript([TranscriptEntry(.assistant, "Done")])
+        screen.setStreaming(nil)
+        #expect(screen.focus == .composer && screen.draft.isEmpty)
+        #expect(screen.caret(width: 40, height: 12) != nil)
+        #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 10).contains("Composer · Esc transcript"))
 
+        screen.handle(.character("j"), width: 40, height: 12)
         screen.handle(.escape, width: 40, height: 12)
+        screen.setStreaming("Another update")
         #expect(screen.focus == .transcript)
-        #expect(screen.handle(.escape, width: 40, height: 12) == .stay)
+        #expect(screen.caret(width: 40, height: 12) == nil)
+        #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 10).contains("Transcript · i/Tab to type"))
+        screen.handle(.character("k"), width: 40, height: 12)
+        screen.handle(.tab, width: 40, height: 12)
+        #expect(screen.focus == .composer && screen.draft.text == "j")
     }
 
     /// A session with no messages shows its invitation a third of the way down, and a live run with no text yet waits.
@@ -121,6 +129,7 @@ import Testing
     @Test func scrolledSessionShowsHistoryAndTheLinesBelow() {
         var screen = SessionScreen(
             sessionID: "s", title: "Long", model: "", entries: (1...21).map { TranscriptEntry(.assistant, "line \($0)") })
+        screen.handle(.escape, width: 100, height: 28)
         screen.handle(.up, width: 100, height: 28)
         screen.handle(.up, width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
@@ -214,6 +223,7 @@ import Testing
         var screen = SessionScreen(
             sessionID: "s", title: "Long", model: "",
             entries: assistant + [TranscriptEntry(.tool, "Read Parser.swift", status: "Completed")] + later)
+        screen.handle(.escape, width: 100, height: 28)
         screen.handle(.up, width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect(canvas.text(row: 2).hasPrefix("  \u{f013} Read Parser.swift · Completed"))
@@ -234,6 +244,7 @@ import Testing
             let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
             return (0..<28).map { canvas.text(row: $0) }
         }
+        screen.handle(.escape, width: 100, height: 28)
         screen.handle(.up, width: 100, height: 28)
         screen.handle(.enter, width: 100, height: 28)
         let opened = rows(screen)
@@ -248,7 +259,6 @@ import Testing
         var screen = SessionScreen(sessionID: "s", title: "Long", model: "", entries: (1...35).map {
             TranscriptEntry(.assistant, "History \($0)")
         })
-        screen.handle(.tab, width: 100, height: 28)
         screen.handle(.character("x"), width: 100, height: 28)
         screen.handle(.wheelUp, width: 100, height: 28)
         let locked = screen.canvas(width: 100, height: 28, location: "").text(row: 2)
