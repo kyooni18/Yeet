@@ -42,7 +42,7 @@ enum MCPConsentPage {
         \(problem)
         <div class="actions"><button name="decision" value="allow">Allow access</button><button class="quiet" name="decision" value="deny" formnovalidate>Decline</button></div>
         </form>
-        <p class="note"><code>yeet mcpserver</code> printed the key when it first started. To take access back later, run <code>yeet mcpserver revoke</code>.</p>
+        <p class="note"><code>yeet mcpserver</code> printed the key when it first started, unless you chose your own. To take access back later, run <code>yeet mcpserver revoke</code>.</p>
         </div></section>
         """)
     }

@@ -31,9 +31,10 @@ extension YeetHost {
         let store = try MCPAuthStore(configDirectory: configDirectory)
         // The key is handled before going to the background, so it reaches only this terminal: not the log, not `ps`.
         if try options.setKey || !store.hasKey {
+            let replaced = try store.hasKey
             let key = try store.setKey(options.key)
             print(options.key == nil ? "Access key: \(key)\nIt is shown only now. Clients send it as a bearer token, or you type it to approve one."
-                                     : "Access key changed; every connected client was signed out.")
+                                     : replaced ? "Access key changed; every connected client was signed out." : "Access key set.")
         }
         if options.background { return try background.start(configDirectory, arguments: options.childArguments(workspace: workspace)) }
 
