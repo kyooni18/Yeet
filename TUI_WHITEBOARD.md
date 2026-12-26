@@ -57,8 +57,10 @@ transcript selection. Otherwise it stops a run owned by this TUI in place,
 including a run waiting for approval, preserving the current draft and focus.
 The partial reply and the latest preview lines from a cancelled command are
 kept in the transcript. Repeating Ctrl+C is safe after the run settles.
-Ctrl+D detaches an active run or exits when idle. The transcript's q key
-asks before it stops a run and exits.
+Ctrl+D detaches an active run or exits when idle. During a run, the
+transcript's q key opens a compact, opaque quit confirmation. It names both
+outcomes: y/Enter stops the run, saves partial output and exits. n/Esc returns
+to the same view while the run continues.
 The default light palette uses dark semantic text colors (including success,
 warning, and user labels), not bright icon colors on near-white surfaces.
 

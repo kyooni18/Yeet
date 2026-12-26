@@ -18,12 +18,18 @@ import YeetCore
         #expect(dialog.handle(.up) == nil)
     }
 
-    @Test func stopConfirmationNamesTheDetachKey() {
-        var canvas = ScreenCanvas(width: 100, height: 24)
+    @Test func quitConfirmationFitsAndCoversTheTranscript() throws {
+        var canvas = ScreenCanvas(width: 60, height: 20, background: .code)
         StopConfirmDialog().draw(into: &canvas)
-        let rows = (0..<24).map { text(canvas, row: $0) }.joined(separator: "\n")
-        #expect(rows.contains("Stop the running reply?"))
-        #expect(rows.contains("Ctrl+D detaches instead"))
+        let rows = (0..<canvas.height).map { text(canvas, row: $0) }
+        let top = try #require(rows.firstIndex { $0.contains("Quit Yeet?") })
+        let bottom = try #require(rows.firstIndex { $0.contains("y/Enter quit · n/Esc keep running") })
+        #expect(bottom - top + 1 == 6)
+        #expect(rows.contains { $0.contains("The active run will stop and Yeet will exit.") })
+        #expect(rows.contains { $0.contains("Partial output stays in this session.") })
+        #expect(rows.contains { $0.contains("Ctrl+D detaches and keeps the run going.") })
+        let body = try #require(canvas.spans(row: top + 1).first { $0.text.contains("The active run") })
+        #expect(body.style.background == .background)
     }
 
     /// A session with a run in flight is marked on its tab, and the line under its composer says the run is going and which
