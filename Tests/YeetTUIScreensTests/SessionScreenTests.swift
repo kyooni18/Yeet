@@ -263,6 +263,27 @@ import Testing
         #expect(edit == "src/a.py")
     }
 
+    @Test func interruptedTurnCountsCancelledCommandsSeparatelyFromErrors() throws {
+        let json = #"""
+        [
+          {"kind":{"type":"user","content":"한국어 빌드"}},
+          {"kind":{"type":"toolCall","toolCall":{"id":"exit","name":"run_shell","status":"completed","result":"{\"exitCode\":1}"}}},
+          {"kind":{"type":"toolCall","toolCall":{"id":"timeout","name":"run_shell","status":"timed_out"}}},
+          {"kind":{"type":"toolCall","toolCall":{"id":"stop","name":"run_shell","status":"cancelled"}}},
+          {"kind":{"type":"activity","activity":{"phase":"interrupted"}}}
+        ]
+        """#
+        guard case .array(let conversation) = try JSONValue(parsing: Data(json.utf8)) else {
+            Issue.record("the conversation is not an array")
+            return
+        }
+        let screen = SessionScreen(sessionID: "s", title: "Build", model: "",
+                                   items: TranscriptItem.items(from: conversation),
+                                   turnPhase: TranscriptItem.turnPhase(from: conversation))
+        let canvas = screen.canvas(width: 60, height: 20, location: "")
+        #expect((0..<20).contains { canvas.text(row: $0).contains("Interrupted  · 2 ERR · 1 cancelled") })
+    }
+
     /// An opened edit, search or command row draws what happened, not the JSON that carried it.
     @Test func openedToolRowsDrawDiffsMatchesAndOutput() {
         func entry(_ name: String, _ arguments: String, _ result: String, record: String? = nil) -> TranscriptEntry {

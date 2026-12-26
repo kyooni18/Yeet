@@ -73,6 +73,8 @@ terminal width is limited; normal states must not use error styling.
 Existing disclosures retain full arguments and output, with named detail
 sections (Input, Output/Result, Error, etc.) and duration when available.
 Grouped calls retain individual statuses in their expanded child rows.
+The turn summary counts cancelled calls separately. Failed and timed-out calls
+count as errors.
 No new screens or native frontend layouts are introduced.
 
 An opened row shows what happened, and the JSON stays behind "Raw input and

@@ -476,15 +476,15 @@ public struct SessionScreen: Equatable, Sendable {
         }
     }
 
-    /// The latest turn's tool calls, counted as the Rust task row counts them: running, done and failed. The turn starts at the
-    /// latest user entry, or at the first entry when there is none.
-    private var turnCounts: (running: Int, done: Int, failed: Int) {
+    /// The latest turn's tool outcomes. The turn starts at the latest user entry, or at the first entry when there is none.
+    private var turnCounts: (running: Int, done: Int, failed: Int, cancelled: Int) {
         let start = entries.lastIndex { $0.kind == .user } ?? 0
-        var counts = (running: 0, done: 0, failed: 0)
+        var counts = (running: 0, done: 0, failed: 0, cancelled: 0)
         for entry in entries.dropFirst(start) where entry.kind == .tool {
             switch entry.status {
             case "Completed", "No matches", "Differs", "False": counts.done += 1
-            case "Cancelled", "Interrupted", "Timed out": counts.failed += 1
+            case "Cancelled": counts.cancelled += 1
+            case "Interrupted", "Timed out": counts.failed += 1
             case let status? where status.hasPrefix("Failed"): counts.failed += 1
             case "Preparing", "Awaiting approval", "running": counts.running += 1
             default: break
@@ -515,12 +515,13 @@ public struct SessionScreen: Equatable, Sendable {
         return ["permission", "approv", "fail", "error", "denied", "timed", "cancel", "interrupt"].contains { label.contains($0) }
     }
 
-    /// The counts the task row shows after its headline: running, then done, then failed.
-    private static func metricsText(_ counts: (running: Int, done: Int, failed: Int)) -> String {
+    /// The counts the task row shows after its headline.
+    private static func metricsText(_ counts: (running: Int, done: Int, failed: Int, cancelled: Int)) -> String {
         var parts: [String] = []
         if counts.running > 0 { parts.append("\(counts.running) RUN") }
         if counts.done > 0 { parts.append("\(counts.done) OK") }
         if counts.failed > 0 { parts.append("\(counts.failed) ERR") }
+        if counts.cancelled > 0 { parts.append("\(counts.cancelled) cancelled") }
         return parts.joined(separator: " · ")
     }
 
