@@ -15,7 +15,7 @@ final class MCPTools: @unchecked Sendable {
     let names: Set<String>
 
     private struct Runtime { var tools: [String: Tool]; var jobs: ShellJobs }
-    /// Whose tools, and for which workspace: a shell keeps its directory, variables and jobs, which are that client's alone.
+    /// Whose tools, and for which workspace: shell commands keep their working directory and jobs, which are that client's alone.
     private struct Place: Hashable { var caller: String; var workspace: String }
     private var runtimes: [Place: Runtime] = [:]
     private let lock = NSLock()
@@ -79,8 +79,13 @@ final class MCPTools: @unchecked Sendable {
         if text.contains("User denied") || text.contains("denied") && text.contains("approval") {
             throw MCPError("This needs an approval, and the MCP server has no one to ask. Allow it in the workspace's sandbox policy (autoApprove or unlimited)\(restrictWorkspace ? ", restart the server" : "") and retry. Original error: \(text)")
         }
-        throw MCPError(text)
+        // Other mentions could be the command's own output, which stays as it is.
+        let advice = "Read retained output with shell_job action=output"
+        throw MCPError(text.hasPrefix("shell_job ") ? Self.asExported(text) : text.replacingOccurrences(of: advice, with: Self.asExported(advice)))
     }
+
+    /// Yeet's own agent has a `shell_job` tool; here it is the `job` of `run_shell`, so advice has to say that.
+    private static func asExported(_ advice: String) -> String { advice.replacingOccurrences(of: "shell_job", with: "run_shell job") }
 
     /// One client's tools for one workspace, built once. The permission broker is never answered, so a request that needs an
     /// interactive approval is refused.
@@ -204,6 +209,10 @@ final class MCPTools: @unchecked Sendable {
                 guard let inner = compactValue(tool, member.value) else { continue }
                 if case .array(let a) = inner, a.isEmpty { continue }
                 if case .object(let o) = inner, o.isEmpty { continue }
+                if ["hint", "outputHint"].contains(key), ["run_shell", "shell_job"].contains(tool), case .string(let advice) = inner {
+                    out.append(JSONMember(key, .string(asExported(advice))))
+                    continue
+                }
                 out.append(JSONMember(key, inner))
             }
             return .object(out)

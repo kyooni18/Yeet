@@ -78,7 +78,7 @@ enum MCPConsentPage {
     /// Escaped, with places to wrap inside paths and host names.
     private static func breakable(_ text: String) -> String {
         escape(text).replacingOccurrences(of: "/", with: "<wbr>/").replacingOccurrences(of: ".", with: "<wbr>.")
-            .replacingOccurrences(of: " <wbr>/", with: " /")
+            .replacingOccurrences(of: " <wbr>/", with: " /").replacingOccurrences(of: ":<wbr>/<wbr>/", with: "://")
     }
 
     private static let styleHash = Data(SHA256.hash(data: Data(style.utf8))).base64EncodedString()

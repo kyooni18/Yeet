@@ -83,6 +83,7 @@ MCP server:
   typing it. For apps outside this computer, put an https tunnel in front and pass
   its address as --origin. --restrict-workspace keeps clients in one folder; only a
   sandboxed policy there (yeet sandbox) also confines the commands they run.
+  --set-key changes the key and signs every client out, also while the server runs.
 
 Remote:
   Remote mode is opt-in, workspace-neutral, and runs in the current Yeet process.
