@@ -31,7 +31,9 @@ Building needs Swift 6.2 or newer and two more packages:
 - Tessera, the terminal layer, is checked out next to this repository (`../Tessera`).
 
 When both repositories have new commits, push GenericAI before Yeet. Otherwise the pinned commit does not exist on GitHub,
-and every clone and CI run fails.
+and every clone and CI run fails. The current pin is GenericAI `e103366` (the credential-redaction fixes on top of
+`a8aaacc`); it was taken from the local GenericAI clone, so the owner must confirm that commit is on GitHub's `main`
+before Yeet is pushed.
 
 The release notes below describe the earlier Rust releases.
 
