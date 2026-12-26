@@ -132,7 +132,7 @@ public struct DiffScreen: Equatable, Sendable {
 
         drawRail(into: &canvas, width: railWidth, body: body)
         drawHeading(into: &canvas, x: mainX, width: mainWidth, inset: inset)
-        let patch = renderPatch(inset: inset)
+        let patch = renderPatch(inset: inset, width: mainWidth)
         drawPatch(into: &canvas, x: mainX, width: mainWidth, top: 4, height: max(body - 6, 0), inset: inset, rows: patch.rows)
         let hunks = lines.filter { $0.hasPrefix("@@") }.count
         let summary = " \(hunks) hunks · +\(patch.additions) -\(patch.deletions) · \(stateLabel) "
@@ -249,7 +249,7 @@ public struct DiffScreen: Equatable, Sendable {
     /// Moves the scroll to the first row the patch draws, as the Rust view does while it draws. Only a patch on screen moves it.
     private mutating func settle() {
         guard error == nil, !paths.isEmpty, !lines.isEmpty else { return }
-        if let row = renderPatch(inset: 1).rows.first(where: { $0.index >= scroll }) {
+        if let row = renderPatch(inset: 1, width: .max).rows.first(where: { $0.index >= scroll }) {
             scroll = row.index
         }
     }
@@ -257,8 +257,9 @@ public struct DiffScreen: Equatable, Sendable {
     // MARK: - Patch
 
     /// The rows of the patch, with the hunk headers, the line numbers and the counts of added and removed lines. Transport
-    /// headers are hidden, and the binary, rename and mode lines before a hunk are kept. The indices do not depend on `inset`.
-    private func renderPatch(inset: Int) -> (rows: [PatchRow], additions: Int, deletions: Int) {
+    /// headers are hidden, and the binary, rename and mode lines before a hunk are kept. A line wider than `width` continues
+    /// on rows below it, with the gutter left blank, so the whole line can be read. The indices do not depend on `inset` or `width`.
+    private func renderPatch(inset: Int, width: Int) -> (rows: [PatchRow], additions: Int, deletions: Int) {
         var rows: [PatchRow] = []
         var additions = 0
         var deletions = 0
@@ -275,7 +276,7 @@ public struct DiffScreen: Equatable, Sendable {
                 if !rows.isEmpty { rows.append(PatchRow(index: index, segments: [])) }
                 let context = Self.context(of: line)
                 let label = context.isEmpty ? line : "@@ \(context)"
-                rows.append(PatchRow(index: index, segments: [Segment(column: 0, text: indent + label, style: .muted)]))
+                rows += Self.wrapped(index: index, text: indent + label, column: 0, width: width, style: .muted)
                 rows.append(PatchRow(index: index, segments: []))
                 continue
             }
@@ -284,7 +285,7 @@ public struct DiffScreen: Equatable, Sendable {
                 if line.hasPrefix("Binary files") || line.hasPrefix("rename ") || line.hasPrefix("old mode")
                     || line.hasPrefix("new mode")
                 {
-                    rows.append(PatchRow(index: index, segments: [Segment(column: 0, text: indent + line, style: .muted)]))
+                    rows += Self.wrapped(index: index, text: indent + line, column: 0, width: width, style: .muted)
                 }
                 continue
             }
@@ -303,7 +304,7 @@ public struct DiffScreen: Equatable, Sendable {
                 old += 1
                 new += 1
             default:
-                rows.append(PatchRow(index: index, segments: [Segment(column: 0, text: line, style: .muted)]))
+                rows += Self.wrapped(index: index, text: line, column: 0, width: width, style: .muted)
                 continue
             }
             let gutter = String(repeating: " ", count: max(inset - 1, 0)) + Self.padded(number) + "  "
@@ -316,16 +317,55 @@ public struct DiffScreen: Equatable, Sendable {
                 default: (.dim, .code)
                 }
             let text = ScreenLine.Style(foreground, on: background)
-            rows.append(
-                PatchRow(
-                    index: index,
-                    segments: [
-                        Segment(column: 0, text: gutter, style: ScreenLine.Style(.muted, on: background)),
+            let gutterStyle = ScreenLine.Style(.muted, on: background)
+            let pieces = Self.chunks(String(line.dropFirst()), width: max(width - gutterWidth - 3, 1))
+            for (position, piece) in pieces.enumerated() {
+                let head = position == 0
+                    ? [
+                        Segment(column: 0, text: gutter, style: gutterStyle),
                         Segment(column: gutterWidth, text: "\(marker)  ", style: text),
-                        Segment(column: gutterWidth + 3, text: String(line.dropFirst()), style: text),
-                    ]))
+                    ]
+                    : [Segment(column: 0, text: String(repeating: " ", count: gutterWidth), style: gutterStyle)]
+                rows.append(
+                    PatchRow(index: index, segments: head + [Segment(column: gutterWidth + 3, text: piece, style: text)]))
+            }
         }
         return (rows, additions, deletions)
+    }
+
+    /// The rows of one patch text at `column`, one row for each piece `chunks` cuts it into.
+    private static func wrapped(index: Int, text: String, column: Int, width: Int, style: ScreenLine.Style) -> [PatchRow] {
+        chunks(text, width: max(width - column, 1)).map { piece in
+            PatchRow(index: index, segments: [Segment(column: column, text: piece, style: style)])
+        }
+    }
+
+    /// `text` cut into pieces no wider than `width` columns. A cut falls after the last space in the piece when that space is in
+    /// the piece's second half, and between characters otherwise (Korean and identifiers have few spaces). A single character
+    /// wider than `width` still gets a piece of its own, so the cut always makes progress.
+    static func chunks(_ text: String, width: Int) -> [String] {
+        guard width > 0, ScreenText.columns(of: text) > width else { return [text] }
+        var pieces: [String] = []
+        var rest = Substring(text)
+        while !rest.isEmpty {
+            var cut = rest.startIndex
+            var columns = 0
+            while cut < rest.endIndex {
+                let next = ScreenText.columns(of: String(rest[cut]))
+                guard columns + next <= width else { break }
+                columns += next
+                cut = rest.index(after: cut)
+            }
+            if cut < rest.endIndex, let space = rest[..<cut].lastIndex(of: " "), space > rest.startIndex,
+                ScreenText.columns(of: String(rest[..<space])) * 2 >= width
+            {
+                cut = rest.index(after: space)
+            }
+            if cut == rest.startIndex { cut = rest.index(after: cut) }
+            pieces.append(String(rest[..<cut]))
+            rest = rest[cut...]
+        }
+        return pieces
     }
 
     private func drawPatch(
