@@ -87,6 +87,7 @@ final class MCPTools: @unchecked Sendable {
         if let existing = runtimes[workspace.path] { return existing }
         var ws = Workspace(root: workspace)
         ws.fixedPolicy = fixedPolicy
+        ws.guardGitConfig = restrictWorkspace
         // Without a broker, paths outside the workspace are refused. With one, an auto-approving or unlimited policy lets the
         // file tools leave it, which `--restrict-workspace` rules out.
         ws.permissions = restrictWorkspace ? nil : PermissionBroker()

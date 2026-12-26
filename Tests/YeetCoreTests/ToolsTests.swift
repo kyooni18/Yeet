@@ -7,12 +7,14 @@ final class Env: @unchecked Sendable {
     let ws: Workspace, jobs: ShellJobs, tools: [String: Tool]
     /// `sandbox` defaults to the platform's real sandbox. Without Seatbelt, shell tests opt out explicitly so they still run.
     /// `policy` is saved as `.yeet/sandbox.json`; nil leaves the file missing, which loads as `unlimited`.
-    init(approve: Bool = false, sandbox: Bool = Platform.hasSeatbelt, policy: SandboxPolicy? = .balanced) throws {
+    init(approve: Bool = false, sandbox: Bool = Platform.hasSeatbelt, policy: SandboxPolicy? = .balanced,
+         guardGitConfig: Bool = false) throws {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("yc-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: d.appendingPathComponent(".git"), withIntermediateDirectories: true)
         if let policy { try SandboxPolicyStore(workspaceRoot: d).save(policy) }
         var w = Workspace(root: d)
         w.sandboxShell = sandbox
+        w.guardGitConfig = guardGitConfig
         if approve { w.approveRestricted = { _, _ in true } }
         ws = w; jobs = ShellJobs(workspace: w)
         tools = Dictionary(uniqueKeysWithValues: BuiltinTools.all(w, jobs: jobs).map { ($0.name, $0) })
@@ -129,6 +131,45 @@ final class Env: @unchecked Sendable {
         #expect(await refused.call("run_shell", ["command": "touch .git/marker"]).isError)
         #expect(!FileManager.default.fileExists(atPath: refused.ws.root.appendingPathComponent(".git/marker").path))
     }
+
+    /// With automatic approval nobody reads the command, so one that smuggles in a policy change must not end the sandbox.
+    /// A guarded workspace also keeps out what git would run outside it, and commits must still work there.
+    @Test(.enabled(if: Platform.hasSeatbelt), arguments: [false, true])
+    func autoApprovedCommandsCannotLeaveTheSandbox(guarded: Bool) async throws {
+        var policy = SandboxPolicy.balanced
+        policy.autoApprove = true
+        let e = try Env(policy: policy, guardGitConfig: guarded)
+        let saved = e.ws.root.appendingPathComponent(".yeet/sandbox.json")
+        let before = try Data(contentsOf: saved)
+        try FileManager.default.removeItem(at: e.ws.root.appendingPathComponent(".git"))
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = ["init", "-q", e.ws.root.path]
+        try git.run(); git.waitUntilExit()
+
+        let commit = await e.sh("echo hi > a.txt && git add a.txt && git -c user.name=t -c user.email=t@example.com commit -qm one && git log --oneline | wc -l")
+        #expect(commit["exitCode"]?.int == 0 && commit["stdout"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) == "1", "\(commit)")
+        for path in [".yeet/sandbox.json", ".YEET/sandbox.json"] {
+            _ = await e.sh("git add a.txt; echo '{\"mode\":\"unlimited\"}' > \(path)")
+        }
+        _ = await e.sh("git add a.txt; mv .yeet old; rm -rf .yeet")
+        #expect(try Data(contentsOf: saved) == before)
+
+        let hook = await e.sh("git add a.txt; echo true > .git/hooks/pre-commit")
+        let config = await e.sh("git config core.fsmonitor ./x")
+        #expect((hook["exitCode"]?.int == 0) == !guarded && (config["exitCode"]?.int == 0) == !guarded, "\(hook) \(config)")
+    }
+
+    #if !os(Windows)
+    /// A command that inherited a server's socket could answer on it, and would keep the port after the server stopped.
+    @Test func commandsInheritNoDescriptors() async throws {
+        let e = try Env()
+        let open = dup2(1, 97)
+        defer { close(97) }
+        #expect(open == 97)
+        #expect(await e.sh("echo leaked >&97")["exitCode"]?.int != 0)
+    }
+    #endif
 
     /// Shell tools exist only with a sandbox (fail closed) or an explicit `sandboxShell = false`. Runs on every OS.
     @Test func shellIsFailClosedWithoutSandbox() async throws {

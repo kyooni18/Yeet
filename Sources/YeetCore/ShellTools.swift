@@ -80,9 +80,12 @@ extension BuiltinTools {
                 else { approved = await ws.permissions?.request(kind: "shell", target: command, operation: op, reason: "The model wants to run a command that needs approval (\(op)).") ?? false }
                 guard approved else { throw err("Command requires approval (\(op)) and was not run.") }
             }
-            // As in Yeet, an approved classified command (such as `git commit`) keeps write access to `.git` and `.yeet`;
-            // direct execution and everything else stays protected.
-            let protectMetadata = direct != nil || op == nil
+            // An approved classified command (such as `git commit`) keeps write access to `.git` and `.yeet`; direct execution
+            // and everything else stays protected. When only the policy approved it, nobody saw the command, so it must not
+            // reach the policy itself: one line appended to a `git status` would otherwise switch the sandbox off.
+            let metadata: MetadataAccess = direct != nil || op == nil ? .protected
+                : !(ws.enforceShellPolicy && policy.autoApprove) ? .open
+                : ws.guardGitConfig ? .gitData : .git
             // The policy's wall time caps every command; a requested timeout can only shorten it.
             let wall = Int(policy.limits.wallTimeSeconds)
             let requested = a["timeoutSeconds"]?.int ?? 0
@@ -110,7 +113,7 @@ extension BuiltinTools {
                                            login: a["login"]?.bool ?? false, cwd: cwd, timeout: timeout,
                                            allowWrite: ws.allowWrites, trackCwd: !background, sandboxed: !unrestricted,
                                            read: policy.workspaceRead, environment: policy.environment,
-                                           protectMetadata: protectMetadata, networkAllow: policy.networkAllow))
+                                           metadata: metadata, networkAllow: policy.networkAllow))
             var base: [String: Any] = ["jobId": job.id, "command": command, "workingDirectory": cwd.path]
             if let cdNote { base["cdNote"] = cdNote }
             if background {

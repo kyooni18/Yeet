@@ -68,8 +68,8 @@ public final class ShellJobs: @unchecked Sendable {
                           var cwd: URL; var timeout: Int = 0; var allowWrite = true; var trackCwd = true
                           /// false runs unsandboxed (the policy's `unlimited` mode, or a command an allowed prefix covers).
                           var sandboxed = true; var read: SandboxPolicy.WorkspaceRead = .all; var environment: [String: String] = [:]
-                          /// false lets a sandboxed command write `.git` and `.yeet` (an approved classified operation only).
-                          var protectMetadata = true
+                          /// How much of `.git` and `.yeet` a sandboxed command may write.
+                          var metadata = MetadataAccess.protected
                           var networkAllow: Set<SandboxPolicy.NetworkEndpoint> = [] }
 
     func start(_ o: StartOptions) throws -> Job {
@@ -92,7 +92,7 @@ public final class ShellJobs: @unchecked Sendable {
         var env = BuiltinTools.nonInteractiveEnv(pty: false)
         if ws.sandboxShell && o.sandboxed {
             args = ["-p", BuiltinTools.seatbelt(ws, scratch: scratch, allowWrite: o.allowWrite, read: o.read,
-                                                protectMetadata: o.protectMetadata), exe] + args; exe = "/usr/bin/sandbox-exec"
+                                                metadata: o.metadata), exe] + args; exe = "/usr/bin/sandbox-exec"
             env = BuiltinTools.sandboxEnv(ws, scratch: scratch, cwd: o.cwd).merging(env) { $1 }
         } else { env = ProcessInfo.processInfo.environment.merging(env) { $1 } }
         // The policy's environment is the user's explicit choice, so it wins over the defaults.

@@ -44,6 +44,9 @@ public struct Workspace: Sendable {
     /// nil ⇒ restricted commands are refused. Set `enforceShellPolicy = false` to disable the classifier.
     public var approveRestricted: (@Sendable (_ command: String, _ operation: String) async -> Bool)?
     public var enforceShellPolicy = true
+    /// Keeps auto-approved commands out of git's hooks and config, which git itself would run outside the sandbox. For a
+    /// workspace whose commands come from someone the sandbox must hold, such as a remote client.
+    public var guardGitConfig = false
     /// Asks the user about paths outside the workspace and restricted commands when `approveRestricted` is nil. nil refuses them.
     public var permissions: PermissionBroker?
     /// `.allowlist` ⇒ approval for anything not recognised as read-only inspection (stricter than Yeet's denylist).
@@ -118,8 +121,40 @@ public struct Workspace: Sendable {
 
     private func checkWritable(_ url: URL, path: String, forWrite: Bool) throws {
         if forWrite, let rel = PathRules.components(below: root.path, url.path, style: PathRules.native),
-           rel.contains(".git") || rel.contains(".yeet") {
+           rel.contains(where: { [".git", ".yeet"].contains($0.lowercased()) }) {   // `.GIT` is the same folder on most Macs
             throw Denied(description: "Path is read-only (.git/.yeet): \(path)")
+        }
+    }
+}
+
+/// What a sandboxed command may write inside `.git` and `.yeet` folders.
+enum MetadataAccess {
+    /// Neither.
+    case protected
+    /// What commits, merges and fetches change in `.git` (objects, refs, the index), but nothing git runs or obeys: no
+    /// hooks, no config. `git` started outside the sandbox would execute those.
+    case gitData
+    /// All of `.git`.
+    case git
+    /// Both: a person approved this command.
+    case open
+
+    /// The Seatbelt filters that a write must all pass. Seatbelt sees a new file's name as the command spelled it, and
+    /// `.GIT` is `.git` on a case-insensitive volume, so both spellings are matched.
+    var filters: [String] {
+        let git = "[gG][iI][tT]", yeet = "[yY][eE][eE][tT]"
+        func not(_ regex: String) -> String { "(require-not (regex #\"\(regex)\"))" }
+        switch self {
+        case .open: return []
+        case .git: return [not("/\\.\(yeet)(/|$)")]
+        case .protected: return [not("/\\.(\(git)|\(yeet))(/|$)")]
+        case .gitData:
+            // A list of what is safe, so that a spelling nobody thought of is refused.
+            let folders = "(objects|refs|logs|rr-cache|rebase-merge|rebase-apply|sequencer|lfs)(/.*)?"
+            let files = "(index|index\\.stash\\.[0-9]+|next-index-[0-9]+|sharedindex\\.[^/]+|HEAD|[A-Z]+_(HEAD|MSG|EDITMSG|MODE|RR|MERGE|AUTOSTASH)"
+                + "|BISECT_[A-Z_]+|packed-refs|packed-refs\\.new|shallow|gc\\.pid|gc\\.log)(\\.lock)?"
+            return [not("/\\.\(yeet)(/|$)"), not("/\\.\(git)/.*/\\.\(git)(/|$)"),
+                    "(require-any \(not("/\\.\(git)(/|$)")) (regex #\"/\\.git/(\(folders)|\(files))$\"))"]
         }
     }
 }
@@ -147,14 +182,16 @@ public enum BuiltinTools {
     }
 
     /// Yeet's macOS profile: deny default + system.sb; read-only trusted tool roots; writable scratch;
-    /// workspace read, and write except any `.git`/`.yeet` path component unless `protectMetadata` is off (an approved
-    /// classified operation such as `git commit` needs `.git`, as in Yeet).
+    /// workspace read, and write except what `metadata` keeps in `.git` and `.yeet` (an approved classified operation such
+    /// as `git commit` needs `.git`, as in Yeet).
     static func seatbelt(_ ws: Workspace, scratch: URL, allowWrite: Bool? = nil, read: SandboxPolicy.WorkspaceRead = .all,
-                         protectMetadata: Bool = true) -> String {
+                         metadata: MetadataAccess = .protected) -> String {
         func e(_ s: String) -> String { s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
         var p = ["(version 1)", "(deny default)", "(import \"system.sb\")", "(allow process-exec)", "(allow process-fork)",
                  "(allow signal (target self))", "(allow file-read-metadata file-test-existence)"]
         for r in trustedRoots() { p.append("(allow file-read* file-test-existence file-map-executable (subpath \"\(e(r))\"))") }
+        // Where Xcode records that its license was accepted. Its git, clang and make refuse to run when they cannot read it.
+        p.append("(allow file-read* (literal \"/Library/Preferences/com.apple.dt.Xcode.plist\"))")
         let sp = e(scratch.path)
         p.append("(allow file-read-metadata file-test-existence (path-ancestors \"\(sp)\"))")
         p.append("(allow file-read* file-write* file-test-existence (subpath \"\(sp)\"))")
@@ -172,11 +209,8 @@ for extra in ws.accessRoots { p.append("(allow file-read-metadata file-test-exis
         }
         if allowWrite ?? ws.allowWrites {
             for scope in scopes {
-                if protectMetadata {
-                    p.append("(allow file-write* (require-all (subpath \"\(scope)\") (require-not (regex #\"/\\.(git|yeet)(/|$)\"))))")
-                } else {
-                    p.append("(allow file-write* (subpath \"\(scope)\"))")
-                }
+                let filters = ["(subpath \"\(scope)\")"] + metadata.filters
+                p.append("(allow file-write* (require-all \(filters.joined(separator: " "))))")
             }
         }
         return p.joined(separator: "\n")
