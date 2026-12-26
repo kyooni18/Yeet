@@ -32,5 +32,10 @@
     "export:native": "expo export --platform ios --platform android --output-dir dist-native",
     "lint": "expo lint"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.10"
+    }
+  }
 }
