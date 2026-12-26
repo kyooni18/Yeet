@@ -145,6 +145,44 @@ import Testing
         #expect(!text().contains("running 7s"))
     }
 
+    /// A command that failed keeps the last two lines it printed, stdout then stderr, and shows them under its collapsed row.
+    /// A convention answer and a command that succeeded show nothing.
+    @Test func failedCommandShowsTheEndOfItsOutputUnderItsRow() {
+        func entry(_ output: [JSONMember], command: String = "pytest") -> TranscriptEntry {
+            let result = JSONValue.object(output + [JSONMember("command", .string(command))])
+            let call = JSONValue.object([
+                JSONMember("id", .string("t")), JSONMember("name", .string("run_shell")),
+                JSONMember("label", .string("Test")), JSONMember("status", .string("completed")),
+                JSONMember("result", .string(String(decoding: result.prettyData(), as: UTF8.self))),
+            ])
+            return TranscriptEntry.toolEntry(call)
+        }
+        let failed = entry([JSONMember("stdout", .string("a\nb\nc\n")), JSONMember("stderr", .string("E 합계가 다릅니다\n")),
+                            JSONMember("exitCode", .integer(1))])
+        #expect(failed.status == "Failed (exit 1)")
+        #expect(failed.outputTail == ["c", "E 합계가 다릅니다"])
+        #expect(entry([JSONMember("stdout", .string("ok\n")), JSONMember("exitCode", .integer(0))]).outputTail.isEmpty)
+        #expect(entry([JSONMember("stdout", .string("1c1\n")), JSONMember("exitCode", .integer(1))], command: "diff a b").outputTail.isEmpty)
+
+        // A call that printed nothing and timed out shows the first line of its error, which names the cause.
+        let timedOut = TranscriptEntry.toolEntry(.object([
+            JSONMember("id", .string("u")), JSONMember("name", .string("run_shell")), JSONMember("status", .string("failed")),
+            JSONMember("error", .string("Error: Shell command timed out after 1 seconds.\n\nFor long-running work, wait.\nShell jobId: J1")),
+        ]))
+        #expect(timedOut.status == "Timed out")
+        #expect(timedOut.outputTail == ["Error: Shell command timed out after 1 seconds."])
+
+        let screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [failed])
+        let canvas = screen.canvas(width: 60, height: 14, location: "", diffTitles: [])
+        let rows = (0..<14).map { canvas.text(row: $0) }
+        guard let title = rows.firstIndex(where: { $0.contains("Failed (exit 1)") }) else {
+            Issue.record("the failed command has no title row")
+            return
+        }
+        #expect(rows[title + 1].trimmingCharacters(in: .whitespaces) == "c")
+        #expect(rows[title + 2].contains("E 합계가 다릅니다"))
+    }
+
     /// A 100 by 28 session matches the Rust capture: the tab row, a user bubble shrink-wrapped to its text at the right with a
     /// blank row above and below, the assistant's line at the left, the composer at row 25, and the model on the hint row under
     /// it, ending at the arrow's column.

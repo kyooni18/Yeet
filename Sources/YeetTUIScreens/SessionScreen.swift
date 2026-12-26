@@ -966,6 +966,12 @@ public struct SessionScreen: Equatable, Sendable {
                 stops.append(Stop(row: rows.count + raw, id: entry.id, raw: true))
             }
             rows += tool.rows.map { railed ? Self.railed($0) : $0 }
+            // A failed command's last output lines sit under its collapsed row. Once the row opens, its body shows them.
+            if !(isExpanded(entry.id) && entry.expandable) {
+                let rail = railed ? "│  " : "  "
+                let room = max(1, width - 2)
+                rows += entry.outputTail.map { Row.text(rail + ScreenText.fit(Self.sourceText($0), room), .muted) }
+            }
         }
         // A question's call shows as waiting, not running, while the owner's answer is awaited.
         func awaitingAnswerCall(_ call: TranscriptEntry) -> TranscriptEntry {

@@ -104,6 +104,13 @@ when the call ends. It is screen-only: not stored in the session, not sent to
 the model, and not shown by the web client. It is laid out on top of the cached
 transcript rows so that new output does not rebuild them.
 
+A shell call that finished with a failure (a non-zero exit or a signal) or timed
+out keeps the last two non-blank lines it printed under its collapsed row, in the
+same muted style, so the reason is on screen without opening the row. A call that
+printed nothing shows the first line of its error instead, which names the cause.
+Convention answers (`No matches`, `Differs`, `False`) and successes show no lines.
+Opening the row shows the same text in its body, so the lines are not drawn twice.
+
 # TUI attachments
 
 When a terminal delivers a file drop as a bracketed paste, a complete list of

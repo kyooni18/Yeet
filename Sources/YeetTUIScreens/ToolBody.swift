@@ -193,14 +193,7 @@ extension TranscriptEntry {
             text(result, .plain)
             return (command, lines)
         }
-        var streams: [(name: String, text: String)] = []
-        for name in ["stdout", "stderr"] {
-            if let value = string(output[name]), trimmed(.string(value)) != nil { streams.append((name, value)) }
-        }
-        if case .array(let chunks)? = output["chunks"] {
-            let joined = chunks.compactMap { string($0["content"]) }.joined()
-            if !joined.isEmpty { streams.append(("stdout", joined)) }
-        }
+        let streams = outputStreams(output)
         let recognised = ["stdout", "stderr", "chunks", "exitCode", "state", "status"].contains { output[$0] != nil }
         guard recognised else { return nil }
         for stream in streams {
@@ -223,6 +216,34 @@ extension TranscriptEntry {
         }
         if !footer.isEmpty { lines.append(BodyLine(footer.joined(separator: " · "), failed ? .error : .muted)) }
         return (command, lines)
+    }
+
+    /// The non-blank streams a command printed, stdout then stderr. Streamed chunks count as stdout.
+    static func outputStreams(_ output: JSONValue) -> [(name: String, text: String)] {
+        var streams: [(name: String, text: String)] = []
+        for name in ["stdout", "stderr"] {
+            if let value = string(output[name]), trimmed(.string(value)) != nil { streams.append((name, value)) }
+        }
+        if case .array(let chunks)? = output["chunks"] {
+            let joined = chunks.compactMap { string($0["content"]) }.joined()
+            if !joined.isEmpty { streams.append(("stdout", joined)) }
+        }
+        return streams
+    }
+
+    /// The lines a failed or timed-out command shows under its collapsed row: the last lines it printed, where a command says
+    /// what went wrong. A call that printed nothing shows the first line of its error, which names the cause; the rest of an
+    /// error can repeat partial output.
+    static func shellOutputTail(result: String?, error: String?, limit: Int = 2) -> [String] {
+        func content(_ rows: [String]) -> [String] { rows.filter { !$0.allSatisfy(\.isWhitespace) } }
+        let printed: [String]
+        if let output = toolArguments(result) {
+            printed = content(outputStreams(output).flatMap { terminalRows($0.text) })
+        } else {
+            printed = content(result.map(terminalRows) ?? [])
+        }
+        if !printed.isEmpty { return Array(printed.suffix(limit)) }
+        return Array(content(error.map(terminalRows) ?? []).prefix(1))
     }
 
     /// The lines of a terminal's output as they would be left on the screen: a carriage return starts a line over, and

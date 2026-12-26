@@ -84,13 +84,15 @@ public struct TranscriptEntry: Equatable, Sendable {
     public let callID: String?
     /// Whether the call is `ask_user`, which waits on the owner's answer while its status reads running.
     public let isQuestion: Bool
+    /// The last lines of a shell call that failed or timed out, shown under its collapsed row. Empty for every other entry.
+    public let outputTail: [String]
 
     /// Whether a tool row has details behind its chevron: detail sections, a rich body, or a duration, as the Rust view decides.
     public var expandable: Bool { !details.isEmpty || duration != nil || !rich.isEmpty }
 
     public init(_ kind: Kind, _ text: String, status: String? = nil, icon: String? = nil, id: String? = nil,
                 rich: [RichDetail] = [], details: [ToolDetail] = [], duration: String? = nil, callID: String? = nil,
-                isQuestion: Bool = false) {
+                isQuestion: Bool = false, outputTail: [String] = []) {
         self.kind = kind
         self.text = text
         self.status = status
@@ -101,12 +103,13 @@ public struct TranscriptEntry: Equatable, Sendable {
         self.duration = duration
         self.callID = callID
         self.isQuestion = isQuestion
+        self.outputTail = outputTail
     }
 
     /// The same entry with another status, such as a question's wait for the owner's answer.
     func withStatus(_ status: String) -> TranscriptEntry {
         TranscriptEntry(kind, text, status: status, icon: icon, id: id, rich: rich, details: details, duration: duration,
-                        callID: callID, isQuestion: isQuestion)
+                        callID: callID, isQuestion: isQuestion, outputTail: outputTail)
     }
 
     /// The glyph for a tool name, as the Rust `icon_for_tool` picks it: a terminal for shell tools, a file for reads, and so
@@ -750,16 +753,23 @@ public struct TranscriptEntry: Equatable, Sendable {
         let body = toolBody(
             name: name, rawArguments: rawArguments, arguments: arguments, result: result,
             rawResult: rawResult, error: string(call["error"]), duration: duration)
+        let status = toolOutcome(name: name, status: toolStatus(string(call["status"])), arguments: arguments,
+                                 result: result, error: string(call["error"]))
+        // A command that failed or timed out says why under its row. A convention answer such as "No matches" is not a failure.
+        let bare = bareToolName(name)
+        let failed = status?.hasPrefix("Failed") == true || status == "Timed out"
+        let tail = (bare == "run_shell" || bare == "shell_job") && failed
+            ? shellOutputTail(result: result, error: string(call["error"])) : []
         return TranscriptEntry(
             .tool, summary.map { "\(title) · \($0)" } ?? title,
-            status: toolOutcome(name: name, status: toolStatus(string(call["status"])), arguments: arguments,
-                                result: result, error: string(call["error"])),
+            status: status,
             icon: toolIcon(name: name),
             id: string(call["id"]).map { "tool:\($0)" },
             rich: body.rich, details: body.details,
             duration: duration,
             callID: string(call["callID"]) ?? string(call["id"]),
-            isQuestion: bareToolName(name) == "ask_user")
+            isQuestion: bare == "ask_user",
+            outputTail: tail)
     }
 
     /// A message entry, or nil when its text is empty. An assistant turn that only called tools has no text to show.
