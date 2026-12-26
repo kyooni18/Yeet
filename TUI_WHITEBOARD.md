@@ -74,6 +74,14 @@ This static preview is not a terminal emulator or an interactive shell UI; ANSI
 control sequences are still stripped for safety, and overwrites use character
 positions rather than terminal cells (so wide/combining glyphs can differ).
 
+A shell call that has run for more than a second (`run_shell`, or a `shell_job`
+wait) shows its elapsed time beside `running` and up to four of its latest
+non-blank output lines under its row, one row each. The block grows as lines
+arrive rather than reserving blank rows, rows above it never move, and it goes
+when the call ends. It is screen-only: not stored in the session, not sent to
+the model, and not shown by the web client. It is laid out on top of the cached
+transcript rows so that new output does not rebuild them.
+
 # TUI attachments
 
 When a terminal delivers a file drop as a bracketed paste, a complete list of

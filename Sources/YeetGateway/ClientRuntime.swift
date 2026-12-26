@@ -214,6 +214,8 @@ public actor ClientRuntime {
 
     private func apply(_ update: RunUpdate) async {
         switch update {
+        case .toolProgress:
+            break // Only the TUI shows a running call's output.
         case .assistantStarted(let id):
             streamingID = id
             streamingText = ""

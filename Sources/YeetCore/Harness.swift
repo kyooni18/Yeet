@@ -66,6 +66,8 @@ public actor Harness {
         case reasoning(String)
         case toolCall(ToolCall)
         case toolResult(ToolResult)
+        /// What a running call shows meanwhile. It comes between its `.toolCall` and its `.toolResult`.
+        case toolProgress(ToolProgress)
         case turn(Int, ChatResponse)
         case compacted(beforeTokens: Int, afterTokens: Int)
         /// The streamed text of a reply was not kept; the run reissues the turn or fails.
@@ -795,7 +797,11 @@ public actor Harness {
                             return (i, ToolResult(call: c, why, isError: true), [:])
                         }
                         let instructions = ToolInstructions(sent: sentInstructions)
-                        let result = await ToolInstructions.$current.withValue(instructions) { await box.run(c) }
+                        let result = await ToolProgress.$sink.withValue({ started, lines in
+                            out.yield(.toolProgress(ToolProgress(callID: c.id, started: started, lines: lines)))
+                        }) {
+                            await ToolInstructions.$current.withValue(instructions) { await box.run(c) }
+                        }
                         return (i, result, instructions.discovered)
                     }
                 }

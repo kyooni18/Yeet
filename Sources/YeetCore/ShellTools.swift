@@ -185,7 +185,9 @@ extension BuiltinTools {
                 if let e = every, !(1...86400).contains(e) { throw err("reportEverySeconds must be between 1 and 86400") }
                 let started = Date()
                 var next = every.map { Date().addingTimeInterval(Double($0)) }
+                var reporter = ShellJobs.ProgressReporter(job)
                 while job.running {
+                    reporter.report()
                     if Task.isCancelled { throw err("Shell job wait cancelled; the detached job is still running") }
                     if let n = next, Date() >= n {
                         var d = jobs.snapshot(job)

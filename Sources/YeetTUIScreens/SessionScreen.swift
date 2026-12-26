@@ -58,6 +58,8 @@ public struct SessionScreen: Equatable, Sendable {
     public let loadError: String?
     /// The reply a live run has streamed so far, drawn after the stored entries. Nil when no run is live for this session.
     public private(set) var streamingText: String?
+    /// What the running tool calls report, by call id.
+    private var progress: [String: ToolProgress] = [:]
     /// Whether a run is writing this session now, in this process or another. The tab and the status row mark it while it does.
     public private(set) var isRunning = false
     /// Goal mode is on for this session (or for the next new one), shown on the status row.
@@ -129,6 +131,11 @@ public struct SessionScreen: Equatable, Sendable {
     /// Shows the reply a live run has streamed so far, or nil once the run is no longer live. The scroll position stays.
     public mutating func setStreaming(_ text: String?) {
         streamingText = text
+    }
+
+    /// Shows what the running tool calls report: how long each has run, and the last lines it printed. By call id.
+    public mutating func setProgress(_ progress: [String: ToolProgress]) {
+        self.progress = progress
     }
 
     /// Marks the session as written by a run now, or as idle. The status row and the tab show the mark while it is running.
@@ -236,7 +243,7 @@ public struct SessionScreen: Equatable, Sendable {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
             Self.drawContentGuides(into: &canvas, width: width, height: height, top: top, capacity: capacity, side: side)
         } else {
-            let rows = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth).rows
+            let rows = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth, now: now).rows
             view = window(total: rows.count, capacity: capacity, taskRows: taskCount)
             for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
                 draw(row, into: &canvas, top: top + index, left: left, width: placement.bubbleWidth, now: now)
@@ -802,11 +809,11 @@ public struct SessionScreen: Equatable, Sendable {
     /// Every stored entry, then the live reply, as rows of `width` columns, with a blank row between entries. Consecutive
     /// tool calls stack without one, as the Rust view groups them into one activity block.
     /// The rows, the row each tool entry starts at, and each tool entry's row key, in order.
-    private func transcriptRows(width: Int, bubbleWidth: Int? = nil) -> TranscriptLayoutRows {
+    private func transcriptRows(width: Int, bubbleWidth: Int? = nil, now: Date = Date()) -> TranscriptLayoutRows {
         let key = RowCache.Key(
             width: width, bubbleWidth: bubbleWidth, items: items, loadError: loadError,
             selectedWork: selectedWork, expandedRows: expandedRows, rawRows: rawRows, expandAll: expandAll)
-        let stored: TranscriptLayoutRows
+        var stored: TranscriptLayoutRows
         if key == rowCache.key, let value = rowCache.value {
             stored = value
         } else {
@@ -815,6 +822,7 @@ public struct SessionScreen: Equatable, Sendable {
             rowCache.value = stored
         }
         guard loadError == nil else { return stored }
+        stored = showingProgress(stored, now: now)
         let gap: [Row] = stored.rows.isEmpty ? [] : [.text("")]
         if let streamingText, !streamingText.isEmpty {
             // Only the last paragraph of the live reply is laid out again as it grows.
@@ -918,12 +926,18 @@ public struct SessionScreen: Equatable, Sendable {
         }
         var rows: [Row] = []
         var stops: [Stop] = []
+        var running: [RunningSlot] = []
         var messages: [(rows: Range<Int>, text: String)] = []
         // The tool row is the stop before its raw disclosure, which Up and Down reach as the next stop.
         func appendTool(_ entry: TranscriptEntry, width: Int, railed: Bool) {
             let tool = Self.toolRows(
                 entry, width: width, selected: selectedWork == stops.count, expanded: isExpanded(entry.id),
                 rawSelected: selectedWork == stops.count + 1, rawExpanded: isRawExpanded(entry.id))
+            if entry.status == "running" {
+                running.append(RunningSlot(row: rows.count, entry: entry, width: width, railed: railed,
+                                           selected: selectedWork == stops.count,
+                                           expanded: isExpanded(entry.id) && entry.expandable))
+            }
             stops.append(Stop(row: rows.count, id: entry.id, raw: false))
             if let raw = tool.raw {
                 stops.append(Stop(row: rows.count + raw, id: entry.id, raw: true))
@@ -998,7 +1012,48 @@ public struct SessionScreen: Equatable, Sendable {
                 }
             }
         }
-        return TranscriptLayoutRows(rows: rows, stops: stops, messages: messages)
+        return TranscriptLayoutRows(rows: rows, stops: stops, messages: messages, running: running)
+    }
+
+    /// Lays each running call's elapsed time and last output lines over its row. It happens outside the row cache, which
+    /// would otherwise be rebuilt for every line printed. A call shows nothing for its first second, so a quick one does
+    /// not flash a preview.
+    private func showingProgress(_ layout: TranscriptLayoutRows, now: Date) -> TranscriptLayoutRows {
+        var result = layout
+        // From the last slot up, so the rows inserted do not move the slots still to do.
+        for slot in layout.running.reversed() {
+            guard let call = slot.entry.callID, let shown = progress[call] else { continue }
+            let seconds = Int(now.timeIntervalSince(shown.started))
+            guard seconds >= 1 else { continue }
+            let icon = slot.entry.icon ?? Self.toolIcon
+            var head = Self.statusRow(
+                title: "\(icon) \(slot.entry.text)", status: slot.entry.status, elapsed: Self.elapsed(seconds),
+                expandable: slot.entry.expandable, expanded: slot.expanded, width: slot.width, selected: slot.selected)
+            if slot.railed { head = Self.railed(head) }
+            // The output starts under the row's title, past its icon.
+            let rail = slot.railed ? "│  " : "  "
+            let room = max(1, slot.width - 2)
+            let preview = shown.lines.map { Row.text(rail + ScreenText.fit(Self.sourceText($0), room), .muted) }
+            result.rows[slot.row] = head
+            result.rows.insert(contentsOf: preview, at: slot.row + 1)
+            let added = preview.count
+            result.stops = result.stops.map {
+                $0.row > slot.row ? Stop(row: $0.row + added, id: $0.id, raw: $0.raw) : $0
+            }
+            result.messages = result.messages.map {
+                $0.rows.lowerBound > slot.row
+                    ? ($0.rows.lowerBound + added..<$0.rows.upperBound + added, $0.text) : $0
+            }
+        }
+        return result
+    }
+
+    /// `42s`, `3m 05s` or `1h 02m`.
+    static func elapsed(_ seconds: Int) -> String {
+        func two(_ value: Int) -> String { value < 10 ? "0\(value)" : "\(value)" }
+        if seconds < 60 { return "\(seconds)s" }
+        if seconds < 3600 { return "\(seconds / 60)m \(two(seconds % 60))s" }
+        return "\(seconds / 3600)h \(two(seconds / 60 % 60))m"
     }
 
     /// A row with the Rust rail, `│`, in front of its text. The Rust rail is `│` alone: its trailing space is trimmed as the
@@ -1018,6 +1073,17 @@ public struct SessionScreen: Equatable, Sendable {
         var rows: [Row]
         var stops: [Stop]
         var messages: [(rows: Range<Int>, text: String)] = []
+        var running: [RunningSlot] = []
+    }
+
+    /// A running tool call's row, and what it was drawn with, so its progress can be laid over it.
+    private struct RunningSlot {
+        let row: Int
+        let entry: TranscriptEntry
+        let width: Int
+        let railed: Bool
+        let selected: Bool
+        let expanded: Bool
     }
 
     private struct Stop: Equatable {
@@ -1162,10 +1228,10 @@ public struct SessionScreen: Equatable, Sendable {
     /// A work row with its status coloured. A live status reads behind a spinner, drawn as `.animated` so the cached row
     /// takes the frame for the moment it is drawn. A selected row keeps the selection style throughout.
     private static func statusRow(
-        title: String, status: String?, expandable: Bool, expanded: Bool, width: Int, selected: Bool
+        title: String, status: String?, elapsed: String? = nil, expandable: Bool, expanded: Bool, width: Int, selected: Bool
     ) -> Row {
         let live = isLive(status)
-        let shown = status.map { live ? "\(spinnerFrames[0]) \($0)" : $0 }
+        let shown = status.map { live ? "\(spinnerFrames[0]) \($0)" + (elapsed.map { " \($0)" } ?? "") : $0 }
         let line = workRow(title: title, status: shown, expandable: expandable, expanded: expanded, width: width)
         guard let status, let shown, let range = line.range(of: " · " + shown, options: .backwards) else {
             return .text(line, selected ? .selected : .plain)

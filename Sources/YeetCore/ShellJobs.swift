@@ -210,12 +210,39 @@ public final class ShellJobs: @unchecked Sendable {
     /// Polls until the job finishes or `seconds` elapse. Task cancellation stops the job (Yeet: cancel propagates).
     func wait(_ job: Job, seconds: Double) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
+        var reporter = ProgressReporter(job)
         while job.running {
+            reporter.report()
             if Task.isCancelled { stop(job); return false }
             if Date() >= end { return false }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
         return true
+    }
+
+    // MARK: Progress
+
+    /// Reports a job's start and latest output lines to the call's progress sink, about five times a second and only when
+    /// they changed.
+    struct ProgressReporter {
+        private let job: Job
+        private var next = Date.distantPast
+        private var stored = -1
+        private var lines: [String]?
+
+        init(_ job: Job) { self.job = job }
+
+        mutating func report() {
+            guard let sink = ToolProgress.sink, Date() >= next else { return }
+            next = Date().addingTimeInterval(0.2)
+            let (count, tail) = job.lock.withLock { (job.log.count, Data(job.log.suffix(8192))) }
+            guard count != stored else { return }
+            stored = count
+            let latest = ToolProgress.tail(tail, clipped: count > tail.count)
+            guard latest != lines else { return }
+            lines = latest
+            sink(job.started, latest)
+        }
     }
 
     // MARK: Snapshots

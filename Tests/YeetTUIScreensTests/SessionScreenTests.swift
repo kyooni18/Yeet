@@ -21,7 +21,7 @@ import Testing
         }
         #expect(TranscriptEntry.entries(from: items) == [
             TranscriptEntry(.user, "Fix the bug"),
-            TranscriptEntry(.tool, "Read Foo.swift", icon: "\u{f013}", id: "tool:t"),
+            TranscriptEntry(.tool, "Read Foo.swift", icon: "\u{f013}", id: "tool:t", callID: "t"),
             TranscriptEntry(.assistant, "Done."),
         ])
     }
@@ -118,6 +118,32 @@ import Testing
         screen.setTranscript([prompt])
         screen.setRunning(false)
         #expect(visible(screen)[2].isEmpty)
+    }
+
+    /// A running call shows its latest output and elapsed time under its row, and drops both once it ends. The stored
+    /// entry's ID differs from the model's call ID, which is what progress is keyed by.
+    @Test func runningCallShowsItsOutputAndElapsedTimeUntilItEnds() throws {
+        func entries(_ status: String) throws -> [TranscriptEntry] {
+            let json = """
+            [{"id":"1","kind":{"type":"toolCall","toolCall":{"id":"stored","callID":"call","name":"run_shell",
+              "label":"Build","status":"\(status)"}}}]
+            """
+            guard case .array(let items) = try JSONValue(parsing: Data(json.utf8)) else { return [] }
+            return TranscriptEntry.entries(from: items)
+        }
+        let now = Date()
+        var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: try entries("running"))
+        screen.setProgress(["call": ToolProgress(callID: "call", started: now.addingTimeInterval(-7), lines: ["컴파일 3/9"])])
+        func text() -> String {
+            let canvas = screen.canvas(width: 60, height: 14, now: now, location: "", diffTitles: [])
+            return (0..<14).map { canvas.text(row: $0) }.joined(separator: "\n").replacingOccurrences(of: "\u{a0}", with: " ")
+        }
+        #expect(text().contains("running 7s"))
+        #expect(text().contains("컴파일 3/9"))
+
+        screen.setTranscript(try entries("completed"))
+        #expect(!text().contains("컴파일 3/9"))
+        #expect(!text().contains("running 7s"))
     }
 
     /// A 100 by 28 session matches the Rust capture: the tab row, a user bubble shrink-wrapped to its text at the right with a

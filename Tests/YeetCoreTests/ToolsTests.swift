@@ -38,6 +38,19 @@ final class Env: @unchecked Sendable {
         #expect(await e.call("view_image", ["path": "notes.txt"]).text.contains("needs a png, jpg, gif or webp file"))
     }
 
+    /// What a long command shows while it runs: the last lines, without colour codes or overwritten `\r` progress.
+    @Test func runningCommandReportsItsLatestLines() async throws {
+        let e = try Env()
+        let (stream, sink) = AsyncStream.makeStream(of: [String].self)
+        await ToolProgress.$sink.withValue({ sink.yield($1) }) {
+            _ = await e.sh(#"printf 'old\n\n1\n2\n10%%\r90%%\n\033[31mred\033[0m\nlast\n'; sleep 1"#)
+        }
+        sink.finish()
+        var latest: [String] = []
+        for await lines in stream { latest = lines }
+        #expect(latest == ["2", "90%", "red", "last"])
+    }
+
     @Test func readSearchList() async throws {
         let e = try Env()
         _ = await e.call("apply_file_edits", ["changes": [["path": "src/a.txt", "fileOp": ["kind": "create", "text": "one\n  two\nthree\n"]]]])

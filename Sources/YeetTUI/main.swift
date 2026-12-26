@@ -353,6 +353,7 @@ var terminalFocused = true
             items: TranscriptItem.items(from: conversation),
             turnPhase: TranscriptItem.turnPhase(from: conversation), streamingText: streaming,
             storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
+        screen.setProgress(live.progress(for: id))
     } catch {
         screen = SessionScreen(
             sessionID: id, title: title, model: model, entries: [], loadError: String(describing: error),
@@ -1330,6 +1331,7 @@ var goalForNewSession: GoalDialog.Mode = .off
                             turnPhase: TranscriptItem.turnPhase(from: conversation))
     }
     shown.setStreaming(live.streamingText(for: owner))
+    shown.setProgress(live.progress(for: owner))
     session = shown
 }
 
@@ -1347,6 +1349,7 @@ var goalForNewSession: GoalDialog.Mode = .off
         return
     }
     shown.setRunning(false)
+    shown.setProgress([:])
     if let stored = try? await store.load(outcome.sessionID) {
         shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
                             turnPhase: TranscriptItem.turnPhase(from: stored.conversation))

@@ -7,6 +7,8 @@ public enum RunUpdate: Sendable, Equatable {
     /// The id the assistant entry streaming next will be saved under, sent before its first text chunk.
     case assistantStarted(String)
     case text(String)
+    /// What a running tool call shows meanwhile. It is not saved.
+    case toolProgress(ToolProgress)
     /// The streamed reply was dropped, so the text shown so far is cleared.
     case discardText
     /// A transcript snapshot after a tool starts or finishes. Any preceding streamed text is now in the snapshot.
@@ -361,6 +363,8 @@ public actor SessionRunner {
                         let fields = [JSONMember("id", .string(call.id)), JSONMember("name", .string(call.name))]
                         await logEvent("agent-tool-call", session.id, token.id, [JSONMember("call", .object(fields))],
                                        failure: &logFailure)
+                    case .toolProgress(let progress):
+                        onUpdate(.toolProgress(progress))
                     case .toolResult(let result):
                         if !result.isError { goal?.recordProgress() }
                         if let last = running.last, last.role == .tool { running[running.count - 1].parts.append(.toolResult(result)) }

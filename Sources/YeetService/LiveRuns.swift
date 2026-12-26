@@ -13,6 +13,8 @@ public struct LiveRuns: Sendable {
         public fileprivate(set) var text = ""
         /// The transcript the run reported last, or nil before its first snapshot.
         public fileprivate(set) var conversation: [JSONValue]?
+        /// The latest progress of each tool call, by call id.
+        public fileprivate(set) var progress: [String: ToolProgress] = [:]
 
         fileprivate init(sessionID: String?) {
             self.sessionID = sessionID
@@ -49,6 +51,8 @@ public struct LiveRuns: Sendable {
         switch update {
         case .assistantStarted:
             break
+        case .toolProgress(let progress):
+            runs[serial, default: Run(sessionID: nil)].progress[progress.callID] = progress
         case .text(let chunk):
             runs[serial, default: Run(sessionID: nil)].text += chunk
         case .discardText:
@@ -77,6 +81,11 @@ public struct LiveRuns: Sendable {
     /// The reply the live run for `sessionID` has streamed so far, or nil when no run is live for it.
     public func streamingText(for sessionID: String) -> String? {
         latest(for: sessionID)?.text
+    }
+
+    /// The progress of the tool calls of the live run for `sessionID`, by call id.
+    public func progress(for sessionID: String) -> [String: ToolProgress] {
+        latest(for: sessionID)?.progress ?? [:]
     }
 
     /// The transcript the live run for `sessionID` reported last, or nil when none is live or it has reported none.

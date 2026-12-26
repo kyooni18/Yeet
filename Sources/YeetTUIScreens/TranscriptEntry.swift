@@ -76,12 +76,14 @@ public struct TranscriptEntry: Equatable, Sendable {
     public let details: [ToolDetail]
     /// A tool call's duration as the Rust view words it, such as "120 ms" or "1.2 s". Nil when the call has none.
     public let duration: String?
+    /// The model's id of a tool call, which a run's progress reports name. It is not the row key.
+    public let callID: String?
 
     /// Whether a tool row has details behind its chevron: detail sections, a rich body, or a duration, as the Rust view decides.
     public var expandable: Bool { !details.isEmpty || duration != nil || !rich.isEmpty }
 
     public init(_ kind: Kind, _ text: String, status: String? = nil, icon: String? = nil, id: String? = nil,
-                rich: [RichDetail] = [], details: [ToolDetail] = [], duration: String? = nil) {
+                rich: [RichDetail] = [], details: [ToolDetail] = [], duration: String? = nil, callID: String? = nil) {
         self.kind = kind
         self.text = text
         self.status = status
@@ -90,6 +92,7 @@ public struct TranscriptEntry: Equatable, Sendable {
         self.rich = rich
         self.details = details
         self.duration = duration
+        self.callID = callID
     }
 
     /// The glyph for a tool name, as the Rust `icon_for_tool` picks it: a terminal for shell tools, a file for reads, and so
@@ -785,7 +788,8 @@ public struct TranscriptEntry: Equatable, Sendable {
             icon: toolIcon(name: name),
             id: string(call["id"]).map { "tool:\($0)" },
             rich: body.rich, details: body.details,
-            duration: toolDuration(call["durationMs"]))
+            duration: toolDuration(call["durationMs"]),
+            callID: string(call["callID"]) ?? string(call["id"]))
     }
 
     /// A message entry, or nil when its text is empty. An assistant turn that only called tools has no text to show.
