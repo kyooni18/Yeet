@@ -164,7 +164,7 @@ public struct SessionsDialog: Equatable, Sendable {
             hint = SessionsDialog.hint(["Enter new", "/ search"], close: "q close", width: box.width - 3)
         } else {
             hint = SessionsDialog.hint(
-                ["Enter open", "/ search", "j/k move", "e manage", "n new"], close: "q close", width: box.width - 3)
+                ["Enter open", "/ search", "e manage", "j/k move", "n new"], close: "q close", width: box.width - 3)
         }
         let heading = focused.map { page in
             page.count > 1 ? " Sessions · Title \(page.index + 1)/\(page.count) ←/→ " : " Sessions "

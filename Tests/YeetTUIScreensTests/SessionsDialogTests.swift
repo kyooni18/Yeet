@@ -119,14 +119,22 @@ import YeetCore
         #expect(!filtered.contains(" of "))
     }
 
-    /// At 60 columns the footer drops optional hints from the end, and `q close` is still shown.
-    @Test func footerKeepsTheCloseKeyAtSixtyColumns() {
-        let dialog = SessionsDialog(items: [item("a", "First"), item("b", "Second")], currentSessionID: nil)
-        var canvas = ScreenCanvas(width: 60, height: 20)
-        dialog.draw(into: &canvas, now: Date())
-        let text = (0..<canvas.height).map { canvas.text(row: $0) }.joined(separator: "\n")
-        #expect(text.contains("Enter open"))
-        #expect(text.contains("q close"))
+    @Test func footerShowsTheActionsForEachModeAtSixtyColumns() {
+        var dialog = SessionsDialog(items: [item("a", "First"), item("b", "Second")], currentSessionID: nil)
+        func footer() -> String {
+            var canvas = ScreenCanvas(width: 60, height: 20)
+            dialog.draw(into: &canvas, now: Date())
+            return (0..<canvas.height).map { canvas.text(row: $0) }.first { $0.contains("╰") } ?? ""
+        }
+
+        #expect(footer().contains("Enter open · / search · e manage · q close"))
+        _ = dialog.handle(.character("/"))
+        #expect(footer().contains("Ctrl+U clear · Enter/Esc finish"))
+        #expect(!footer().contains("e manage"))
+        _ = dialog.handle(.escape)
+        _ = dialog.handle(.end)
+        #expect(footer().contains("Enter new · / search · q close"))
+        #expect(!footer().contains("e manage"))
     }
 
     /// The box is only as tall as its sessions need, and keeps that height while a search narrows the rows.
