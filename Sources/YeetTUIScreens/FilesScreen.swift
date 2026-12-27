@@ -65,7 +65,7 @@ public struct FilesScreen: Equatable, Sendable {
                 .init("←/Backspace", "Go to the parent folder"),
                 .init("Esc", "Return to the session"),
             ]),
-        ], refreshable: false, fitHeight: true)
+        ], refreshable: false)
     }
 
     /// Moves the cursor, opens a folder, or goes to the parent folder, as the arrow keys and Enter do in the Rust view.

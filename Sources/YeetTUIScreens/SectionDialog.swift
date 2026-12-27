@@ -42,7 +42,6 @@ public struct SectionDialog: Equatable, Sendable {
     public let title: String
     /// Whether `r` refreshes; a fixed window such as the key reference leaves it out of the hint.
     public let refreshable: Bool
-    private let fitHeight: Bool
     public private(set) var sections: [Section]
     /// The index of the first body line shown.
     public private(set) var offset = 0
@@ -50,11 +49,10 @@ public struct SectionDialog: Equatable, Sendable {
     public private(set) var updatedAt: Date
 
     public init(
-        title: String, sections: [Section], refreshable: Bool = true, updatedAt: Date = Date(), fitHeight: Bool = false
+        title: String, sections: [Section], refreshable: Bool = true, updatedAt: Date = Date()
     ) {
         self.title = title
         self.refreshable = refreshable
-        self.fitHeight = fitHeight
         self.sections = sections
         self.updatedAt = updatedAt
     }
@@ -105,18 +103,16 @@ public struct SectionDialog: Equatable, Sendable {
 
     public func draw(into canvas: inout ScreenCanvas) {
         let lines = bodyLines
-        let box = SessionsDialog.Box.modal(
-            width: canvas.width, height: canvas.height, percentX: 86, percentY: 80,
-            rows: fitHeight ? lines.count + 3 : nil)
-        guard box.width >= 12, box.height >= 6 else { return }
-        let top = box.y
-        let bottom = box.y + box.height - 1
-        for row in top...bottom {
-            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
-        }
-
-        let contentX = box.x + 2
-        let contentWidth = box.width - 4
+        // The width depends only on the canvas, so the wrapped height can be measured before the box is sized. The box
+        // is as tall as its physical (wrapped) rows need within the 80 percent cap, as the pickers are; counting only
+        // logical lines left a wrapped value outside a fitted box at 60 columns. Its top stays where the capped box's
+        // top is (as in the command palette), so a Status or Workspace rebuild while open, which can add or drop a
+        // wrapped row, never moves the heading or the line being read.
+        let capped = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 86, percentY: 80)
+        guard capped.width >= 12, capped.height >= 6 else { return }
+        let contentX = capped.x + 2
+        let contentWidth = capped.width - 4
         // The label column takes what its longest label needs, up to 34 columns, so a few long command usages do not push
         // every description to the right half of the window. Labels and values wrap inside their columns.
         let labelWidth = min(
@@ -124,9 +120,23 @@ public struct SectionDialog: Equatable, Sendable {
             34, max(contentWidth / 2, 8))
         let valueX = contentX + 1 + labelWidth + 2
         let valueWidth = max(contentX + contentWidth - valueX, 1)
+        let physicalTotal = lines.reduce(0) {
+            $0 + Self.physicalRows(
+                $1, contentX: contentX, contentWidth: contentWidth, labelWidth: labelWidth,
+                valueX: valueX, valueWidth: valueWidth).count
+        }
+        let fitted = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 86, percentY: 80, rows: physicalTotal + 2)
+        let box = SessionsDialog.Box(x: fitted.x, y: capped.y, width: fitted.width, height: fitted.height)
+        guard box.width >= 12, box.height >= 6 else { return }
+        let top = box.y
+        let bottom = box.y + box.height - 1
+        for row in top...bottom {
+            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
+        }
 
         let first = min(offset, lines.count)
-        var row = top + 2
+        var row = top + 1
         var index = first
         while index < lines.count, row < bottom {
             let physical = Self.physicalRows(

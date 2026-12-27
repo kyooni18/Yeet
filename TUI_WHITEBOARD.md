@@ -319,6 +319,12 @@ Tasks form and delete prompt keep the whole screen.
 Settings is sized the same way, to its list rows and status rows, within the 72 percent cap. A list that scrolls marks the
 edge it hides in the padding column beside its border: `▲` when rows are above, `▼` when rows are below.
 
+The read-only section windows (Help, Status, Workspace, Custom providers, Files keys) are as tall as their wrapped
+rows need within the 80 percent cap, counted in physical rows so a value that wraps at 60 columns grows the box. Their
+first line sits directly under the frame, with no blank row, and a fitted box keeps the capped box's top (as the
+command palette does), so the once-a-second Status and Workspace rebuilds do not move the line being read. Longer
+bodies scroll as before, and the heading counts the logical lines on screen.
+
 The question prompt (`ask_user`) is as tall as its question and answers need, up to 80% of the window, so three options
 do not open a box of empty rows. When the question and choices exceed the box, they scroll together with the arrows,
 Page Up/Down, Home/End or the wheel. The bottom row shows which rows are visible and how many there are. The custom input
