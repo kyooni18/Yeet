@@ -137,17 +137,21 @@ public struct TasksDialog: Equatable, Sendable {
         return .keep
     }
 
-    /// The rows the browse list needs: the header, one row for each task (five with its gap) or the empty message, a blank
-    /// row, and the two footer rows above the frame's blank. The form and the delete prompt keep the whole screen.
-    private var browseRows: Int? {
+    /// The rows the browse list needs: the header (its notes may wrap), one row for each task (five with its gap) or the
+    /// empty message, a blank row, and the two footer rows above the frame's blank. The form and the delete prompt keep the
+    /// whole screen.
+    private func browseRows(noteRows: Int) -> Int? {
         guard stage == .browse else { return nil }
-        return max(11, 8 + 5 * tasks.count)
+        return max(9 + noteRows, 7 + noteRows + 5 * tasks.count)
     }
 
     public func draw(into canvas: inout ScreenCanvas) {
+        let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 96, percentY: 94)
+        let notes = [Self.clean(host), "Unattended permission and question requests are refused; the saved sandbox applies."]
+            .flatMap { ScreenText.wrap($0, width: max(widthBox.width - 4, 1)) }
         let box = SessionsDialog.Box.modal(
-            width: canvas.width, height: canvas.height, percentX: 96, percentY: 94, rows: browseRows)
-        guard box.width >= 20, box.height >= (browseRows == nil ? 12 : 10) else { return }
+            width: canvas.width, height: canvas.height, percentX: 96, percentY: 94, rows: browseRows(noteRows: notes.count))
+        guard box.width >= 20, box.height >= (stage == .browse ? 10 : 12) else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
         for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface) }
@@ -160,10 +164,17 @@ public struct TasksDialog: Equatable, Sendable {
             canvas.write(ScreenText.fit(Self.clean(text), width), row: row, column: x, style: style, maxWidth: width)
         }
         write("Scheduled agent runs · independent saved sessions", top + 1, ScreenLine.Style(.accent, bold: true))
-        write(host, top + 2, .muted)
-        write("Unattended permission and question requests are refused; the saved sandbox applies.", top + 3, .muted)
-        var row = top + 5
-        let footerTop = bottom - 3
+        // The form needs its rows more than the notes on a short window.
+        let shownNotes = stage == .edit && box.height < 22 ? [] : notes
+        for (offset, note) in shownNotes.enumerated() { write(note, top + 2 + offset, .muted) }
+        var row = top + 3 + shownNotes.count
+        // The form's key help wraps, so it starts higher when it needs more rows.
+        let editFooter = [
+            "Schedule: every SECONDS | at RFC3339 | quota (next 5h reset, once)",
+            "Tab/↑/↓ field · Ctrl+U clear · Enter next field (newline in Prompt)",
+            "Ctrl+S save · Esc cancel",
+        ].flatMap { ScreenText.wrap($0, width: max(width, 1)) }
+        let footerTop = stage == .edit ? bottom - 1 - editFooter.count : bottom - 3
         switch stage {
         case .browse:
             if tasks.isEmpty { write("No scheduled tasks. Press n to create one.", row) }
@@ -187,8 +198,8 @@ public struct TasksDialog: Equatable, Sendable {
                 write("    Session: \(task.sessionID ?? "—")", row + 3, .muted)
                 row += perTask
             }
-            write("n new · e/Enter edit · p pause/resume · d delete", footerTop)
-            write("j/k/↑/↓ select · r refresh · q/Esc close", footerTop + 1)
+            write("n new · e/Enter edit · p pause/resume · d delete", footerTop, .muted)
+            write("j/k/↑/↓ select · r refresh · q/Esc close", footerTop + 1, .muted)
         case .edit:
             write(editingID == nil ? "New task" : "Edit task", row, .bold)
             row += 1
@@ -206,9 +217,7 @@ public struct TasksDialog: Equatable, Sendable {
                 let room = max(footerTop - row - 1, 1)
                 for line in lines.suffix(room) { write(line, row); row += 1 }
             }
-            write("Schedule: every SECONDS | at RFC3339 | quota (next 5h reset, once)", footerTop - 1, .muted)
-            write("Tab/↑/↓ field · Ctrl+U clear · Enter next field (newline in Prompt)", footerTop, .muted)
-            write("Ctrl+S save · Esc cancel", footerTop + 1, .muted)
+            for (offset, line) in editFooter.enumerated() { write(line, footerTop + offset, .muted) }
         case .delete(let id):
             write("Delete task \(tasks.first { $0.id == id }?.draft.name ?? id)?", row, .bold)
             write("Running tasks cannot be deleted. Saved sessions are kept.", row + 1)

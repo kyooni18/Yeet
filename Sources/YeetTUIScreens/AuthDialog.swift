@@ -80,16 +80,39 @@ public struct AuthDialog: Equatable, Sendable {
     }
 
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 90, percentY: 78)
+        let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 90, percentY: 80)
+        let width = max(widthBox.width - 4, 1)
+        // Every key stays listed: what does not fit in the frame goes on a row above it.
+        let hint: String
+        var upperKeys: String?
+        if keyProvider != nil {
+            hint = "Enter save · Esc cancel"
+        } else if working {
+            hint = "signing in… · Esc close"
+        } else {
+            let full = "↑/↓ navigate · Enter/l sign in · k API key · x sign out · r refresh · Esc close"
+            if ScreenText.columns(of: full) + 2 <= widthBox.width - 3 {
+                hint = full
+            } else {
+                upperKeys = "↑/↓ navigate · Enter/l sign in · k API key"
+                hint = "x sign out · r refresh · Esc close"
+            }
+        }
+        let message = notice.map { ScreenText.wrap($0, width: width) } ?? []
+        let footerRows = max(message.count, 1) + (upperKeys == nil ? 0 : 1)
+        let bodyRows = keyProvider != nil ? 4 : max(rows.count, 1)
+        let box = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 90, percentY: 80, rows: bodyRows + footerRows + 2)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y, bottom = box.y + box.height - 1
         for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface) }
-        let hint = keyProvider != nil ? " Enter save · Esc cancel "
-            : working ? " signing in… · Esc close "
-            : " ↑/↓ navigate · Enter/l sign in · k API key · x sign out · r refresh · Esc close "
-        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Authentication ", hint: hint)
-        let x = box.x + 2, width = box.width - 4
+        let footerTop = bottom - footerRows
+        let visible = max(footerTop - top - 1, 1)
+        let position = keyProvider == nil && rows.count > visible ? "\(selected + 1) of \(rows.count) " : ""
+        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Authentication \(position)", hint: " \(hint) ")
+        let x = box.x + 2
         func write(_ text: String, _ row: Int, _ style: ScreenLine.Style) {
+            guard row > top, row < bottom else { return }
             canvas.write(ScreenText.fit(text, width), row: row, column: x, style: style, maxWidth: width)
         }
         if let provider = keyProvider {
@@ -99,17 +122,25 @@ public struct AuthDialog: Equatable, Sendable {
         } else if rows.isEmpty {
             write("No providers are available.", top + 1, .muted)
         } else {
-            for (index, item) in rows.enumerated() where top + 1 + index < bottom - 1 {
-                let row = top + 1 + index
+            // Narrow boxes trim the columns so the sign-in method still shows.
+            let narrow = width < 60
+            let nameWidth = narrow ? 14 : 18
+            let first = max(0, selected - visible + 1)
+            for (index, item) in rows.enumerated() where index >= first && index - first < visible {
+                let row = top + 1 + index - first
                 let isSelected = index == selected
                 if isSelected { canvas.fill(row: row, column: x, width: width, style: .selected) }
                 let marker = item.authenticated ? "●" : "○"
-                let status = item.authenticated ? "authenticated" : "not authenticated"
-                let line = "\(marker) " + item.provider.padding(toLength: 18, withPad: " ", startingAt: 0)
-                    + " " + status.padding(toLength: 19, withPad: " ", startingAt: 0) + item.method
+                let status = item.authenticated ? "authenticated" : narrow ? "signed out" : "not authenticated"
+                let name = ScreenText.fit(item.provider, nameWidth)
+                let line = "\(marker) " + name
+                    + String(repeating: " ", count: max(nameWidth + 1 - ScreenText.columns(of: name), 1))
+                    + status.padding(toLength: narrow ? 15 : 19, withPad: " ", startingAt: 0) + item.method
                 write(line, row, isSelected ? .selected : .plain)
             }
         }
-        if let notice { write(notice, bottom - 1, .bold) }
+        for (offset, line) in message.enumerated() { write(line, footerTop + offset, .bold) }
+        // The upper key row sits against the frame, so the two key rows read as one footer.
+        if let upperKeys { write(upperKeys, bottom - 1, .muted) }
     }
 }

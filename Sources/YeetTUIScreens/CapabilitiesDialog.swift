@@ -100,46 +100,94 @@ public struct CapabilitiesDialog: Equatable, Sendable {
 
     /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 84, percentY: 60)
+        let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 84, percentY: 80)
+        let contentWidth = max(widthBox.width - 4, 1)
+        let lines = items.enumerated().map { index, item in Self.line(item, selected: index == selected) }
+
+        // A detail that its row cuts is repeated in full under the list for the highlighted row. The room is reserved for
+        // the longest one, so the box does not change height as the highlight moves.
+        let cut = lines.contains { ScreenText.columns(of: $0) > contentWidth }
+        let detailRows = cut ? items.map { Self.detail($0.detail, width: contentWidth).count }.max() ?? 0 : 0
+        let footers = [
+            "Toggles save to project settings and apply from the next turn.",
+            "Attached skills send their instructions every turn; lazy ones are found on demand.",
+        ]
+        let isSkill = items.indices.contains(selected) && items[selected].isSkill
+        let status = ScreenText.wrap(notice ?? footers[isSkill ? 1 : 0], width: contentWidth)
+        let statusRows = max(status.count, (skills.isEmpty ? [footers[0]] : footers)
+            .map { ScreenText.wrap($0, width: contentWidth).count }.max() ?? 1)
+
+        // A blank row sets the repeated detail apart from the list.
+        let gap = detailRows > 0 ? 1 : 0
+
+        // The frame, the heading, one row per item, then the detail and the status.
+        let box = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 84, percentY: 80,
+            rows: items.count + gap + detailRows + statusRows + 3)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
         for row in top...bottom {
             canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
-        SessionsDialog.drawFrame(
-            into: &canvas, box: box, heading: " Capabilities ",
-            hint: " ↑/↓ navigate · Enter toggle · r refresh · Esc close ")
 
         let contentX = box.x + 2
-        let contentWidth = box.width - 4
         var row = top + 2
+        let statusTop = max(bottom - statusRows, row + 1)
+        // When the list does not fit, it takes the rows the highlighted detail leaves unused; on a short window it keeps
+        // at least five rows and the repeated detail gives way.
+        let room = statusTop - row
+        let needed = detailRows > 0 && items.indices.contains(selected)
+            ? Self.detail(items[selected].detail, width: contentWidth).count : 0
+        let shownDetail = min(detailRows, max(min(needed, room - 5 - gap), room - items.count - gap, 1))
+        let detailTop = statusTop - (detailRows > 0 ? shownDetail : 0)
+        let listEnd = max(detailTop - (room >= 7 ? gap : 0), row + 1)
+        let visible = listEnd - row
+        let position = items.count > visible ? "\(selected + 1) of \(items.count) " : ""
+        SessionsDialog.drawFrame(
+            into: &canvas, box: box, heading: " Capabilities \(position)",
+            hint: SessionsDialog.hint(["↑/↓ select", "Enter toggle", "r refresh"], close: "Esc close", width: box.width - 3))
         Self.write(
             "Built-in capabilities and skills for this project", row: top + 1, column: contentX, width: contentWidth,
             style: ScreenLine.Style(.accent, bold: true), into: &canvas)
         // Scrolls so the highlighted row stays visible when the skills overflow the frame.
-        let visible = max(bottom - 1 - row, 1)
         let first = max(0, selected - visible + 1)
-        for (index, item) in items.enumerated() where index >= first && row < bottom - 1 {
+        for (index, line) in lines.enumerated() where index >= first && row < listEnd {
             let isSelected = index == selected
             if isSelected {
                 canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
             }
-            let marker = isSelected ? "▸ " : "  "
-            let name = ScreenText.fit(item.name, 19).padding(toLength: 20, withPad: " ", startingAt: 0)
-            let state = item.isSkill ? (item.enabled ? "attached" : "lazy") : (item.enabled ? "on" : "off")
-            let line = marker + name + state.padding(toLength: 10, withPad: " ", startingAt: 0) + " · " + item.detail
             let style = isSelected ? ScreenLine.Style.selected : ScreenLine.Style.plain
             Self.write(line, row: row, column: contentX, width: contentWidth, style: style, into: &canvas)
             row += 1
         }
 
-        let status = notice ?? (items.indices.contains(selected) && items[selected].isSkill
-            ? "Attached skills send their instructions every turn; lazy ones are found on demand."
-            : "Toggles save to project settings and apply from the next turn.")
-        Self.write(
-            status, row: bottom - 1, column: contentX, width: contentWidth,
-            style: notice == nil ? .muted : .bold, into: &canvas)
+        if detailRows > 0, items.indices.contains(selected) {
+            for (offset, text) in Self.detail(items[selected].detail, width: contentWidth, limit: shownDetail).enumerated()
+            where detailTop + offset > listEnd - 1 && detailTop + offset < statusTop {
+                Self.write(
+                    text, row: detailTop + offset, column: contentX, width: contentWidth, style: .plain, into: &canvas)
+            }
+        }
+        for (offset, text) in status.enumerated() where statusTop + offset < bottom {
+            Self.write(
+                text, row: statusTop + offset, column: contentX, width: contentWidth,
+                style: notice == nil ? .muted : .bold, into: &canvas)
+        }
+    }
+
+    private static func line(_ item: Item, selected: Bool) -> String {
+        let name = ScreenText.fit(item.name, 17)
+        let state = item.isSkill ? (item.enabled ? "attached" : "lazy") : (item.enabled ? "on" : "off")
+        return (selected ? "▸ " : "  ") + name + String(repeating: " ", count: max(18 - ScreenText.columns(of: name), 1))
+            + state.padding(toLength: 9, withPad: " ", startingAt: 0) + "· " + item.detail
+    }
+
+    /// A detail wrapped for the area under the list. A skill's description can be very long, so it stops at `limit` lines.
+    private static func detail(_ text: String, width: Int, limit: Int = 4) -> [String] {
+        let lines = ScreenText.wrap(text.split(whereSeparator: \.isNewline).joined(separator: " "), width: width)
+        guard lines.count > limit else { return lines }
+        return Array(lines.prefix(limit - 1)) + [ScreenText.fit(lines[(limit - 1)...].joined(separator: " "), width)]
     }
 
     /// Writes `text` clipped to `width`, starting at `column`.

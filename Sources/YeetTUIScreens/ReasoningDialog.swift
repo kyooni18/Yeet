@@ -58,7 +58,13 @@ public struct ReasoningDialog: Equatable, Sendable {
 
     /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 70, percentY: 50)
+        let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 70, percentY: 80)
+        let contentWidth = max(widthBox.width - 4, 1)
+        let status = ScreenText.wrap(notice ?? "Auto uses the provider default.", width: contentWidth)
+        // The frame, the model line, one row per level and the status.
+        let box = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 70, percentY: 80,
+            rows: choices.count + status.count + 3)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
@@ -67,16 +73,18 @@ public struct ReasoningDialog: Equatable, Sendable {
         }
         SessionsDialog.drawFrame(
             into: &canvas, box: box, heading: " Reasoning ",
-            hint: " ↑/↓ navigate · Enter apply · Esc close ")
+            hint: SessionsDialog.hint(["↑/↓ navigate", "Enter apply"], close: "Esc close", width: box.width - 3))
 
         let contentX = box.x + 2
-        let contentWidth = box.width - 4
         let saved = current ?? "auto"
         Self.write(
             "Model: \(model ?? "none")", row: top + 1, column: contentX, width: contentWidth,
             style: ScreenLine.Style(.accent, bold: true), into: &canvas)
         var row = top + 2
-        for (index, choice) in choices.enumerated() where row < bottom - 1 {
+        let statusTop = bottom - status.count
+        // Scrolls so the highlighted level stays visible on a very short window.
+        let first = max(0, selected - max(statusTop - row, 1) + 1)
+        for (index, choice) in choices.enumerated() where index >= first && row < statusTop {
             let isSelected = index == selected
             if isSelected {
                 canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
@@ -88,11 +96,11 @@ public struct ReasoningDialog: Equatable, Sendable {
             Self.write(line, row: row, column: contentX, width: contentWidth, style: style, into: &canvas)
             row += 1
         }
-
-        let status = notice ?? "Auto uses the provider default."
-        Self.write(
-            status, row: bottom - 1, column: contentX, width: contentWidth,
-            style: notice == nil ? .muted : .bold, into: &canvas)
+        for (offset, line) in status.enumerated() where statusTop + offset > top + 1 {
+            Self.write(
+                line, row: statusTop + offset, column: contentX, width: contentWidth,
+                style: notice == nil ? .muted : .bold, into: &canvas)
+        }
     }
 
     /// Writes `text` clipped to `width`, starting at `column`.
