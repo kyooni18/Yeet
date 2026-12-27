@@ -701,8 +701,11 @@ public struct SessionScreen: Equatable, Sendable {
         case .paste, .historySearch:
             focus = .composer
             _ = composer.handle(key, wrapWidth: Self.composerRoom(width: width, height: height))
-        case .up, .character("k"): moveWork(-1, width: width, height: height)
-        case .down, .character("j"): moveWork(1, width: width, height: height)
+        case .up, .down:
+            selectedWork = nil
+            scroll(by: key == .up ? -Self.scrollLines : Self.scrollLines, width: width, height: height)
+        case .character("k"): moveWork(-1, width: width, height: height)
+        case .character("j"): moveWork(1, width: width, height: height)
         case .enter, .character(" "), .character("e"):
             // With a tool row selected, these keys open or close its details. Without one, `e` opens or closes every row.
             if let selected = selectedWork {
@@ -767,8 +770,8 @@ public struct SessionScreen: Equatable, Sendable {
         return .stay
     }
 
-    /// Up and Down move the selection through the transcript's tool rows, as the Rust view does, and the view moves only when
-    /// the selected row is out of view. With no tool rows, they scroll by `scrollLines`.
+    /// j and k move the selection through tool rows, revealing the selected row when needed. With no tool rows, they scroll
+    /// by `scrollLines`.
     private mutating func moveWork(_ direction: Int, width: Int, height: Int) {
         let placement = transcriptLayout(width: width, height: height)
         let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)

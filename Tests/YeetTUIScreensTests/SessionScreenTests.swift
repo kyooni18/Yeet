@@ -463,16 +463,23 @@ import Testing
         #expect(canvas.text(row: 11).contains("Choose the session again with Alt+S to reload it."))
     }
 
-    /// Up selects the last tool row above the view and brings it to the top, with its status after a dot. The status row then
-    /// counts the lines below it, as the Rust view does.
-    @Test func upSelectsTheToolRowAndScrollsItToTheTop() {
+    @Test func arrowsScrollByThreeWithAnOlderToolRowAndKCanStillSelectIt() {
         let assistant = (1...10).map { TranscriptEntry(.assistant, "line \($0)") }
         let later = (1...15).map { TranscriptEntry(.assistant, "later \($0)") }
         var screen = SessionScreen(
             sessionID: "s", title: "Long", model: "",
             entries: assistant + [TranscriptEntry(.tool, "Read Parser.swift", status: "Completed")] + later)
         screen.handle(.escape, width: 100, height: 28)
+        let newest = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         screen.handle(.up, width: 100, height: 28)
+        let scrolled = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(scrolled.text(row: 27).contains("3 lines below · Ctrl+End latest"))
+        screen.handle(.down, width: 100, height: 28)
+        let latest = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
+        #expect(!latest.text(row: 27).contains("lines below"))
+        #expect((2..<23).allSatisfy { latest.text(row: $0) == newest.text(row: $0) })
+
+        screen.handle(.character("k"), width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect(canvas.text(row: 2).hasPrefix("  \u{f013} Read Parser.swift · Completed"))
         #expect(canvas.text(row: 27).contains("10 lines below · Ctrl+End latest"))
@@ -493,7 +500,7 @@ import Testing
             return (0..<28).map { canvas.text(row: $0) }
         }
         screen.handle(.escape, width: 100, height: 28)
-        screen.handle(.up, width: 100, height: 28)
+        screen.handle(.character("j"), width: 100, height: 28)
         screen.handle(.enter, width: 100, height: 28)
         let opened = rows(screen)
         #expect(opened.contains { $0.contains("Duration: 12 ms") })
