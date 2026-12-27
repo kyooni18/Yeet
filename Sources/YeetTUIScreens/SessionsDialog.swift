@@ -302,7 +302,9 @@ public struct SessionsDialog: Equatable, Sendable {
     /// title line carries the highlight marker, as the Rust picker draws it.
     private func detailLine(_ item: Item, rowWidth: Int, now: Date) -> [Piece] {
         let detailBudget = rowWidth - 2
-        let workspace = Self.truncateMiddle(item.workspaceName, min(detailBudget / 3, 20))
+        // macOS paths can arrive as decomposed Hangul, which terminals may draw as separate jamo.
+        let workspaceName = item.workspaceName.precomposedStringWithCanonicalMapping
+        let workspace = Self.truncateMiddle(workspaceName, min(detailBudget / 3, 20))
         let messages = item.messageCount == 1 ? "message" : "messages"
         var metadata = " · \(RelativeAge.label(for: item.updatedAt, now: now)) · \(item.messageCount) \(messages)"
         let model = item.model.split(whereSeparator: \.isWhitespace).joined(separator: " ")

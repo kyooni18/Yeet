@@ -55,6 +55,26 @@ import YeetCore
         #expect(dialog.handle(.enter) == .open("b"))
     }
 
+    @Test func decomposedWorkspaceRendersAsSyllablesAndStillMatchesSearch() throws {
+        let workspace = "60x20-dark-가격-정산-작업공간".decomposedStringWithCanonicalMapping
+        var dialog = SessionsDialog(
+            items: [item("korean", "Saved session", workspace: workspace), item("other", "Other session")],
+            currentSessionID: nil)
+        _ = dialog.handle(.character("/"))
+        _ = dialog.handle(.paste("작업공간"))
+        _ = dialog.handle(.enter)
+
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        dialog.draw(into: &canvas, now: Date())
+        let rows = (0..<canvas.height).map { canvas.text(row: $0) }
+        let detail = try #require(rows.first { $0.contains("2 messages") })
+        // Compare scalars because Swift string equality treats decomposed and composed Hangul as equal.
+        #expect(!detail.unicodeScalars.contains { (0x1100...0x11FF).contains($0.value) })
+        #expect(detail.contains("…업공간"))
+        #expect(rows.contains { $0.contains("▸") && $0.contains("Saved session") })
+        #expect(dialog.handle(.enter) == .open("korean"))
+    }
+
     @Test func oversizedFocusedTitlePagesWithoutMovingSelection() {
         let title = "첫부분 " + String(repeating: "정산 내역 ", count: 65) + "마지막"
         var dialog = SessionsDialog(items: [item("a", title), item("b", "Short title")], currentSessionID: nil)
