@@ -1,0 +1,3 @@
+# Yeet: goals
+
+2026-12-27 | Keep long URLs in assistant replies from breaking mid-segment, and show the full approval command on its row at narrow width | Evidence: probe at 60×20 shows `https://example.com/docs/pricing/very/long/path/segments/할인/계산?first=alpha&...` breaking as `segment`/`s/`/`d` in every assistant answer with a link at narrow width; and the approval row shows `curl -fsSL https://example.…` hiding `rm -rf build dist node_modules` until Enter. | Won because: wrong/lost behaviour, met daily by anyone reading an answer with a link or approving a destructive command at narrow width, clearly observable before/after, varies the screen from the diff review just completed (U15–U18).
