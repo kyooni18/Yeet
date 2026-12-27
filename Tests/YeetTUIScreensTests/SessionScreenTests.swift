@@ -212,6 +212,28 @@ import Testing
         #expect(rows[title + 2].contains("E 합계가 다릅니다"))
     }
 
+    @Test func storedCommandDenialIsReadableAndCountedSeparately() {
+        let denial = "Error: Command requires approval (sh reading commands from stdin) and was not run."
+        let tool = TranscriptEntry.toolEntry(.object([
+            JSONMember("id", .string("denied")),
+            JSONMember("name", .string("run_shell")),
+            JSONMember("arguments", .string(#"{"command":"printf 'printf 실행됨 > 승인-표식.txt' | sh"}"#)),
+            JSONMember("status", .string("failed")),
+            JSONMember("error", .string(denial)),
+        ]))
+        let cancelled = TranscriptEntry(.tool, "Command", status: "Cancelled")
+        #expect(tool.status == "Not approved (not run)")
+        #expect(SessionScreen.narrationStatus([tool, cancelled]) == "Not approved (not run) · Cancelled")
+
+        let screen = SessionScreen(sessionID: "s", title: "Tools", model: "",
+                                   items: TranscriptItem.grouping([tool, cancelled]), turnPhase: "interrupted")
+        let canvas = screen.canvas(width: 60, height: 20, location: "", diffTitles: [])
+        let rows = (0..<20).map { canvas.text(row: $0) }
+        #expect(rows.contains { $0.contains("Command") && $0.contains("Not approved (not run)") })
+        #expect(rows.contains { $0.contains("1 not approved · 1 cancelled") })
+        #expect(!rows.contains { $0.contains(" ERR") })
+    }
+
     /// A failed file edit shows the first lines of its error under its collapsed row. A successful edit shows nothing.
     @Test func failedEditShowsTheStartOfItsErrorUnderItsRow() {
         func edit(status: String, result: String) -> TranscriptEntry {

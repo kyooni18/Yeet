@@ -536,13 +536,14 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// The latest turn's tool outcomes. The turn starts at the latest user entry, or at the first entry when there is none.
-    private var turnCounts: (running: Int, done: Int, failed: Int, cancelled: Int) {
+    private var turnCounts: (running: Int, done: Int, failed: Int, cancelled: Int, unapproved: Int) {
         let start = entries.lastIndex { $0.kind == .user } ?? 0
-        var counts = (running: 0, done: 0, failed: 0, cancelled: 0)
+        var counts = (running: 0, done: 0, failed: 0, cancelled: 0, unapproved: 0)
         for entry in entries.dropFirst(start) where entry.kind == .tool {
             switch entry.status {
             case "Completed", "No matches", "Differs", "False": counts.done += 1
             case "Cancelled": counts.cancelled += 1
+            case TranscriptEntry.unapprovedCommandStatus: counts.unapproved += 1
             case "Interrupted", "Timed out": counts.failed += 1
             case let status? where status.hasPrefix("Failed"): counts.failed += 1
             case "Preparing", "Awaiting approval", "running": counts.running += 1
@@ -575,11 +576,12 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// The counts the task row shows after its headline.
-    private static func metricsText(_ counts: (running: Int, done: Int, failed: Int, cancelled: Int)) -> String {
+    private static func metricsText(_ counts: (running: Int, done: Int, failed: Int, cancelled: Int, unapproved: Int)) -> String {
         var parts: [String] = []
         if counts.running > 0 { parts.append("\(counts.running) RUN") }
         if counts.done > 0 { parts.append("\(counts.done) OK") }
         if counts.failed > 0 { parts.append("\(counts.failed) ERR") }
+        if counts.unapproved > 0 { parts.append("\(counts.unapproved) not approved") }
         if counts.cancelled > 0 { parts.append("\(counts.cancelled) cancelled") }
         return parts.joined(separator: " · ")
     }
@@ -1407,7 +1409,7 @@ public struct SessionScreen: Equatable, Sendable {
     /// success or error, and the rest muted.
     static func statusRole(_ status: String) -> ScreenLine.Style.Foreground {
         if isLive(status) { return .accent }
-        if status.contains("Awaiting") { return .warning }
+        if status.contains("Awaiting") || status == TranscriptEntry.unapprovedCommandStatus { return .warning }
         if status == "Completed" { return .success }
         if isAttention(status) { return status.contains("Cancel") || status.contains("Interrupt") ? .muted : .error }
         return .muted

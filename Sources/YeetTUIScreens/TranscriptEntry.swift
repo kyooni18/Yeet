@@ -187,6 +187,11 @@ public struct TranscriptEntry: Equatable, Sendable {
         let bare = bareToolName(name)
         guard bare == "run_shell" || bare == "shell_job" else { return status }
         if status == "Failed" {
+            // The shell approval gate saves this diagnostic before starting a process, including in existing sessions.
+            if bare == "run_shell", let error,
+               error.hasPrefix("Error: Command requires approval ("), error.hasSuffix(") and was not run.") {
+                return unapprovedCommandStatus
+            }
             return error?.prefix(40).contains("Shell command timed out") == true ? "Timed out" : status
         }
         guard status == "Completed", let output = toolArguments(result) else { return status }
@@ -206,6 +211,8 @@ public struct TranscriptEntry: Equatable, Sendable {
                                         136: "SIGFPE", 137: "SIGKILL", 139: "SIGSEGV", 141: "SIGPIPE", 143: "SIGTERM"]
         return "Failed (\(signals[Int64(code)] ?? "exit \(code)"))"
     }
+
+    static let unapprovedCommandStatus = "Not approved (not run)"
 
     /// What exit code 1 means for a single command or pipeline whose last program answers with it, or nil for any other.
     /// A list such as `a && b` could have failed anywhere, so it has no conventional answer.

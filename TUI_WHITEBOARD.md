@@ -80,15 +80,15 @@ warning, and user labels), not bright icon colors on near-white surfaces.
 
 Tool calls use the existing compact transcript rows, not raw JSON as their
 primary presentation. Each call shows its authoritative lifecycle status:
-Preparing, running, Awaiting approval, Completed, Failed, Timed out, Cancelled,
-or Interrupted. Suppressed calls remain hidden. Status takes priority when
-terminal width is limited; normal states must not use error styling.
+Preparing, running, Awaiting approval, Not approved (not run), Completed, Failed,
+Timed out, Cancelled, or Interrupted. Suppressed calls remain hidden. Status
+takes priority when terminal width is limited; normal states must not use error styling.
 
 Existing disclosures retain full arguments and output, with named detail
 sections (Input, Output/Result, Error, etc.) and duration when available.
 Grouped calls retain individual statuses in their expanded child rows.
-The turn summary counts cancelled calls separately. Failed and timed-out calls
-count as errors.
+The turn summary counts unapproved and cancelled calls separately. Failed and
+timed-out calls count as errors.
 No new screens or native frontend layouts are introduced.
 
 An opened row shows what happened, and the JSON stays behind "Raw input and
@@ -220,6 +220,9 @@ While a permission prompt is open, the composer says `Awaiting approval`
 and keeps the stop key in view at 60 columns. Every outstanding request marks
 its own tool row and narration group `Awaiting approval`. Answering the
 request or stopping the run clears that live status.
+
+A declined shell approval shows `Not approved (not run)` on the command and
+its narration, including when the stored conversation is reopened.
 
 Scrolled back, the status row also shows how many lines lie below and the key
 to the latest (`10 lines below · Ctrl+End latest`), between the location and
