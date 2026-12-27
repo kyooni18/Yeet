@@ -52,6 +52,36 @@ import Testing
         #expect(patchRows() == first)
     }
 
+    @Test func fileBoundaryKeysKeepThePatchViewport() {
+        let width = 60
+        let height = 20
+        let firstKeys: [ScreenKey] = [.left, .character("[")]
+        let lastKeys: [ScreenKey] = [.right, .character("]")]
+        let paths = ["src/가격.py", "src/정산.py"]
+        let lines = ["@@ -0,0 +1,60 @@"] + (1...60).map { "+한국어 정산 \($0)" }
+
+        for (files, selection, keys) in [(paths, 0, firstKeys), (paths, 1, lastKeys), ([paths[0]], 0, firstKeys + lastKeys)] {
+            var screen = DiffScreen(
+                location: "~/Code", root: "/tmp/repo", paths: files, statuses: Array(repeating: " M", count: files.count),
+                selected: selection, lines: lines)
+            func patchRows() -> [String] {
+                let canvas = screen.canvas(width: width, height: height, now: Date(timeIntervalSince1970: 0), tabs: [])
+                return (4..<16).map { canvas.text(row: $0) }
+            }
+
+            let first = patchRows()
+            for key in keys {
+                _ = screen.handle(.end, width: width, height: height)
+                let last = patchRows()
+                #expect(last != first)
+                _ = screen.handle(key, width: width, height: height)
+                #expect(screen.selectedPath == files[selection])
+                #expect(patchRows() == last)
+                #expect(screen.takeLoads().isEmpty)
+            }
+        }
+    }
+
     /// At 60 columns the rail is too narrow to show paired Korean names in full, so the selected file's whole path sits under
     /// its heading, and the totals of all changed files stay on screen.
     @Test func narrowDiffShowsSelectedPathAndTotals() {

@@ -419,9 +419,9 @@ public struct DiffScreen: Equatable, Sendable {
     private mutating func moveSelection(by delta: Int) {
         guard !paths.isEmpty else { return }
         let next = min(max(selected + delta, 0), paths.count - 1)
-        scroll = nil
         guard next != selected else { return }
         selected = next
+        scroll = nil
         queuePatch()
     }
 
