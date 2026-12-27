@@ -318,3 +318,7 @@ and hands the result back to the tab, which drops it if a later key asked for so
 the patch area says "Reading changes…" or "Reading diff…"; rows of another file are never left under the new name. `f` and
 `r` keep the rows of the same file up and the summary row says "Refreshing…". Enter opens Files with the diff's own snapshot.
 `/files` still reads git on the key loop.
+
+Files shortens names in the middle so similar names keep their distinguishing endings. At 100 columns and above, the
+inspector wraps the full selected name above its metadata. In the narrow layout, a shortened selection gets its full name
+below the list when it fits alongside at least one list row. Both wrap at character boundaries and count terminal columns.

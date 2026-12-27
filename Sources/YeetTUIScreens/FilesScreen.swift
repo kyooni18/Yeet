@@ -3,7 +3,7 @@ import YeetCore
 
 /// The Files tab: a browser of one directory, drawn as the Rust Files view draws it. From 100 columns the parent directories
 /// sit as columns beside the listing, a places rail shows from 120 columns, and the inspector describes the selected entry.
-/// Narrower, the listing shows alone under the location line.
+/// Narrower, the listing sits under the location line, with room to spell out a shortened selection below it.
 public struct FilesScreen: Equatable, Sendable {
     /// One entry of a directory listing, as the Rust `FileEntry` holds it.
     public struct Entry: Equatable, Sendable {
@@ -178,14 +178,23 @@ public struct FilesScreen: Equatable, Sendable {
             draft: TextBuffer(), placeholder: nil)
     }
 
-    /// The narrow layout: the location line over the listing, with no composer row.
+    /// The narrow layout: the location line over the listing, with the full name below if its list row is shortened.
     private func drawNarrow(into canvas: inout ScreenCanvas, width: Int, height: Int) {
         let parts = Self.names(of: dir).suffix(3)
         let path = parts.joined(separator: " / ")
         canvas.write(" " + ScreenText.fit(path, max(0, width - 2)), row: 1, column: 0, style: .muted)
         let bodyHeight = height - 3
         guard bodyHeight > 0 else { return }
-        drawList(into: &canvas, x: 0, top: 2, width: width, height: bodyHeight)
+        var detail: [String] = []
+        if let entry = selected, ScreenText.columns(of: Self.listName(entry)) > width - 4 {
+            let wrapped = Self.nameRows(entry.name, width: width - 4)
+            if wrapped.count < bodyHeight { detail = wrapped }
+        }
+        drawList(into: &canvas, x: 0, top: 2, width: width, height: bodyHeight - detail.count)
+        for (offset, line) in detail.enumerated() {
+            let prefix = offset == 0 ? " ↳ " : "   "
+            canvas.write(prefix + line, row: height - 1 - detail.count + offset, column: 0, style: .bold)
+        }
     }
 
     /// The places rail: the workspace, the changed and open tab counts, and the recent folders.
@@ -238,8 +247,8 @@ public struct FilesScreen: Equatable, Sendable {
             let entry = items[index]
             let isSelected = index == selected
             let icon = entry.isDirectory ? Self.folderIcon(open: isSelected) : DiffScreen.fileIcon(entry.name)
-            let label = ScreenText.fit(entry.name, max(0, rowWidth - 5))
-            let gap = max(0, rowWidth - (3 + label.count + 2))
+            let label = SessionsDialog.truncateMiddle(entry.name, rowWidth - 5)
+            let gap = max(0, rowWidth - (3 + ScreenText.columns(of: label) + 2))
             let text = " \(icon) " + label + String(repeating: " ", count: gap) + (entry.isDirectory ? "›" : " ")
             canvas.write(text, row: top + row, column: x, style: isSelected ? .bold : .plain, maxWidth: rowWidth)
         }
@@ -253,10 +262,27 @@ public struct FilesScreen: Equatable, Sendable {
             let entry = entries[index]
             let isSelected = index == cursor
             let icon = entry.isDirectory ? Self.folderIcon(open: isSelected) : DiffScreen.fileIcon(entry.name)
-            let name = entry.isDirectory ? entry.name + "/" : entry.name
-            let text = (isSelected ? "▌" : " ") + " \(icon) " + ScreenText.fit(name, max(0, width - 4))
+            let name = SessionsDialog.truncateMiddle(Self.listName(entry), width - 4)
+            let text = (isSelected ? "▌" : " ") + " \(icon) " + name
             canvas.write(text, row: top + row, column: x, style: isSelected ? .bold : .plain, maxWidth: width)
         }
+    }
+
+    private static func listName(_ entry: Entry) -> String {
+        entry.isDirectory ? entry.name + "/" : entry.name
+    }
+
+    /// Wrap a filename at character boundaries, preserving every space in the name.
+    private static func nameRows(_ name: String, width: Int) -> [String] {
+        var rest = name[...]
+        var rows: [String] = []
+        while !rest.isEmpty {
+            let head = ScreenText.head(rest, columns: width)
+            guard !head.isEmpty else { break }
+            rows.append(String(head))
+            rest = rest[head.endIndex...]
+        }
+        return rows
     }
 
     /// The inspector of the selected entry: its icon and name, its kind and size, the information and git rows. A label is
@@ -283,8 +309,11 @@ public struct FilesScreen: Equatable, Sendable {
             ("Branch", branch),
             ("Commit", commit),
         ]
-        var lines: [(text: String, style: ScreenLine.Style)] = [
-            (" \(icon)  " + ScreenText.fit(entry.name, max(0, width - 5)), .bold),
+        let name = Self.nameRows(entry.name, width: width - 5)
+        var lines: [(text: String, style: ScreenLine.Style)] = name.enumerated().map { index, line in
+            ((index == 0 ? " \(icon)  " : "    ") + line, .bold)
+        }
+        lines += [
             (" \(kind) · \(size)", .muted),
             ("", .plain),
             (" INFORMATION", .muted),
@@ -308,7 +337,7 @@ public struct FilesScreen: Equatable, Sendable {
         let x = min(24, width / 4) + 1
         guard width >= 36, width - x > 0 else { return }
         let label = Self.names(of: selectedPath ?? dir).suffix(4).joined(separator: " › ")
-        let text = " " + ScreenText.fit(label, max(0, min(width - x, 64) - 2)) + " "
+        let text = " " + SessionsDialog.truncateMiddle(label, min(width - x, 64) - 2) + " "
         canvas.write(text, row: row, column: x, style: .muted, maxWidth: min(width - x, 64))
     }
 
