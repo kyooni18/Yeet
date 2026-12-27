@@ -1430,7 +1430,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     palette?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
-    questionPrompt?.draw(into: &canvas)
+    let questionCaret = questionPrompt?.draw(into: &canvas)
     stopDialog?.draw(into: &canvas)
     if dialogOpen() {
         caret = nil
@@ -1440,6 +1440,9 @@ var goalForNewSession: GoalDialog.Mode = .off
     }
     if let palette, permissionPrompt == nil, questionPrompt == nil, stopDialog == nil {
         caret = palette.caret(width: cols, height: rows)
+    }
+    if let questionCaret, permissionPrompt == nil, stopDialog == nil {
+        caret = questionCaret
     }
     shownCanvas = canvas
     selection?.highlight(&canvas)

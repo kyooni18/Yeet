@@ -87,4 +87,23 @@ import Testing
             #expect(shown.contains(String(word)))
         }
     }
+
+    @Test func longCustomAnswerKeepsTheEditedTailAndCaretVisible() throws {
+        var dialog = QuestionDialog(question: question("어떤 데이터베이스를 쓸까요?"))
+        let beginning = "처음 " + String(repeating: "가", count: 40)
+        for character in beginning + "끝" {
+            _ = dialog.handle(.character(character), width: 60, height: 20)
+        }
+
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        let caret = try #require(dialog.draw(into: &canvas))
+        let tail = "… " + String(repeating: "가", count: 23) + "끝"
+        #expect(canvas.text(row: caret.row).contains("│ " + tail + " │"))
+        #expect(caret.column == 55)
+
+        _ = dialog.handle(.backspace, width: 60, height: 20)
+        #expect(dialog.draw(into: &canvas) == caret)
+        #expect(canvas.text(row: caret.row).contains("│ … " + String(repeating: "가", count: 24) + " │"))
+        #expect(dialog.handle(.enter, width: 60, height: 20) == .answer(beginning))
+    }
 }

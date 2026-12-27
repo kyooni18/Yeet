@@ -303,8 +303,9 @@ edge it hides in the padding column beside its border: `▲` when rows are above
 The question prompt (`ask_user`) is as tall as its question and answers need, up to 80% of the window, so three options
 do not open a box of empty rows. When the question and choices exceed the box, they scroll together with the arrows,
 Page Up/Down, Home/End or the wheel. The bottom row shows which rows are visible and how many there are. The custom input
-and answer shortcuts stay below the scrolling content, and the frame hint keeps `Esc skip` as the box narrows. The box
-clears a one-column gutter on each side, so the transcript's rail beside it does not show through as a stray bar.
+and answer shortcuts stay below the scrolling content, and the frame hint keeps `Esc skip` as the box narrows. A long
+custom answer shows its tail with a leading ellipsis and the caret after the last character. The box clears a one-column
+gutter on each side, so the transcript's rail beside it does not show through as a stray bar.
 
 # TUI diff review
 

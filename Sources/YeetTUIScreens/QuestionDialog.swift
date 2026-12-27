@@ -67,8 +67,10 @@ public struct QuestionDialog: Equatable, Sendable {
     /// Paints the prompt over `canvas`, clearing its cells first so the screen behind shows only outside the frame.
     /// The box is as tall as its question and answers need (up to 80% of the window), and a one-column gutter on each side
     /// is cleared too, so the transcript's rail beside the box does not show through as a stray bar.
-    public func draw(into canvas: inout ScreenCanvas) {
-        guard let layout = layout(width: canvas.width, height: canvas.height) else { return }
+    /// Returns the caret position when the question accepts a custom answer.
+    @discardableResult
+    public func draw(into canvas: inout ScreenCanvas) -> Caret? {
+        guard let layout = layout(width: canvas.width, height: canvas.height) else { return nil }
         let box = layout.box
         let contentWidth = box.width - 4
         let bottom = box.y + box.height - 1
@@ -99,16 +101,34 @@ public struct QuestionDialog: Equatable, Sendable {
                 layout.lines[index], row: bodyTop + index - layout.offset, column: box.x + 2,
                 style: index < layout.questionRows ? questionStyle : .plain, maxWidth: contentWidth)
         }
-        if question.allowCustom {
-            canvas.write(
-                ScreenText.fit("> \(typed)", contentWidth), row: bodyTop + end - layout.offset + layout.padding,
-                column: box.x + 2, maxWidth: contentWidth)
-        }
         if layout.lastOffset > 0 {
             canvas.write(
                 "↑↓ scroll · \(layout.offset + 1)–\(end) of \(layout.lines.count)", row: bottom - 1,
                 column: box.x + 2, style: .muted, maxWidth: contentWidth)
         }
+        guard question.allowCustom else { return nil }
+        let input = visibleInput(width: contentWidth)
+        let row = bodyTop + end - layout.offset + layout.padding
+        let column = box.x + 2
+        canvas.write(input.text, row: row, column: column, maxWidth: contentWidth)
+        // When the field fills its row, the caret can still use the padding cell inside the right border.
+        return Caret(row: row, column: column + input.columns)
+    }
+
+    private func visibleInput(width: Int) -> (text: String, columns: Int) {
+        // Keep a whole wide character visible even in a box too narrow for the prompt marker.
+        let markerWidth = width >= 4 ? 2 : 0
+        var start = typed.endIndex
+        var columns = markerWidth
+        while start > typed.startIndex {
+            let previous = typed.index(before: start)
+            let cells = ScreenText.columns(of: typed[previous])
+            guard columns + cells <= width else { break }
+            columns += cells
+            start = previous
+        }
+        let marker = markerWidth == 0 ? "" : (start == typed.startIndex ? "> " : "… ")
+        return (marker + typed[start...], columns)
     }
 
     private struct Layout {
