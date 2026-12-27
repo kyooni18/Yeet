@@ -53,30 +53,50 @@ public struct GoalDialog: Equatable, Sendable {
     }
 
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 64, percentY: 42)
-        guard box.width >= 6, box.height >= 8 else { return }
+        let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 64, percentY: 80)
+        let contentWidth = max(widthBox.width - 4, 1)
+        let intro = ScreenText.wrap(
+            "Runs until a strict judge accepts concrete evidence from tool results.", width: contentWidth)
+        var lines: [(text: String, style: ScreenLine.Style, selected: Bool)] = [
+            ("Goal  " + current.label, ScreenLine.Style(.accent, bold: true), false)
+        ]
+        lines += intro.map { ($0, ScreenLine.Style.muted, false) }
+        lines.append(("", .plain, false))
+        for (index, mode) in Mode.allCases.enumerated() {
+            let isSelected = index == selected
+            let marker = isSelected ? "▸ " : "  "
+            let state = mode == current ? "● " : "  "
+            let style: ScreenLine.Style = isSelected ? .selected : .plain
+            lines.append((marker + state + mode.label, style, isSelected))
+            for part in ScreenText.wrap(mode.detail, width: max(contentWidth - 4, 1)) {
+                lines.append(("    " + part, style, isSelected))
+            }
+        }
+        if let notice {
+            lines += ScreenText.wrap(notice, width: contentWidth).map { ($0, ScreenLine.Style.bold, false) }
+        }
+        let box = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 64, percentY: 80, rows: lines.count + 2)
+        guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
         for row in top...bottom {
             canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
-        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Goal ", hint: " ↑/↓ select · Enter apply · Esc close ")
+        SessionsDialog.drawFrame(
+            into: &canvas, box: box, heading: " Goal ",
+            hint: SessionsDialog.hint(["↑/↓ select", "Enter apply"], close: "Esc close", width: box.width - 3))
         let x = box.x + 2
         let width = box.width - 4
-        func write(_ text: String, _ row: Int, _ style: ScreenLine.Style) {
-            canvas.write(ScreenText.fit(text, width), row: row, column: x, style: style, maxWidth: width)
-        }
-        write("Goal  " + current.label, top + 1, ScreenLine.Style(.accent, bold: true))
-        write("Runs until a strict judge accepts concrete evidence from tool results.", top + 2, .muted)
-        var row = top + 4
-        for (index, mode) in Mode.allCases.enumerated() where row < bottom - 1 {
-            let isSelected = index == selected
-            if isSelected { canvas.fill(row: row, column: x, width: width, style: .selected) }
-            let line = (isSelected ? "▸ " : "  ") + (mode == current ? "● " : "  ")
-                + mode.label.padding(toLength: 10, withPad: " ", startingAt: 0) + mode.detail
-            write(line, row, isSelected ? .selected : .plain)
+        var row = top + 1
+        for line in lines where row < bottom {
+            if line.selected {
+                canvas.fill(row: row, column: x, width: width, style: .selected)
+            }
+            if !line.text.isEmpty {
+                canvas.write(line.text, row: row, column: x, style: line.style, maxWidth: width)
+            }
             row += 1
         }
-        if let notice { write(notice, bottom - 1, .bold) }
     }
 }
