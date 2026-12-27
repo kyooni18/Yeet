@@ -105,33 +105,123 @@ public struct CommandPalette: Equatable, Sendable {
         return .keep
     }
 
+    private struct Layout {
+        let box: SessionsDialog.Box
+        let found: [Entry]
+        /// List rows, and the rows below them that spell out a selected entry the row had to cut.
+        let listRows: Int
+        let detailRows: Int
+    }
+
+    /// The box is as tall as what matches, so typing does not leave it mostly empty. Its top stays where the unfiltered
+    /// palette's is, so the line being typed on does not move.
+    private func layout(width: Int, height: Int) -> Layout? {
+        func box(rows: Int) -> SessionsDialog.Box {
+            SessionsDialog.Box.modal(width: width, height: height, percentX: 70, percentY: 80, rows: rows)
+        }
+        let full = box(rows: entries.count + 5 + Self.maxDetailRows)
+        guard full.width >= 12, full.height >= 6 else { return nil }
+        let found = matches
+        let inner = full.width - 4
+        // Reserved for the neediest match, not the selected one, so moving the selection does not resize the box.
+        let needed = found.reduce(0) { max($0, Self.detail(of: $1, width: inner).count) }
+        let detailRows = max(0, min(needed, full.height - 10))
+        let fitted = box(rows: max(found.count, 1) + detailRows + 5)
+        let y = min(full.y, height - fitted.height)
+        return Layout(box: SessionsDialog.Box(x: fitted.x, y: y, width: fitted.width, height: fitted.height), found: found,
+                      listRows: max(1, fitted.height - 5 - detailRows), detailRows: detailRows)
+    }
+
+    private static let maxDetailRows = 3
+
+    private static func titleWidth(of entry: Entry, width: Int) -> Int {
+        min(ScreenText.columns(of: entry.title), max(10, width * 3 / 5))
+    }
+
+    /// The full text of an entry whose row cuts its title or detail; nothing for one that fits.
+    private static func detail(of entry: Entry, width: Int) -> [String] {
+        let title = titleWidth(of: entry, width: width)
+        let cutTitle = ScreenText.columns(of: entry.title) > title
+        let cutDetail = title + 2 + ScreenText.columns(of: entry.detail) > width
+        guard cutTitle || cutDetail else { return [] }
+        // Only what the row could not show: a session's "session" beside its cut title is not said twice.
+        let text = cutTitle ? (cutDetail ? "\(entry.title) · \(entry.detail)" : entry.title) : entry.detail
+        var lines = SessionManagerDialog.wrap(text, width: width)
+        if lines.count > maxDetailRows {
+            lines = Array(lines.prefix(maxDetailRows))
+            lines[maxDetailRows - 1] = ScreenText.fit(lines[maxDetailRows - 1] + "…", width)
+        }
+        return lines
+    }
+
+    /// The end of a query wider than its field, so what is being typed stays in sight.
+    private func queryTail(width: Int) -> String {
+        var tail = Substring(query)
+        while ScreenText.columns(of: String(tail)) > max(width, 0) { tail = tail.dropFirst() }
+        return String(tail)
+    }
+
+    private func queryWidth(box: SessionsDialog.Box, position: String) -> Int {
+        box.width - 4 - 2 - (position.isEmpty ? 0 : ScreenText.columns(of: position) + 2)
+    }
+
+    private func position(of found: [Entry]) -> String {
+        found.isEmpty ? "" : "\(min(selected, found.count - 1) + 1)/\(found.count)"
+    }
+
+    /// Where the terminal cursor goes, so an input method composes Korean in the query line.
+    public func caret(width: Int, height: Int) -> Caret? {
+        guard let layout = layout(width: width, height: height) else { return nil }
+        let box = layout.box
+        let typed = queryTail(width: queryWidth(box: box, position: position(of: layout.found)) - 1)
+        return Caret(row: box.y + 1, column: box.x + 4 + ScreenText.columns(of: typed))
+    }
+
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 70, percentY: 60)
-        guard box.width >= 12, box.height >= 6 else { return }
+        guard let layout = layout(width: canvas.width, height: canvas.height) else { return }
+        let box = layout.box, found = layout.found
         let top = box.y, bottom = box.y + box.height - 1
         for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface) }
         SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Commands ",
-                                 hint: " Type to search · ↑/↓ choose · Enter run · Esc close ")
+                                 hint: SessionsDialog.hint(["↑/↓ choose", "Enter run"], close: "Esc close", width: box.width - 3))
         let x = box.x + 2, width = box.width - 4
+        let position = position(of: found)
+        let field = queryWidth(box: box, position: position)
         canvas.write("› ", row: top + 1, column: x, style: ScreenLine.Style(.accent, bold: true))
-        canvas.write(ScreenText.fit(query, width - 2), row: top + 1, column: x + 2, style: .plain, maxWidth: width - 2)
         if query.isEmpty {
-            canvas.write("Search commands, sessions, models and files", row: top + 1, column: x + 2, style: .muted, maxWidth: width - 2)
+            canvas.write(ScreenText.fit("Search commands, sessions, models, files", field), row: top + 1, column: x + 2,
+                         style: .muted, maxWidth: field)
+        } else {
+            canvas.write(queryTail(width: field - 1), row: top + 1, column: x + 2, style: .plain, maxWidth: field)
         }
-        let found = matches
-        let visible = max(0, bottom - top - 3)
-        guard visible > 0 else { return }
         if found.isEmpty {
             canvas.write("No matches", row: top + 3, column: x, style: .muted, maxWidth: width)
             return
         }
-        let first = min(max(0, selected - visible + 1), max(0, found.count - visible))
+        canvas.write(position, row: top + 1, column: x + width - ScreenText.columns(of: position), style: .muted,
+                     maxWidth: ScreenText.columns(of: position))
+        let current = min(selected, found.count - 1)
+        // The spelled-out entry takes rows only while it has something to say; the list has them otherwise. Scrolling is
+        // worked out from the shortest list, so the highlight does not jump as those rows come and go.
+        let spelled = Array(Self.detail(of: found[current], width: width).prefix(layout.detailRows))
+        let visible = layout.listRows + layout.detailRows - spelled.count
+        let first = min(max(0, current - layout.listRows + 1), max(0, found.count - visible))
+        if first > 0 { canvas.write("↑ \(first) more", row: top + 2, column: x, style: .muted, maxWidth: width) }
+        let below = found.count - first - visible
+        // A rule sets the spelled-out entry apart from the list.
+        var edge = below > 0 ? "↓ \(below) more" : ""
+        if !spelled.isEmpty {
+            if !edge.isEmpty { edge += " " }
+            edge += String(repeating: "─", count: max(0, width - ScreenText.columns(of: edge)))
+        }
+        let edgeRow = top + 3 + min(visible, found.count)
+        if !edge.isEmpty { canvas.write(edge, row: edgeRow, column: x, style: .muted, maxWidth: width) }
         for (offset, entry) in found.dropFirst(first).prefix(visible).enumerated() {
             let row = top + 3 + offset
-            let isSelected = first + offset == selected
+            let isSelected = first + offset == current
             let style: ScreenLine.Style = isSelected ? .selected : .plain
             if isSelected { canvas.fill(row: row, column: x, width: width, style: .selected) }
-            let titleWidth = min(ScreenText.columns(of: entry.title), max(10, width * 3 / 5))
+            let titleWidth = Self.titleWidth(of: entry, width: width)
             canvas.write(ScreenText.fit(entry.title, titleWidth), row: row, column: x, style: style, maxWidth: titleWidth)
             let detailX = x + titleWidth + 2
             if detailX < x + width {
@@ -140,6 +230,9 @@ public struct CommandPalette: Equatable, Sendable {
                 canvas.write(ScreenText.fit(entry.detail, x + width - detailX), row: row, column: detailX, style: detail,
                              maxWidth: x + width - detailX)
             }
+        }
+        for (offset, line) in spelled.enumerated() {
+            canvas.write(line, row: edgeRow + 1 + offset, column: x, style: .plain, maxWidth: width)
         }
     }
 }

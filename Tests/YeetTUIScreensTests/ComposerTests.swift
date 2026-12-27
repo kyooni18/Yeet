@@ -58,6 +58,28 @@ import Testing
 }
 
 @Suite struct CommandPaletteTests {
+    @Test func theBoxFitsTheMatchesAndSpellsOutACutOne() {
+        let title = "설정 화면에서 한글 제목이 잘리는 버그를 고치고 팔레트에서도 전체 제목을 보여 주기"
+        var palette = CommandPalette(sessions: [(id: "s1", title: title)])
+        func rows() -> [String] {
+            var canvas = ScreenCanvas(width: 60, height: 20)
+            palette.draw(into: &canvas)
+            return (0..<canvas.height).map { canvas.text(row: $0) }
+        }
+        let open = rows()
+        let top = open.firstIndex { $0.contains("Commands") }
+        #expect(open.contains { $0.contains("1/\(palette.entries.count)") })
+        #expect(open.contains { $0.contains("↓") && $0.contains("more") })
+        #expect(open.contains { $0.contains("Esc close") })
+        for character in "설정" { _ = palette.handle(.character(character)) }
+        let typed = rows()
+        // The query line stays put, the box ends just under what matched, and the cut title is readable in full.
+        #expect(typed.firstIndex { $0.contains("Commands") } == top)
+        #expect(typed.filter { $0.contains("│") }.count < 9)
+        #expect(typed.joined().contains("보여 주기"))
+        #expect(palette.caret(width: 60, height: 20)?.row == (top ?? 0) + 1)
+    }
+
     @Test func searchRanksPrefixFirstAndPicksTargets() {
         var palette = CommandPalette(sessions: [(id: "s1", title: "Fix the settings bug")])
         for character in "set" { _ = palette.handle(.character(character)) }

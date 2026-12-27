@@ -1439,6 +1439,9 @@ var goalForNewSession: GoalDialog.Mode = .off
     if let models, reasoning == nil, sectionDialog == nil, permissionPrompt == nil, questionPrompt == nil {
         caret = models.caret(width: cols, height: rows)
     }
+    if let palette, permissionPrompt == nil, questionPrompt == nil, stopDialog == nil {
+        caret = palette.caret(width: cols, height: rows)
+    }
     shownCanvas = canvas
     selection?.highlight(&canvas)
     if let contextMenu {
