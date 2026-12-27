@@ -1,10 +1,11 @@
 import Foundation
 import YeetCore
 
-/// What a session view asks of the app after a key: keep the view, or quit.
+/// What a session view asks of the app after a key.
 public enum SessionAction: Equatable, Sendable {
     case stay
     case quit
+    case copyMessage(String)
 }
 
 /// Where the keys go in a session view. The transcript scrolls, and the composer takes the text.
@@ -71,6 +72,8 @@ public struct SessionScreen: Equatable, Sendable {
     private var scrollY: Int?
     /// The tool row that Up and Down selected, as an index into the transcript's tool rows. Nil when none is selected.
     private var selectedWork: Int?
+    /// The keyboard copy target. Keep the source text so a transcript update cannot silently retarget the copy.
+    private var messageCopy: MessageCopy?
     /// The expansion each tool row was toggled to, by its row key. A row without its own choice follows `expandAll`.
     private var expandedRows: [String: Bool] = [:]
     /// The raw-inspection disclosure each rich tool row was toggled to, by its row key.
@@ -185,6 +188,16 @@ public struct SessionScreen: Equatable, Sendable {
     /// through.
     @discardableResult
     public mutating func handle(_ key: ScreenKey, width: Int, height: Int) -> SessionAction {
+        if focus == .transcript {
+            switch key {
+            case .character("y"), .up, .down, .character("k"), .character("j"), .enter, .escape:
+                if messageCopy != nil || key == .character("y") {
+                    return handleMessageCopy(key, width: width, height: height)
+                }
+            default:
+                messageCopy = nil
+            }
+        }
         // Scrolling the transcript never takes focus away from a draft.
         switch key {
         case .pageUp, .pageDown, .wheelUp, .wheelDown:
@@ -246,14 +259,23 @@ public struct SessionScreen: Equatable, Sendable {
         let scrolled = scrollY != nil && emptyState == nil
         let taskCount = taskRowCount(portrait: portrait)
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
+        var copyTarget: Range<Int>?
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
             Self.drawContentGuides(into: &canvas, width: width, height: height, top: top, capacity: capacity, side: side)
         } else {
-            let rows = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth, now: now).rows
-            view = window(total: rows.count, capacity: capacity, taskRows: taskCount)
+            let transcript = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth, now: now)
+            let rows = transcript.rows
+            copyTarget = messageCopy?.rows(in: transcript)
+            view = window(total: rows.count, capacity: capacity, taskRows: taskCount, revealing: copyTarget)
             for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
                 draw(row, into: &canvas, top: top + index, left: left, width: placement.bubbleWidth, now: now)
+                if copyTarget?.contains(view.top + index) == true {
+                    canvas.restyle(row: top + index, columns: left..<(left + placement.bubbleWidth)) {
+                        $0.background = .selected
+                        $0.isHighlighted = true
+                    }
+                }
             }
             drawScrollbar(into: &canvas, column: left + transcriptWidth, top: top, capacity: view.viewport,
                           total: rows.count, position: view.top)
@@ -269,7 +291,8 @@ public struct SessionScreen: Equatable, Sendable {
             let composerTop = ComposerRow.drawComposer(
                 into: &canvas, bottom: composerBottom, origin: side, width: width - side, anchor: anchor,
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer)
-            let hintEnd = drawHint(into: &canvas, row: composerBottom + 1, column: input.textColumn, arrow: width - 5, now: now)
+            let hintEnd = drawHint(into: &canvas, row: composerBottom + 1, column: input.textColumn, arrow: width - 5,
+                                   pickingMessage: copyTarget != nil, now: now)
             Self.drawModel(model, into: &canvas, row: composerBottom + 1, after: hintEnd, arrow: width - 5)
             if focus == .composer {
                 if let label = composer.searchLabel {
@@ -282,8 +305,9 @@ public struct SessionScreen: Equatable, Sendable {
         }
         if height >= 1 {
             // Scrolled back, the status row counts the lines below the view; the location and the clock stay.
-            let linesBelow = notice == nil && scrolled && view.maxTop > view.top ? view.maxTop - view.top : nil
-            WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice,
+            let status = notice ?? (isRunning && copyTarget != nil ? "↑/↓ pick · Enter copy · Esc cancel" : nil)
+            let linesBelow = status == nil && scrolled && view.maxTop > view.top ? view.maxTop - view.top : nil
+            WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: status,
                                        goal: isGoal, linesBelow: linesBelow)
         }
         return canvas
@@ -292,10 +316,13 @@ public struct SessionScreen: Equatable, Sendable {
     /// Draws the line under the composer and returns the column after its text. While idle it names the area that takes
     /// keys. While a run writes the session it names the run and the keys that act on it, with the spinner in the column of
     /// the composer's `+`. The longest wording that leaves the model its room wins, so a narrow row loses words before keys.
-    private func drawHint(into canvas: inout ScreenCanvas, row: Int, column: Int, arrow: Int, now: Date) -> Int {
+    private func drawHint(into canvas: inout ScreenCanvas, row: Int, column: Int, arrow: Int,
+                          pickingMessage: Bool, now: Date) -> Int {
         let typing = focus == .composer
         guard isRunning else {
-            let hint = typing ? "Composer · Esc transcript" : "Transcript · i/Tab to type"
+            let hint = if pickingMessage { "↑/↓ pick · Enter copy · Esc" }
+                else if typing { "Composer · Esc transcript" }
+                else { "Transcript · i/Tab to type" }
             canvas.write(hint, row: row, column: column, style: .muted, maxWidth: max(0, arrow + 1 - column))
             return column + ScreenText.columns(of: hint)
         }
@@ -692,6 +719,54 @@ public struct SessionScreen: Equatable, Sendable {
         return .stay
     }
 
+    /// Starts with a visible message and walks between whole messages, skipping tool rows and gaps.
+    private mutating func handleMessageCopy(_ key: ScreenKey, width: Int, height: Int) -> SessionAction {
+        if key == .escape || (key == .character("y") && messageCopy != nil) {
+            messageCopy = nil
+            return .stay
+        }
+        let placement = transcriptLayout(width: width, height: height)
+        let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
+        let taskRows = taskRowCount(portrait: placement.portrait)
+        let target = messageCopy?.rows(in: transcript)
+        let view = window(total: transcript.rows.count, capacity: placement.capacity, taskRows: taskRows, revealing: target)
+        guard view.viewport > 0 else {
+            messageCopy = nil
+            return .stay
+        }
+        if let current = messageCopy {
+            guard target != nil else {
+                messageCopy = nil
+                return .stay
+            }
+            if key == .enter {
+                messageCopy = nil
+                return .copyMessage(current.text)
+            }
+            let direction = key == .up || key == .character("k") ? -1 : 1
+            let index = current.index + direction
+            if transcript.messages.indices.contains(index) {
+                let next = transcript.messages[index]
+                messageCopy = MessageCopy(index: index, text: next.text)
+                let revealed = window(total: transcript.rows.count, capacity: placement.capacity, taskRows: taskRows,
+                                      revealing: next.rows)
+                if revealed.top != view.top { scrollY = revealed.top }
+            }
+        } else {
+            let visible = view.top..<view.top + view.viewport
+            let visibleIndex = scrollY == nil
+                ? transcript.messages.lastIndex { $0.rows.overlaps(visible) }
+                : transcript.messages.firstIndex { $0.rows.overlaps(visible) }
+            let index = visibleIndex ?? transcript.messages.lastIndex { $0.rows.lowerBound < view.top }
+                ?? transcript.messages.indices.first
+            if let index {
+                selectedWork = nil
+                messageCopy = MessageCopy(index: index, text: transcript.messages[index].text)
+            }
+        }
+        return .stay
+    }
+
     /// Up and Down move the selection through the transcript's tool rows, as the Rust view does, and the view moves only when
     /// the selected row is out of view. With no tool rows, they scroll by `scrollLines`.
     private mutating func moveWork(_ direction: Int, width: Int, height: Int) {
@@ -733,11 +808,13 @@ public struct SessionScreen: Equatable, Sendable {
         let placement = transcriptLayout(width: width, height: height)
         let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
         let view = window(total: transcript.rows.count, capacity: placement.capacity,
-                          taskRows: taskRowCount(portrait: placement.portrait))
+                          taskRows: taskRowCount(portrait: placement.portrait), revealing: messageCopy?.rows(in: transcript))
         guard row >= placement.top, row < placement.top + view.viewport,
               column >= placement.left - 2, column < placement.left + placement.textWidth else { return false }
         let line = view.top + row - placement.top
         guard let index = transcript.stops.firstIndex(where: { $0.row == line }) else { return false }
+        if messageCopy != nil { scrollY = view.top }
+        messageCopy = nil
         selectedWork = index
         toggleWork(index, width: width, height: height)
         return true
@@ -749,7 +826,7 @@ public struct SessionScreen: Equatable, Sendable {
         let placement = transcriptLayout(width: width, height: height)
         let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
         let view = window(total: transcript.rows.count, capacity: placement.capacity,
-                          taskRows: taskRowCount(portrait: placement.portrait))
+                          taskRows: taskRowCount(portrait: placement.portrait), revealing: messageCopy?.rows(in: transcript))
         guard row >= placement.top, row < placement.top + view.viewport else { return nil }
         let line = view.top + row - placement.top
         return transcript.messages.first { $0.rows.contains(line) }?.text
@@ -779,10 +856,15 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// The view's window over `total` rows in a `capacity`-row area, less the `taskRows` the task block takes. Scrolled back, the
     /// view starts at `scrollY`, clamped to the last full window. Otherwise it shows the newest rows.
-    private func window(total: Int, capacity: Int, taskRows: Int) -> Window {
+    private func window(total: Int, capacity: Int, taskRows: Int, revealing target: Range<Int>? = nil) -> Window {
         let viewport = max(0, capacity - taskRows)
         let maxTop = max(0, total - viewport)
-        return Window(top: min(scrollY ?? maxTop, maxTop), viewport: viewport, maxTop: maxTop)
+        var top = min(scrollY ?? maxTop, maxTop)
+        if let target, viewport > 0, !target.overlaps(top..<top + viewport) {
+            // Reveal the start of a message even if it is taller than the window.
+            top = target.lowerBound < top ? target.lowerBound : target.lowerBound - viewport + 1
+        }
+        return Window(top: min(top, maxTop), viewport: viewport, maxTop: maxTop)
     }
 
     /// Moves the view `lines` rows: negative up, positive down. Reaching the newest window returns the view to following it.
@@ -1106,6 +1188,16 @@ public struct SessionScreen: Equatable, Sendable {
         var stops: [Stop]
         var messages: [(rows: Range<Int>, text: String)] = []
         var running: [RunningSlot] = []
+    }
+
+    private struct MessageCopy: Equatable, Sendable {
+        let index: Int
+        let text: String
+
+        func rows(in transcript: TranscriptLayoutRows) -> Range<Int>? {
+            guard transcript.messages.indices.contains(index), transcript.messages[index].text == text else { return nil }
+            return transcript.messages[index].rows
+        }
     }
 
     /// A running tool call's row, and what it was drawn with, so its progress can be laid over it.

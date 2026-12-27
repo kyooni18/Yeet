@@ -1953,9 +1953,14 @@ var repaintQueued = false
     switch place {
     case .session:
         if var current = session {
-            if current.handle(key, width: terminal.size.columns, height: terminal.size.rows) == .quit {
+            switch current.handle(key, width: terminal.size.columns, height: terminal.size.rows) {
+            case .quit:
                 session = current
                 return requestQuit()
+            case .copyMessage(let text):
+                await perform(.copyMessage(text))
+            case .stay:
+                break
             }
             if let prompt = current.takeSubmitRequest() {
                 // `/new` is handled here, before the write-back below, so it is not undone by it.

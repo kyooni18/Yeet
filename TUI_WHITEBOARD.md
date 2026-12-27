@@ -50,6 +50,13 @@ and clear have explicit enabled states, and pointer movement highlights the
 active menu item. Message edit/regenerate controls remain available below the
 clipboard actions.
 
+From transcript focus, press `y` to pick a whole message. Yeet marks the
+latest visible message when following the transcript and the first visible
+message when scrolled back. Up/Down or j/k move between messages and scroll them
+into view. Enter copies the original source, and Esc leaves message picking.
+The highlight spans the message's visible rows and leaves their selectable
+text intact.
+
 Ctrl+Shift+C/V and Cmd+C/V handle copy/paste when forwarded by the terminal.
 Paste uses the same path as the context menu; terminal bracketed paste remains
 supported. Plain Ctrl+V is not bound. Ctrl+C copies an active

@@ -85,6 +85,35 @@ import Testing
         #expect(screen.focus == .composer && screen.draft.text == "j")
     }
 
+    @Test func keyboardCopyTargetsWholeMessagesAcrossResize() {
+        let prompt = "첫 질문 **원문**\n\n한국어 둘째 줄"
+        let reply = "# 오래된 답변\n\n**굵은 한국어**"
+        var screen = SessionScreen(
+            sessionID: "s", title: "Copy", model: "fake/m",
+            entries: [TranscriptEntry(.user, prompt), TranscriptEntry(.tool, "Read notes"), TranscriptEntry(.assistant, reply)]
+                + (1...20).map { TranscriptEntry(.assistant, "이후 답변 \($0)") })
+
+        screen.handle(.paste("남겨 둘 초안"), width: 100, height: 40)
+        screen.handle(.escape, width: 100, height: 40)
+        screen.handle(.home, width: 100, height: 40)
+        screen.handle(.character("y"), width: 100, height: 40)
+        screen.handle(.down, width: 100, height: 40)
+
+        let narrow = screen.canvas(width: 60, height: 20, location: "")
+        #expect((0..<20).contains {
+            narrow.text(row: $0).contains("오래된 답변") && narrow[$0, 10].style.isHighlighted
+        })
+        #expect(screen.handle(.enter, width: 60, height: 20) == .copyMessage(reply))
+
+        screen.handle(.character("y"), width: 60, height: 20)
+        #expect(screen.handle(.enter, width: 60, height: 20) == .copyMessage(prompt))
+        screen.handle(.character("y"), width: 60, height: 20)
+        screen.handle(.escape, width: 60, height: 20)
+        #expect(screen.handle(.enter, width: 60, height: 20) == .stay)
+        screen.handle(.tab, width: 60, height: 20)
+        #expect(screen.focus == .composer && screen.draft.text == "남겨 둘 초안")
+    }
+
     /// A session with no messages shows its invitation a third of the way down, and a live run with no text yet waits.
     @Test func emptySessionInvitesTheFirstMessage() {
         var screen = SessionScreen(sessionID: "s", title: "Empty session", model: "", entries: [])

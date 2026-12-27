@@ -42,6 +42,7 @@ public enum KeyReference {
         group("Transcript", [
             ("↑ ↓  PgUp PgDn  wheel", "scroll"),
             ("j/k", "scroll or select a tool row"),
+            ("y", "pick a message to copy: ↑/↓ select, Enter copy, Esc cancel"),
             ("Ctrl+End", "jump to the latest"),
             ("i  Tab", "write a follow-up"),
             ("q", "quit (asks first during a run)"),
