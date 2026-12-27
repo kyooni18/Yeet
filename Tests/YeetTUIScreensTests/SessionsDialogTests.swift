@@ -4,10 +4,12 @@ import YeetCore
 @testable import YeetTUIScreens
 
 @Suite struct SessionsDialogTests {
-    private func item(_ id: String, _ title: String, workspace: String = "workspace", current: Bool = false) -> SessionsDialog.Item {
+    private func item(
+        _ id: String, _ title: String, workspace: String = "workspace", current: Bool = false, running: Bool = false
+    ) -> SessionsDialog.Item {
         SessionsDialog.Item(
             id: id, title: title, model: "claude-sonnet-5-5", updatedAt: SessionTimestamp(rfc3339: "2026-11-27T16:03:50Z")!,
-            messageCount: 2, workspaceName: workspace, workspaceCurrent: current)
+            messageCount: 2, workspaceName: workspace, workspaceCurrent: current, running: running)
     }
 
     @Test func enterOpensTheHighlightedSessionAndTheLastRowStartsANewOne() {
@@ -29,6 +31,47 @@ import YeetCore
         #expect(dialog.searching == false)
         #expect(dialog.filter == "empty")
         #expect(dialog.handle(.character("q")) == .close)
+    }
+
+    @Test func narrowTitlesKeepTheirSuffixAndTheFocusedTitleWrapsWithItsBadges() throws {
+        let prefix = "월말 할인 정산 내역 검토를 위한 공통 설명과 청구 계산 확인: "
+        var dialog = SessionsDialog(
+            items: [item("a", prefix + "A-이월분", running: true), item("b", prefix + "B-반품분")], currentSessionID: "a")
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        dialog.draw(into: &canvas, now: Date())
+        let rows = (0..<canvas.height).map { canvas.text(row: $0) }
+        let first = try #require(rows.firstIndex { $0.contains("▸") })
+        let last = try #require(rows.firstIndex { $0.contains("A-이월분") })
+        #expect(first < last)
+        #expect(rows[first].contains("· running · current"))
+        let title = rows[first...last].map { row in
+            let text = row.split(separator: "│").dropFirst().first ?? ""
+            return text.split(separator: "·").first ?? ""
+        }.joined(separator: " ").split(whereSeparator: \.isWhitespace).dropFirst(2).joined(separator: " ")
+        #expect(title == prefix + "A-이월분")
+        #expect(rows.contains { $0.contains("월말 할인") && $0.contains("…") && $0.contains("B-반품분") })
+        #expect(canvas.spans(row: last).contains { $0.style == .selected && $0.text.contains("A-이월분") })
+        _ = dialog.handle(.down)
+        #expect(dialog.handle(.enter) == .open("b"))
+    }
+
+    @Test func oversizedFocusedTitlePagesWithoutMovingSelection() {
+        let title = "첫부분 " + String(repeating: "정산 내역 ", count: 65) + "마지막"
+        var dialog = SessionsDialog(items: [item("a", title), item("b", "Short title")], currentSessionID: nil)
+        func render() -> String {
+            var canvas = ScreenCanvas(width: 60, height: 20)
+            dialog.draw(into: &canvas, now: Date())
+            return (0..<canvas.height).map { canvas.text(row: $0) }.joined(separator: "\n")
+        }
+        #expect(render().contains("Title 1/2 ←/→"))
+        #expect(render().contains("첫부분"))
+        _ = dialog.handle(.right, width: 60, height: 20)
+        #expect(render().contains("Title 2/2 ←/→"))
+        #expect(render().contains("마지막"))
+        #expect(dialog.handle(.enter) == .open("a"))
+        _ = dialog.handle(.down)
+        _ = dialog.handle(.up)
+        #expect(render().contains("Title 1/2 ←/→"))
     }
 
     @Test func pastedSearchKeepsTheEndAndCountVisibleAndCanBeCleared() {

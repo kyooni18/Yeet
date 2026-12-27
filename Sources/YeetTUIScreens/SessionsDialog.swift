@@ -50,6 +50,7 @@ public struct SessionsDialog: Equatable, Sendable {
     public private(set) var index: Int
     public private(set) var filter = ""
     public private(set) var searching = false
+    private var titlePage = 0
 
     public init(items: [Item], currentSessionID: String?) {
         self.items = items
@@ -67,7 +68,10 @@ public struct SessionsDialog: Equatable, Sendable {
     }
 
     /// Reads one key. `/` starts a search, in which typing edits the filter until Enter or Esc.
-    public mutating func handle(_ key: ScreenKey) -> Outcome {
+    public mutating func handle(_ key: ScreenKey, width: Int = 0, height: Int = 0) -> Outcome {
+        let previousIndex = index
+        let previousFilter = filter
+        defer { if index != previousIndex || filter != previousFilter { titlePage = 0 } }
         if searching {
             switch key {
             case .escape, .enter:
@@ -89,7 +93,8 @@ public struct SessionsDialog: Equatable, Sendable {
             }
             return .keep
         }
-        let count = filtered.count
+        let shown = filtered
+        let count = shown.count
         switch key {
         case .escape, .character("q"): return .close
         case .up, .character("k"): index = max(index - 1, 0)
@@ -98,14 +103,19 @@ public struct SessionsDialog: Equatable, Sendable {
         case .end, .character("G"): index = count
         case .pageUp, .clearLine: index = max(index - 8, 0)
         case .pageDown: index = min(index + 8, count)
+        case .left, .right, .character("h"), .character("l"):
+            guard index < count else { break }
+            let box = fittedBox(width: width, height: height)
+            guard box.width >= 6, box.height >= 6 else { break }
+            let page = focusedTitle(shown[index], box: box, resultCount: count)
+            let delta = key == .left || key == .character("h") ? -1 : 1
+            titlePage = min(max(0, page.index + delta), page.count - 1)
         case .character("/"): searching = true
         case .character("e"):
-            let shown = filtered
             guard index < shown.count else { return .keep }
             return .manage(shown[index].id)
         case .character("n"): return .newSession
         case .enter:
-            let shown = filtered
             guard index < shown.count else { return .newSession }
             return .open(shown[index].id)
         default: break
@@ -117,20 +127,27 @@ public struct SessionsDialog: Equatable, Sendable {
     public mutating func reload(_ items: [Item]) {
         self.items = items
         index = 0
+        titlePage = 0
     }
 
     /// The fill under every modal: opaque, so no background of the screen behind (a code block, a table) shows through the
     /// frame. A `.plain` fill would keep those backgrounds, since a cell without one keeps its own.
     static let modalSurface = ScreenLine.Style(on: .background)
 
-    /// Paints the picker over `canvas`. The modal's cells are cleared first, as the Rust backdrop clears its area, so the
-    /// screen behind shows only outside the frame. `now` dates the relative ages.
-    /// The rows the picker needs for all its sessions, its frame and its message rows: each session takes two, the
-    /// "+ New session" row one. It counts every session, not the filtered ones, so the box holds still while searching.
-    var boxRows: Int { 4 + (items.isEmpty ? 2 : items.count * 2 + 1) }
+    private func fittedBox(width: Int, height: Int) -> Box {
+        // Frame, search and its blank, two rows per session, then "+ New session".
+        let rows = 4 + (items.isEmpty ? 2 : items.count * 2 + 1)
+        let base = Box.modal(width: width, height: height, rows: rows)
+        let cap = Box.modal(width: width, height: height)
+        guard base.height < cap.height, base.width >= 6 else { return base }
+        // A short list reserves enough height for its longest focused title, even while filtering.
+        let extra = items.lazy.map { wrappedTitle($0, rowWidth: base.width - 6).count - 1 }.max() ?? 0
+        return Box.modal(width: width, height: height, rows: rows + extra)
+    }
 
+    /// Paints the picker over `canvas`. `now` dates the relative ages.
     public func draw(into canvas: inout ScreenCanvas, now: Date) {
-        let box = Box.modal(width: canvas.width, height: canvas.height, rows: boxRows)
+        let box = fittedBox(width: canvas.width, height: canvas.height)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
@@ -138,6 +155,8 @@ public struct SessionsDialog: Equatable, Sendable {
             canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
         }
         let shown = filtered
+        let selected = min(index, shown.count)
+        let focused = selected < shown.count ? focusedTitle(shown[selected], box: box, resultCount: shown.count) : nil
         let hint: String
         if searching {
             hint = " Ctrl+U clear · Enter/Esc finish "
@@ -147,7 +166,10 @@ public struct SessionsDialog: Equatable, Sendable {
             hint = SessionsDialog.hint(
                 ["Enter open", "/ search", "j/k move", "e manage", "n new"], close: "q close", width: box.width - 3)
         }
-        Self.drawFrame(into: &canvas, box: box, heading: " Sessions ", hint: hint)
+        let heading = focused.map { page in
+            page.count > 1 ? " Sessions · Title \(page.index + 1)/\(page.count) ←/→ " : " Sessions "
+        } ?? " Sessions "
+        Self.drawFrame(into: &canvas, box: box, heading: heading, hint: hint)
 
         let contentX = box.x + 2
         let contentWidth = box.width - 4
@@ -184,37 +206,41 @@ public struct SessionsDialog: Equatable, Sendable {
 
         let rowWidth = contentWidth - 2
         // Two lines a session when they all fit, or when the list has room to scroll through a few of them.
-        let showDetails = listHeight >= 4 || listHeight >= shown.count * 2 + 1
-        let selected = min(index, shown.count)
-        let entries = shown.enumerated().map { position, item in
-            Entry(
-                lines: showDetails
-                    ? [
-                        titleLine(item, rowWidth: rowWidth, selected: position == selected),
-                        detailLine(item, rowWidth: rowWidth, now: now),
-                    ]
-                    : [titleLine(item, rowWidth: rowWidth, selected: position == selected)],
-                selected: position == selected)
-        } + [Entry(lines: [[Piece(text: selected == shown.count ? "▸ " : "  ", style: .plain),
-                             Piece(text: "  + New session", style: .plain)]],
-                   selected: selected == shown.count)]
-
-        // The list scrolls the least it can to keep the highlighted row on screen, as the Rust list does.
-        var offset = 0
-        while offset < selected, entries[offset...selected].reduce(0, { $0 + $1.lines.count }) > listHeight {
-            offset += 1
-        }
+        let showDetails = Self.showsDetails(listHeight: listHeight, resultCount: shown.count)
+        let entryHeight = showDetails ? 2 : 1
+        let selectedHeight = focused.map { max(1, $0.lines.count) + entryHeight - 1 } ?? 1
+        // All rows above the selection are compact, so only format the entries that fit.
+        let offset = max(0, selected - (listHeight - selectedHeight) / entryHeight)
         var row = listTop
-        for entry in entries[offset...] {
-            guard row + entry.lines.count <= bottom else { break }
-            for pieces in entry.lines {
-                if entry.selected {
+        for position in offset...shown.count {
+            let isSelected = position == selected
+            let isNew = position == shown.count
+            let height = isSelected ? selectedHeight : (isNew ? 1 : entryHeight)
+            guard row + height <= bottom else { break }
+            let lines: [[Piece]]
+            if isNew {
+                lines = [[Piece(text: isSelected ? "▸   + New session" : "    + New session", style: .plain)]]
+            } else {
+                let item = shown[position]
+                let page = isSelected ? focused?.lines : nil
+                let title = page?.first ?? Self.truncateMiddle(Self.displayTitle(item.title), titleBudget(item, rowWidth: rowWidth))
+                var itemLines = [titleLine(item, title: title, rowWidth: rowWidth, selected: isSelected)]
+                if let page {
+                    itemLines += page.dropFirst().map { [Piece(text: "    " + $0, style: .bold)] }
+                }
+                if showDetails {
+                    itemLines.append(detailLine(item, rowWidth: rowWidth, now: now))
+                }
+                lines = itemLines
+            }
+            for pieces in lines {
+                if isSelected {
                     canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
                 }
                 var column = contentX
                 for piece in pieces {
                     column = Self.put(
-                        piece.text, row: row, column: column, style: entry.selected ? .selected : piece.style,
+                        piece.text, row: row, column: column, style: isSelected ? .selected : piece.style,
                         limit: contentRight, into: &canvas)
                 }
                 row += 1
@@ -222,21 +248,44 @@ public struct SessionsDialog: Equatable, Sendable {
         }
     }
 
-    /// The first line of a session row: the marker, the title clipped to fit, and the badge for the current session.
-    private func titleLine(_ item: Item, rowWidth: Int, selected: Bool) -> [Piece] {
+    private static func showsDetails(listHeight: Int, resultCount: Int) -> Bool {
+        listHeight >= 4 || listHeight >= resultCount * 2 + 1
+    }
+
+    private func titleBadges(_ item: Item, rowWidth: Int) -> String {
+        guard rowWidth >= 20 else { return "" }
+        return (item.running ? " · running" : "") + (item.id == currentSessionID ? " · current" : "")
+    }
+
+    private func titleBudget(_ item: Item, rowWidth: Int) -> Int {
+        max(0, rowWidth - 2 - ScreenText.columns(of: titleBadges(item, rowWidth: rowWidth)))
+    }
+
+    private func wrappedTitle(_ item: Item, rowWidth: Int) -> [String] {
+        let width = titleBudget(item, rowWidth: rowWidth)
+        return ScreenText.wrap(Self.displayTitle(item.title), width: width).map { ScreenText.fit($0, width) }
+    }
+
+    private func focusedTitle(_ item: Item, box: Box, resultCount: Int) -> (lines: ArraySlice<String>, index: Int, count: Int) {
+        let lines = wrappedTitle(item, rowWidth: box.width - 6)
+        let listHeight = box.height - 4
+        let pageSize = listHeight - (Self.showsDetails(listHeight: listHeight, resultCount: resultCount) ? 1 : 0)
+        let count = max(1, (lines.count + pageSize - 1) / pageSize)
+        let page = min(titlePage, count - 1)
+        let start = page * pageSize
+        return (lines[start..<min(start + pageSize, lines.count)], page, count)
+    }
+
+    /// The marker, the first row of the title and any running or current badge.
+    private func titleLine(_ item: Item, title: String, rowWidth: Int, selected: Bool) -> [Piece] {
         let current = item.id == currentSessionID
-        let badge = current && rowWidth >= 20 ? " · current" : ""
-        let running = item.running && rowWidth >= 20 ? " · running" : ""
-        let budget = max(0, rowWidth - (2 + ScreenText.columns(of: badge) + ScreenText.columns(of: running)))
         return [
             Piece(text: selected ? "▸ " : "  ", style: .plain),
             Piece(text: (current ? "\u{f111}" : "\u{f10c}") + " ", style: current ? .bold : .muted),
-            Piece(text: ScreenText.fit(Self.displayTitle(item.title), budget), style: .bold),
-            Piece(text: running, style: .bold),
-            Piece(text: badge, style: .bold),
+            Piece(text: title, style: .bold),
+            Piece(text: titleBadges(item, rowWidth: rowWidth), style: .bold),
         ]
     }
-
 
     /// The second line of a session row: the workspace with its icon, then the age, message count and model. Only the
     /// title line carries the highlight marker, as the Rust picker draws it.
@@ -372,12 +421,6 @@ public struct SessionsDialog: Equatable, Sendable {
     private struct Piece {
         let text: String
         let style: ScreenLine.Style
-    }
-
-    /// One picker row: its lines, and whether the highlight is on it.
-    private struct Entry {
-        let lines: [[Piece]]
-        let selected: Bool
     }
 
     /// The modal's rectangle on the screen.

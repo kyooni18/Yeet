@@ -1913,7 +1913,8 @@ var repaintQueued = false
     }
     if var dialog = picker {
         guard let key = modalKey(code) else { return .keep }
-        let outcome = dialog.handle(key)
+        let (cols, rows) = terminal.size
+        let outcome = dialog.handle(key, width: cols, height: rows)
         picker = dialog
         switch outcome {
         case .keep:

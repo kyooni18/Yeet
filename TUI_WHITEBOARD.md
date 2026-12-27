@@ -138,10 +138,13 @@ changing composer workspace/session discards it.
 # TUI session management
 
 Sessions opens with `s` from unfocused chat or the `/sessions` command (no
-function keys). In normal mode hjkl are strictly Left/Down/Up/Right aliases,
-not activate/back shortcuts. Horizontal arrows do nothing in these vertical
-lists. The picker uses g/G to jump, Ctrl+U/D to page, Enter to open, n to
-create, and q/Esc to close. `/` enters search;
+function keys). In normal mode hjkl are Left/Down/Up/Right aliases.
+The picker shortens long unselected titles in the middle so their suffixes
+remain visible. The highlighted title wraps above its workspace line and
+keeps its current and running marks on the first row. When the title alone
+needs more than the list's height, the heading shows its page and Left/Right
+move through it without changing the selection. The picker uses g/G to jump,
+Ctrl+U/D to page, Enter to open, n to create, and q/Esc to close. `/` enters search;
 Enter/Esc returns to normal mode without opening a row. `e` opens management for
 the selected stable session ID (not the live filtered index). The nested panel
 offers rename (r), move workspace (m), and delete (d); j/k selects, Enter
