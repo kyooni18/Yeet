@@ -323,6 +323,10 @@ Tasks form and delete prompt keep the whole screen.
 Settings is sized the same way, to its list rows and status rows, within the 72 percent cap. A list that scrolls marks the
 edge it hides in the padding column beside its border: `▲` when rows are above, `▼` when rows are below.
 
+Authentication marks the selected provider with `▸` beside its sign-in status dot. Its heading shows the selected
+position when the list scrolls. The footer fits the five action labels on one line at 60 columns by dropping the
+navigation hint and tightening the separators.
+
 The read-only section windows (Help, Status, Workspace, Custom providers, Files keys) are as tall as their wrapped
 rows need within the 80 percent cap, counted in physical rows so a value that wraps at 60 columns grows the box. Their
 first line sits directly under the frame, with no blank row, and a fitted box keeps the capped box's top (as the

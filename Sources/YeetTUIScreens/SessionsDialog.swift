@@ -446,7 +446,10 @@ public struct SessionsDialog: Equatable, Sendable {
         /// The Rust `modal_rect` at `percentX` by `percentY` (82 by 76 for the picker): the share of the screen, held between
         /// the shape's minimum and cap, centered on the screen. With `rows`, the box is only as tall as its content needs
         /// (at least a few rows), still within the same cap, so a list with four rows does not open 30 rows of nothing.
-        static func modal(width: Int, height: Int, percentX: Int = 82, percentY: Int = 76, rows: Int? = nil) -> Box {
+        static func modal(
+            width: Int, height: Int, percentX: Int = 82, percentY: Int = 76,
+            rows: Int? = nil, minimumWidth requestedWidth: Int = 0
+        ) -> Box {
             guard width > 0, height > 0 else { return Box(x: 0, y: 0, width: width, height: height) }
             let shape = Shape(width: width, height: height)
             let widthCap: Int
@@ -465,7 +468,7 @@ public struct SessionsDialog: Equatable, Sendable {
             case .compact: minimumWidth = min(width, 54)
             default: minimumWidth = min(width, 64)
             }
-            let boxWidth = min(max(width * percentX / 100, minimumWidth), widthCap, width)
+            let boxWidth = min(max(width * percentX / 100, minimumWidth, requestedWidth), widthCap, width)
 
             let heightCap: Int
             switch shape {

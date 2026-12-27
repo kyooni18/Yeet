@@ -28,21 +28,25 @@ import Testing
 
             let auth = rows(width, height) { AuthDialog(rows: providers).draw(into: &$0) }
             #expect(frameHeight(auth) <= 16)
-            for key in ["sign in", "API key", "x sign out", "r refresh", "Esc close"] {
-                #expect(auth.joined().contains(key))
-            }
+            let footer = auth.first { $0.contains("╰") }?
+                .replacingOccurrences(of: " · ", with: "·")
+            #expect(footer?.contains("Enter/l sign in·k API key·x sign out·r refresh·Esc close") == true)
         }
     }
 
     /// A short window scrolls the providers so the highlighted one stays on screen.
     @Test func scrollsToTheHighlightedProvider() {
         var dialog = AuthDialog(rows: (0..<10).map {
-            AuthDialog.Row(provider: "provider\($0)", authenticated: false, method: "none")
+            AuthDialog.Row(provider: "provider\($0)", authenticated: $0 == 9, method: "none")
         })
+        let initial = rows(60, 12) { dialog.draw(into: &$0) }.joined()
+        #expect(initial.contains("Authentication 1 of 10"))
+        #expect(initial.contains("▸ ○ provider0"))
         for _ in 0..<9 { _ = dialog.handle(.down) }
         let shown = rows(60, 12) { dialog.draw(into: &$0) }.joined()
-        #expect(shown.contains("provider9"))
-        #expect(shown.contains("10 of 10"))
+        #expect(shown.contains("▸ ● provider9"))
+        #expect(shown.filter { $0 == "▸" }.count == 1)
+        #expect(shown.contains("Authentication 10 of 10"))
     }
 
     /// At 60 columns the highlighted capability's description reads in full under the list.

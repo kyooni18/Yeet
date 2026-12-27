@@ -80,36 +80,44 @@ public struct AuthDialog: Equatable, Sendable {
     }
 
     public func draw(into canvas: inout ScreenCanvas) {
-        let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 90, percentY: 80)
+        let widthBox = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 90, percentY: 80, minimumWidth: 60)
         let width = max(widthBox.width - 4, 1)
-        // Every key stays listed: what does not fit in the frame goes on a row above it.
         let hint: String
-        var upperKeys: String?
         if keyProvider != nil {
-            hint = "Enter save · Esc cancel"
+            hint = SessionsDialog.hint(["Enter save"], close: "Esc cancel", width: widthBox.width - 3)
         } else if working {
-            hint = "signing in… · Esc close"
+            hint = SessionsDialog.hint(["signing in…"], close: "Esc close", width: widthBox.width - 3)
         } else {
-            let full = "↑/↓ navigate · Enter/l sign in · k API key · x sign out · r refresh · Esc close"
-            if ScreenText.columns(of: full) + 2 <= widthBox.width - 3 {
+            let actions = ["Enter/l sign in", "k API key", "x sign out", "r refresh"]
+            let keys = actions + ["Esc close"]
+            let full = " ↑/↓ navigate · " + keys.joined(separator: " · ") + " "
+            let primary = " " + keys.joined(separator: " · ") + " "
+            let compact = " " + keys.joined(separator: "·")
+            let hintWidth = widthBox.width - 3
+            if ScreenText.columns(of: full) <= hintWidth {
                 hint = full
+            } else if ScreenText.columns(of: primary) <= hintWidth {
+                hint = primary
+            } else if ScreenText.columns(of: compact) <= hintWidth {
+                hint = compact
             } else {
-                upperKeys = "↑/↓ navigate · Enter/l sign in · k API key"
-                hint = "x sign out · r refresh · Esc close"
+                hint = SessionsDialog.hint(actions, close: "Esc close", width: hintWidth)
             }
         }
         let message = notice.map { ScreenText.wrap($0, width: width) } ?? []
-        let footerRows = max(message.count, 1) + (upperKeys == nil ? 0 : 1)
+        let footerRows = max(message.count, 1)
         let bodyRows = keyProvider != nil ? 4 : max(rows.count, 1)
         let box = SessionsDialog.Box.modal(
-            width: canvas.width, height: canvas.height, percentX: 90, percentY: 80, rows: bodyRows + footerRows + 2)
+            width: canvas.width, height: canvas.height, percentX: 90, percentY: 80,
+            rows: bodyRows + footerRows + 2, minimumWidth: 60)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y, bottom = box.y + box.height - 1
         for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface) }
         let footerTop = bottom - footerRows
         let visible = max(footerTop - top - 1, 1)
         let position = keyProvider == nil && rows.count > visible ? "\(selected + 1) of \(rows.count) " : ""
-        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Authentication \(position)", hint: " \(hint) ")
+        SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Authentication \(position)", hint: hint)
         let x = box.x + 2
         func write(_ text: String, _ row: Int, _ style: ScreenLine.Style) {
             guard row > top, row < bottom else { return }
@@ -130,17 +138,16 @@ public struct AuthDialog: Equatable, Sendable {
                 let row = top + 1 + index - first
                 let isSelected = index == selected
                 if isSelected { canvas.fill(row: row, column: x, width: width, style: .selected) }
-                let marker = item.authenticated ? "●" : "○"
+                let selection = isSelected ? "▸ " : "  "
+                let statusMarker = item.authenticated ? "●" : "○"
                 let status = item.authenticated ? "authenticated" : narrow ? "signed out" : "not authenticated"
                 let name = ScreenText.fit(item.provider, nameWidth)
-                let line = "\(marker) " + name
+                let line = selection + "\(statusMarker) " + name
                     + String(repeating: " ", count: max(nameWidth + 1 - ScreenText.columns(of: name), 1))
                     + status.padding(toLength: narrow ? 15 : 19, withPad: " ", startingAt: 0) + item.method
                 write(line, row, isSelected ? .selected : .plain)
             }
         }
         for (offset, line) in message.enumerated() { write(line, footerTop + offset, .bold) }
-        // The upper key row sits against the frame, so the two key rows read as one footer.
-        if let upperKeys { write(upperKeys, bottom - 1, .muted) }
     }
 }
