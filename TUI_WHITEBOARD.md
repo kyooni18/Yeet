@@ -111,6 +111,11 @@ printed nothing shows the first line of its error instead, which names the cause
 Convention answers (`No matches`, `Differs`, `False`) and successes show no lines.
 Opening the row shows the same text in its body, so the lines are not drawn twice.
 
+A file edit (`apply_file_edits`) that failed keeps the first two non-blank lines of
+its error under its collapsed row, in the same muted style, because the error is
+the only account of why the edit did not happen (a missing file, a patch that does
+not match). A successful edit shows no lines. The expanded details are unchanged.
+
 # TUI attachments
 
 When a terminal delivers a file drop as a bracketed paste, a complete list of

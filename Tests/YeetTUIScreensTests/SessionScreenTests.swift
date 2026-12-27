@@ -183,6 +183,29 @@ import Testing
         #expect(rows[title + 2].contains("E 합계가 다릅니다"))
     }
 
+    /// A failed file edit shows the first lines of its error under its collapsed row. A successful edit shows nothing.
+    @Test func failedEditShowsTheStartOfItsErrorUnderItsRow() {
+        func edit(status: String, result: String) -> TranscriptEntry {
+            TranscriptEntry.toolEntry(.object([
+                JSONMember("id", .string("e")), JSONMember("name", .string("apply_file_edits")),
+                JSONMember("label", .string("Edit files")), JSONMember("status", .string(status)),
+                JSONMember("arguments", .string(#"{"files":[{"path":"src/price.py"}]}"#)),
+                JSONMember("result", .string(result)),
+            ]))
+        }
+        let failed = edit(status: "failed", result: """
+            Error: src/price.py does not exist. Relative paths resolve from the workspace root.
+
+            Create the file first, or check the path.
+            """)
+        #expect(failed.status == "Failed")
+        #expect(failed.outputTail == [
+            "Error: src/price.py does not exist. Relative paths resolve from the workspace root.",
+            "Create the file first, or check the path.",
+        ])
+        #expect(edit(status: "completed", result: "Edited src/price.py").outputTail.isEmpty)
+    }
+
     /// A 100 by 28 session matches the Rust capture: the tab row, a user bubble shrink-wrapped to its text at the right with a
     /// blank row above and below, the assistant's line at the left, the composer at row 25, and the model on the hint row under
     /// it, ending at the arrow's column.

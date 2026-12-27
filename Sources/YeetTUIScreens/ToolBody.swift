@@ -246,6 +246,13 @@ extension TranscriptEntry {
         return Array(content(error.map(terminalRows) ?? []).prefix(1))
     }
 
+    /// The lines a failed file edit shows under its collapsed row: the first lines of its error, which say what was wrong
+    /// with the edit, such as a missing file. A plain-text result is the error when the call has no error of its own.
+    static func editErrorHead(result: String?, error: String?, limit: Int = 2) -> [String] {
+        let text = error ?? (toolArguments(result) == nil ? result : nil)
+        return Array((text.map(terminalRows) ?? []).filter { !$0.allSatisfy(\.isWhitespace) }.prefix(limit))
+    }
+
     /// The lines of a terminal's output as they would be left on the screen: a carriage return starts a line over, and
     /// escape sequences and other control characters are dropped.
     static func terminalRows(_ output: String) -> [String] {

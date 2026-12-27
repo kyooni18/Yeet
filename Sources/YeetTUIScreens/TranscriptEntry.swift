@@ -760,10 +760,17 @@ public struct TranscriptEntry: Equatable, Sendable {
         let status = toolOutcome(name: name, status: toolStatus(string(call["status"])), arguments: arguments,
                                  result: result, error: string(call["error"]))
         // A command that failed or timed out says why under its row. A convention answer such as "No matches" is not a failure.
+        // A failed file edit says why too: its error is the only account of the failure.
         let bare = bareToolName(name)
         let failed = status?.hasPrefix("Failed") == true || status == "Timed out"
-        let tail = (bare == "run_shell" || bare == "shell_job") && failed
-            ? shellOutputTail(result: result, error: string(call["error"])) : []
+        let tail: [String]
+        if bare == "run_shell" || bare == "shell_job" {
+            tail = failed ? shellOutputTail(result: result, error: string(call["error"])) : []
+        } else if bare == "apply_file_edits", status?.hasPrefix("Failed") == true {
+            tail = editErrorHead(result: result, error: string(call["error"]))
+        } else {
+            tail = []
+        }
         return TranscriptEntry(
             .tool, summary.map { "\(title) · \($0)" } ?? title,
             status: status,
