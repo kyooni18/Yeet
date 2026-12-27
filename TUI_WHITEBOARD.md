@@ -162,7 +162,11 @@ workspace paths. Deletion requires typing `delete`, and creates a recovery
 archive using the existing export facility before removing the session.
 Loaded sessions cannot be moved or deleted; running sessions cannot be renamed.
 Rust Harness commands and SessionStore own validation and persistence. Both
-portrait and landscape pickers advertise the same management shortcut.
+portrait and landscape pickers advertise the same management shortcut. The
+panel is as tall as the stage it shows (the choices, one form, or a form with
+its error line), counted in wrapped rows within its 72 percent cap, so its
+hint sits directly above the bottom border and a long Korean title wraps
+whole inside it.
 
 When saved results extend beyond the visible rows, Sessions shows the
 visible range below Search, with arrows toward the hidden results. The

@@ -129,7 +129,16 @@ public struct SessionManagerDialog: Equatable, Sendable {
     /// Paints the manager over `canvas`. Its rectangle is cleared first, as the Rust backdrop clears it, and the picker shows
     /// only outside it.
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 88, percentY: 72)
+        // The box is as tall as the current stage's wrapped rows need within the 72 percent cap, as the pickers are:
+        // the actions, the three forms and an error line each take a different number of rows, and counting physical
+        // (wrapped) rows keeps a long Korean title or typed value inside the frame at 60 columns. The hint is the
+        // last content line, so it sits directly above the bottom border instead of floating mid-box.
+        let rows = lines
+        let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 88, percentY: 72)
+        let measureWidth = max(widthBox.width - 4, 1)
+        let physical = rows.reduce(0) { $0 + Self.wrap($1.0, width: measureWidth).count }
+        let box = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 88, percentY: 72, rows: physical + 2)
         guard box.width >= 6, box.height >= 6 else { return }
         for row in box.y..<(box.y + box.height) {
             canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
@@ -141,7 +150,7 @@ public struct SessionManagerDialog: Equatable, Sendable {
         let contentWidth = box.width - 4
         let bottom = box.y + box.height - 1
         var row = box.y + 1
-        for (line, style) in lines {
+        for (line, style) in rows {
             for piece in Self.wrap(line, width: contentWidth) where row < bottom {
                 canvas.write(piece, row: row, column: contentX, style: style, maxWidth: contentWidth)
                 row += 1
