@@ -1637,7 +1637,8 @@ var repaintQueued = false
     }
     // The question prompt takes the keys next: Esc dismisses it, and the answer goes back to the asking tool.
     if let question = questionPrompt {
-        if let key = modalKey(code), let outcome = questionPrompt?.handle(key) {
+        let (cols, rows) = terminal.size
+        if let key = modalKey(code), let outcome = questionPrompt?.handle(key, width: cols, height: rows) {
             switch outcome {
             case .answer(let answer): harness.questions.resolve(question.question.id, answer)
             case .dismiss: harness.questions.resolve(question.question.id, nil)

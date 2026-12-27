@@ -32,15 +32,49 @@ import Testing
         #expect(!frame(narrow).contains { rows[$0].hasPrefix("  │") })
     }
 
-    /// A question longer than the window is cut with an ellipsis, and its answers and the skip key stay on screen.
-    @Test func aQuestionTooLongForTheWindowKeepsItsAnswers() {
-        let long = Array(repeating: "데이터베이스 마이그레이션 순서를 정해야 합니다.", count: 12).joined(separator: " ")
-        var canvas = ScreenCanvas(width: 60, height: 20)
-        QuestionDialog(question: question(long)).draw(into: &canvas)
-        let rows = (0..<canvas.height).map { canvas.text(row: $0) }
-        #expect(rows.contains { $0.contains("…") })
-        #expect(rows.contains { $0.contains("1  SQLite") })
-        #expect(rows.contains { $0.contains("Esc skip") })
+    @Test func overflowingQuestionAndChoicesScrollWithoutAnswering() {
+        let questionRows = (1...14).map { "질문 \($0)번째 줄" }
+        let optionRows = (1...3).map { option in
+            (1...5).map { "선택 \(option)번의 \($0)번째 줄" }
+        }
+        let options = optionRows.map { $0.joined(separator: "\n") }
+        var dialog = QuestionDialog(question: UserQuestion(
+            id: "long", question: questionRows.joined(separator: "\n"), options: options, allowCustom: true))
+
+        func shown() -> String {
+            var canvas = ScreenCanvas(width: 60, height: 20)
+            dialog.draw(into: &canvas)
+            return frame(canvas).map { canvas.text(row: $0) }.joined(separator: "\n")
+        }
+
+        let first = shown()
+        #expect(first.contains("↑↓ scroll · 1–"))
+        #expect(first.contains(questionRows[0]))
+        #expect(!first.contains(options[2].split(separator: "\n")[0]))
+        var seen = first
+        for _ in 0..<4 {
+            #expect(dialog.handle(.pageDown, width: 60, height: 20) == nil)
+            let page = shown()
+            #expect(page.contains("Esc skip"))
+            #expect(page.contains("│ > "))
+            seen += page
+        }
+        for line in questionRows + optionRows.flatMap({ $0 }) {
+            #expect(seen.contains(line))
+        }
+        for (index, lines) in optionRows.enumerated() {
+            #expect(seen.contains("\(index + 1)  \(lines[0])"))
+        }
+        #expect(dialog.handle(.home, width: 60, height: 20) == nil)
+        #expect(shown() == first)
+        #expect(dialog.handle(.end, width: 60, height: 20) == nil)
+        #expect(shown().contains("–30 of 30"))
+        #expect(dialog.handle(.character("3"), width: 60, height: 20) == .answer(options[2]))
+        #expect(dialog.handle(.enter, width: 60, height: 20) == .answer(options[0]))
+        #expect(dialog.handle(.character("답"), width: 60, height: 20) == nil)
+        #expect(shown().contains("> 답"))
+        #expect(dialog.handle(.enter, width: 60, height: 20) == .answer("답"))
+        #expect(dialog.handle(.escape, width: 60, height: 20) == .dismiss)
     }
 
     /// A long Korean question wraps between words, so every word reads whole at 60 columns.
