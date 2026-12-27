@@ -42,15 +42,19 @@ public struct SectionDialog: Equatable, Sendable {
     public let title: String
     /// Whether `r` refreshes; a fixed window such as the key reference leaves it out of the hint.
     public let refreshable: Bool
+    private let fitHeight: Bool
     public private(set) var sections: [Section]
     /// The index of the first body line shown.
     public private(set) var offset = 0
     /// When the sections were last built, shown in the hint.
     public private(set) var updatedAt: Date
 
-    public init(title: String, sections: [Section], refreshable: Bool = true, updatedAt: Date = Date()) {
+    public init(
+        title: String, sections: [Section], refreshable: Bool = true, updatedAt: Date = Date(), fitHeight: Bool = false
+    ) {
         self.title = title
         self.refreshable = refreshable
+        self.fitHeight = fitHeight
         self.sections = sections
         self.updatedAt = updatedAt
     }
@@ -100,7 +104,10 @@ public struct SectionDialog: Equatable, Sendable {
     }
 
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 86, percentY: 80)
+        let lines = bodyLines
+        let box = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 86, percentY: 80,
+            rows: fitHeight ? lines.count + 3 : nil)
         guard box.width >= 12, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
@@ -118,7 +125,6 @@ public struct SectionDialog: Equatable, Sendable {
         let valueX = contentX + 1 + labelWidth + 2
         let valueWidth = max(contentX + contentWidth - valueX, 1)
 
-        let lines = bodyLines
         let first = min(offset, lines.count)
         var row = top + 2
         var index = first

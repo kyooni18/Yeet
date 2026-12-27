@@ -56,6 +56,18 @@ public struct FilesScreen: Equatable, Sendable {
     /// The absolute path of the selected entry, when there is one.
     public var selectedPath: String? { selected.map { dir + "/" + $0.name } }
 
+    public static func navigationHelp() -> SectionDialog {
+        SectionDialog(title: "Files keys", sections: [
+            .init("Browse", [
+                .init("↑/↓", "Move selection"),
+                .init("Home/End", "Select first or last entry"),
+                .init("Enter/→", "Open folder. Keep file selected."),
+                .init("←/Backspace", "Go to the parent folder"),
+                .init("Esc", "Return to the session"),
+            ]),
+        ], refreshable: false, fitHeight: true)
+    }
+
     /// Moves the cursor, opens a folder, or goes to the parent folder, as the arrow keys and Enter do in the Rust view.
     public mutating func handle(_ key: ScreenKey) {
         switch key {
@@ -122,24 +134,13 @@ public struct FilesScreen: Equatable, Sendable {
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
         if width >= 100 {
             drawWide(into: &canvas, width: width, height: height)
-            WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now)
         } else {
             drawNarrow(into: &canvas, width: width, height: height)
-            drawNarrowStatus(into: &canvas, row: height - 1, width: width)
         }
+        WorkbenchChrome.drawStatus(
+            into: &canvas, row: height - 1, width: width,
+            location: width >= 100 ? location : WorkbenchChrome.displayPath(dir), now: now, hint: "? hints")
         return canvas
-    }
-
-    /// The narrow status row: the directory on the left and the `? hints` cue on the right, as the Rust Files status draws it.
-    private func drawNarrowStatus(into canvas: inout ScreenCanvas, row: Int, width: Int) {
-        let cue = "? hints"
-        let cueWidth = ScreenText.columns(of: cue) + 1
-        canvas.fill(row: row, column: 0, width: width, style: .plain)
-        canvas.write(" " + ScreenText.fit(WorkbenchChrome.displayPath(dir), max(0, width - cueWidth - 2)),
-                     row: row, column: 0, style: .muted)
-        if width > cueWidth {
-            canvas.write(cue, row: row, column: width - cueWidth, style: .muted)
-        }
     }
 
     /// The wide layout: the rail, the miller columns, the listing, the inspector, the breadcrumb and the composer row.

@@ -210,7 +210,7 @@ var goalDialog: GoalDialog?
 var tasksDialog: TasksDialog?
 /// What a section window shows, so it can be rebuilt while open.
 enum SectionWindow { case status, workspace, providers, help }
-/// The read-only section window `/status`, `/workspace`, `/provider`, `/help` and F1 open. It takes the keys above the
+/// The read-only section window for `/status`, `/workspace`, `/provider`, `/help`, F1 and Files hints. It takes the keys above the
 /// other dialogs. Status and Workspace rebuild once a second while open, so they follow a live run.
 var sectionDialog: SectionDialog?
 var sectionWindow: SectionWindow?
@@ -1993,10 +1993,12 @@ var repaintQueued = false
             place = .files
         }
     case .files:
-        // Esc returns to the session tab from the Files browser, as it does from a diff; the other keys move through the folders.
-        if key == .escape {
+        switch key {
+        case .escape:
             place = .session
-        } else {
+        case .character("?"):
+            sectionDialog = FilesScreen.navigationHelp()
+        default:
             files?.handle(key)
         }
     }

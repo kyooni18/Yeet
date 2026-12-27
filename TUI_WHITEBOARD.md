@@ -322,3 +322,7 @@ the patch area says "Reading changes…" or "Reading diff…"; rows of another f
 Files shortens names in the middle so similar names keep their distinguishing endings. At 100 columns and above, the
 inspector wraps the full selected name above its metadata. In the narrow layout, a shortened selection gets its full name
 below the list when it fits alongside at least one list row. Both wrap at character boundaries and count terminal columns.
+
+The Files status row shows `? hints` in both layouts. The shortcut opens the shared read-only key dialog over Files, with
+the keys for selection, opening folders, moving to the parent and returning to the session. Enter on a file keeps it
+selected. Closing the help with Esc, Enter or q returns to the same directory and selection.
