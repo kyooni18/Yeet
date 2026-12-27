@@ -226,8 +226,11 @@ Ctrl+End returns to the latest line from either focus; End does so only while
 the transcript has focus, where the composer uses it for its own caret.
 From transcript focus, Up and Down scroll three rows even through expanded
 tool output. Like wheel and page scrolling, they clear the tool selection.
-j/k still select tools for Enter to open or close. In message-copy mode the
-arrows move between messages.
+j/k select tool rows and their raw disclosures. The hint under the composer
+shows the selection keys when tools are available and the Enter and Esc
+actions while a row is selected. Esc clears the highlight and keeps both the
+open details and the reading position. In message-copy mode the arrows move
+between messages.
 
 Keys are listed in one table, `KeyReference` in `YeetTUIScreens`; F1 and
 `/help` show it above the slash commands, so a changed binding is changed

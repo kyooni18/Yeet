@@ -485,8 +485,7 @@ import Testing
         #expect(canvas.text(row: 27).contains("10 lines below · Ctrl+End latest"))
     }
 
-    /// Enter on the selected tool row opens its duration and details under it, with the expanded chevron, and Enter again
-    /// closes them.
+    /// Opening a tool keeps its keyboard actions visible. Escape leaves the open tool at the same reading position.
     @Test func enterTogglesTheSelectedToolRowDetails() {
         var screen = SessionScreen(
             sessionID: "s", title: "Tools", model: "",
@@ -494,20 +493,33 @@ import Testing
                 TranscriptEntry(
                     .tool, "Read file", status: "Completed", icon: "\u{f15c}", id: "tool:1",
                     details: [ToolDetail(title: "Result", content: "Parser.swift")], duration: "12 ms"),
-            ])
+            ] + (1...20).map { TranscriptEntry(.assistant, "한국어 후속 설명 \($0)") })
         func rows(_ screen: SessionScreen) -> [String] {
-            let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
-            return (0..<28).map { canvas.text(row: $0) }
+            let canvas = screen.canvas(width: 60, height: 20, now: .distantPast, location: "")
+            return (0..<20).map { canvas.text(row: $0) }
         }
-        screen.handle(.escape, width: 100, height: 28)
-        screen.handle(.character("j"), width: 100, height: 28)
-        screen.handle(.enter, width: 100, height: 28)
+        screen.handle(.paste("한국어 초안"), width: 60, height: 20)
+        screen.handle(.escape, width: 60, height: 20)
+        #expect(rows(screen).contains { $0.contains("j/k tools") })
+        screen.handle(.character("k"), width: 60, height: 20)
+        #expect(rows(screen).contains { $0.contains("j/k move · Enter toggle · Esc clear") })
+        screen.handle(.enter, width: 60, height: 20)
         let opened = rows(screen)
         #expect(opened.contains { $0.contains("Duration: 12 ms") })
         #expect(opened.contains { $0.contains("Result:") })
         #expect(opened.contains { $0.contains("\u{f078}") })
-        screen.handle(.enter, width: 100, height: 28)
+        screen.handle(.enter, width: 60, height: 20)
         #expect(!rows(screen).contains { $0.contains("Duration: 12 ms") })
+        screen.handle(.enter, width: 60, height: 20)
+        screen.handle(.escape, width: 60, height: 20)
+        let cleared = rows(screen)
+        #expect(cleared.contains { $0.contains("j/k tools") })
+        #expect(cleared[2..<16] == opened[2..<16])
+        #expect(cleared[19] == opened[19])
+        screen.handle(.enter, width: 60, height: 20)
+        #expect(rows(screen) == cleared)
+        screen.handle(.tab, width: 60, height: 20)
+        #expect(screen.focus == .composer && screen.draft.text == "한국어 초안")
     }
 
     @Test func wheelLocksTranscriptWhileComposingAndLatestResumesFollowing() {

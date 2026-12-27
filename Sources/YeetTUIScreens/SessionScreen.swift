@@ -70,7 +70,7 @@ public struct SessionScreen: Equatable, Sendable {
     public private(set) var isGoal = false
     /// The transcript row the view starts at while it is scrolled back, as the Rust view keeps it. Nil follows the newest line.
     private var scrollY: Int?
-    /// The tool row that Up and Down selected, as an index into the transcript's tool rows. Nil when none is selected.
+    /// The disclosure selected with j/k or a click, as an index into the transcript's stops. Nil when none is selected.
     private var selectedWork: Int?
     /// The keyboard copy target. Keep the source text so a transcript update cannot silently retarget the copy.
     private var messageCopy: MessageCopy?
@@ -260,6 +260,8 @@ public struct SessionScreen: Equatable, Sendable {
         let taskCount = taskRowCount(portrait: portrait)
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
         var copyTarget: Range<Int>?
+        var hasWork = false
+        var selectingWork = false
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
             Self.drawContentGuides(into: &canvas, width: width, height: height, top: top, capacity: capacity, side: side)
@@ -267,6 +269,8 @@ public struct SessionScreen: Equatable, Sendable {
             let transcript = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth, now: now)
             let rows = transcript.rows
             copyTarget = messageCopy?.rows(in: transcript)
+            hasWork = !transcript.stops.isEmpty
+            selectingWork = selectedWork.map { transcript.stops.indices.contains($0) } ?? false
             view = window(total: rows.count, capacity: capacity, taskRows: taskCount, revealing: copyTarget)
             for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
                 draw(row, into: &canvas, top: top + index, left: left, width: placement.bubbleWidth, now: now)
@@ -292,7 +296,7 @@ public struct SessionScreen: Equatable, Sendable {
                 into: &canvas, bottom: composerBottom, origin: side, width: width - side, anchor: anchor,
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer)
             let hintEnd = drawHint(into: &canvas, row: composerBottom + 1, column: input.textColumn, arrow: width - 5,
-                                   pickingMessage: copyTarget != nil, now: now)
+                                   pickingMessage: copyTarget != nil, hasWork: hasWork, selectingWork: selectingWork, now: now)
             Self.drawModel(model, into: &canvas, row: composerBottom + 1, after: hintEnd, arrow: width - 5)
             if focus == .composer {
                 if let label = composer.searchLabel {
@@ -314,24 +318,35 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// Draws the line under the composer and returns the column after its text. While idle it names the area that takes
-    /// keys. While a run writes the session it names the run and the keys that act on it, with the spinner in the column of
-    /// the composer's `+`. The longest wording that leaves the model its room wins, so a narrow row loses words before keys.
+    /// keys. While a run writes the session it names the run, with the spinner in the column of the composer's `+`.
+    /// A narrow row shortens the wording, giving selected tool actions priority over the model label.
     private func drawHint(into canvas: inout ScreenCanvas, row: Int, column: Int, arrow: Int,
-                          pickingMessage: Bool, now: Date) -> Int {
+                          pickingMessage: Bool, hasWork: Bool, selectingWork: Bool, now: Date) -> Int {
         let typing = focus == .composer
+        let available = max(0, arrow + 1 - column)
+        let toolKeys = "j/k move · Enter toggle · Esc clear"
+        let compactToolKeys = "j/k · Enter · Esc"
+        let transcriptWithTools = "Transcript · j/k tools · i/Tab type"
         guard isRunning else {
             let hint = if pickingMessage { "↑/↓ pick · Enter copy · Esc" }
                 else if typing { "Composer · Esc transcript" }
+                else if selectingWork { available >= ScreenText.columns(of: toolKeys) ? toolKeys : compactToolKeys }
+                else if hasWork && available >= ScreenText.columns(of: transcriptWithTools) { transcriptWithTools }
                 else { "Transcript · i/Tab to type" }
-            canvas.write(hint, row: row, column: column, style: .muted, maxWidth: max(0, arrow + 1 - column))
+            canvas.write(hint, row: row, column: column, style: .muted, maxWidth: available)
             return column + ScreenText.columns(of: hint)
         }
         // A question the model asked stops the run until the owner answers it, so the state says so instead of spinning.
         let waiting = awaitingAnswer
         let state = waiting ? "Waiting for your answer" : runsElsewhere ? "Running elsewhere" : "Running"
-        // What follows the state. In the transcript the way back to the draft outlasts detaching.
+        // Keep the active keys beside the run state. Outside tool selection, the way back to the draft outlasts detaching.
         let tails: [String] = if waiting {
             [" · Esc skips", ""]
+        } else if !typing && selectingWork {
+            runsElsewhere
+                ? [" · " + toolKeys, " · " + compactToolKeys, ""]
+                : [" · " + toolKeys + " · ^C stop", " · " + toolKeys, " · " + compactToolKeys + " · ^C stop",
+                   " · " + compactToolKeys, ""]
         } else if runsElsewhere {
             typing ? [" · Esc transcript", ""] : [" · i/Tab to type", ""]
         } else if typing {
@@ -341,9 +356,9 @@ public struct SessionScreen: Equatable, Sendable {
             [" · Ctrl+C stop · Ctrl+D detach · i/Tab to type", " · ^C stop · ^D detach · i/Tab to type",
              " · ^C stop · i/Tab to type", " · i/Tab to type", ""]
         }
-        let available = max(0, arrow + 1 - column)
         let modelRoom = model.isEmpty ? 0 : min(14, ScreenText.columns(of: model + " (auto)")) + 2
-        let tail = tails.first { ScreenText.columns(of: state + $0) <= available - modelRoom } ?? ""
+        let keepModel = typing || !selectingWork || waiting
+        let tail = tails.first { ScreenText.columns(of: state + $0) <= available - (keepModel ? modelRoom : 0) } ?? ""
         // A run in another process is not ticked here, so its mark stands still.
         let mark = waiting ? "?" : runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
         canvas.write(mark, row: row, column: max(0, column - 3), style: ScreenLine.Style(.accent, bold: true))
@@ -692,7 +707,8 @@ public struct SessionScreen: Equatable, Sendable {
 
     private mutating func handleTranscriptKey(_ key: ScreenKey, width: Int, height: Int) -> SessionAction {
         switch key {
-        case .escape, .left, .backspace: return .stay
+        case .escape: selectedWork = nil
+        case .left, .backspace: return .stay
         case .character("q"), .character("Q"): return .quit
         case .character("i"), .tab: focus = .composer
         case .character("/"):
@@ -1035,7 +1051,7 @@ public struct SessionScreen: Equatable, Sendable {
         var stops: [Stop] = []
         var running: [RunningSlot] = []
         var messages: [(rows: Range<Int>, text: String)] = []
-        // The tool row is the stop before its raw disclosure, which Up and Down reach as the next stop.
+        // The tool row is the stop before its raw disclosure, which j and k can select separately.
         func appendTool(_ call: TranscriptEntry, width: Int, railed: Bool) {
             let entry = awaitingAnswerCall(call)
             let tool = Self.toolRows(
@@ -1184,8 +1200,7 @@ public struct SessionScreen: Equatable, Sendable {
         }
     }
 
-    /// A row Up and Down can select: a tool row, or a rich tool row's raw disclosure. `row` is the row it starts at.
-    /// The transcript laid out: its rows, the rows Up and Down stop at, and the rows each message takes with its source text.
+    /// The transcript laid out: its rows, the stops j and k can select, and the rows each message takes with its source text.
     private struct TranscriptLayoutRows {
         var rows: [Row]
         var stops: [Stop]

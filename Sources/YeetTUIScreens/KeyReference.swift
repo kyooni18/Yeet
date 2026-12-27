@@ -41,7 +41,9 @@ public enum KeyReference {
         ]),
         group("Transcript", [
             ("↑ ↓  PgUp PgDn  wheel", "scroll"),
-            ("j/k", "scroll or select a tool row"),
+            ("j/k", "select a tool row or scroll if there are none"),
+            ("Enter", "open or close the selected tool row, including raw input and output"),
+            ("Esc", "clear tool selection and keep your place"),
             ("y", "pick a message to copy: ↑/↓ select, Enter copy, Esc cancel"),
             ("Ctrl+End", "jump to the latest"),
             ("i  Tab", "write a follow-up"),
