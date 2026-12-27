@@ -23,7 +23,13 @@ enum FileKit {
     static func daemonHash(_ line: String) -> String { sha(line).prefix(2).map { String(format: "%02x", $0) }.joined() }
     static func anchored(_ ls: [String], from: Int) -> String { ls.enumerated().map { "\(from + $0.offset)\(mark($0.element))|\($0.element)" }.joined(separator: "\n") }
     static func j(_ d: [String: Any]) -> JSON { BuiltinTools.result(d) }
-    static func rel(_ ws: Workspace, _ u: URL) -> String { u.path == ws.root.path ? "." : String(u.path.dropFirst(ws.root.path.count + 1)) }
+    /// The path relative to the workspace. Foundation reports Korean folder names decomposed (jamo), which would reach
+    /// the model and the screen as separate letters, so both sides are composed first.
+    static func rel(_ ws: Workspace, _ u: URL) -> String {
+        let root = ws.root.path.precomposedStringWithCanonicalMapping
+        let path = u.path.precomposedStringWithCanonicalMapping
+        return path == root ? "." : String(path.dropFirst(root.count + 1))
+    }
 
     static func ignoredComponent(_ p: String) -> Bool { p.split(whereSeparator: { $0 == "/" || $0 == "\\" }).contains { ignoredDirs.contains(String($0)) } }
 

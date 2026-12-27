@@ -145,6 +145,21 @@ private final class Records: @unchecked Sendable {
         #expect(await edit(["changes": [["path": "n/new.txt", "snapshot": "r_stale", "edits": [["kind": "replaceText", "oldText": "hello", "newText": "x"]]]]]).text.contains("not the current revision"))
     }
 
+    /// A path that arrives decomposed (as Foundation reports Korean folders) is named as composed syllables in the error
+    /// the model reads and the row shows; ASCII paths stay as they were.
+    @Test func failedEditReportsPathComposed() async throws {
+        let e = try Env()
+        let composed = "청구_계산기/price_with_a_long_name.py"
+        let decomposed = composed.decomposedStringWithCanonicalMapping
+        #expect(decomposed.utf8.count != composed.utf8.count)
+        let jamo: ClosedRange<UInt32> = 0x1100...0x11FF
+        let korean = await e.call("apply_file_edits", ["changes": [["path": .string(decomposed), "edits": [["kind": "replaceText", "oldText": "a", "newText": "b"]]]]])
+        #expect(korean.isError && korean.text.contains("\(composed) does not exist"))
+        #expect(!korean.text.unicodeScalars.contains { jamo.contains($0.value) })
+        let english = await e.call("apply_file_edits", ["changes": [["path": "src/missing.py", "edits": [["kind": "replaceText", "oldText": "a", "newText": "b"]]]]])
+        #expect(english.isError && english.text.contains("src/missing.py does not exist"))
+    }
+
     @Test(.enabled(if: Platform.hasSeatbelt)) func sandboxedShell() async throws {
         let e = try Env()
         let ok = await e.sh("echo hi > out.txt && cat out.txt")
