@@ -1983,7 +1983,8 @@ var repaintQueued = false
         }
     case .diff(let index):
         guard diffs.indices.contains(index) else { break }
-        if diffs[index].handle(key) {
+        let (columns, rows) = terminal.size
+        if diffs[index].handle(key, width: columns, height: rows) {
             place = .session
         } else if let file = diffs[index].takeFileRequest() {
             // Enter or `o` on a changed file opens its folder in Files with the file selected, from the diff's own repository.

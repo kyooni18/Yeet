@@ -41,8 +41,8 @@ public struct DiffLoad: Equatable, Sendable {
 }
 
 /// The diff view of the changed files, laid out as the Rust diff view lays it out: a rail of the changed files on the left,
-/// the unified patch of the selected file in the middle, and an inspector on the right. Scroll is an index into the patch lines,
-/// as in the Rust state, and the view moves it to the first row it draws, so the keys act on the same rows as the Rust view.
+/// the unified patch of the selected file in the middle, and an inspector on the right. Scroll steps are measured
+/// in rendered rows. The reading position is anchored to patch text so it survives a change in wrapping.
 ///
 /// Git is never read on the caller's thread. A key that needs a read leaves a `DiffLoad` behind, which the caller takes with
 /// `takeLoads`, runs elsewhere and hands back to `receive`. A result that no longer matches what the screen asked for last is
@@ -58,9 +58,12 @@ public struct DiffScreen: Equatable, Sendable {
     public private(set) var statuses: [String] = []
     private var previousPaths: [String?] = []
     public private(set) var selected = 0
-    public private(set) var lines: [String] = []
+    public private(set) var lines: [String] = [] {
+        didSet { renderedPatch = nil }
+    }
     public private(set) var full = false
-    public private(set) var scroll = 0
+    private var scroll: PatchPosition?
+    private var renderedPatch: RenderedPatch?
     public private(set) var error: String?
     public private(set) var branch = ""
     public private(set) var base = ""
@@ -91,13 +94,55 @@ public struct DiffScreen: Equatable, Sendable {
         let index: Int?
     }
 
-    /// One row of the patch: the raw line it came from, and the text it draws at columns relative to the patch.
-    private struct PatchRow {
-        let index: Int
+    private struct PatchViewport {
+        let railWidth: Int
+        let inspectorWidth: Int
+        let width: Int
+        let height: Int
+        var inset: Int { width >= 50 ? 4 : 1 }
+
+        init(columns: Int, rows: Int) {
+            railWidth = columns >= 60 ? min(max(columns * 22 / 100, 14), 34) : 0
+            inspectorWidth = columns >= 100 ? columns * 17 / 100 : 0
+            width = columns - railWidth - inspectorWidth
+            height = max(rows - 8, 0)
+        }
+    }
+
+    /// Character offset within a raw patch line. Hunk spacers sort just before and after the header text.
+    private struct PatchPosition: Equatable, Comparable {
+        let line: Int
+        let offset: Int
+
+        static func < (lhs: Self, rhs: Self) -> Bool {
+            (lhs.line, lhs.offset) < (rhs.line, rhs.offset)
+        }
+    }
+
+    private struct RenderedPatch: Equatable {
+        let width: Int
+        let rows: [PatchRow]
+        let additions: Int
+        let deletions: Int
+
+        func row(at position: PatchPosition?) -> Int {
+            guard let position else { return 0 }
+            let next = rows.firstIndex { $0.position > position } ?? rows.count
+            return max(next - 1, 0)
+        }
+
+        func lastTop(height: Int) -> Int {
+            max(rows.count - max(height, 1), 0)
+        }
+    }
+
+    /// One row of the patch, with the column-relative text drawn at this position.
+    private struct PatchRow: Equatable {
+        let position: PatchPosition
         let segments: [Segment]
     }
 
-    private struct Segment {
+    private struct Segment: Equatable {
         let column: Int
         let text: String
         let style: ScreenLine.Style
@@ -157,9 +202,7 @@ public struct DiffScreen: Equatable, Sendable {
                 lines = []
                 error = failure.message
             }
-            scroll = min(scroll, lastLine)
         }
-        settle()
         return true
     }
 
@@ -200,44 +243,30 @@ public struct DiffScreen: Equatable, Sendable {
 
     /// Handles one key and returns true when Escape asks to leave the diff tab. Enter and `o` ask for the selected file to be
     /// shown in Files; the caller takes that request with `takeFileRequest` and opens the tab.
-    public mutating func handle(_ key: ScreenKey) -> Bool {
+    public mutating func handle(_ key: ScreenKey, width: Int, height: Int) -> Bool {
         notice = nil
         switch key {
         case .escape:
             return true
-        case .down, .character("j"):
-            scroll = min(scroll + 1, lastLine)
-        case .up, .character("k"):
-            scroll = max(scroll - 1, 0)
-        case .pageDown:
-            scroll = min(scroll + 15, lastLine)
-        case .pageUp:
-            scroll = max(scroll - 15, 0)
-        case .home:
-            scroll = 0
-        case .end:
-            scroll = lastLine
+        case .down, .character("j"), .up, .character("k"), .pageDown, .pageUp, .home, .end,
+             .character("n"), .character("p"):
+            navigatePatch(key, viewport: PatchViewport(columns: width, rows: height))
         case .right, .character("]"):
             moveSelection(by: 1)
         case .left, .character("["):
             moveSelection(by: -1)
         case .character("f"):
             full.toggle()
-            scroll = 0
+            scroll = nil
             queuePatch()
         case .character("r"):
             // One read of the list at a time: the one on its way is as new as another would be.
             if !isReadingList { queueList(workspace: URL(fileURLWithPath: root)) }
-        case .character("n"):
-            if let index = lines.indices.first(where: { $0 > scroll && lines[$0].hasPrefix("@@") }) { scroll = index }
-        case .character("p"):
-            if let index = lines.indices.last(where: { $0 < scroll && lines[$0].hasPrefix("@@") }) { scroll = index }
         case .enter, .character("o"):
             requestSelectedFile()
         default:
             break
         }
-        settle()
         return false
     }
 
@@ -260,18 +289,19 @@ public struct DiffScreen: Equatable, Sendable {
 
     /// Draws the whole screen: the tab row, the rail, the patch, the summary, the inspector, the composer and the status row.
     /// The composer shows the shared draft but takes no input here.
-    public func canvas(width: Int, height: Int, now: Date, tabs: [WorkbenchTab], draft: String = "") -> ScreenCanvas {
+    public mutating func canvas(width: Int, height: Int, now: Date, tabs: [WorkbenchTab], draft: String = "") -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height, background: .code)
         guard width >= 8, height >= 5 else { return canvas }
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
 
         let body = height - 2
-        let railWidth = width >= 60 ? min(max(width * 22 / 100, 14), 34) : 0
-        let inspectorWidth = width >= 100 ? width * 17 / 100 : 0
+        let viewport = PatchViewport(columns: width, rows: height)
+        let railWidth = viewport.railWidth
+        let inspectorWidth = viewport.inspectorWidth
         let mainX = railWidth
-        let mainWidth = width - railWidth - inspectorWidth
+        let mainWidth = viewport.width
         let mainBottom = 1 + body
-        let inset = mainWidth >= 50 ? 4 : 1
+        let inset = viewport.inset
 
         drawRail(into: &canvas, width: railWidth, body: body)
         drawHeading(into: &canvas, x: mainX, width: mainWidth, inset: inset)
@@ -291,8 +321,10 @@ public struct DiffScreen: Equatable, Sendable {
                          maxWidth: max(width - removedX, 0))
         }
 
-        let patch = renderPatch(inset: inset, width: mainWidth)
-        drawPatch(into: &canvas, x: mainX, width: mainWidth, top: 4, height: max(body - 6, 0), inset: inset, rows: patch.rows)
+        let patch = patch(for: viewport)
+        let first = min(patch.row(at: scroll), patch.lastTop(height: viewport.height))
+        drawPatch(into: &canvas, x: mainX, width: mainWidth, top: 4,
+                  rows: patch.rows.dropFirst(first).prefix(viewport.height))
         let hunks = lines.filter { $0.hasPrefix("@@") }.count
         let counts = " \(hunks) hunks · +\(patch.additions) -\(patch.deletions) · \(stateLabel) "
         // With no rows yet, the patch area says what is being read; the summary only says so over rows that stay up.
@@ -321,8 +353,6 @@ public struct DiffScreen: Equatable, Sendable {
     private var status: String {
         statuses.indices.contains(selected) ? statuses[selected] : "  "
     }
-
-    private var lastLine: Int { max(lines.count - 1, 0) }
 
     /// The state word of the summary, from the porcelain pair of the selected file.
     private var stateLabel: String {
@@ -360,7 +390,7 @@ public struct DiffScreen: Equatable, Sendable {
         selected = min(selected, max(paths.count - 1, 0))
         if let path = previous ?? wanted { select(path: path) }
         wanted = nil
-        scroll = 0
+        scroll = nil
         let message = error
         queuePatch()
         if paths.isEmpty { error = message }
@@ -389,26 +419,60 @@ public struct DiffScreen: Equatable, Sendable {
     private mutating func moveSelection(by delta: Int) {
         guard !paths.isEmpty else { return }
         let next = min(max(selected + delta, 0), paths.count - 1)
-        scroll = 0
+        scroll = nil
         guard next != selected else { return }
         selected = next
         queuePatch()
     }
 
-    /// Moves the scroll to the first row the patch draws, as the Rust view does while it draws. Only a patch on screen moves it.
-    private mutating func settle() {
-        guard error == nil, !paths.isEmpty, !lines.isEmpty else { return }
-        if let row = renderPatch(inset: 1, width: .max).rows.first(where: { $0.index >= scroll }) {
-            scroll = row.index
+    // MARK: - Patch
+
+    private mutating func navigatePatch(_ key: ScreenKey, viewport: PatchViewport) {
+        guard error == nil, viewport.height > 0 else { return }
+        let patch = patch(for: viewport)
+        guard !patch.rows.isEmpty else { return }
+
+        let anchoredRow = patch.row(at: scroll)
+        let lastTop = patch.lastTop(height: viewport.height)
+        let top = min(anchoredRow, lastTop)
+        switch key {
+        case .down, .character("j"):
+            scroll = patch.rows[min(top + 1, lastTop)].position
+        case .up, .character("k"):
+            scroll = patch.rows[max(top - 1, 0)].position
+        case .pageDown:
+            scroll = patch.rows[min(top + viewport.height, lastTop)].position
+        case .pageUp:
+            scroll = patch.rows[max(top - viewport.height, 0)].position
+        case .home:
+            scroll = nil
+        case .end:
+            scroll = patch.rows[lastTop].position
+        case .character("n"), .character("p"):
+            let line = patch.rows[anchoredRow].position.line
+            let hunk = key == .character("n")
+                ? lines.indices.first { $0 > line && lines[$0].hasPrefix("@@") }
+                : lines.indices.last { $0 < line && lines[$0].hasPrefix("@@") }
+            // Keep the hunk as the anchor even when the last viewport starts above it.
+            if let hunk {
+                scroll = patch.rows.first { $0.position.line == hunk }?.position
+            }
+        default:
+            break
         }
     }
 
-    // MARK: - Patch
+    private mutating func patch(for viewport: PatchViewport) -> RenderedPatch {
+        if let renderedPatch, renderedPatch.width == viewport.width { return renderedPatch }
+        let patch = renderPatch(inset: viewport.inset, width: viewport.width)
+        renderedPatch = patch
+        return patch
+    }
 
     /// The rows of the patch, with the hunk headers, the line numbers and the counts of added and removed lines. Transport
     /// headers are hidden, and the binary, rename and mode lines before a hunk are kept. A line wider than `width` continues
-    /// on rows below it, with the gutter left blank, so the whole line can be read. The indices do not depend on `inset` or `width`.
-    private func renderPatch(inset: Int, width: Int) -> (rows: [PatchRow], additions: Int, deletions: Int) {
+    /// on rows below it, with the gutter left blank, so the whole line can be read. Each continuation stores its offset in the source text.
+    private func renderPatch(inset: Int, width: Int) -> RenderedPatch {
         var rows: [PatchRow] = []
         var additions = 0
         var deletions = 0
@@ -422,11 +486,11 @@ public struct DiffScreen: Equatable, Sendable {
                 old = Self.start(numbers.first, sign: "-")
                 new = Self.start(numbers.dropFirst().first, sign: "+")
                 inHunk = true
-                if !rows.isEmpty { rows.append(PatchRow(index: index, segments: [])) }
+                if !rows.isEmpty { rows.append(PatchRow(position: PatchPosition(line: index, offset: -1), segments: [])) }
                 let context = Self.context(of: line)
                 let label = context.isEmpty ? line : "@@ \(context)"
                 rows += Self.wrapped(index: index, text: indent + label, column: 0, width: width, style: .muted)
-                rows.append(PatchRow(index: index, segments: []))
+                rows.append(PatchRow(position: PatchPosition(line: index, offset: .max), segments: []))
                 continue
             }
             let marker = line.first ?? " "
@@ -468,6 +532,7 @@ public struct DiffScreen: Equatable, Sendable {
             let text = ScreenLine.Style(foreground, on: background)
             let gutterStyle = ScreenLine.Style(.muted, on: background)
             let pieces = Self.chunks(String(line.dropFirst()), width: max(width - gutterWidth - 3, 1))
+            var offset = 0
             for (position, piece) in pieces.enumerated() {
                 let head = position == 0
                     ? [
@@ -476,16 +541,21 @@ public struct DiffScreen: Equatable, Sendable {
                     ]
                     : [Segment(column: 0, text: String(repeating: " ", count: gutterWidth), style: gutterStyle)]
                 rows.append(
-                    PatchRow(index: index, segments: head + [Segment(column: gutterWidth + 3, text: piece, style: text)]))
+                    PatchRow(position: PatchPosition(line: index, offset: offset),
+                             segments: head + [Segment(column: gutterWidth + 3, text: piece, style: text)]))
+                offset += piece.count
             }
         }
-        return (rows, additions, deletions)
+        return RenderedPatch(width: width, rows: rows, additions: additions, deletions: deletions)
     }
 
     /// The rows of one patch text at `column`, one row for each piece `chunks` cuts it into.
     private static func wrapped(index: Int, text: String, column: Int, width: Int, style: ScreenLine.Style) -> [PatchRow] {
-        chunks(text, width: max(width - column, 1)).map { piece in
-            PatchRow(index: index, segments: [Segment(column: column, text: piece, style: style)])
+        var offset = 0
+        return chunks(text, width: max(width - column, 1)).map { piece in
+            let position = PatchPosition(line: index, offset: offset)
+            offset += piece.count
+            return PatchRow(position: position, segments: [Segment(column: column, text: piece, style: style)])
         }
     }
 
@@ -518,7 +588,7 @@ public struct DiffScreen: Equatable, Sendable {
     }
 
     private func drawPatch(
-        into canvas: inout ScreenCanvas, x: Int, width: Int, top: Int, height: Int, inset: Int, rows: [PatchRow]
+        into canvas: inout ScreenCanvas, x: Int, width: Int, top: Int, rows: ArraySlice<PatchRow>
     ) {
         if let error {
             canvas.write(error, row: top, column: x, style: .plain, maxWidth: width)
@@ -531,8 +601,7 @@ public struct DiffScreen: Equatable, Sendable {
         } else if lines.isEmpty {
             canvas.write(" No content changes for this file.", row: top, column: x, style: .muted, maxWidth: width)
         } else {
-            let first = rows.firstIndex(where: { $0.index >= scroll }) ?? rows.count
-            for (offset, row) in rows.dropFirst(first).prefix(height).enumerated() {
+            for (offset, row) in rows.enumerated() {
                 for segment in row.segments {
                     canvas.write(
                         segment.text, row: top + offset, column: x + segment.column, style: segment.style,
