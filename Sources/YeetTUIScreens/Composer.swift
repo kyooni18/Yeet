@@ -235,14 +235,16 @@ public struct Composer: Equatable, Sendable {
         min(Self.maxRows, shown.visualLines(width: room).count)
     }
 
-    /// The rows shown in `rows` rows wrapped at `room`, scrolled so the caret's row is in view, and the caret's place in them.
-    func view(room: Int, rows: Int) -> (lines: [String], caretRow: Int, caretColumn: Int) {
+    /// The rows shown in `rows` rows wrapped at `room`, scrolled so the caret's row is in view, the caret's place in them,
+    /// and how many visual rows stay hidden above and below the window.
+    func view(room: Int, rows: Int) -> (lines: [String], caretRow: Int, caretColumn: Int, hiddenAbove: Int, hiddenBelow: Int) {
         let buffer = shown
         let lines = buffer.visualLines(width: room)
         let caret = buffer.caretPosition(in: lines)
         let first = max(0, min(caret.line - rows + 1, lines.count - rows))
-        let visible = lines[first..<min(lines.count, first + rows)].map { buffer.text(of: $0) }
-        return (visible, caret.line - first, caret.column)
+        let last = min(lines.count, first + rows)
+        let visible = lines[first..<last].map { buffer.text(of: $0) }
+        return (visible, caret.line - first, caret.column, first, lines.count - last)
     }
 
     /// The line the hint row shows while Ctrl+R is open.

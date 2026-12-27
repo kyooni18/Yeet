@@ -68,6 +68,60 @@ import Testing
         press(.down)
         #expect(composer.buffer == draft)
     }
+
+    /// A draft taller than the composer's eight rows cues the hidden rows beside the send arrow, follows the caret,
+    /// and disappears when the whole draft fits.
+    @Test func composerOverflowCuesTrackTheCaret() {
+        var composer = Composer()
+        let width = 60
+        let bottom = 17
+        let room = ComposerRow.layout(width: width, anchor: 8).room
+        func drawn() -> [String] {
+            var canvas = ScreenCanvas(width: width, height: 20)
+            let top = ComposerRow.drawComposer(into: &canvas, bottom: bottom, width: width, anchor: 8, composer: composer, placeholder: nil)
+            return (top...bottom).map { canvas.text(row: $0) }
+        }
+        func press(_ key: ScreenKey) { _ = composer.handle(key, wrapWidth: room) }
+
+        // Caret at the tail of a 13-line Korean draft: lines 01–05 are hidden above, nothing below.
+        composer.setText((1...13).map { String(format: "%02d 한국어 초안", $0) }.joined(separator: "\n"))
+        var rows = drawn()
+        #expect(rows.first?.contains("▲") == true)
+        #expect(rows.first?.contains("01") == false)
+        #expect(rows.last?.contains("▼") == false)
+        #expect(rows.last?.contains("→") == true)
+        #expect(rows.last?.contains("13") == true)
+
+        // Caret at the top: nothing above, lines below are hidden.
+        for _ in 0..<12 { press(.up) }
+        rows = drawn()
+        #expect(rows.first?.contains("▲") == false)
+        #expect(rows.first?.contains("01") == true)
+        #expect(rows.last?.contains("▼") == true)
+        #expect(rows.last?.contains("08") == true)
+
+        // Caret in the middle: rows are hidden on both sides.
+        for _ in 0..<8 { press(.down) }
+        rows = drawn()
+        #expect(rows.first?.contains("▲") == true)
+        #expect(rows.last?.contains("▼") == true)
+
+        // A short draft that fits shows neither cue, and the whole draft is on screen.
+        composer.setText("짧은 초안")
+        rows = drawn()
+        #expect(rows.joined().contains("▲") == false)
+        #expect(rows.joined().contains("▼") == false)
+        #expect(rows.joined().contains("짧은 초안"))
+
+        // One long line wraps past eight visual rows: the cue follows the wrap, caret at the end.
+        composer.setText(String(repeating: "가", count: 300))
+        rows = drawn()
+        #expect(rows.count == Composer.maxRows)
+        #expect(rows.first?.contains("▲") == true)
+        #expect(rows.last?.contains("▼") == false)
+        let view = composer.view(room: room, rows: Composer.maxRows)
+        #expect(view.hiddenAbove > 0 && view.hiddenBelow == 0)
+    }
 }
 
 @Suite struct ScreenSelectionTests {

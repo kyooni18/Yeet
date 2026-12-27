@@ -77,8 +77,21 @@ enum ComposerRow {
         if composer.isEmpty, composer.search == nil {
             canvas.write(placeholder ?? "", row: top, column: layout.textColumn, style: .muted, maxWidth: layout.room)
         } else {
-            for (index, line) in composer.view(room: room, rows: rows).lines.enumerated() {
+            let view = composer.view(room: room, rows: rows)
+            for (index, line) in view.lines.enumerated() {
                 canvas.write(line, row: top + index, column: layout.textColumn, maxWidth: layout.room)
+            }
+            // Rows the eight-row window hides say so in the column left of the send arrow: ▲ on the first row when the
+            // draft continues above, ▼ on the last when it continues below. The text stops two columns short of the
+            // arrow, so the cue takes no text space and no extra row.
+            if layout.room > 0 {
+                let cueColumn = origin + width - 6
+                if view.hiddenAbove > 0 {
+                    canvas.write("▲", row: top, column: cueColumn, style: markerStyle)
+                }
+                if view.hiddenBelow > 0 {
+                    canvas.write("▼", row: bottom, column: cueColumn, style: markerStyle)
+                }
             }
         }
         canvas.write("→", row: bottom, column: origin + width - 5,

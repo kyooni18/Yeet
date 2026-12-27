@@ -201,7 +201,11 @@ boundaries. Up from empty recalls the latest prompt. Ctrl+R searches history
 even with a draft present. Enter takes the match into the composer. While a
 recalled prompt is untouched, Up and Down past its visual rows browse history,
 and Down past the newest entry restores the previous draft and caret. Editing
-the recalled text makes it the live draft.
+the recalled text makes it the live draft. The composer shows at most eight
+rows; when the draft has more visual rows than fit, `▲` in the column left of
+the send arrow on its first row means rows are hidden above, and `▼` on its
+last row means rows are hidden below. The cues follow the caret and the wrap,
+vanish when the whole draft fits, and take no row of their own.
 
 The welcome wordmark shows the default model or one line pointing to
 `/login` and `/model`. While a sent message is still the last visible entry,
