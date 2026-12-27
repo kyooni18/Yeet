@@ -63,8 +63,10 @@ import YeetCore
             dialog.draw(into: &canvas, now: Date())
             return (0..<canvas.height).map { canvas.text(row: $0) }.joined(separator: "\n")
         }
-        #expect(render().contains("Title 1/2 ←/→"))
-        #expect(render().contains("첫부분"))
+        let firstPage = render()
+        #expect(firstPage.contains("Title 1/2 ←/→"))
+        #expect(firstPage.contains("첫부분"))
+        #expect(firstPage.contains("1 of 2 ↓"))
         _ = dialog.handle(.right, width: 60, height: 20)
         #expect(render().contains("Title 2/2 ←/→"))
         #expect(render().contains("마지막"))
@@ -89,6 +91,34 @@ import YeetCore
         #expect(dialog.filtered.map(\.id) == ["a"])
     }
 
+    @Test func resultPositionTracksVisibleSavedSessions() {
+        let items = (1...9).map { item("\($0)", "정산 \($0)") }
+        var dialog = SessionsDialog(items: items, currentSessionID: nil)
+        func render(width: Int = 60, height: Int = 20) -> String {
+            var canvas = ScreenCanvas(width: width, height: height)
+            dialog.draw(into: &canvas, now: Date())
+            return (0..<height).map { canvas.text(row: $0) }.joined(separator: "\n")
+        }
+        let top = render()
+        #expect(top.contains("9/9"))
+        #expect(top.contains("1–5 of 9 ↓"))
+        for _ in 0..<5 { _ = dialog.handle(.down) }
+        #expect(render().contains("↑ 2–6 of 9 ↓"))
+        _ = dialog.handle(.end)
+        let bottom = render()
+        #expect(bottom.contains("↑ 5–9 of 9"))
+        #expect(!bottom.contains("of 9 ↓"))
+        #expect(bottom.contains("▸   + New session"))
+        let wide = render(width: 100, height: 40)
+        #expect(!wide.contains("of 9"))
+        #expect(wide.contains("정산 1"))
+        _ = dialog.handle(.character("/"))
+        _ = dialog.handle(.paste("정산 9"))
+        let filtered = render()
+        #expect(filtered.contains("1/9"))
+        #expect(!filtered.contains(" of "))
+    }
+
     /// At 60 columns the footer drops optional hints from the end, and `q close` is still shown.
     @Test func footerKeepsTheCloseKeyAtSixtyColumns() {
         let dialog = SessionsDialog(items: [item("a", "First"), item("b", "Second")], currentSessionID: nil)
@@ -102,7 +132,7 @@ import YeetCore
     /// The box is only as tall as its sessions need, and keeps that height while a search narrows the rows.
     @Test func boxHoldsItsFittedHeightWhileSearching() {
         var dialog = SessionsDialog(items: [item("a", "First"), item("b", "Second")], currentSessionID: nil)
-        // A frame, a search row with its blank, two rows for each session and one for "+ New session", then the frame's bottom.
+        // A frame, search and result position, two rows per session and one for "+ New session".
         let fitted = 4 + 2 * 2 + 1
         #expect(Self.frameHeight(dialog) == fitted)
         _ = dialog.handle(.character("/"))

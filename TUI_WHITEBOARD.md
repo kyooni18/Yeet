@@ -157,6 +157,11 @@ Loaded sessions cannot be moved or deleted; running sessions cannot be renamed.
 Rust Harness commands and SessionStore own validation and persistence. Both
 portrait and landscape pickers advertise the same management shortcut.
 
+When saved results extend beyond the visible rows, Sessions shows the
+visible range below Search, with arrows toward the hidden results. The
+search counter still compares all matches to all saved sessions. The
+`+ New session` action is outside both counts.
+
 # TUI memory management
 
 User approved building a functional terminal manager using existing TUI patterns while leaving the OpenPencil-controlled app blank. `/memories` and the Memories entry in `/settings` open one local overlay, never a model prompt or conversation entry. Protected text stays exclusively in the local manager and is never placed in shared Harness/Remote replay state.

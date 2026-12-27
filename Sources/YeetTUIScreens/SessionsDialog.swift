@@ -135,7 +135,7 @@ public struct SessionsDialog: Equatable, Sendable {
     static let modalSurface = ScreenLine.Style(on: .background)
 
     private func fittedBox(width: Int, height: Int) -> Box {
-        // Frame, search and its blank, two rows per session, then "+ New session".
+        // Frame, search and result position, two rows per session, then "+ New session".
         let rows = 4 + (items.isEmpty ? 2 : items.count * 2 + 1)
         let base = Box.modal(width: width, height: height, rows: rows)
         let cap = Box.modal(width: width, height: height)
@@ -185,7 +185,7 @@ public struct SessionsDialog: Equatable, Sendable {
         Self.put(Self.truncateMiddle(label, limit - column), row: top + 1, column: column,
                  style: .plain, limit: limit, into: &canvas)
 
-        // The list starts below the search row and its blank line, and ends above the bottom border.
+        // The list starts below the search and result position rows and ends above the bottom border.
         let listTop = top + 3
         let listHeight = bottom - listTop
         if items.isEmpty {
@@ -211,6 +211,7 @@ public struct SessionsDialog: Equatable, Sendable {
         let selectedHeight = focused.map { max(1, $0.lines.count) + entryHeight - 1 } ?? 1
         // All rows above the selection are compact, so only format the entries that fit.
         let offset = max(0, selected - (listHeight - selectedHeight) / entryHeight)
+        var visibleEnd = offset
         var row = listTop
         for position in offset...shown.count {
             let isSelected = position == selected
@@ -221,6 +222,7 @@ public struct SessionsDialog: Equatable, Sendable {
             if isNew {
                 lines = [[Piece(text: isSelected ? "▸   + New session" : "    + New session", style: .plain)]]
             } else {
+                visibleEnd = position + 1
                 let item = shown[position]
                 let page = isSelected ? focused?.lines : nil
                 let title = page?.first ?? Self.truncateMiddle(Self.displayTitle(item.title), titleBudget(item, rowWidth: rowWidth))
@@ -245,6 +247,15 @@ public struct SessionsDialog: Equatable, Sendable {
                 }
                 row += 1
             }
+        }
+        if visibleEnd > offset, offset > 0 || visibleEnd < shown.count {
+            let first = offset + 1
+            let range = first == visibleEnd ? "\(first)" : "\(first)–\(visibleEnd)"
+            let above = offset > 0 ? "↑ " : ""
+            let below = visibleEnd < shown.count ? " ↓" : ""
+            let position = "\(above)\(range) of \(shown.count)\(below)"
+            Self.put(ScreenText.fit(position, contentWidth), row: top + 2, column: contentX, style: .muted,
+                     limit: contentRight, into: &canvas)
         }
     }
 
