@@ -275,6 +275,22 @@ public struct DiffScreen: Equatable, Sendable {
 
         drawRail(into: &canvas, width: railWidth, body: body)
         drawHeading(into: &canvas, x: mainX, width: mainWidth, inset: inset)
+        // File count and complete totals on their own row, full width: the composer draws on the row below,
+        // so nothing is clipped, and the totals stay visible below 60 columns where the rail closes.
+        let countRow = max(body - 1, 2)
+        if snapshot != nil || !paths.isEmpty || !isReadingList {
+            let head = " \(paths.count) files · "
+            canvas.write(head, row: countRow, column: 0, style: .muted, maxWidth: width)
+            let added = "+\(addedTotal)"
+            let addedX = ScreenText.columns(of: head)
+            canvas.write(added, row: countRow, column: addedX, style: ScreenLine.Style(.success),
+                         maxWidth: max(width - addedX, 0))
+            let removed = " -\(removedTotal)"
+            let removedX = addedX + added.count
+            canvas.write(removed, row: countRow, column: removedX, style: ScreenLine.Style(.error),
+                         maxWidth: max(width - removedX, 0))
+        }
+
         let patch = renderPatch(inset: inset, width: mainWidth)
         drawPatch(into: &canvas, x: mainX, width: mainWidth, top: 4, height: max(body - 6, 0), inset: inset, rows: patch.rows)
         let hunks = lines.filter { $0.hasPrefix("@@") }.count
@@ -547,13 +563,13 @@ public struct DiffScreen: Equatable, Sendable {
 
     // MARK: - Rail
 
-    /// The rail lists the files in its upper rows. Its last two body rows hold the file count and the totals of all changed
-    /// files, so they stay in one place whatever the list length, and the totals are never cut by the list.
+    /// The rail lists the files in its upper rows. The file count and the complete +N -M totals are drawn below the list
+    /// by canvas(), on a single row that the composer does not touch, so they stay complete and visible at every width,
+    /// including below 60 columns where the rail closes.
     private func drawRail(into canvas: inout ScreenCanvas, width: Int, body: Int) {
         guard width > 0 else { return }
-        let countRow = max(body - 1, 2)
         let rows = railRows()
-        let available = max(countRow - 3, 0)
+        let available = max(body - 4, 0)
         let selectedRow = rows.firstIndex(where: { $0.index == selected }) ?? 0
         let start = max(selectedRow - max(available - 1, 0), 0)
         for (offset, row) in rows.dropFirst(start).prefix(available).enumerated() {
@@ -562,15 +578,8 @@ public struct DiffScreen: Equatable, Sendable {
             let name = SessionsDialog.truncateMiddle(row.name, max(width - ScreenText.columns(of: prefix), 0))
             canvas.write(prefix + name, row: 2 + offset, column: 0, style: style, maxWidth: width)
         }
-        guard snapshot != nil || !paths.isEmpty || !isReadingList else { return }
-        canvas.write(" \(paths.count) files", row: countRow, column: 0, style: .muted, maxWidth: width)
-        let added = " +\(addedTotal)"
-        canvas.write(added, row: countRow + 1, column: 0, style: ScreenLine.Style(.success), maxWidth: width)
-        let addedWidth = ScreenText.columns(of: added)
-        canvas.write(
-            " -\(removedTotal)", row: countRow + 1, column: min(addedWidth, width), style: ScreenLine.Style(.error),
-            maxWidth: max(width - addedWidth, 0))
     }
+
 
     /// The rail rows: a directory row for each folder that changes from the row above, a row for each file, and a blank row
     /// between the top-level folders.
