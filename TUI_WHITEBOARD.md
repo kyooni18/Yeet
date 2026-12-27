@@ -269,6 +269,9 @@ filtered ones, so the box holds still while a search narrows the rows. A list lo
 (Memories too). Each key is listed once: a picker's footer names its keys and its frame does not repeat the close key. The
 Tasks form and delete prompt keep the whole screen.
 
+Settings is sized the same way, to its list rows and status rows, within the 72 percent cap. A list that scrolls marks the
+edge it hides in the padding column beside its border: `▲` when rows are above, `▼` when rows are below.
+
 The question prompt (`ask_user`) is as tall as its question and answers need, up to 80% of the window, so three options
 do not open a box of empty rows. Its hint keeps `Esc skip`, the key that skips the question, and drops the other hints
 first. A question longer than the box ends in an ellipsis and its answers stay whole. The box clears a one-column gutter

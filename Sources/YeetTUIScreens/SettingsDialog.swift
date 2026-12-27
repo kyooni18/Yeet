@@ -304,7 +304,18 @@ public struct SettingsDialog: Equatable, Sendable {
 
     /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.
     public func draw(into canvas: inout ScreenCanvas) {
-        let box = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 84, percentY: 72)
+        // The box is as tall as every row needs (the frame, the list rows and the status rows), within the same cap as before,
+        // so a short list does not open a box of empty rows. The status rows come from the width, which the height does not change.
+        let all = controls
+        let capped = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 84, percentY: 72)
+        let contentWidth = capped.width - 4
+        // Two status rows are kept whenever some control's detail is wider than the content, so the list does not change
+        // height as the highlight moves; a longer detail wraps onto the second row.
+        let longestDetail = all.map { ScreenText.columns(of: $0.detail) }.max() ?? 0
+        let statusRows = longestDetail > contentWidth ? 2 : 1
+        let rows = rowsForDrawing()
+        let box = SessionsDialog.Box.modal(
+            width: canvas.width, height: canvas.height, percentX: 84, percentY: 72, rows: rows.count + statusRows + 2)
         guard box.width >= 6, box.height >= 6 else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
@@ -314,14 +325,8 @@ public struct SettingsDialog: Equatable, Sendable {
         // The content sits inside the border and one column of padding on each side. The status line is the row above the
         // bottom border, and the list fills the rows above it.
         let contentX = box.x + 2
-        let contentWidth = box.width - 4
         let contentRight = contentX + contentWidth
         let listTop = top + 1
-        // The status rows sit above the bottom border. Two rows are kept whenever some control's detail is wider than the
-        // content, so the list does not change height as the highlight moves; a longer detail wraps onto the second row.
-        let all = controls
-        let longestDetail = all.map { ScreenText.columns(of: $0.detail) }.max() ?? 0
-        let statusRows = longestDetail > contentWidth ? 2 : 1
         let listBottom = bottom - 1 - statusRows
         let listHeight = listBottom - listTop + 1
 
@@ -333,7 +338,6 @@ public struct SettingsDialog: Equatable, Sendable {
             hint: SessionsDialog.hint(
                 ["↑/↓ navigate", "Enter change/open", "r refresh"], close: "Esc close", width: box.width - 3))
 
-        let rows = rowsForDrawing()
         let selectedRow = rows.firstIndex { $0.selected } ?? 0
         // The list scrolls the least it can to keep the highlighted row on screen.
         var offset = 0
@@ -361,6 +365,12 @@ public struct SettingsDialog: Equatable, Sendable {
                     limit: contentRight, into: &canvas)
             }
             row += 1
+        }
+        // A scrolled list says so in the padding column beside its edge: ▲ when rows are hidden above, ▼ when below.
+        let cueColumn = box.x + box.width - 2
+        if offset > 0 { canvas.write("▲", row: listTop, column: cueColumn, style: .muted) }
+        if offset + (row - listTop) < rows.count {
+            canvas.write("▼", row: listBottom, column: cueColumn, style: .muted)
         }
 
         // The status line is the notice, or the highlighted control's full detail.

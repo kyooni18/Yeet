@@ -57,4 +57,35 @@ import YeetCore
         #expect(first.map { rows[$0 + 1].contains("default") } == true)
         #expect(rows.contains { $0.contains("…") } == false)
     }
+
+    /// The box is only as tall as its rows (16 list rows, one status row and the frame) at 100x40, so it does not open
+    /// a box of empty rows over the conversation.
+    @Test func boxIsAsTallAsItsRowsAtOneHundredColumns() {
+        let dialog = SettingsDialog(snapshot: snapshot(model: "fake/m", keyAvailable: false))
+        var canvas = ScreenCanvas(width: 100, height: 40)
+        dialog.draw(into: &canvas)
+        let rows = (0..<canvas.height).map { canvas.text(row: $0) }
+        let top = rows.firstIndex { $0.contains("╭") }
+        let bottom = rows.firstIndex { $0.contains("╰") }
+        #expect(top != nil && bottom != nil)
+        #expect(bottom.flatMap { b in top.map { b - $0 + 1 } } == 19)
+        #expect(rows.contains { $0.contains("Manage capabilities") })
+    }
+
+    /// At 60x20 the Advanced rows are below the fold: the list shows ▼ until it is scrolled to the end, then ▲ above.
+    @Test func longListAtSixtyColumnsScrollsWithACue() {
+        var dialog = SettingsDialog(snapshot: snapshot(model: "fake/m", keyAvailable: false))
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        dialog.draw(into: &canvas)
+        var text = (0..<canvas.height).map { canvas.text(row: $0) }.joined(separator: "\n")
+        #expect(text.contains("▼") && !text.contains("▲"))
+        #expect(!text.contains("Manage capabilities"))
+
+        select("capabilities", in: &dialog)
+        canvas = ScreenCanvas(width: 60, height: 20)
+        dialog.draw(into: &canvas)
+        text = (0..<canvas.height).map { canvas.text(row: $0) }.joined(separator: "\n")
+        #expect(text.contains("Manage capabilities"))
+        #expect(text.contains("▲") && !text.contains("▼"))
+    }
 }
