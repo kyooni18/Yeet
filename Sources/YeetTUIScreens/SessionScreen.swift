@@ -64,6 +64,7 @@ public struct SessionScreen: Equatable, Sendable {
     /// Whether a run is writing this session now, in this process or another. The tab and the status row mark it while it does.
     public private(set) var isRunning = false
     public private(set) var awaitingAnswer = false
+    private var pendingPermissions: [PermissionRequest] = []
     /// The run writing this session belongs to another process, so this one has no key that stops or detaches it.
     public private(set) var runsElsewhere = false
     /// Goal mode is on for this session (or for the next new one), shown on the status row.
@@ -152,6 +153,15 @@ public struct SessionScreen: Equatable, Sendable {
     public mutating func setRunning(_ running: Bool, elsewhere: Bool = false) {
         isRunning = running
         runsElsewhere = running && elsewhere
+        if !running || elsewhere { pendingPermissions = [] }
+    }
+
+    /// Updates the local run's approval state and reports whether the screen needs a redraw.
+    @discardableResult
+    public mutating func setPendingPermissions(_ requests: [PermissionRequest]) -> Bool {
+        guard requests != pendingPermissions else { return false }
+        pendingPermissions = requests
+        return true
     }
 
     /// Marks whether a question from `ask_user` waits for the owner's answer. While it does, the run is not spinning: the
@@ -336,11 +346,15 @@ public struct SessionScreen: Equatable, Sendable {
             canvas.write(hint, row: row, column: column, style: .muted, maxWidth: available)
             return column + ScreenText.columns(of: hint)
         }
-        // A question the model asked stops the run until the owner answers it, so the state says so instead of spinning.
-        let waiting = awaitingAnswer
-        let state = waiting ? "Waiting for your answer" : runsElsewhere ? "Running elsewhere" : "Running"
+        let awaitingApproval = !pendingPermissions.isEmpty
+        let waiting = awaitingApproval || awaitingAnswer
+        let state = if awaitingApproval { "Awaiting approval" }
+            else if awaitingAnswer { "Waiting for your answer" }
+            else { runsElsewhere ? "Running elsewhere" : "Running" }
         // Keep the active keys beside the run state. Outside tool selection, the way back to the draft outlasts detaching.
-        let tails: [String] = if waiting {
+        let tails: [String] = if awaitingApproval {
+            [" · Ctrl+C stop · Ctrl+D detach", " · ^C stop · ^D detach", " · ^C stop", ""]
+        } else if awaitingAnswer {
             [" · Esc skips", ""]
         } else if !typing && selectingWork {
             runsElsewhere
@@ -361,8 +375,9 @@ public struct SessionScreen: Equatable, Sendable {
         let tail = tails.first { ScreenText.columns(of: state + $0) <= available - (keepModel ? modelRoom : 0) } ?? ""
         // A run in another process is not ticked here, so its mark stands still.
         let mark = waiting ? "?" : runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
-        canvas.write(mark, row: row, column: max(0, column - 3), style: ScreenLine.Style(.accent, bold: true))
-        canvas.write(state, row: row, column: column, style: ScreenLine.Style(.accent, bold: true), maxWidth: available)
+        let style = ScreenLine.Style(awaitingApproval ? .warning : .accent, bold: true)
+        canvas.write(mark, row: row, column: max(0, column - 3), style: style)
+        canvas.write(state, row: row, column: column, style: style, maxWidth: available)
         let stateEnd = column + ScreenText.columns(of: state)
         canvas.write(tail, row: row, column: stateEnd, style: .muted, maxWidth: max(0, arrow + 1 - stateEnd))
         return stateEnd + ScreenText.columns(of: tail)
@@ -934,7 +949,7 @@ public struct SessionScreen: Equatable, Sendable {
         let key = RowCache.Key(
             width: width, bubbleWidth: bubbleWidth, items: items, loadError: loadError,
             selectedWork: selectedWork, expandedRows: expandedRows, rawRows: rawRows, expandAll: expandAll,
-            awaitingAnswer: awaitingAnswer)
+            awaitingAnswer: awaitingAnswer, pendingPermissions: pendingPermissions)
         var stored: TranscriptLayoutRows
         if key == rowCache.key, let value = rowCache.value {
             stored = value
@@ -1036,6 +1051,7 @@ public struct SessionScreen: Equatable, Sendable {
             let rawRows: [String: Bool]
             let expandAll: Bool
             let awaitingAnswer: Bool
+            let pendingPermissions: [PermissionRequest]
         }
         var key: Key?
         var value: TranscriptLayoutRows?
@@ -1051,9 +1067,17 @@ public struct SessionScreen: Equatable, Sendable {
         var stops: [Stop] = []
         var running: [RunningSlot] = []
         var messages: [(rows: Range<Int>, text: String)] = []
+        let approvalCalls = Set(pendingPermissions.compactMap(\.callID))
+
+        func liveStatus(_ call: TranscriptEntry) -> TranscriptEntry {
+            guard Self.isLive(call.status) else { return call }
+            if let id = call.callID, approvalCalls.contains(id) { return call.withStatus("Awaiting approval") }
+            if awaitingAnswer, call.isQuestion, call.status == "running" { return call.withStatus(Self.awaitingAnswerStatus) }
+            return call
+        }
+
         // The tool row is the stop before its raw disclosure, which j and k can select separately.
-        func appendTool(_ call: TranscriptEntry, width: Int, railed: Bool) {
-            let entry = awaitingAnswerCall(call)
+        func appendTool(_ entry: TranscriptEntry, width: Int, railed: Bool) {
             let tool = Self.toolRows(
                 entry, width: width, selected: selectedWork == stops.count, expanded: isExpanded(entry.id),
                 rawSelected: selectedWork == stops.count + 1, rawExpanded: isRawExpanded(entry.id))
@@ -1073,10 +1097,6 @@ public struct SessionScreen: Equatable, Sendable {
                 let room = max(1, width - 2)
                 rows += entry.outputTail.map { Row.text(rail + ScreenText.fit(Self.sourceText($0), room), .muted) }
             }
-        }
-        // A question's call shows as waiting, not running, while the owner's answer is awaited.
-        func awaitingAnswerCall(_ call: TranscriptEntry) -> TranscriptEntry {
-            awaitingAnswer && call.isQuestion && call.status == "running" ? call.withStatus(Self.awaitingAnswerStatus) : call
         }
         var previousWasEntry = false
         var previousWasReasoning: Bool?
@@ -1098,7 +1118,7 @@ public struct SessionScreen: Equatable, Sendable {
                 rows += Self.entryRows(entry, width: width, bubbleWidth: bubbleWidth ?? width)
                 if entry.kind == .user || entry.kind == .assistant { messages.append((start..<rows.count, entry.text)) }
             case .tools(let tools):
-                for tool in tools { appendTool(tool, width: width, railed: false) }
+                for tool in tools { appendTool(liveStatus(tool), width: width, railed: false) }
             case .reasoning(let id, let summary):
                 // The summary's lines follow the Rust reasoning rows: indented two columns, dimmed and in italics. A
                 // summary longer than three rows folds behind a disclosure that shows its first row until it is opened.
@@ -1120,7 +1140,7 @@ public struct SessionScreen: Equatable, Sendable {
                     rows += lines.map { Row.text("  " + $0, thought) }
                 }
             case .narration(let id, let text, let thinking, let calls):
-                let tools = calls.map(awaitingAnswerCall)
+                let tools = calls.map(liveStatus)
                 // The header is the first line of the assistant text, drawn raw. Its other lines follow muted, and the
                 // calls sit behind its disclosure, railed.
                 let lines = text.split(separator: "\n", omittingEmptySubsequences: false)

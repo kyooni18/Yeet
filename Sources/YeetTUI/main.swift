@@ -297,8 +297,11 @@ var terminalFocused = true
 /// Shows the oldest request still waiting as the permission prompt, or clears the prompt when none waits. Returns true when the
 /// prompt changed, so the caller redraws.
 @MainActor func syncPermissionPrompt() -> Bool {
-    let pending = harness.permissions.pending
-    guard pending?.id != permissionPrompt?.request.id else { return false }
+    let requests = harness.permissions.pendingRequests
+    let ownsRun = session.map { live.isLive($0.sessionID) } ?? false
+    let changed = session?.setPendingPermissions(ownsRun ? requests : []) ?? false
+    let pending = requests.first
+    guard pending?.id != permissionPrompt?.request.id else { return changed }
     permissionPrompt = pending.map { PermissionPromptDialog(request: $0) }
     if let pending { notifyIfAway("Yeet needs approval", pending.operation) }
     return true
@@ -366,6 +369,7 @@ var terminalFocused = true
             streamingText: streaming, storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
     }
     screen.setRunning(running, elsewhere: !live.isLive(id))
+    if live.isLive(id) { screen.setPendingPermissions(harness.permissions.pendingRequests) }
     screen.setAwaitingAnswer(questionPrompt != nil)
     screen.setHistory(promptHistory.load())
     screen.setGoal((try? await store.goalMode(id)) ?? false)
@@ -2049,6 +2053,7 @@ var repaintQueued = false
 }
 
 mailbox.onPost = { [terminal] in terminal.wake() }
+harness.permissions.setChangeHandler { [terminal] in terminal.wake() }
 diffMailbox.onPost = { [terminal] in terminal.wake() }
 
 /// Starts the git reads the diff tabs asked for while they handled a key or took a result.

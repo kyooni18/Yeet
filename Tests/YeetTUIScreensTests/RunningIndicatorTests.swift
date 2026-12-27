@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import YeetCore
+@testable import YeetCore
 @testable import YeetTUIScreens
 
 @Suite struct RunningIndicatorTests {
@@ -102,5 +102,36 @@ import YeetCore
 
         screen.setAwaitingAnswer(false)
         #expect(rows(100, 40)[38].contains("Running · Ctrl+C stop"))
+    }
+
+    @Test func approvalWaitMarksOnlyTheMatchingLiveCall() {
+        let waiting = TranscriptEntry(.tool, "Command · 승인 명령", status: "running", callID: "waiting")
+        let other = TranscriptEntry(.tool, "Command · 동시 명령", status: "running", callID: "other")
+        let completed = TranscriptEntry(.tool, "Command · 이전 명령", status: "Completed", callID: "waiting")
+        var screen = SessionScreen(sessionID: "a", title: "승인", model: "fake/m", entries: [waiting, other, completed])
+        func rows() -> [String] {
+            let canvas = screen.canvas(width: 60, height: 20, location: "~/code")
+            return (0..<canvas.height).map { text(canvas, row: $0) }
+        }
+
+        screen.setRunning(true)
+        #expect(rows().contains { $0.contains("승인 명령") && $0.contains("running") })
+
+        screen.setPendingPermissions([
+            PermissionRequest(id: "request", kind: "shell", target: "승인 명령", operation: "shell", reason: "test",
+                              callID: "waiting"),
+        ])
+        let pending = rows()
+        #expect(pending.contains { $0.contains("승인 명령") && $0.contains("Awaiting approval") })
+        #expect(pending.contains { $0.contains("동시 명령") && $0.contains("running") })
+        #expect(pending.contains { $0.contains("이전 명령") && $0.contains("Completed") })
+        #expect(pending[18].contains("Awaiting approval · ^C stop"))
+        #expect(pending[18].contains("fake/m (auto)"))
+
+        screen.setPendingPermissions([])
+        let resumed = rows()
+        #expect(resumed.contains { $0.contains("승인 명령") && $0.contains("running") })
+        #expect(resumed[18].contains("Running"))
+        #expect(!resumed.contains { $0.contains("Awaiting approval") })
     }
 }

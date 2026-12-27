@@ -216,6 +216,11 @@ and offers no stop or detach key, since this process has neither. The line is
 always there, so no row moves when a run starts or ends. The status row keeps
 the location and the clock.
 
+While a permission prompt is open, the composer says `Awaiting approval`
+and keeps the stop key in view at 60 columns. Every outstanding request marks
+its own tool row and narration group `Awaiting approval`. Answering the
+request or stopping the run clears that live status.
+
 Scrolled back, the status row also shows how many lines lie below and the key
 to the latest (`10 lines below · Ctrl+End latest`), between the location and
 the clock; the location gives way first, and a narrow row shortens the wording

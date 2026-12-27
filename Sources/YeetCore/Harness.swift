@@ -795,18 +795,20 @@ public actor Harness {
             let results = await withTaskGroup(of: (Int, ToolResult, [String: String]).self) { g in
                 for (i, c) in calls.enumerated() {
                     g.addTask {
-                        if let gate, case .deny(let why) = await gate(c) {
-                            return (i, ToolResult(call: c, why, isError: true), [:])
-                        }
-                        let instructions = ToolInstructions(sent: sentInstructions)
-                        let result = await ToolProgress.$sink.withValue({ started, lines in
-                            out.yield(.toolProgress(ToolProgress(callID: c.id, started: started, lines: lines)))
-                        }) {
-                            await EditRecord.$sink.withValue({ out.yield(.toolRecord(callID: c.id, record: $0)) }) {
-                                await ToolInstructions.$current.withValue(instructions) { await box.run(c) }
+                        await PermissionBroker.$toolCallID.withValue(c.id) {
+                            if let gate, case .deny(let why) = await gate(c) {
+                                return (i, ToolResult(call: c, why, isError: true), [:])
                             }
+                            let instructions = ToolInstructions(sent: sentInstructions)
+                            let result = await ToolProgress.$sink.withValue({ started, lines in
+                                out.yield(.toolProgress(ToolProgress(callID: c.id, started: started, lines: lines)))
+                            }) {
+                                await EditRecord.$sink.withValue({ out.yield(.toolRecord(callID: c.id, record: $0)) }) {
+                                    await ToolInstructions.$current.withValue(instructions) { await box.run(c) }
+                                }
+                            }
+                            return (i, result, instructions.discovered)
                         }
-                        return (i, result, instructions.discovered)
                     }
                 }
                 var acc: [(Int, ToolResult, [String: String])] = []

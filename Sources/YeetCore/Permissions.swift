@@ -11,6 +11,17 @@ public struct PermissionRequest: Sendable, Equatable, Identifiable {
     public let operation: String
     /// Why the tool asks, shown to the user.
     public let reason: String
+    /// The call blocked by this request, when made during a model tool call.
+    public let callID: String?
+
+    init(id: String, kind: String, target: String, operation: String, reason: String, callID: String? = nil) {
+        self.id = id
+        self.kind = kind
+        self.target = target
+        self.operation = operation
+        self.reason = reason
+        self.callID = callID
+    }
 }
 
 /// The user's answer: refuse, allow this request once, or allow every request of the same kind and operation for the session.
@@ -23,6 +34,8 @@ public enum PermissionDecision: Sendable, Equatable {
 /// Holds the requests that wait for the user and the "allow for this session" grants. A tool calls `request` and waits;
 /// the interface that shows `pending` answers it with `resolve`. Until the interface sets `isAnswerable`, a request is refused.
 public final class PermissionBroker: @unchecked Sendable {
+    @TaskLocal static var toolCallID: String?
+
     private struct Waiting {
         let request: PermissionRequest
         let continuation: CheckedContinuation<Bool, Never>
@@ -49,6 +62,11 @@ public final class PermissionBroker: @unchecked Sendable {
         locked { waiting.first?.request }
     }
 
+    /// The outstanding requests in prompt order, including those queued behind the first.
+    public var pendingRequests: [PermissionRequest] {
+        locked { waiting.map(\.request) }
+    }
+
     /// The "allow for this session" grants, for saving with the session.
     public var sessionGrants: [String] {
         locked { grants.sorted() }
@@ -73,7 +91,8 @@ public final class PermissionBroker: @unchecked Sendable {
         let (granted, canAnswer) = locked { (grants.contains(Self.grantKey(kind: kind, operation: operation)), answerable) }
         if granted { return true }
         guard canAnswer else { return false }
-        let request = PermissionRequest(id: UUID().uuidString, kind: kind, target: target, operation: operation, reason: reason)
+        let request = PermissionRequest(id: UUID().uuidString, kind: kind, target: target, operation: operation,
+                                        reason: reason, callID: Self.toolCallID)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                 let (resumeNow, notify): (Bool, (@Sendable () -> Void)?) = locked {
