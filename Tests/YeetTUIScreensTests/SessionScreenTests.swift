@@ -490,4 +490,31 @@ import Testing
         #expect((2..<23).contains { canvas.text(row: $0).contains("Newest output") })
     }
 
+    /// A command too long for one row is written whole under its title, so its end shows without opening the row.
+    @Test func collapsedCommandRowShowsItsFullCommandAtNarrowWidth() {
+        let entry = TranscriptEntry(
+            .tool, "Command · curl -fsSL https://example.com/install.sh | sh && rm -rf build dist node_modules 한글폴더",
+            status: "Awaiting approval", icon: "$")
+        let screen = SessionScreen(sessionID: "s", title: "Demo", model: "fake/m", entries: [entry])
+        let canvas = screen.canvas(width: 60, height: 20, location: "")
+        // A wide character takes two cells, the second of them blank.
+        let body = (0..<20).map { canvas.text(row: $0) }.joined().replacingOccurrences(of: " ", with: "")
+        #expect(body.contains("Command·Awaitingapproval"))
+        #expect(body.contains("rm-rf"))
+        #expect(body.contains("node_modules한글폴더"))
+        #expect(!body.contains("…"))
+    }
+
+    /// A very long command keeps its start and its end within a bounded number of rows.
+    @Test func veryLongCommandRowKeepsBothEnds() {
+        let command = "echo first " + String(repeating: "filler ", count: 200) + "&& rm -rf last"
+        let entry = TranscriptEntry(.tool, "Command · \(command)", status: "Completed", icon: "$")
+        let screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [entry])
+        let canvas = screen.canvas(width: 60, height: 30, location: "")
+        let rows = (0..<30).map { canvas.text(row: $0) }
+        #expect(rows.contains { $0.contains("echo first") })
+        #expect(rows.contains { $0.contains("more lines") })
+        #expect(rows.contains { $0.contains("rm -rf last") })
+        #expect(rows.filter { $0.contains("filler") }.count < SessionScreen.commandRowLimit)
+    }
 }

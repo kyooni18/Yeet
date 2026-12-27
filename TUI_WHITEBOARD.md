@@ -116,6 +116,12 @@ its error under its collapsed row, in the same muted style, because the error is
 the only account of why the edit did not happen (a missing file, a patch that does
 not match). A successful edit shows no lines. The expanded details are unchanged.
 
+A collapsed command too long for its row is not cut: the row reads `Command` with
+its status, and the whole command is wrapped under it, because the end of a command
+can be the part that deletes something. It takes at most eight rows; a longer one
+keeps its start and end around a count of the lines left out. Running output
+follows the command. Short commands, other tools and opened rows stay as before.
+
 # TUI attachments
 
 When a terminal delivers a file drop as a bracketed paste, a complete list of

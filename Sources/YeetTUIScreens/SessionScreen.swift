@@ -957,7 +957,7 @@ public struct SessionScreen: Equatable, Sendable {
                 entry, width: width, selected: selectedWork == stops.count, expanded: isExpanded(entry.id),
                 rawSelected: selectedWork == stops.count + 1, rawExpanded: isRawExpanded(entry.id))
             if entry.status == "running" {
-                running.append(RunningSlot(row: rows.count, entry: entry, width: width, railed: railed,
+                running.append(RunningSlot(row: rows.count, head: tool.head, entry: entry, width: width, railed: railed,
                                            selected: selectedWork == stops.count,
                                            expanded: isExpanded(entry.id) && entry.expandable))
             }
@@ -1059,18 +1059,16 @@ public struct SessionScreen: Equatable, Sendable {
             guard let call = slot.entry.callID, let shown = progress[call] else { continue }
             let seconds = Int(now.timeIntervalSince(shown.started))
             guard seconds >= 1 else { continue }
-            let icon = slot.entry.icon ?? Self.toolIcon
-            var head = Self.statusRow(
-                title: "\(icon) \(slot.entry.text)", status: slot.entry.status, elapsed: Self.elapsed(seconds),
-                expandable: slot.entry.expandable, expanded: slot.expanded, width: slot.width, selected: slot.selected)
-            if slot.railed { head = Self.railed(head) }
+            var head = Self.headRows(
+                slot.entry, elapsed: Self.elapsed(seconds), open: slot.expanded, width: slot.width,
+                selected: slot.selected)
+            if slot.railed { head = head.map(Self.railed) }
             // The output starts under the row's title, past its icon.
             let rail = slot.railed ? "│  " : "  "
             let room = max(1, slot.width - 2)
             let preview = shown.lines.map { Row.text(rail + ScreenText.fit(Self.sourceText($0), room), .muted) }
-            result.rows[slot.row] = head
-            result.rows.insert(contentsOf: preview, at: slot.row + 1)
-            let added = preview.count
+            result.rows.replaceSubrange(slot.row..<slot.row + slot.head, with: head + preview)
+            let added = head.count - slot.head + preview.count
             result.stops = result.stops.map {
                 $0.row > slot.row ? Stop(row: $0.row + added, id: $0.id, raw: $0.raw) : $0
             }
@@ -1113,6 +1111,8 @@ public struct SessionScreen: Equatable, Sendable {
     /// A running tool call's row, and what it was drawn with, so its progress can be laid over it.
     private struct RunningSlot {
         let row: Int
+        /// How many rows the call's own row takes, more than one for a long command.
+        let head: Int
         let entry: TranscriptEntry
         let width: Int
         let railed: Bool
@@ -1162,16 +1162,45 @@ public struct SessionScreen: Equatable, Sendable {
     /// The rows of a tool call, and the offset of its raw disclosure row in them when the row is expanded and has one.
     private static func toolRows(
         _ entry: TranscriptEntry, width: Int, selected: Bool, expanded: Bool, rawSelected: Bool, rawExpanded: Bool
-    ) -> (rows: [Row], raw: Int?) {
-        let icon = entry.icon ?? Self.toolIcon
-        let style: ScreenLine.Style = selected ? .selected : .plain
+    ) -> (rows: [Row], head: Int, raw: Int?) {
         let open = expanded && entry.expandable
-        let line = Self.statusRow(
-            title: "\(icon) \(entry.text)", status: entry.status, expandable: entry.expandable, expanded: open,
-            width: width, selected: style == .selected)
-        guard open else { return ([line], nil) }
+        let head = headRows(entry, elapsed: nil, open: open, width: width, selected: selected)
+        guard open else { return (head, head.count, nil) }
         let detail = detailRows(entry, width: width, rawExpanded: rawExpanded, rawSelected: rawSelected)
-        return ([line] + detail.rows, detail.raw.map { $0 + 1 })
+        return (head + detail.rows, head.count, detail.raw.map { $0 + head.count })
+    }
+
+    /// The most rows a collapsed command takes under its title.
+    static let commandRowLimit = 8
+
+    /// A call's own row. A collapsed command too long for one row is written whole under its title instead of being cut,
+    /// since its end may be the part that deletes something. A very long one keeps both ends.
+    private static func headRows(
+        _ entry: TranscriptEntry, elapsed: String?, open: Bool, width: Int, selected: Bool
+    ) -> [Row] {
+        let icon = entry.icon ?? toolIcon
+        func row(_ title: String) -> Row {
+            statusRow(title: title, status: entry.status, elapsed: elapsed, expandable: entry.expandable,
+                      expanded: open, width: width, selected: selected)
+        }
+        let full = row("\(icon) \(entry.text)")
+        let prefix = "Command · "
+        guard !open, entry.text.hasPrefix(prefix) else { return [full] }
+        let command = entry.text.dropFirst(prefix.count).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let drawn: String
+        switch full {
+        case .text(let text, _): drawn = text
+        case .styled(let spans), .animated(let spans): drawn = spans.map(\.text).joined()
+        default: drawn = ""
+        }
+        guard !drawn.contains(command) else { return [full] }
+        var lines = ScreenText.wrap(command, width: max(1, width - 2))
+        if lines.count > commandRowLimit {
+            let cut = lines.count - commandRowLimit + 1
+            lines.replaceSubrange(commandRowLimit - 3..<lines.count - 2, with: ["… \(cut) more lines"])
+        }
+        let style: ScreenLine.Style = selected ? .selected : .plain
+        return [row("\(icon) Command")] + lines.map { Row.text("  " + $0, style) }
     }
 
     /// The detail rows, and the offset of the raw disclosure row among them, when the entry has one.
