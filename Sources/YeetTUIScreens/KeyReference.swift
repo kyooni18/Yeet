@@ -36,7 +36,8 @@ public enum KeyReference {
             ("Ctrl+K  Ctrl+U", "delete to the end of the line, clear"),
             ("Ctrl+_  Alt+Z", "undo"),
             ("Alt+Shift+Z  Ctrl+Shift+Z", "redo"),
-            ("↑  Ctrl+R", "earlier prompts, search them"),
+            ("↑/↓", "move the caret, browse history from empty"),
+            ("Ctrl+R", "search history from any draft"),
             ("/  @", "slash commands, mention a workspace file"),
         ]),
         group("Transcript", [

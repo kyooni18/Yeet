@@ -1,7 +1,7 @@
 import Foundation
 
 /// The prompt editor at the foot of the welcome and of a session: a multiline `TextBuffer` with slash-command completion,
-/// the workspace's prompt history (Up and Down past the first and last row, Ctrl+R to search it), and pastes that fold
+/// the workspace's prompt history (Up from empty, Ctrl+R to search), and pastes that fold
 /// into a short chip when they are long. It grows up to `maxRows` rows and then scrolls inside itself.
 public struct Composer: Equatable, Sendable {
     public private(set) var buffer = TextBuffer()
@@ -48,7 +48,8 @@ public struct Composer: Equatable, Sendable {
 
     public mutating func setHistory(_ history: [String]) {
         self.history = Array(history.suffix(Self.historyLimit))
-        historyIndex = nil
+        leaveHistory()
+        search = nil
     }
 
     /// Adds a sent prompt to the history, unless it repeats the newest entry.
@@ -63,8 +64,7 @@ public struct Composer: Equatable, Sendable {
         buffer = TextBuffer()
         suggestions = CommandSuggestions()
         mentions = FileMentions()
-        historyIndex = nil
-        stash = nil
+        leaveHistory()
         search = nil
         pastes = [:]
     }
@@ -80,12 +80,19 @@ public struct Composer: Equatable, Sendable {
 
     /// Puts `text` in the editor, as one undoable step, with the caret at its end.
     public mutating func setText(_ text: String) {
+        if historyIndex != nil, buffer.text != text { leaveHistory() }
         buffer.replace(with: text)
     }
 
     /// Reads one key. `wrapWidth` is the width the text wraps at, which Up and Down move through.
     public mutating func handle(_ key: ScreenKey, wrapWidth: Int) -> Outcome {
         if search != nil, let outcome = handleSearch(key) { return outcome }
+        let recalledIndex = historyIndex
+        let recalledText = recalledIndex.map { _ in buffer.text }
+        defer {
+            // An edit makes this a live draft, even when a completion or undo did the editing.
+            if let recalledText, historyIndex == recalledIndex, buffer.text != recalledText { leaveHistory() }
+        }
         if mentions.handle(key, buffer: &buffer) { return .handled }
         if !mentions.isShowing(buffer), !buffer.text.contains("\n"), suggestions.handle(key, draft: &buffer) {
             return .handled
@@ -114,7 +121,10 @@ public struct Composer: Equatable, Sendable {
             return prompt.isEmpty ? .handled : .submit(prompt)
         case .up, .down:
             if buffer.apply(key, wrapWidth: wrapWidth) { return .handled }
-            return browseHistory(key == .up ? -1 : 1) ? .handled : .ignored
+            if historyIndex != nil || (key == .up && buffer.isEmpty) {
+                browseHistory(key == .up ? -1 : 1)
+            }
+            return .handled
         default:
             break
         }
@@ -123,29 +133,25 @@ public struct Composer: Equatable, Sendable {
 
     // MARK: History
 
-    private mutating func browseHistory(_ direction: Int) -> Bool {
-        if direction < 0 {
-            guard !history.isEmpty else { return false }
-            if let index = historyIndex {
-                guard index > 0 else { return true }
-                historyIndex = index - 1
-            } else {
-                stash = buffer
-                historyIndex = history.count - 1
-            }
-        } else {
-            guard let index = historyIndex else { return false }
-            if index + 1 < history.count {
-                historyIndex = index + 1
-            } else {
-                historyIndex = nil
-                buffer = stash ?? TextBuffer()
-                stash = nil
-                return true
-            }
+    private mutating func browseHistory(_ direction: Int) {
+        let next = (historyIndex ?? history.endIndex) + direction
+        if history.indices.contains(next) {
+            recall(next)
+        } else if next == history.endIndex, let stash {
+            buffer = stash
+            leaveHistory()
         }
-        if let index = historyIndex { buffer.replace(with: history[index]) }
-        return true
+    }
+
+    private mutating func recall(_ index: Int) {
+        if historyIndex == nil { stash = buffer }
+        historyIndex = index
+        buffer.replace(with: history[index])
+    }
+
+    private mutating func leaveHistory() {
+        historyIndex = nil
+        stash = nil
     }
 
     /// Keys while Ctrl+R is open: typing narrows the search, Ctrl+R again finds an older match, Enter takes the match into
@@ -177,7 +183,7 @@ public struct Composer: Equatable, Sendable {
 
     private mutating func accept(_ current: Search) {
         search = nil
-        if let match = current.match { buffer.replace(with: history[match]) }
+        if let match = current.match { recall(match) }
     }
 
     /// The newest entry before `end` that contains `query`, ignoring case.

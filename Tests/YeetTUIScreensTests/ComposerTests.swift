@@ -21,7 +21,7 @@ import Testing
         #expect(buffer.textBeforeCursor == "hello")
     }
 
-    /// History on Up past the first row, a long paste folding into a chip that expands on send, and a continued line.
+    /// History from empty, a long paste folding into a chip that expands on send, and a continued line.
     @Test func composerHistoryPasteAndSubmit() {
         var composer = Composer(history: ["first", "second"])
         let up = composer.handle(.up, wrapWidth: 40)
@@ -38,6 +38,35 @@ import Testing
         _ = composer.handle(.character("x"), wrapWidth: 40)
         let sent = composer.handle(.enter, wrapWidth: 40)
         #expect(sent == .submit("a\nb\nc\nd\ne\nx"))
+    }
+
+    @Test func composerArrowsPreserveLiveDraftsAndRestoreUntouchedStash() {
+        var composer = Composer(history: ["예전 요청", "이전 요청"])
+        func press(_ key: ScreenKey) {
+            _ = composer.handle(key, wrapWidth: 20)
+        }
+
+        press(.up)
+        press(.paste(" 수정한 초안"))
+        press(.down)
+        #expect(composer.text == "이전 요청 수정한 초안")
+
+        composer.setText("첫째 줄\n마지막 줄")
+        press(.up)
+        let draft = composer.buffer
+        #expect(draft.textBeforeCursor == "첫째 줄")
+        press(.up)
+        #expect(composer.buffer == draft)
+
+        press(.historySearch)
+        press(.character("요"))
+        press(.historySearch)
+        press(.enter)
+        #expect(composer.text == "예전 요청")
+        press(.down)
+        #expect(composer.text == "이전 요청")
+        press(.down)
+        #expect(composer.buffer == draft)
     }
 }
 

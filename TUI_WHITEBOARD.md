@@ -196,6 +196,13 @@ Esc dismisses an editor popup first, then moves focus to the transcript for
 navigation keys like j/k and q. Press i or Tab to return to the draft, which
 keeps its text while the transcript has focus.
 
+Up and Down move the caret through the draft's visual rows and stop at its
+boundaries. Up from empty recalls the latest prompt. Ctrl+R searches history
+even with a draft present. Enter takes the match into the composer. While a
+recalled prompt is untouched, Up and Down past its visual rows browse history,
+and Down past the newest entry restores the previous draft and caret. Editing
+the recalled text makes it the live draft.
+
 The welcome wordmark shows the default model or one line pointing to
 `/login` and `/model`. While a sent message is still the last visible entry,
 the first reply row shows a spinner and waiting text. Reply text or visible
