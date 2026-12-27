@@ -329,6 +329,10 @@ first line sits directly under the frame, with no blank row, and a fitted box ke
 command palette does), so the once-a-second Status and Workspace rebuilds do not move the line being read. Longer
 bodies scroll as before, and the heading counts the logical lines on screen.
 
+Status and Workspace compose Hangul in displayed paths and use `~` for the home directory, like the workbench.
+A path that outgrows its value column continues below the label at full width and wraps between folder names.
+Status also moves a session ID or title below its label when a word would split in the value column.
+
 The question prompt (`ask_user`) is as tall as its question and answers need, up to 80% of the window, so three options
 do not open a box of empty rows. When the question and choices exceed the box, they scroll together with the arrows,
 Page Up/Down, Home/End or the wheel. The bottom row shows which rows are visible and how many there are. The custom input

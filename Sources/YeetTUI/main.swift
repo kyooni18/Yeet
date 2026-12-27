@@ -808,7 +808,7 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     ]
     guard let id = session?.sessionID, let environment = try? await runner.environment(id) else {
         return [
-            .init("Folders", [Row("Primary", shownWorkspace.path), Row("Working directory", shownWorkspace.path)]),
+            .init("Folders", [Row.path("Primary", shownWorkspace.path), Row.path("Working directory", shownWorkspace.path)]),
             .init("Context roots", [Row("", "none", tone: .muted)]),
             .init("Change", [Row("", "Start a conversation to change its working directory or context roots.", tone: .muted)]),
         ]
@@ -816,11 +816,11 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
     let moved = environment.workingDirectory != workspace.path
     return [
         .init("Folders", [
-            Row("Primary", shownWorkspace.path),
-            Row("Working directory", environment.workingDirectory, tone: moved ? .warning : .plain),
+            Row.path("Primary", shownWorkspace.path),
+            Row.path("Working directory", environment.workingDirectory, tone: moved ? .warning : .plain),
         ]),
         .init("Context roots", environment.roots.isEmpty
-            ? [Row("", "none", tone: .muted)] : environment.roots.map { Row("", $0) }),
+            ? [Row("", "none", tone: .muted)] : environment.roots.map { Row.path("", $0) }),
         .init("Change", usage),
     ]
 }
@@ -914,13 +914,13 @@ func resetCountdown(_ iso: String) -> String? {
 
     let pending = harness.permissions.pending != nil
     var sessionRows = [
-        Row("Session", session?.sessionID ?? "none yet", tone: session == nil ? .muted : .plain),
+        Row("Session", session?.sessionID ?? "none yet", tone: session == nil ? .muted : .plain, wrapping: .words),
         Row("Runtime", runner.isBusy ? "executing" : "idle", tone: runner.isBusy ? .warning : .good),
         Row("Permission ask", pending ? "waiting for an answer" : "none", tone: pending ? .warning : .muted),
         Row("Goal", goal.rawValue.uppercased()),
     ]
     if let title = session?.title, !title.isEmpty {
-        sessionRows.insert(Row("Title", title), at: 1)
+        sessionRows.insert(Row("Title", title.precomposedStringWithCanonicalMapping, wrapping: .words), at: 1)
     }
 
     var usageRows = [
@@ -939,7 +939,7 @@ func resetCountdown(_ iso: String) -> String? {
     }
 
     let workspaceRows = [
-        Row("Folder", shownWorkspace.path),
+        Row.path("Folder", shownWorkspace.path),
         Row("Permission", policy.map { $0.preset?.rawValue ?? "custom" } ?? "unknown", tone: policy == nil ? .warning : .plain),
         Row("Capabilities", disabled.isEmpty ? "all on" : "\(disabled.count) turned off for this project",
             tone: disabled.isEmpty ? .good : .warning),

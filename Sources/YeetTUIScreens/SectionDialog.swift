@@ -18,14 +18,26 @@ public struct SectionDialog: Equatable, Sendable {
 
     /// A label and its value. A row with an empty label is a line of text across the whole width.
     public struct Row: Equatable, Sendable {
+        public enum Wrapping: Sendable {
+            case column
+            case words
+            case path
+        }
+
         public let label: String
         public let value: String
         public let tone: Tone
+        let wrapping: Wrapping
 
-        public init(_ label: String, _ value: String, tone: Tone = .plain) {
+        public init(_ label: String, _ value: String, tone: Tone = .plain, wrapping: Wrapping = .column) {
             self.label = label
             self.value = value
             self.tone = tone
+            self.wrapping = wrapping
+        }
+
+        public static func path(_ label: String, _ value: String, tone: Tone = .plain) -> Self {
+            Self(label, WorkbenchChrome.displayPath(value), tone: tone, wrapping: .path)
         }
     }
 
@@ -183,11 +195,26 @@ public struct SectionDialog: Equatable, Sendable {
             return [[Cell(text: ScreenText.fit(title.uppercased(), contentWidth), column: contentX, width: contentWidth,
                           style: .init(.accent, bold: true))]]
         case .row(let item) where item.label.isEmpty:
-            return rowsOf(item.value, width: contentWidth - 1).map {
+            let rows = item.wrapping == .path
+                ? pathRows(item.value, width: contentWidth - 1)
+                : rowsOf(item.value, width: contentWidth - 1)
+            return rows.map {
                 [Cell(text: $0, column: contentX + 1, width: contentWidth - 1, style: style(item.tone))]
             }
         case .row(let item):
             let labels = rowsOf(item.label, width: labelWidth)
+            // Give long identifiers, title words, and paths the full body width when the value column is too narrow.
+            let needsFullWidth = switch item.wrapping {
+            case .column: false
+            case .words: item.value.split(whereSeparator: \.isWhitespace).contains { ScreenText.columns(of: $0) > valueWidth }
+            case .path: ScreenText.columns(of: item.value) > valueWidth
+            }
+            if needsFullWidth {
+                let width = contentWidth - 1
+                let values = item.wrapping == .path ? pathRows(item.value, width: width) : rowsOf(item.value, width: width)
+                return labels.map { [Cell(text: $0, column: contentX + 1, width: labelWidth, style: .muted)] }
+                    + values.map { [Cell(text: $0, column: contentX + 1, width: width, style: style(item.tone))] }
+            }
             let values = rowsOf(item.value, width: valueWidth)
             return (0..<max(labels.count, values.count)).map { position in
                 var cells: [Cell] = []
@@ -205,6 +232,39 @@ public struct SectionDialog: Equatable, Sendable {
     /// `text` as one row when it fits, so its spacing stays as written (`Alt+B  Alt+F` keeps both gaps); otherwise wrapped.
     private static func rowsOf(_ text: String, width: Int) -> [String] {
         ScreenText.columns(of: text) <= width ? [text] : ScreenText.wrap(text, width: width)
+    }
+
+    /// Wrap before a slash so folder names (including spaces) stay together. A component wider than the
+    /// full body has to continue onto another row. ScreenText.head cuts only between whole characters.
+    private static func pathRows(_ path: String, width: Int) -> [String] {
+        guard ScreenText.columns(of: path) > width else { return [path] }
+        var rows: [String] = []
+        var row = ""
+        for (index, name) in path.split(separator: "/", omittingEmptySubsequences: false).enumerated() {
+            var component = index == 0 ? name : path[path.index(before: name.startIndex)..<name.endIndex]
+            if index > 0, ScreenText.columns(of: name) >= width {
+                // A slash can stay on the preceding row when the name needs an entire row of its own.
+                if ScreenText.columns(of: row) < width {
+                    row.append("/")
+                } else {
+                    rows.append(row)
+                    row = "/"
+                }
+                component = name
+            }
+            if !row.isEmpty, ScreenText.columns(of: row) + ScreenText.columns(of: component) > width {
+                rows.append(row)
+                row = ""
+            }
+            while ScreenText.columns(of: component) > width {
+                let piece = ScreenText.head(component, columns: width)
+                rows.append(String(piece))
+                component = component[piece.endIndex...]
+            }
+            row += component
+        }
+        rows.append(row)
+        return rows
     }
 
     static func style(_ tone: Tone) -> ScreenLine.Style {

@@ -92,6 +92,23 @@ import Testing
         #expect(canvasRows.joined(separator: "\n").contains("Esc close"))
     }
 
+    @Test func narrowStatusKeepsIdentifiersAndPathComponentsWhole() {
+        let id = "83de42d6-e237-4b06-8f5f-093902cad287"
+        let folder = "한국어 이름이 붙은 작업공간"
+        let word = String(repeating: "한", count: 20)
+        let dialog = SectionDialog(title: "Status", sections: [.init("Session", [
+            .init("Session", id, wrapping: .words),
+            .init("Title", "작업 \(word) 점검", wrapping: .words),
+            .path("Working directory", "/\(String(repeating: "p", count: 36))/\(folder)/child"
+                .decomposedStringWithCanonicalMapping),
+        ])])
+        let rows = drawnRows(dialog, width: 60, height: 20)
+        #expect(rows.contains { $0.contains(id) })
+        #expect(rows.contains { $0.contains(word) })
+        // Swift string equality treats composed and decomposed Hangul as equal. Check what reaches the canvas.
+        #expect(rows.contains { $0.range(of: "/\(folder)/child", options: .literal) != nil })
+    }
+
     /// At 60 columns a long description wraps onto the rows below instead of being cut, and the close key stays in the hint.
     @Test func longDescriptionsWrapAtSixtyColumnsAndCloseStaysInTheHint() {
         let dialog = SectionDialog(title: "Keys", sections: [
