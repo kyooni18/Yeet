@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import GenericAI
 @testable import YeetCore
 
 @Suite struct PermissionTests {
@@ -9,15 +10,39 @@ import Foundation
         #expect(!granted)
     }
 
-    @Test func sessionGrantAnswersLaterRequestsOfTheSameOperation() async {
+    @Test(arguments: [PermissionDecision.once, .session])
+    func approvalsRespectTheirScope(decision: PermissionDecision) async {
         let broker = PermissionBroker()
         broker.isAnswerable = true
-        let first = Task { await broker.request(kind: "file", target: "/a", operation: "outside-context file read", reason: "r") }
-        while broker.pending == nil { try? await Task.sleep(for: .milliseconds(1)) }
-        broker.resolve(broker.pending!.id, .session)
-        #expect(await first.value)
-        let second = await broker.request(kind: "file", target: "/b", operation: "outside-context file read", reason: "r")
-        #expect(second && broker.pending == nil)
+        broker.setChangeHandler { [weak broker] in
+            if let request = broker?.pending {
+                broker?.resolve(request.id, decision)
+            }
+        }
+        #expect(await broker.request(kind: "file", target: "/a", operation: "outside-context file read", reason: "r"))
+        broker.isAnswerable = false
+
+        let repeated = await broker.request(kind: "file", target: "/a", operation: "outside-context file read", reason: "r")
+        let otherTarget = await broker.request(kind: "file", target: "/b", operation: "outside-context file read", reason: "r")
+        #expect(repeated == (decision == .session))
+        #expect(otherTarget == (decision == .session))
+        #expect(await !broker.request(kind: "file", target: "/a", operation: "outside-context file write", reason: "r"))
+        #expect(await !broker.request(kind: "shell", target: "/a", operation: "outside-context file read", reason: "r"))
+        #expect(broker.pending == nil)
+    }
+
+    @Test func normalizedMCPNamesDispatchToDistinctTools() async {
+        let first = MCPConnections.toolName(server: "demo", tool: "Read-File", occupied: [])
+        let second = MCPConnections.toolName(server: "demo", tool: "read_file", occupied: [first])
+        let toolbox = Toolbox(
+            Tool("read_file") { _ in "built-in" },
+            Tool(first) { _ in "first MCP tool" },
+            Tool(second) { _ in "second MCP tool" }
+        )
+        for (name, expected) in [("read_file", "built-in"), (first, "first MCP tool"), (second, "second MCP tool")] {
+            let result = await toolbox.run(ToolCall(id: UUID().uuidString, name: name))
+            #expect(!result.isError && result.text == expected)
+        }
     }
 
     @Test func outsideRootIsRefusedWithoutAnInterface() async throws {

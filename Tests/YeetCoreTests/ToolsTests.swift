@@ -7,12 +7,14 @@ final class Env: @unchecked Sendable {
     let ws: Workspace, jobs: ShellJobs, tools: [String: Tool]
     /// `sandbox` defaults to the platform's real sandbox. Without Seatbelt, shell tests opt out explicitly so they still run.
     /// `policy` is saved as `.yeet/sandbox.json`; nil leaves the file missing, which loads as `unlimited`.
-    init(approve: Bool = false, sandbox: Bool = Platform.hasSeatbelt, policy: SandboxPolicy? = .balanced) throws {
+    init(approve: Bool = false, sandbox: Bool = Platform.hasSeatbelt, policy: SandboxPolicy? = .balanced,
+         shellPolicyMode: ShellPolicy.Mode = .denylist) throws {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("yc-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: d.appendingPathComponent(".git"), withIntermediateDirectories: true)
         if let policy { try SandboxPolicyStore(workspaceRoot: d).save(policy) }
         var w = Workspace(root: d)
         w.sandboxShell = sandbox
+        w.shellPolicyMode = shellPolicyMode
         if approve { w.approveRestricted = { _, _ in true } }
         ws = w; jobs = ShellJobs(workspace: w)
         tools = Dictionary(uniqueKeysWithValues: BuiltinTools.all(w, jobs: jobs).map { ($0.name, $0) })
@@ -340,4 +342,22 @@ private final class Records: @unchecked Sendable {
         let ok = await (try Env(approve: true)).sh("rm -f nothing; echo done")
         #expect(ok["stdout"]?.string == "done\n")
     }
+
+    #if !os(Windows)
+    @Test func savedShellRuleRequiresEveryCommandInAChainToMatch() async throws {
+        var policy = SandboxPolicy.balanced
+        policy.allowedCommands = [["false"]]
+        let e = try Env(policy: policy, shellPolicyMode: .allowlist)
+        defer { try? FileManager.default.removeItem(at: e.ws.root) }
+
+        let literal = await e.sh("false 'a;b'", ["shell": "sh"])
+        #expect(literal["exitCode"]?.int == 1)
+
+        for command in ["false; true", "false || true", "false | true"] {
+            let denied = await e.call("run_shell", ["command": .string(command), "shell": "sh"])
+            #expect(denied.isError && denied.text.contains("requires approval (command not recognised as read-only)"),
+                    Comment(rawValue: command))
+        }
+    }
+    #endif
 }
