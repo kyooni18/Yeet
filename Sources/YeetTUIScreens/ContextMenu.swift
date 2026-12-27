@@ -2,7 +2,7 @@
 /// actions, each enabled only when it can act. The pointer or Up and Down highlight an item; a click or Enter picks it.
 public struct ContextMenu: Equatable, Sendable {
     public enum Action: Equatable, Sendable {
-        case copyMessage
+        case copyMessage(String)
         case copySelection
         case paste
         case clearSelection
@@ -10,8 +10,8 @@ public struct ContextMenu: Equatable, Sendable {
 
     public struct Item: Equatable, Sendable {
         public let title: String
-        public let action: Action
-        public let isEnabled: Bool
+        public let action: Action?
+        public var isEnabled: Bool { action != nil }
     }
 
     public let items: [Item]
@@ -20,14 +20,14 @@ public struct ContextMenu: Equatable, Sendable {
     public let column: Int
     public private(set) var highlighted: Int?
 
-    public init(row: Int, column: Int, hasMessage: Bool, hasSelection: Bool, canPaste: Bool) {
+    public init(row: Int, column: Int, message: String?, hasSelection: Bool, canPaste: Bool) {
         self.row = row
         self.column = column
         items = [
-            Item(title: "Copy message", action: .copyMessage, isEnabled: hasMessage),
-            Item(title: "Copy selection", action: .copySelection, isEnabled: hasSelection),
-            Item(title: "Paste", action: .paste, isEnabled: canPaste),
-            Item(title: "Clear selection", action: .clearSelection, isEnabled: hasSelection),
+            Item(title: "Copy message", action: message.map(Action.copyMessage)),
+            Item(title: "Copy selection", action: hasSelection ? .copySelection : nil),
+            Item(title: "Paste", action: canPaste ? .paste : nil),
+            Item(title: "Clear selection", action: hasSelection ? .clearSelection : nil),
         ]
         highlighted = items.firstIndex(where: \.isEnabled)
     }
@@ -65,11 +65,17 @@ public struct ContextMenu: Equatable, Sendable {
     }
 
     /// The item at a screen cell, if the cell is on one.
-    public func item(atRow row: Int, column: Int, width: Int, height: Int) -> Int? {
+    private func item(atRow row: Int, column: Int, width: Int, height: Int) -> Int? {
         let box = box(width: width, height: height)
         let index = row - box.row - 1
         guard column > box.column, column < box.column + box.width - 1, items.indices.contains(index) else { return nil }
         return index
+    }
+
+    /// The enabled action under a click, carrying any data needed after the menu closes.
+    public func action(atRow row: Int, column: Int, width: Int, height: Int) -> Action? {
+        guard let index = item(atRow: row, column: column, width: width, height: height) else { return nil }
+        return items[index].action
     }
 
     /// Highlights the item under the pointer; off the items it keeps the last one. Returns whether the highlight moved.
@@ -97,8 +103,8 @@ public struct ContextMenu: Equatable, Sendable {
             highlighted = enabled[next]
             return .keep
         case .enter:
-            guard let highlighted, items[highlighted].isEnabled else { return .close }
-            return .pick(items[highlighted].action)
+            guard let highlighted, let action = items[highlighted].action else { return .close }
+            return .pick(action)
         case .escape:
             return .close
         default:

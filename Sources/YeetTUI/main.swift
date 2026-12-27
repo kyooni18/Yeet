@@ -273,9 +273,8 @@ var shownCanvas: ScreenCanvas?
 /// The last left press, to count double and triple clicks, and whether a drag from it is under way.
 var lastClick: (point: ScreenSelection.Point, time: Date, count: Int)?
 var selecting = false
-/// The right-click menu, and the source text of the message it was opened on.
+/// The right-click menu, with the actions available at the point where it opened.
 var contextMenu: ContextMenu?
-var contextMessage: String?
 
 /// Whether the terminal window has focus, from focus reports. Assumed until the terminal says otherwise.
 var terminalFocused = true
@@ -1492,9 +1491,9 @@ var repaintQueued = false
             contextMenu = menu
             return moved
         case .press:
-            let index = menu.item(atRow: point.row, column: point.column, width: canvas.width, height: canvas.height)
+            let action = menu.action(atRow: point.row, column: point.column, width: canvas.width, height: canvas.height)
             closeContextMenu()
-            if let index, menu.items[index].isEnabled { await perform(menu.items[index].action) }
+            if let action { await perform(action) }
             return true
         case .release:
             return false
@@ -1509,8 +1508,8 @@ var repaintQueued = false
         }
         let (cols, rows) = terminal.size
         let onSession = place == .session && !dialogOpen()
-        contextMessage = onSession ? session?.message(atRow: point.row, width: cols, height: rows) : nil
-        contextMenu = ContextMenu(row: point.row, column: point.column, hasMessage: contextMessage != nil,
+        let message = onSession ? session?.message(atRow: point.row, width: cols, height: rows) : nil
+        contextMenu = ContextMenu(row: point.row, column: point.column, message: message,
                                   hasSelection: selection.map { !$0.isEmpty } ?? false,
                                   canPaste: onSession && session != nil && Clipboard.canRead())
         terminal.setMouseMotion(true)
@@ -1549,15 +1548,13 @@ var repaintQueued = false
 
 @MainActor func closeContextMenu() {
     contextMenu = nil
-    contextMessage = nil
     terminal.setMouseMotion(false)
 }
 
 /// Runs a context menu item.
 @MainActor func perform(_ action: ContextMenu.Action) async {
     switch action {
-    case .copyMessage:
-        guard let text = contextMessage else { return }
+    case .copyMessage(let text):
         terminal.copy(text)
         notice = "Copied the message"
     case .copySelection:
