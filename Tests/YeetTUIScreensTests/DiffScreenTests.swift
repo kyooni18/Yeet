@@ -28,6 +28,7 @@ import Testing
         #expect(canvas.text(row: 3).contains("청구내역/정산_합계_검증_total.py"))
         #expect((0..<20).contains { canvas.text(row: $0).contains("+30 -12") })
     }
+
     /// Enter asks for a changed file to be shown in Files by its absolute path, even when the path is nested and holds Korean.
     /// A deleted file has nothing to open, so the summary says so and no request is made.
     @Test func enterRequestsTheChangedFileAndNamesADeletedOne() throws {
@@ -94,5 +95,31 @@ import Testing
         #expect(screen.paths == ["a.txt", "b.txt", "c.txt"])
         #expect(screen.selectedPath == "c.txt")
         #expect(screen.lines.contains("+둘째"))
+    }
+
+    /// The complete +N -M totals render on one row at every width, never clipped by a narrow rail
+    /// or by the composer marker below it. Large totals stay whole at 60 columns.
+    @Test func totalsRenderCompleteAtEveryWidth() {
+        let screen = DiffScreen(
+            location: "~/Code", root: "/tmp/repo",
+            paths: ["a.py", "b.py"], statuses: [" M", " M"],
+            selected: 0, lines: ["@@ -1,1 +1,1 @@", "-a", "+b"], addedTotal: 1234567, removedTotal: 8901234)
+        for width in [60, 100, 160] {
+            let canvas = screen.canvas(width: width, height: 20, now: Date(timeIntervalSince1970: 0), tabs: [])
+            #expect((0..<20).contains { canvas.text(row: $0).contains("+1234567 -8901234") })
+        }
+    }
+
+    /// Below 60 columns the rail closes, so the file count and totals stay visible on their own row
+    /// instead of disappearing with the rail.
+    @Test func totalsVisibleBelowSixtyColumns() {
+        let screen = DiffScreen(
+            location: "~/Code", root: "/tmp/repo",
+            paths: ["a.py", "b.py"], statuses: [" M", " M"],
+            selected: 0, lines: ["@@ -1,1 +1,1 @@", "-a", "+b"], addedTotal: 30, removedTotal: 12)
+        for width in [44, 50, 59] {
+            let canvas = screen.canvas(width: width, height: 20, now: Date(timeIntervalSince1970: 0), tabs: [])
+            #expect((0..<20).contains { canvas.text(row: $0).contains("2 files · +30 -12") })
+        }
     }
 }
