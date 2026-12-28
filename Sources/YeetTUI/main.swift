@@ -177,7 +177,13 @@ enum LoopFlow: Equatable {
 let promptHistory = PromptHistory(configDirectory: configDirectory, workspace: workspace)
 var welcome = WelcomeScreen(location: location, model: await harness.settings.defaultModel)
 welcome.setHistory(promptHistory.load())
-var session: SessionScreen?
+var session: SessionScreen? {
+    // Every change to the shown conversation records its composer, so `openSession` can hand the unsent draft back after
+    // another conversation, a new one, or a rename replaced the screen.
+    didSet { if let session { drafts[session.sessionID] = session.composer } }
+}
+/// The composer each conversation shown in this process was last left with, by session id.
+var drafts: [String: Composer] = [:]
 /// The transcript last read for a session whose run another process drives.
 var followedConversation: [JSONValue]?
 var live = LiveRuns()
@@ -381,6 +387,7 @@ var terminalFocused = true
     screen.setRunning(running, elsewhere: !live.isLive(id))
     if live.isLive(id) { screen.setPendingPermissions(harness.permissions.pendingRequests) }
     screen.setAwaitingAnswer(questionPrompt != nil)
+    if let draft = drafts[id] { screen.restoreComposer(draft) }
     screen.setHistory(promptHistory.load())
     screen.setGoal((try? await store.goalMode(id)) ?? false)
     return screen
@@ -500,10 +507,11 @@ func stopLiveRun(_ runner: SessionRunner) async {
     return WorkbenchChrome.sessionTitle(session.title, running: session.isRunning)
 }
 
-/// Starts a new conversation on the session tab: the welcome with its composer cleared. Ctrl-N and `/new` both do this.
+/// Starts a new conversation on the session tab. Ctrl-N and `/new` both do this. On the welcome it clears the composer;
+/// from a conversation it keeps a draft that was left on the welcome.
 @MainActor func startNewConversation() {
+    if session == nil { welcome.clearDraft() }
     session = nil
-    welcome.clearDraft()
     notice = nil
     place = .session
 }
@@ -2097,6 +2105,9 @@ var repaintQueued = false
             if let prompt = current.takeSubmitRequest() {
                 // `/new` is handled here, before the write-back below, so it is not undone by it.
                 if prompt == "/new" {
+                    // The command is spent, so it is not left as this conversation's draft.
+                    current.clearDraft()
+                    session = current
                     startNewConversation()
                     return .keep
                 }

@@ -182,6 +182,12 @@ public struct SessionScreen: Equatable, Sendable {
         composer.clear()
     }
 
+    /// Puts back the composer a conversation was left with: its text, caret, undo steps and paste chips. A screen read
+    /// again from the store starts with an empty one.
+    public mutating func restoreComposer(_ saved: Composer) {
+        composer = saved
+    }
+
     /// Gives the composer the workspace's earlier prompts, which Up and Ctrl+R browse.
     public mutating func setHistory(_ history: [String]) {
         composer.setHistory(history)
