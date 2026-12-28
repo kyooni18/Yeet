@@ -215,6 +215,10 @@ Esc dismisses an editor popup first, then moves focus to the transcript for
 navigation keys like j/k and q. Press i or Tab to return to the draft, which
 keeps its text while the transcript has focus.
 
+During a TUI process, each conversation keeps its own unsent draft and caret
+when you switch sessions. Renaming the current conversation in Sessions updates
+the picker and session heading while keeping the same draft and caret.
+
 Up and Down move the caret through the draft's visual rows and stop at its
 boundaries. Up from empty recalls the latest prompt. Ctrl+R searches history
 even with a draft present. Enter takes the match into the composer. While a
