@@ -155,13 +155,9 @@ public struct TasksDialog: Equatable, Sendable {
 
     /// The rows the form needs: the borders, title and blank after it, the heading, one row per field and the blank
     /// after them, the footer's wrapped rows and the blank below (the notice row); a focused Prompt adds its preview
-    /// rows and the blank between them and the footer. The delete prompt is the same shape without a footer.
-    private func fittedRows(noteRows: Int, footerRows: Int, promptRows: Int) -> Int? {
-        switch stage {
-        case .browse: return nil
-        case .edit: return 12 + noteRows + footerRows + (field == 4 ? promptRows + 1 : 0)
-        case .delete: return 11 + noteRows
-        }
+    /// rows and the blank between them and the footer.
+    private static func formRows(noteRows: Int, footerRows: Int, promptRows: Int) -> Int {
+        12 + noteRows + footerRows + (promptRows > 0 ? promptRows + 1 : 0)
     }
 
     public func draw(into canvas: inout ScreenCanvas) {
@@ -176,24 +172,49 @@ public struct TasksDialog: Equatable, Sendable {
             "Ctrl+S save · Esc cancel",
         ]
         func wrappedHelp() -> [String] { editHelp.flatMap { ScreenText.wrap($0, width: measureWidth) } }
+        let cap = widthBox.height
+        let fullHelpRows = wrappedHelp().count
+        // The notes give way when they would leave a Prompt too few rows: the fields are what the owner came to fill
+        // in. Decided the same for every field, so moving between fields does not add or remove them.
+        let noteRows: Int
+        switch stage {
+        case .browse: noteRows = notes.count
+        case .edit:
+            let wanted = Self.formRows(noteRows: notes.count, footerRows: fullHelpRows, promptRows: Self.shortPromptRows)
+            noteRows = wanted <= cap ? notes.count : 0
+        case .delete: noteRows = 11 + notes.count <= cap ? notes.count : 0
+        }
+        let shownNotes = Array(notes.prefix(noteRows))
         // On a window too short to show three rows of a focused Prompt, the Schedule syntax (of no use while
         // typing the Prompt) and the blank above the hints give their rows to the text.
-        let shortPrompt = stage == .edit && field == 4
-            && 12 + wrappedHelp().count + Self.shortPromptRows + 1 > widthBox.height
+        let promptFocused = stage == .edit && field == 4
+        let shortPrompt = promptFocused
+            && Self.formRows(noteRows: 0, footerRows: fullHelpRows, promptRows: Self.shortPromptRows) > cap
         if shortPrompt { editHelp.removeFirst() }
-        let editFooter = wrappedHelp()
-        let promptRows = field == 4 && stage == .edit
+        // The hints never write over a field or the Prompt's last row: on a very short window the first lines go,
+        // and "Ctrl+S save · Esc cancel" stays.
+        let editFooter = Array(wrappedHelp().suffix(max(cap - 11 - noteRows - (promptFocused ? 1 : 0), 0)))
+        let promptRows = promptFocused
             ? min(ScreenText.wrap(Self.composed(fields[4]) + "▏", width: measureWidth).count, Self.promptPreviewRows)
             : 0
         // The box is as tall as the stage's wrapped rows need within the 94 percent cap, as the pickers are, so the
-        // footer's hints sit directly under the fields instead of above a blank run. The notes give way when they
-        // would push the form past the cap: the fields are what the owner came to fill in.
-        let rowsWithNotes = fittedRows(noteRows: notes.count, footerRows: editFooter.count, promptRows: promptRows)
-        let shownNotes = rowsWithNotes.map { $0 <= widthBox.height ? notes : [] } ?? notes
-        let rows = fittedRows(noteRows: shownNotes.count, footerRows: editFooter.count, promptRows: promptRows)
-            ?? browseRows(noteRows: notes.count)
-        let box = SessionsDialog.Box.modal(
+        // footer's hints sit directly under the fields instead of above a blank run.
+        let rows: Int?
+        switch stage {
+        case .browse: rows = browseRows(noteRows: notes.count)
+        case .edit: rows = Self.formRows(noteRows: noteRows, footerRows: editFooter.count, promptRows: promptRows)
+        case .delete: rows = max(12, 11 + noteRows)
+        }
+        var box = SessionsDialog.Box.modal(
             width: canvas.width, height: canvas.height, percentX: 96, percentY: 94, rows: rows)
+        // The form's top stays where the tallest form would start, so it grows downward and no field moves while the
+        // owner tabs or types.
+        if stage == .edit {
+            let tallest = SessionsDialog.Box.modal(
+                width: canvas.width, height: canvas.height, percentX: 96, percentY: 94,
+                rows: Self.formRows(noteRows: noteRows, footerRows: fullHelpRows, promptRows: Self.promptPreviewRows))
+            box = SessionsDialog.Box(x: box.x, y: min(tallest.y, box.y), width: box.width, height: box.height)
+        }
         guard box.width >= 20, box.height >= (stage == .browse ? 10 : 12) else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
@@ -252,11 +273,13 @@ public struct TasksDialog: Equatable, Sendable {
                 write(text, row, isSelected ? .selected : .plain)
                 row += 1
             }
-            row += 1
-            // The prompt can be long: the selected field shows wrapped below the form.
+            // The prompt can be long: the selected field shows wrapped below the form, its last rows first to fit. The
+            // blanks around it give way before its text does.
             if field == 4 {
                 let lines = ScreenText.wrap(Self.composed(fields[4]) + "▏", width: width)
-                let room = max(footerTop - row - (shortPrompt ? 0 : 1), 1)
+                let available = footerTop - row
+                if available >= 2 { row += 1 }
+                let room = max(footerTop - row - (shortPrompt || footerTop - row < 2 ? 0 : 1), 0)
                 for line in lines.suffix(room) { write(line, row); row += 1 }
             }
             for (offset, line) in editFooter.enumerated() { write(line, footerTop + offset, .muted) }

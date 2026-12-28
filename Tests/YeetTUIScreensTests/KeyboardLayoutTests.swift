@@ -255,3 +255,32 @@ private func diffTwin(_ latin: [ScreenKey], _ jamo: [Character], paths: [String]
     let last = tall.lastIndex { $0.contains("셋째 줄▏") }
     #expect(last.map { tall[$0 + 2].contains("RFC3339") } == true)
 }
+
+/// Short windows keep the focused Prompt's newest text clear of the hints, the delete prompt still draws, and tabbing
+/// onto the Prompt does not move the fields above it.
+@Test func taskFormAndDeletePromptSurviveShortWindows() {
+    var tasks = TasksDialog(
+        tasks: [ScheduledTask(id: "t", draft: TaskDraft(
+            name: "t", prompt: "p", folder: "/work", model: "fake/m", schedule: .interval(seconds: 3600)))],
+        folder: "/work", model: "fake/m", host: "local")
+    func rows(_ width: Int, _ height: Int) -> [String] {
+        var canvas = ScreenCanvas(width: width, height: height)
+        tasks.draw(into: &canvas)
+        return (0..<height).map { canvas.text(row: $0) }
+    }
+    _ = tasks.handle(.character("d"))
+    #expect(rows(80, 14).contains { $0.contains("Type delete") })
+    _ = tasks.handle(.escape)
+    _ = tasks.handle(.character("n"))
+    func nameRow(_ width: Int, _ height: Int) -> Int? { rows(width, height).firstIndex { $0.contains("Name:") } }
+    let before = [(40, 14), (60, 16), (80, 24), (100, 40)].map { nameRow($0.0, $0.1) }
+    for _ in 0..<4 { _ = tasks.handle(.tab) }
+    for character in "마지막 글" { _ = tasks.handle(.character(character)) }
+    for (index, size) in [(40, 14), (60, 16), (80, 24), (100, 40)].enumerated() {
+        let shown = rows(size.0, size.1)
+        #expect(shown.contains { $0.contains("마지막 글▏") && !$0.contains("Prompt:") })
+        #expect(shown.contains { $0.contains("Schedule: every 3600") })
+        #expect(shown.contains { $0.contains("Ctrl+S save") })
+        #expect(nameRow(size.0, size.1) == before[index])
+    }
+}
