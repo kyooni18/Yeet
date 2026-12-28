@@ -170,6 +170,42 @@ import YeetCore
         #expect(!filtered.contains(" of "))
     }
 
+    @Test func searchArrowsRevealMatchesAndKeepTheSelectionOnFinish() {
+        let items = (1...9).map { item("\($0)", "정산 \($0)") }
+        var dialog = SessionsDialog(items: items, currentSessionID: nil)
+        _ = dialog.handle(.end)
+        _ = dialog.handle(.character("/"))
+        #expect(dialog.index == 8)
+        _ = dialog.handle(.paste("정산"))
+        _ = dialog.handle(.left)
+        for _ in 0..<10 { _ = dialog.handle(.down) }
+
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        #expect(dialog.draw(into: &canvas, now: Date()) != nil)
+        let rows = (0..<canvas.height).map { canvas.text(row: $0) }
+        #expect(rows.contains { $0.contains("▸") && $0.contains("정산 9") })
+        #expect(rows.contains { $0.contains("정▏산") && $0.contains("9/9") })
+        #expect(!rows.contains { $0.contains("+ New session") })
+
+        _ = dialog.handle(.up)
+        #expect(dialog.handle(.escape) == .keep)
+        #expect(dialog.handle(.enter) == .open("8"))
+        _ = dialog.handle(.character("/"))
+        _ = dialog.handle(.up)
+        #expect(dialog.handle(.enter) == .keep)
+        #expect(dialog.handle(.enter) == .open("7"))
+
+        _ = dialog.handle(.character("/"))
+        _ = dialog.handle(.character("j"))
+        _ = dialog.handle(.character("k"))
+        #expect(dialog.filter == "정산jk")
+        #expect(dialog.filtered.isEmpty)
+        _ = dialog.handle(.down)
+        _ = dialog.handle(.up)
+        #expect(dialog.index == 0)
+        #expect(dialog.searching)
+    }
+
     @Test func footerShowsTheActionsForEachModeAtSixtyColumns() {
         var dialog = SessionsDialog(items: [item("a", "First"), item("b", "Second")], currentSessionID: nil)
         func footer() -> String {
@@ -180,7 +216,7 @@ import YeetCore
 
         #expect(footer().contains("Enter open · / search · e manage · q close"))
         _ = dialog.handle(.character("/"))
-        #expect(footer().contains("Ctrl+U clear · Enter/Esc finish"))
+        #expect(footer().contains("↑↓ move · Ctrl+U clear · ←→ edit · Enter/Esc done"))
         #expect(!footer().contains("e manage"))
         _ = dialog.handle(.escape)
         _ = dialog.handle(.end)

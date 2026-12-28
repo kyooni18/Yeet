@@ -164,8 +164,11 @@ Ctrl+U/D to page, Enter to open, n to create, and q/Esc to close. `/` enters sea
 Left/Right move by grapheme and Home/End go to the ends of the query. Typing,
 paste and Backspace edit at the caret, and Ctrl+U clears the whole query.
 Long queries scroll within the search row to keep the caret and match count
-visible. Enter/Esc returns to normal mode without opening a row. `e` opens management for
-the selected stable session ID (not the live filtered index). The nested panel
+visible. Up/Down select among matching sessions while editing, including
+matches below or above the visible list. Navigation letters still type into
+the query. The picker shows `+ New session` in normal mode. Enter/Esc returns
+to normal mode with the selected match still highlighted, then Enter opens it.
+`e` opens management for the selected stable session ID. The nested panel
 offers rename (r), move workspace (m), and delete (d); j/k selects, Enter
 continues, and q/Esc returns without changing data. Editing fields keep
 literal text input, so navigation letters never steal names or paths.

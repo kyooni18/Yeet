@@ -46,7 +46,7 @@ public struct SessionsDialog: Equatable, Sendable {
     public private(set) var items: [Item]
     /// The session open in the session tab, if any. Its row is marked current, and the highlight starts on it.
     public let currentSessionID: String?
-    /// The highlight among the filtered rows. The row after the last session is "+ New session".
+    /// The highlight among the filtered rows. In normal mode the row after the last session is "+ New session".
     public private(set) var index: Int
     public var filter: String { query.text }
     public private(set) var searching = false
@@ -68,7 +68,7 @@ public struct SessionsDialog: Equatable, Sendable {
         }
     }
 
-    /// Reads one key. `/` starts a search, in which typing edits the filter until Enter or Esc.
+    /// Reads one key. In search, typing edits the filter and Up/Down select matches until Enter or Esc.
     public mutating func handle(_ key: ScreenKey, width: Int = 0, height: Int = 0) -> Outcome {
         let previousIndex = index
         defer { if index != previousIndex { titlePage = 0 } }
@@ -76,6 +76,12 @@ public struct SessionsDialog: Equatable, Sendable {
             switch key {
             case .escape, .enter:
                 searching = false
+                return .keep
+            case .up:
+                index = max(index - 1, 0)
+                return .keep
+            case .down:
+                index = min(index + 1, max(filtered.count - 1, 0))
                 return .keep
             case .left, .right, .home, .end:
                 _ = query.apply(key, multiline: false)
@@ -116,6 +122,7 @@ public struct SessionsDialog: Equatable, Sendable {
             titlePage = min(max(0, page.index + delta), page.count - 1)
         case .character("/"):
             query.moveToLineEnd()
+            index = min(index, max(count - 1, 0))
             searching = true
         case .character("e"):
             guard index < shown.count else { return .keep }
@@ -206,7 +213,7 @@ public struct SessionsDialog: Equatable, Sendable {
         let focused = selected < shown.count ? focusedTitle(shown[selected], box: box, resultCount: shown.count) : nil
         let hint: String
         if searching {
-            hint = Self.hint(["←/→ edit", "Ctrl+U clear"], close: "Enter/Esc finish", width: box.width - 3)
+            hint = Self.hint(["↑↓ move", "Ctrl+U clear", "←→ edit"], close: "Enter/Esc done", width: box.width - 3)
         } else if index >= shown.count {
             hint = SessionsDialog.hint(["Enter new", "/ search"], close: "q close", width: box.width - 3)
         } else {
@@ -267,7 +274,8 @@ public struct SessionsDialog: Equatable, Sendable {
         let offset = max(0, selected - (listHeight - selectedHeight) / entryHeight)
         var visibleEnd = offset
         var row = listTop
-        for position in offset...shown.count {
+        let rowCount = shown.count + (searching ? 0 : 1)
+        for position in offset..<rowCount {
             let isSelected = position == selected
             let isNew = position == shown.count
             let height = isSelected ? selectedHeight : (isNew ? 1 : entryHeight)
