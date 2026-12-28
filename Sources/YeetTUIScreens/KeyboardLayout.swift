@@ -17,4 +17,11 @@ public enum KeyboardLayout {
               case .char(let character) = key.code, let latin = hangul[character] else { return key }
         return KeyEvent(.char(latin), key.modifiers)
     }
+
+    /// A key read as a command: a jamo stands for the letter on the same key, so `ㅛ` answers `y`. Only for screens with no
+    /// text field under the key; typed text keeps its Hangul.
+    public static func command(_ key: ScreenKey) -> ScreenKey {
+        guard case .character(let character) = key, let latin = hangul[character] else { return key }
+        return .character(latin)
+    }
 }

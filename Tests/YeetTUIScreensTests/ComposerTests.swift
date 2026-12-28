@@ -140,7 +140,8 @@ import Testing
     }
 }
 
-@Suite struct CommandPaletteTests {
+/// Serialized: the `@` tests all set the one shared workspace listing.
+@Suite(.serialized) struct CommandPaletteTests {
     @Test func theBoxFitsTheMatchesAndSpellsOutACutOne() {
         let title = "설정 화면에서 한글 제목이 잘리는 버그를 고치고 팔레트에서도 전체 제목을 보여 주기"
         var palette = CommandPalette(sessions: [(id: "s1", title: title)])

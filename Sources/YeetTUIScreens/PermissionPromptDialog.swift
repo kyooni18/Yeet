@@ -18,7 +18,7 @@ public struct PermissionPromptDialog: Equatable, Sendable {
 
     /// The answer for a key, or nil when the key does not answer the prompt.
     public func handle(_ key: ScreenKey) -> PermissionDecision? {
-        switch key {
+        switch KeyboardLayout.command(key) {
         case .character("y"), .character("Y"): return .once
         case .character("a"), .character("A"): return .session
         case .character("n"), .character("N"), .escape: return .deny
@@ -31,7 +31,7 @@ public struct PermissionPromptDialog: Equatable, Sendable {
         guard let layout = layout(width: width, height: height) else { return }
         let page = max(1, layout.room - 1)
         let target: Int
-        switch key {
+        switch KeyboardLayout.command(key) {
         case .up, .character("k"): target = layout.offset - 1
         case .down, .character("j"): target = layout.offset + 1
         case .wheelUp: target = layout.offset - 3

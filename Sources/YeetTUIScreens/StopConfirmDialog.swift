@@ -12,7 +12,7 @@ public struct StopConfirmDialog: Equatable, Sendable {
 
     /// The answer for a key, or nil when the key does not answer the dialog. `y` and Enter stop, and `n` and Esc keep.
     public func handle(_ key: ScreenKey) -> Answer? {
-        switch key {
+        switch KeyboardLayout.command(key) {
         case .character("y"), .character("Y"), .enter: return .stop
         case .character("n"), .character("N"), .escape: return .keep
         default: return nil
