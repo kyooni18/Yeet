@@ -230,3 +230,28 @@ private func diffTwin(_ latin: [ScreenKey], _ jamo: [Character], paths: [String]
         Issue.record("ㅂ should close Tasks browsing")
     }
 }
+
+/// At 60x20 a focused Prompt keeps its last three rows on screen with the save hint, and at 100x40 the hints sit one
+/// blank row under the preview.
+@Test func focusedTaskPromptStaysReadableOnAShortWindow() {
+    var tasks = TasksDialog(tasks: [], folder: "/work", model: "fake/m", host: "local")
+    _ = tasks.handle(.character("n"))
+    for _ in 0..<4 { _ = tasks.handle(.tab) }
+    for line in ["첫째 줄", "둘째 줄", "셋째 줄"] {
+        if line != "첫째 줄" { _ = tasks.handle(.enter) }
+        for character in line { _ = tasks.handle(.character(character)) }
+    }
+    func rows(_ width: Int, _ height: Int) -> [String] {
+        var canvas = ScreenCanvas(width: width, height: height)
+        tasks.draw(into: &canvas)
+        return (0..<height).map { canvas.text(row: $0) }
+    }
+    let short = rows(60, 20)
+    for line in ["첫째 줄", "둘째 줄", "셋째 줄▏", "Ctrl+S save"] {
+        #expect(short.contains { $0.contains(line) })
+    }
+    #expect(!short.contains { $0.contains("RFC3339") || $0.contains("reset, once") })
+    let tall = rows(100, 40)
+    let last = tall.lastIndex { $0.contains("셋째 줄▏") }
+    #expect(last.map { tall[$0 + 2].contains("RFC3339") } == true)
+}

@@ -139,20 +139,61 @@ public struct TasksDialog: Equatable, Sendable {
         return .keep
     }
 
+    /// The most wrapped rows of the Prompt the form shows below its fields while Prompt is focused: the tail, as the
+    /// composer bounds its editor (`Composer.maxRows`), so a long prompt scrolls in place instead of growing the box.
+    static let promptPreviewRows = 8
+
+    /// The fewest preview rows a short window makes room for by dropping help that does not concern the Prompt.
+    private static let shortPromptRows = 3
+
     /// The rows the browse list needs: the header (its notes may wrap), one row for each task (five with its gap) or the
-    /// empty message, a blank row, and the two footer rows above the frame's blank. The form and the delete prompt keep the
-    /// whole screen.
+    /// empty message, a blank row, and the two footer rows above the frame's blank.
     private func browseRows(noteRows: Int) -> Int? {
         guard stage == .browse else { return nil }
         return max(9 + noteRows, 7 + noteRows + 5 * tasks.count)
     }
 
+    /// The rows the form needs: the borders, title and blank after it, the heading, one row per field and the blank
+    /// after them, the footer's wrapped rows and the blank below (the notice row); a focused Prompt adds its preview
+    /// rows and the blank between them and the footer. The delete prompt is the same shape without a footer.
+    private func fittedRows(noteRows: Int, footerRows: Int, promptRows: Int) -> Int? {
+        switch stage {
+        case .browse: return nil
+        case .edit: return 12 + noteRows + footerRows + (field == 4 ? promptRows + 1 : 0)
+        case .delete: return 11 + noteRows
+        }
+    }
+
     public func draw(into canvas: inout ScreenCanvas) {
         let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 96, percentY: 94)
+        let measureWidth = max(widthBox.width - 4, 1)
         let notes = [Self.clean(host), "Unattended permission and question requests are refused; the saved sandbox applies."]
-            .flatMap { ScreenText.wrap($0, width: max(widthBox.width - 4, 1)) }
+            .flatMap { ScreenText.wrap($0, width: measureWidth) }
+        // The form's key help wraps, so the fitted height counts its physical rows at this width.
+        var editHelp = [
+            "Schedule: every SECONDS | at RFC3339 | quota (next 5h reset, once)",
+            "Tab/↑/↓ field · Ctrl+U clear · Enter next field (newline in Prompt)",
+            "Ctrl+S save · Esc cancel",
+        ]
+        func wrappedHelp() -> [String] { editHelp.flatMap { ScreenText.wrap($0, width: measureWidth) } }
+        // On a window too short to show three rows of a focused Prompt, the Schedule syntax (of no use while
+        // typing the Prompt) and the blank above the hints give their rows to the text.
+        let shortPrompt = stage == .edit && field == 4
+            && 12 + wrappedHelp().count + Self.shortPromptRows + 1 > widthBox.height
+        if shortPrompt { editHelp.removeFirst() }
+        let editFooter = wrappedHelp()
+        let promptRows = field == 4 && stage == .edit
+            ? min(ScreenText.wrap(Self.composed(fields[4]) + "▏", width: measureWidth).count, Self.promptPreviewRows)
+            : 0
+        // The box is as tall as the stage's wrapped rows need within the 94 percent cap, as the pickers are, so the
+        // footer's hints sit directly under the fields instead of above a blank run. The notes give way when they
+        // would push the form past the cap: the fields are what the owner came to fill in.
+        let rowsWithNotes = fittedRows(noteRows: notes.count, footerRows: editFooter.count, promptRows: promptRows)
+        let shownNotes = rowsWithNotes.map { $0 <= widthBox.height ? notes : [] } ?? notes
+        let rows = fittedRows(noteRows: shownNotes.count, footerRows: editFooter.count, promptRows: promptRows)
+            ?? browseRows(noteRows: notes.count)
         let box = SessionsDialog.Box.modal(
-            width: canvas.width, height: canvas.height, percentX: 96, percentY: 94, rows: browseRows(noteRows: notes.count))
+            width: canvas.width, height: canvas.height, percentX: 96, percentY: 94, rows: rows)
         guard box.width >= 20, box.height >= (stage == .browse ? 10 : 12) else { return }
         let top = box.y
         let bottom = box.y + box.height - 1
@@ -166,16 +207,9 @@ public struct TasksDialog: Equatable, Sendable {
             canvas.write(ScreenText.fit(Self.clean(text), width), row: row, column: x, style: style, maxWidth: width)
         }
         write("Scheduled agent runs · independent saved sessions", top + 1, ScreenLine.Style(.accent, bold: true))
-        // The form needs its rows more than the notes on a short window.
-        let shownNotes = stage == .edit && box.height < 22 ? [] : notes
         for (offset, note) in shownNotes.enumerated() { write(note, top + 2 + offset, .muted) }
         var row = top + 3 + shownNotes.count
         // The form's key help wraps, so it starts higher when it needs more rows.
-        let editFooter = [
-            "Schedule: every SECONDS | at RFC3339 | quota (next 5h reset, once)",
-            "Tab/↑/↓ field · Ctrl+U clear · Enter next field (newline in Prompt)",
-            "Ctrl+S save · Esc cancel",
-        ].flatMap { ScreenText.wrap($0, width: max(width, 1)) }
         let footerTop = stage == .edit ? bottom - 1 - editFooter.count : bottom - 3
         switch stage {
         case .browse:
@@ -208,15 +242,21 @@ public struct TasksDialog: Equatable, Sendable {
             for (index, label) in Self.labels.enumerated() {
                 let isSelected = index == field
                 if isSelected { canvas.fill(row: row, column: x, width: width, style: .selected) }
-                let preview = fields[index].replacingOccurrences(of: "\n", with: " ↵ ")
-                write((isSelected ? "› " : "  ") + label + ": " + preview + (isSelected ? "▏" : ""), row, isSelected ? .selected : .plain)
+                // The process can report a Korean folder name in decomposed Hangul, which the terminal draws as
+                // separate jamo, so the value is composed before it is measured or drawn. Display only: the saved
+                // field keeps the value the owner typed.
+                let preview = Self.composed(fields[index]).replacingOccurrences(of: "\n", with: " ↵ ")
+                let text = isSelected && index != 4
+                    ? Self.selectedField(label: label, value: preview, width: width)
+                    : (isSelected ? "› " : "  ") + label + ": " + preview + (isSelected ? "▏" : "")
+                write(text, row, isSelected ? .selected : .plain)
                 row += 1
             }
             row += 1
             // The prompt can be long: the selected field shows wrapped below the form.
             if field == 4 {
-                let lines = ScreenText.wrap(fields[4] + "▏", width: width)
-                let room = max(footerTop - row - 1, 1)
+                let lines = ScreenText.wrap(Self.composed(fields[4]) + "▏", width: width)
+                let room = max(footerTop - row - (shortPrompt ? 0 : 1), 1)
                 for line in lines.suffix(room) { write(line, row); row += 1 }
             }
             for (offset, line) in editFooter.enumerated() { write(line, footerTop + offset, .muted) }
@@ -233,6 +273,30 @@ public struct TasksDialog: Equatable, Sendable {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return f.string(from: date)
+    }
+
+    /// The selected single-line field as its row shows it: the label, the value's fitting tail and the caret after
+    /// the last character. A value wider than its row keeps its newest text (typing appends at the end) behind a
+    /// leading ellipsis, as a long custom answer does in the question dialog, instead of losing the caret and the
+    /// tail to a head cut. The full value is kept for saving.
+    static func selectedField(label: String, value: String, width: Int) -> String {
+        let prefix = "› " + label + ": "
+        let budget = width - ScreenText.columns(of: prefix) - 1
+        guard budget >= 1, ScreenText.columns(of: value) > budget else { return prefix + value + "▏" }
+        var tail = ""
+        var used = 0
+        for character in value.reversed() {
+            let cells = ScreenText.columns(of: character)
+            guard used + cells <= budget - 1 else { break }
+            tail = String(character) + tail
+            used += cells
+        }
+        return prefix + "…" + tail + "▏"
+    }
+
+    /// `text` with its characters in composed (NFC) form, as `WorkbenchChrome.displayPath` shows a path.
+    static func composed(_ text: String) -> String {
+        text.precomposedStringWithCanonicalMapping
     }
 
     /// Drops control characters, as the Rust dialog's `clean` does.

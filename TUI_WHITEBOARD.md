@@ -340,7 +340,9 @@ The list pickers (Sessions, Model, Memories, Tasks in its browse view) are as ta
 percentage cap, and never shorter than a few rows (`SessionsDialog.Box.modal(rows:)`). They are sized by every item, not the
 filtered ones, so the box holds still while a search narrows the rows. A list longer than its box scrolls to the highlight
 (Memories too). Each key is listed once: a picker's footer names its keys and its frame does not repeat the close key. The
-Tasks form and delete prompt keep the whole screen.
+Tasks form and delete prompt are sized to their fields the same way, with the hints directly under them; the focused
+single-line field keeps its caret and newest text when it is too wide, and a focused Prompt shows its last rows (up to 8)
+below the fields. On a short window the schedule syntax line yields to the Prompt.
 
 Settings is sized the same way, to its list rows and status rows, within the 72 percent cap. A list that scrolls marks the
 edge it hides in the padding column beside its border: `▲` when rows are above, `▼` when rows are below.
