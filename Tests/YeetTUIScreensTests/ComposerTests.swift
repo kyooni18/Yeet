@@ -192,6 +192,34 @@ import Testing
         for character in "gpt-x" { _ = palette.handle(.character(character)) }
         #expect(palette.handle(.enter) == .pick(.model("openai/gpt-x")))
     }
+
+    /// Two long Korean paths with the same prefix stay distinguishable at every width: the kept middle and the file's
+    /// name at the end show the difference, the marker and position stay, and decomposed input draws composed.
+    @Test func longKoreanFileMentionsKeepDistinctEndings() {
+        let folder = "src/" + String(repeating: "공통업무정산보고서", count: 8) + "/"
+            + String(repeating: "공통업무정산세부항목", count: 3)
+        let paths = [folder + "_매출.txt", folder + "_환불.txt"].map { $0.decomposedStringWithCanonicalMapping }
+        WorkspaceFiles.shared.set(paths)
+
+        for width in [60, 100, 160] {
+            var composer = Composer(history: [])
+            for character in "@정산" { _ = composer.handle(.character(character), wrapWidth: width) }
+            var canvas = ScreenCanvas(width: width, height: 20, background: .background)
+            composer.drawPopup(into: &canvas, above: 15, column: 0, width: width)
+            let rows = (0..<canvas.height).map { canvas.text(row: $0).trimmingCharacters(in: .whitespaces) }
+            let first = rows.first { $0.contains("매출.txt") } ?? ""
+            let second = rows.first { $0.contains("환불.txt") } ?? ""
+            #expect(first.hasPrefix("▸"), "selected row keeps its marker at \(width)")
+            #expect(second.hasPrefix("src/") || second.hasPrefix("src"), "second row keeps its start at \(width)")
+            #expect(!first.isEmpty && !second.isEmpty && first != second)
+            #expect(!first.contains("ᄀ") && !first.contains("ᅩ"), "Korean paths draw composed at \(width)")
+            // The hint keeps the position of the selected match.
+            #expect(rows.contains { $0.contains("1 of 2") })
+            for row in rows where !row.isEmpty {
+                #expect(ScreenText.columns(of: row) <= width)
+            }
+        }
+    }
 }
 
 @Suite struct SuggestionPopupTests {

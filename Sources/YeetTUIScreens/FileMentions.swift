@@ -178,9 +178,11 @@ struct FileMentions: Equatable, Sendable {
             let y = row - count - 1 + offset
             let highlighted = start + offset == active
             let style: ScreenLine.Style = highlighted ? .selected : .plain
+            let marker = highlighted ? "▸ " : "  "
+            let room = max(0, width - ScreenText.columns(of: marker))
+            let label = marker + SessionsDialog.truncateMiddle(path.precomposedStringWithCanonicalMapping, room)
             canvas.fill(row: y, column: column, width: width, style: style)
-            canvas.write(ScreenText.fit((highlighted ? "▸ " : "  ") + path, width),
-                         row: y, column: column, style: style, maxWidth: width)
+            canvas.write(ScreenText.fit(label, width), row: y, column: column, style: style, maxWidth: width)
         }
         guard row >= 1 else { return }
         canvas.fill(row: row - 1, column: column, width: width, style: .plain)
