@@ -242,7 +242,8 @@ public struct SessionScreen: Equatable, Sendable {
     /// The session screen for a `width` by `height` terminal, as the Rust session view lays it out: the tab row, the
     /// transcript under it, the composer at the foot with the model on the line under it, and the status row last.
     public func canvas(
-        width: Int, height: Int, now: Date = Date(), location: String, diffTitles: [String] = [], hasFiles: Bool = false
+        width: Int, height: Int, now: Date = Date(), location: String, diffTitles: [String] = [], hasFiles: Bool = false,
+        transcriptSelection: ScreenSelection? = nil
     ) -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height)
         if width < WorkbenchChrome.narrowWidth {
@@ -283,9 +284,18 @@ public struct SessionScreen: Equatable, Sendable {
             selectingWork = selectedWork.map { transcript.stops.indices.contains($0) } ?? false
             view = window(total: rows.count, capacity: capacity, taskRows: taskCount, revealing: copyTarget)
             for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
-                draw(row, into: &canvas, top: top + index, left: left, width: placement.bubbleWidth, now: now)
-                if copyTarget?.contains(view.top + index) == true {
-                    canvas.restyle(row: top + index, columns: left..<(left + placement.bubbleWidth)) {
+                let screenRow = top + index
+                let transcriptRow = view.top + index
+                draw(row, into: &canvas, top: screenRow, left: left, width: placement.bubbleWidth, now: now)
+                let selected = copyTarget?.contains(transcriptRow) == true ? 0..<placement.bubbleWidth
+                    : transcriptSelection?.columns(row: transcriptRow, width: placement.bubbleWidth)
+                if let selected {
+                    var start = left + selected.lowerBound
+                    var end = left + selected.upperBound
+                    // Include both cells of a wide glyph, as ScreenSelection does when copying.
+                    if start > left, canvas[screenRow, start].text.isEmpty { start -= 1 }
+                    if end < left + placement.bubbleWidth, canvas[screenRow, end].text.isEmpty { end += 1 }
+                    canvas.restyle(row: screenRow, columns: start..<end) {
                         $0.background = .selected
                         $0.isHighlighted = true
                     }
@@ -866,6 +876,71 @@ public struct SessionScreen: Equatable, Sendable {
         guard row >= placement.top, row < placement.top + view.viewport else { return nil }
         let line = view.top + row - placement.top
         return transcript.messages.first { $0.rows.contains(line) }?.text
+    }
+
+    /// The on-screen transcript area and the offset of its first row in the laid-out conversation.
+    public struct TranscriptViewport: Equatable, Sendable {
+        public let rows: Range<Int>
+        public let columns: Range<Int>
+        fileprivate var first: Int
+        fileprivate let maxTop: Int
+        fileprivate let transcript: [Row]
+
+        /// A run update can reflow rows even before the pointer moves. Keep the starting layout for comparison.
+        public func hasSameTranscript(as previous: TranscriptViewport) -> Bool {
+            transcript == previous.transcript
+        }
+
+        public func contains(_ point: ScreenSelection.Point) -> Bool {
+            rows.contains(point.row) && columns.contains(point.column)
+        }
+
+        /// Maps to a transcript row and a column relative to the text area, clamping a drag at its edges.
+        public func transcriptPoint(at point: ScreenSelection.Point) -> ScreenSelection.Point {
+            ScreenSelection.Point(
+                row: first + min(max(point.row, rows.lowerBound), rows.upperBound - 1) - rows.lowerBound,
+                column: min(max(point.column, columns.lowerBound), columns.upperBound - 1) - columns.lowerBound)
+        }
+    }
+
+    public func transcriptViewport(width: Int, height: Int, now: Date = Date()) -> TranscriptViewport? {
+        guard emptyState == nil else { return nil }
+        let placement = transcriptLayout(width: width, height: height)
+        let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth, now: now)
+        let view = window(total: transcript.rows.count, capacity: placement.capacity,
+                          taskRows: taskRowCount(portrait: placement.portrait), revealing: messageCopy?.rows(in: transcript))
+        let visible = min(view.viewport, transcript.rows.count - view.top)
+        guard visible > 0, placement.textWidth > 0 else { return nil }
+        return TranscriptViewport(rows: placement.top..<placement.top + visible,
+                                  columns: placement.left..<placement.left + placement.textWidth, first: view.top,
+                                  maxTop: view.maxTop,
+                                  transcript: transcript.rows)
+    }
+
+    /// Reads selected rows using their normal cell rendering, including offscreen rows and soft-wrap joins.
+    public func transcriptText(selected: ScreenSelection, viewport: TranscriptViewport, now: Date = Date()) -> String {
+        guard !selected.isEmpty else { return "" }
+        let first = min(selected.anchor.row, selected.head.row)
+        let last = max(selected.anchor.row, selected.head.row)
+        guard viewport.transcript.indices.contains(first), viewport.transcript.indices.contains(last) else { return "" }
+        let width = viewport.columns.count
+        var canvas = ScreenCanvas(width: width, height: last - first + 1)
+        for row in first...last {
+            draw(viewport.transcript[row], into: &canvas, top: row - first, left: 0, width: width, now: now)
+        }
+        var local = selected
+        local.anchor.row -= first
+        local.head.row -= first
+        return local.text(in: canvas)
+    }
+
+    /// Scrolls under a mouse selection, starting at the visible window even if the keyboard picker had revealed a row.
+    public mutating func scrollTranscriptSelection(by lines: Int, from viewport: TranscriptViewport) -> TranscriptViewport {
+        var moved = viewport
+        moved.first = min(max(viewport.first + lines, 0), viewport.maxTop)
+        scrollY = moved.first < viewport.maxTop ? moved.first : nil
+        messageCopy = nil
+        return moved
     }
 
     /// Flips the selected stop: a tool row's details, or a rich tool row's raw disclosure, as the Rust view flips them.
@@ -1834,7 +1909,7 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// One row of the transcript: plain text from the left column, a row of a user bubble from its indent, or the shaded
     /// blank row of a bubble, which is drawn as non-breaking spaces so the row keeps its colour.
-    private enum Row: Equatable {
+    fileprivate enum Row: Equatable, Sendable {
         case text(String, ScreenLine.Style = .plain)
         /// A row of runs in their own styles, such as rendered Markdown.
         case styled([ScreenLine])

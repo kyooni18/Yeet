@@ -267,9 +267,19 @@ var lastStopRequest: ContinuousClock.Instant?
 var lastTickSecond = Int(Date().timeIntervalSince1970)
 /// The spinner frame the screen was last drawn with while a run is live.
 var lastSpinnerFrame = 0
-/// The mouse selection over the screen, and the screen it was last drawn on, which the selected text is read from.
+/// A mouse selection on a non-transcript surface, read from the canvas it was drawn on.
 var selection: ScreenSelection?
 var shownCanvas: ScreenCanvas?
+var shownAt = Date()
+/// Transcript endpoints use laid-out conversation coordinates, so scrolling cannot move the anchor.
+struct TranscriptMouseSelection {
+    let source: SessionScreen.TranscriptViewport
+    var range: ScreenSelection
+    var pointer: ScreenSelection.Point?
+    var nextScroll: ContinuousClock.Instant?
+}
+var transcriptSelection: TranscriptMouseSelection?
+let dragScrollInterval: Duration = .milliseconds(120)
 /// The last left press, to count double and triple clicks, and whether a drag from it is under way.
 var lastClick: (point: ScreenSelection.Point, time: Date, count: Int)?
 var selecting = false
@@ -1404,6 +1414,11 @@ var goalForNewSession: GoalDialog.Mode = .off
     if let shownCanvas, shownCanvas.width != cols || shownCanvas.height != rows {
         discardMouseState()
     }
+    shownAt = Date()
+    if let transcriptSelection,
+       mouseTranscriptViewport(width: cols, height: rows, now: shownAt)?.hasSameTranscript(as: transcriptSelection.source) != true {
+        discardMouseState()
+    }
     let tabs = WorkbenchChrome.tabs(
         sessionTitle: sessionTabTitle(), diffTitles: diffs.map(\.title), active: place, hasFiles: files != nil)
     var canvas: ScreenCanvas
@@ -1414,8 +1429,8 @@ var goalForNewSession: GoalDialog.Mode = .off
         canvas = files.canvas(width: cols, height: rows, now: Date(), tabs: tabs, location: location)
     } else if var shown = session {
         shown.notice = notice
-        canvas = shown.canvas(width: cols, height: rows, location: location, diffTitles: diffs.map(\.title),
-                              hasFiles: files != nil)
+        canvas = shown.canvas(width: cols, height: rows, now: shownAt, location: location, diffTitles: diffs.map(\.title),
+                              hasFiles: files != nil, transcriptSelection: transcriptSelection?.range)
         caret = shown.caret(width: cols, height: rows)
     } else {
         welcome.notice = notice
@@ -1481,13 +1496,64 @@ var repaintQueued = false
 
 /// Copies the selection, if it holds any text, and says so on the status row. Returns whether it copied.
 @MainActor func copySelection() -> Bool {
-    guard let selection, let shownCanvas else { return false }
+    guard let shownCanvas else { return false }
     let (cols, rows) = terminal.size
     guard shownCanvas.width == cols, shownCanvas.height == rows else { return false }
-    let text = selection.text(in: shownCanvas)
+    let text: String
+    if let transcriptSelection, let session,
+       let viewport = mouseTranscriptViewport(width: cols, height: rows, now: shownAt),
+       viewport.hasSameTranscript(as: transcriptSelection.source) {
+        text = session.transcriptText(selected: transcriptSelection.range, viewport: viewport, now: shownAt)
+    } else {
+        text = selection?.text(in: shownCanvas) ?? ""
+    }
     guard !text.isEmpty else { return false }
     terminal.copy(text)
     notice = "Copied \(text.count) character\(text.count == 1 ? "" : "s")"
+    return true
+}
+
+@MainActor func hasMouseSelection() -> Bool {
+    (transcriptSelection?.range ?? selection)?.isEmpty == false
+}
+
+@MainActor func mouseTranscriptViewport(width: Int, height: Int, now: Date) -> SessionScreen.TranscriptViewport? {
+    guard place == .session, !dialogOpen() else { return nil }
+    return session?.transcriptViewport(width: width, height: height, now: now)
+}
+
+/// Advances the window under a held pointer. Wheel events use the same remapping with their usual three-row step.
+@MainActor func scrollTranscriptDrag(wheel: Int? = nil) -> Bool {
+    guard selecting, var current = transcriptSelection, let pointer = current.pointer,
+          contextMenu == nil, var shown = session else { return false }
+    let time = ContinuousClock.now
+    if wheel == nil {
+        guard let next = current.nextScroll, time >= next else { return false }
+        current.nextScroll = time + dragScrollInterval
+    }
+    let now = Date()
+    let (cols, rows) = terminal.size
+    guard shownCanvas?.width == cols, shownCanvas?.height == rows,
+          let viewport = mouseTranscriptViewport(width: cols, height: rows, now: now),
+          viewport.hasSameTranscript(as: current.source) else { return false }
+    let lines: Int
+    if let wheel {
+        lines = wheel
+    } else {
+        if pointer.row <= viewport.rows.lowerBound {
+            lines = -1
+        } else if pointer.row >= viewport.rows.upperBound - 1 {
+            lines = 1
+        } else {
+            return false
+        }
+    }
+    let moved = shown.scrollTranscriptSelection(by: lines, from: viewport)
+    let oldHead = current.range.head
+    current.range.head = moved.transcriptPoint(at: pointer)
+    transcriptSelection = current
+    session = shown
+    if moved != viewport || current.range.head != oldHead { requestRepaint() }
     return true
 }
 
@@ -1515,15 +1581,26 @@ var repaintQueued = false
     switch (mouse.button, mouse.kind) {
     case (.right, .press):
         // Right-clicking inside the selection keeps it; anywhere else lets it go.
+        selecting = false
         if let current = selection, !current.isEmpty,
            current.columns(row: point.row, width: canvas.width)?.contains(point.column) != true {
             selection = nil
         }
         let (cols, rows) = terminal.size
         let onSession = place == .session && !dialogOpen()
+        if let current = transcriptSelection {
+            if let viewport = mouseTranscriptViewport(width: cols, height: rows, now: shownAt), viewport.contains(point) {
+                let hit = viewport.transcriptPoint(at: point)
+                if current.range.columns(row: hit.row, width: viewport.columns.count)?.contains(hit.column) != true {
+                    transcriptSelection = nil
+                }
+            } else {
+                transcriptSelection = nil
+            }
+        }
         let message = onSession ? session?.message(atRow: point.row, width: cols, height: rows) : nil
         contextMenu = ContextMenu(row: point.row, column: point.column, message: message,
-                                  hasSelection: selection.map { !$0.isEmpty } ?? false,
+                                  hasSelection: hasMouseSelection(),
                                   canPaste: onSession && session != nil && Clipboard.canRead())
         terminal.setMouseMotion(true)
         return true
@@ -1532,16 +1609,37 @@ var repaintQueued = false
         var count = 1
         if let last = lastClick, last.point == point, now.timeIntervalSince(last.time) < 0.4 { count = last.count % 3 + 1 }
         lastClick = (point, now, count)
-        let hadSelection = selection.map { !$0.isEmpty } ?? false
+        let hadSelection = hasMouseSelection()
+        clearMouseSelection()
         switch count {
         case 2: selection = .word(at: point, in: canvas)
         case 3: selection = .line(point.row, in: canvas)
-        default: selection = ScreenSelection(anchor: point, head: point)
+        default:
+            if let viewport = mouseTranscriptViewport(width: canvas.width, height: canvas.height, now: shownAt),
+               viewport.contains(point) {
+                let anchor = viewport.transcriptPoint(at: point)
+                transcriptSelection = TranscriptMouseSelection(source: viewport, range: ScreenSelection(anchor: anchor, head: anchor))
+            } else {
+                selection = ScreenSelection(anchor: point, head: point)
+            }
         }
         selecting = count == 1
         if count > 1 { _ = copySelection() }
         return count > 1 || hadSelection
     case (.left, .drag):
+        if selecting, var current = transcriptSelection,
+           let viewport = mouseTranscriptViewport(width: canvas.width, height: canvas.height, now: shownAt) {
+            let oldHead = current.range.head
+            current.range.head = viewport.transcriptPoint(at: point)
+            current.pointer = point
+            if point.row <= viewport.rows.lowerBound || point.row >= viewport.rows.upperBound - 1 {
+                current.nextScroll = current.nextScroll ?? ContinuousClock.now + dragScrollInterval
+            } else {
+                current.nextScroll = nil
+            }
+            transcriptSelection = current
+            return current.range.head != oldHead
+        }
         guard selecting, var current = selection else { return false }
         let clamped = ScreenSelection.Point(row: min(max(point.row, 0), canvas.height - 1),
                                             column: min(max(point.column, 0), canvas.width - 1))
@@ -1551,8 +1649,11 @@ var repaintQueued = false
         return true
     case (_, .release) where selecting:
         selecting = false
-        if let current = selection, !current.isEmpty { return copySelection() }
-        selection = nil
+        if transcriptSelection?.pointer != nil { lastClick = nil }
+        if hasMouseSelection() { return copySelection() }
+        let dragged = transcriptSelection?.pointer != nil
+        clearMouseSelection()
+        if dragged { return false }
         return click(at: point)
     default:
         return false
@@ -1564,10 +1665,15 @@ var repaintQueued = false
     terminal.setMouseMotion(false)
 }
 
-/// Screen coordinates belong to the layout in which the press or menu opened.
-@MainActor func discardMouseState() {
+@MainActor func clearMouseSelection() {
     selection = nil
+    transcriptSelection = nil
     selecting = false
+}
+
+/// Mouse endpoints and menus belong to the layout in which they were opened.
+@MainActor func discardMouseState() {
+    clearMouseSelection()
     lastClick = nil
     if contextMenu != nil { closeContextMenu() }
 }
@@ -1583,7 +1689,7 @@ var repaintQueued = false
     case .paste:
         if let text = Clipboard.read() { _ = await handleKey(.edit(.paste(text))) }
     case .clearSelection:
-        selection = nil
+        clearMouseSelection()
     }
 }
 
@@ -2097,6 +2203,7 @@ loop: for await input in terminal.inputs {
             for index in diffs.indices where diffs[index].receive(result) { changed = true }
         }
         changed = syncPrompts() || changed
+        _ = scrollTranscriptDrag()
         // The stop confirmation has nothing to confirm once its reply has ended.
         if stopDialog != nil && !runner.isBusy {
             stopDialog = nil
@@ -2129,17 +2236,14 @@ loop: for await input in terminal.inputs {
         }
         if changed { requestRepaint() }
     case .key(3):
-        if selection?.isEmpty == false {
-            if repaintNeeded { redraw() }
-            let copied = copySelection()
-            // An empty or invalidated selection leaves Ctrl-C available to the normal interrupt handling.
-            selection = nil
-            selecting = false
-            if copied {
-                if contextMenu != nil { closeContextMenu() }
-                redraw()
-                break
-            }
+        if hasMouseSelection() && repaintNeeded { redraw() }
+        let copied = copySelection()
+        // An empty or invalidated selection leaves Ctrl-C available to the normal interrupt handling.
+        clearMouseSelection()
+        if copied {
+            if contextMenu != nil { closeContextMenu() }
+            redraw()
+            break
         }
         guard runner.isBusy else {
             if await interruptWhileIdle() == .quit { break loop }
@@ -2163,12 +2267,14 @@ loop: for await input in terminal.inputs {
         detach = runner.isBusy
         break loop
     case .key(let code):
-        selection = nil
+        if let key = screenKey(code), key == .wheelUp || key == .wheelDown,
+           scrollTranscriptDrag(wheel: key == .wheelUp ? -3 : 3) { break }
+        clearMouseSelection()
         if notice == quitAgainNotice { notice = nil }
         if await handleKey(.code(code)) == .quit { break loop }
         requestRepaint()
     case .edit(let key):
-        selection = nil
+        clearMouseSelection()
         if notice == quitAgainNotice { notice = nil }
         if await handleKey(.edit(key)) == .quit { break loop }
         requestRepaint()
@@ -2188,6 +2294,10 @@ loop: for await input in terminal.inputs {
         if terminal.theme != previousTheme { requestRepaint() }
     case .focus(let focused):
         terminalFocused = focused
+        if !focused && selecting {
+            discardMouseState()
+            requestRepaint()
+        }
     case .suspend:
         terminal.suspend()
         redraw()

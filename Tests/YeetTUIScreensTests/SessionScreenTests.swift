@@ -302,6 +302,32 @@ import Testing
         #expect((12...21).allSatisfy { Array(canvas.text(row: $0))[98] == "┃" })
     }
 
+    @Test func transcriptDragCopiesWrappedKoreanAndOffscreenRows() throws {
+        let first = String(repeating: "긴 한국어 문장이 계속 이어집니다. ", count: 12) + "끝"
+        let rest = (1...18).map { "기록 \($0)" }
+        let reply = ([first] + rest).joined(separator: "\n\n")
+        let width = 160, height = 20
+        var screen = SessionScreen(sessionID: "s", title: "Sidebar", model: "fake/m",
+                                   entries: [TranscriptEntry(.assistant, reply)])
+        let newest = try #require(screen.transcriptViewport(width: width, height: height))
+        let lastCanvas = screen.canvas(width: width, height: height, location: "")
+        let lastRow = try #require(newest.rows.first { lastCanvas.text(row: $0).contains("기록 18") })
+        let anchor = newest.transcriptPoint(at: .init(
+            row: lastRow, column: newest.columns.lowerBound + ScreenText.columns(of: "기록 18") - 1))
+        let oldest = screen.scrollTranscriptSelection(by: -100, from: newest)
+        let head = oldest.transcriptPoint(at: .init(row: 0, column: oldest.columns.lowerBound + 1))
+        let selected = ScreenSelection(anchor: anchor, head: head)
+        let canvas = screen.canvas(width: width, height: height, location: "", transcriptSelection: selected)
+
+        let copied = screen.transcriptText(selected: selected, viewport: oldest).components(separatedBy: "\n\n")
+        #expect(copied.first?.replacingOccurrences(of: "\n", with: " ") == first)
+        #expect(Array(copied.dropFirst()) == rest)
+        #expect(canvas[oldest.rows.lowerBound, oldest.columns.lowerBound].style.isHighlighted)
+        #expect(!canvas[oldest.rows.lowerBound, oldest.columns.lowerBound - 1].style.isHighlighted)
+        #expect(!canvas[oldest.rows.lowerBound, oldest.columns.upperBound].style.isHighlighted)
+        #expect(!canvas[oldest.rows.upperBound, oldest.columns.lowerBound].style.isHighlighted)
+    }
+
     /// Scrolled back, the status row counts the lines below the view and keeps the location; no task row appears, so the
     /// transcript keeps its rows. The count also fits a 60-column screen with the location still shown.
     @Test func scrolledSessionCountsTheLinesBelowBesideTheLocation() {

@@ -41,9 +41,13 @@ edit. The header reports scheduler availability. See docs/SCHEDULED_TASKS.md.
 
 # TUI response selection and context menu
 
-Dragging selects the visible conversation text without bubble padding or work
-decorations; Ctrl+C copies that selection. Right-clicking inside a selection
-keeps it, while right-clicking elsewhere clears the stale selection. The menu
+Dragging from the transcript selects conversation text across the scrollback.
+Holding the pointer at either edge scrolls in that direction, and the wheel
+moves the view during a drag while keeping the starting cell anchored. The
+sidebar, scrollbar and composer stay outside the selection. Releasing the
+mouse or pressing Ctrl+C copies the selected text and stops the drag.
+Right-clicking inside a selection keeps it, while right-clicking elsewhere
+clears it. The menu
 puts exact-message copying first: assistant responses copy their original
 Markdown rather than rendered/wrapped terminal text. Selection copying, paste,
 and clear have explicit enabled states, and pointer movement highlights the
@@ -51,8 +55,9 @@ active menu item. Message edit/regenerate controls remain available below the
 clipboard actions.
 
 Resizing clears the mouse highlight, cancels any drag in progress and
-closes the pointer menu. A cancelled drag's release does not click through
-to the new layout. Ctrl+C then follows its usual interrupt behavior.
+closes the pointer menu. A live update that changes the laid-out transcript
+also clears a transcript selection. A cancelled drag's release does not click
+through to the new layout. Ctrl+C then follows its usual interrupt behavior.
 
 From transcript focus, press `y` to pick a whole message. Yeet marks the
 latest visible message when following the transcript and the first visible
