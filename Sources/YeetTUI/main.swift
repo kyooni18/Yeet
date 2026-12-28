@@ -1375,7 +1375,9 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// that reload fails, the reply on screen stays, and a notice says so.
 @MainActor func finishRun(_ outcome: RunOutcome) async {
     await refreshSessions()
-    if notice == "Stopping run…" { notice = nil }
+    if notice == "Stopping run…" || notice == SessionRunnerError.busy.description {
+        notice = nil
+    }
     switch outcome.status {
     case .completed: notifyIfAway("Yeet finished", "The reply is ready.")
     case .failed(let message): notifyIfAway("Yeet run failed", message)
