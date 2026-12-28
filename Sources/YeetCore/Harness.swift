@@ -457,7 +457,20 @@ public actor Harness {
     public func compact(_ messages: [Message], model: String? = nil) async throws -> (messages: [Message], before: Int, after: Int, summary: String)? {
         let s = settings
         guard let target = s.compactModel ?? model ?? s.defaultModel else { throw HarnessError.noModel }
-        guard let k = Compaction.splitIndex(messages, keepRecent: s.keepRecentTokens) else { return nil }
+        // Roll over even when the whole transcript fits keepRecentTokens: the rollover budget
+        // (not keepRecentTokens) fired, and passing the whole oversized window to the model
+        // ends the run with context-full instead of keeping it runnable. Keep at least the
+        // final user turn so tool calls and results stay with the user message that asked for
+        // them, and summarize everything earlier. If there is nothing earlier to summarize,
+        // compaction cannot help and the caller reports context-full cleanly.
+        let k: Int
+        if let split = Compaction.splitIndex(messages, keepRecent: s.keepRecentTokens) {
+            k = split
+        } else if let lastUser = messages.lastIndex(where: { $0.role == .user }), lastUser > 0 {
+            k = lastUser
+        } else {
+            return nil
+        }
         let (provider, name) = try resolve(target)
         var req = ChatRequest(model: name, messages: [.system(Compaction.prompt), .user(Compaction.transcript(Array(messages[..<k])))],
                               maxTokens: 2_000)
