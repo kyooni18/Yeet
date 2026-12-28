@@ -48,8 +48,9 @@ public struct SessionsDialog: Equatable, Sendable {
     public let currentSessionID: String?
     /// The highlight among the filtered rows. The row after the last session is "+ New session".
     public private(set) var index: Int
-    public private(set) var filter = ""
+    public var filter: String { query.text }
     public private(set) var searching = false
+    private var query = TextBuffer()
     private var titlePage = 0
 
     public init(items: [Item], currentSessionID: String?) {
@@ -70,27 +71,30 @@ public struct SessionsDialog: Equatable, Sendable {
     /// Reads one key. `/` starts a search, in which typing edits the filter until Enter or Esc.
     public mutating func handle(_ key: ScreenKey, width: Int = 0, height: Int = 0) -> Outcome {
         let previousIndex = index
-        let previousFilter = filter
-        defer { if index != previousIndex || filter != previousFilter { titlePage = 0 } }
+        defer { if index != previousIndex { titlePage = 0 } }
         if searching {
             switch key {
             case .escape, .enter:
                 searching = false
+                return .keep
+            case .left, .right, .home, .end:
+                _ = query.apply(key, multiline: false)
+                return .keep
             case .backspace:
-                if !filter.isEmpty { filter.removeLast() }
-                index = 0
+                query.deleteBackward()
             case .clearLine:
-                filter = ""
-                index = 0
+                query = TextBuffer()
             case .paste(let text):
-                filter += text.filter { !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
-                index = 0
+                query.insert(text.filter { character in
+                    !character.isNewline && !character.unicodeScalars.contains { $0.properties.generalCategory == .control }
+                })
             case .character(let character):
-                filter.append(character)
-                index = 0
+                query.insert(character)
             default:
-                break
+                return .keep
             }
+            index = 0
+            titlePage = 0
             return .keep
         }
         let shown = filtered
@@ -110,7 +114,9 @@ public struct SessionsDialog: Equatable, Sendable {
             let page = focusedTitle(shown[index], box: box, resultCount: count)
             let delta = key == .left || key == .character("h") ? -1 : 1
             titlePage = min(max(0, page.index + delta), page.count - 1)
-        case .character("/"): searching = true
+        case .character("/"):
+            query.moveToLineEnd()
+            searching = true
         case .character("e"):
             guard index < shown.count else { return .keep }
             return .manage(shown[index].id)
@@ -145,10 +151,51 @@ public struct SessionsDialog: Equatable, Sendable {
         return Box.modal(width: width, height: height, rows: rows + extra)
     }
 
-    /// Paints the picker over `canvas`. `now` dates the relative ages.
-    public func draw(into canvas: inout ScreenCanvas, now: Date) {
+    private static let searchLabel = "Search  "
+
+    private func searchLayout(box: Box, resultCount: Int) -> (start: Int, limit: Int, count: String) {
+        let start = box.x + 2 + Self.searchLabel.count
+        let right = box.x + box.width - 2
+        let count = "\(resultCount)/\(items.count)"
+        let countColumn = right - ScreenText.columns(of: count)
+        return countColumn >= start + 4 ? (start, countColumn - 1, count) : (start, right, "")
+    }
+
+    /// Keeps an adjacent grapheme on each side of the caret when there is room, then fills the remaining columns.
+    private func searchWindow(width: Int) -> (text: String, caret: Int) {
+        let before = query.textBeforeCursor.precomposedStringWithCanonicalMapping
+        let after = String(filter.dropFirst(query.cursor)).precomposedStringWithCanonicalMapping
+        let beforeWidth = ScreenText.columns(of: before)
+        let afterWidth = ScreenText.columns(of: after)
+        if beforeWidth + 1 + afterWidth <= width {
+            return (before + "▏" + after, beforeWidth)
+        }
+        let next = after.first.map { ScreenText.columns(of: $0) } ?? 0
+        // Give the suffix some context without pushing the text before the caret out of view.
+        let afterBudget = max(min(afterWidth, (width - 1) / 3), next + (afterWidth > next ? 1 : 0))
+        let beforeBudget = max(0, width - 1 - afterBudget)
+
+        var start = before.endIndex
+        var used = 0
+        while start > before.startIndex {
+            let previous = before.index(before: start)
+            let size = ScreenText.columns(of: before[previous])
+            // Reserve an ellipsis only when earlier text still exists.
+            let cue = previous == before.startIndex ? 0 : 1
+            guard used + size + cue <= beforeBudget else { break }
+            used += size
+            start = previous
+        }
+        let leading = (start > before.startIndex && beforeBudget > 0 ? "…" : "") + before[start...]
+        let caret = ScreenText.columns(of: leading)
+        return (leading + "▏" + ScreenText.fit(after, width - caret - 1), caret)
+    }
+
+    /// Paints the picker and returns its editing caret, which also anchors terminal IME composition.
+    @discardableResult
+    public func draw(into canvas: inout ScreenCanvas, now: Date) -> Caret? {
         let box = fittedBox(width: canvas.width, height: canvas.height)
-        guard box.width >= 6, box.height >= 6 else { return }
+        guard box.width >= 6, box.height >= 6 else { return nil }
         let top = box.y
         let bottom = box.y + box.height - 1
         for row in top...bottom {
@@ -159,7 +206,7 @@ public struct SessionsDialog: Equatable, Sendable {
         let focused = selected < shown.count ? focusedTitle(shown[selected], box: box, resultCount: shown.count) : nil
         let hint: String
         if searching {
-            hint = " Ctrl+U clear · Enter/Esc finish "
+            hint = Self.hint(["←/→ edit", "Ctrl+U clear"], close: "Enter/Esc finish", width: box.width - 3)
         } else if index >= shown.count {
             hint = SessionsDialog.hint(["Enter new", "/ search"], close: "q close", width: box.width - 3)
         } else {
@@ -167,41 +214,48 @@ public struct SessionsDialog: Equatable, Sendable {
                 ["Enter open", "/ search", "e manage", "j/k move", "n new"], close: "q close", width: box.width - 3)
         }
         let heading = focused.map { page in
-            page.count > 1 ? " Sessions · Title \(page.index + 1)/\(page.count) ←/→ " : " Sessions "
+            page.count > 1
+                ? " Sessions · Title \(page.index + 1)/\(page.count)\(searching ? "" : " ←/→") "
+                : " Sessions "
         } ?? " Sessions "
         Self.drawFrame(into: &canvas, box: box, heading: heading, hint: hint)
 
         let contentX = box.x + 2
         let contentWidth = box.width - 4
         let contentRight = contentX + contentWidth
-        let count = "\(shown.count)/\(items.count)"
-        let countX = contentRight - ScreenText.columns(of: count)
-        let limit = countX >= contentX + 12 ? countX - 1 : contentRight
-        if limit < contentRight {
-            Self.put(count, row: top + 1, column: countX, style: .muted, limit: contentRight, into: &canvas)
+        let search = searchLayout(box: box, resultCount: shown.count)
+        if !search.count.isEmpty {
+            Self.put(search.count, row: top + 1, column: search.limit + 1, style: .muted, limit: contentRight, into: &canvas)
         }
-        let column = Self.put("Search  ", row: top + 1, column: contentX, style: .bold, limit: limit, into: &canvas)
-        let label = searching ? filter + "▏" : (filter.isEmpty ? "/ to search" : filter)
-        Self.put(Self.truncateMiddle(label, limit - column), row: top + 1, column: column,
-                 style: .plain, limit: limit, into: &canvas)
+        Self.put(Self.searchLabel, row: top + 1, column: contentX, style: .bold, limit: search.limit, into: &canvas)
+        let room = search.limit - search.start
+        var caret: Caret?
+        if searching, room > 0 {
+            let window = searchWindow(width: room)
+            Self.put(window.text, row: top + 1, column: search.start, style: .plain, limit: search.limit, into: &canvas)
+            caret = Caret(row: top + 1, column: search.start + window.caret)
+        } else if room > 0 {
+            let text = Self.truncateMiddle(query.isEmpty ? "/ to search" : filter.precomposedStringWithCanonicalMapping, room)
+            Self.put(text, row: top + 1, column: search.start, style: .plain, limit: search.limit, into: &canvas)
+        }
 
         // The list starts below the search and result position rows and ends above the bottom border.
         let listTop = top + 3
         let listHeight = bottom - listTop
         if items.isEmpty {
             Self.put("No saved sessions.", row: listTop, column: contentX, style: .plain, limit: contentRight, into: &canvas)
-            guard !searching else { return }
+            guard !searching else { return caret }
             Self.put(
                 "Press Enter to start a new session.", row: listTop + 1, column: contentX, style: .muted,
                 limit: contentRight, into: &canvas)
-            return
+            return caret
         }
         if shown.isEmpty {
             Self.put("No matching sessions.", row: listTop, column: contentX, style: .plain, limit: contentRight, into: &canvas)
             Self.put(
                 searching ? "Try another search or press Ctrl+U to clear." : "Press / to edit the filter or Enter to start a new session.", row: listTop + 1, column: contentX,
                 style: .muted, limit: contentRight, into: &canvas)
-            return
+            return caret
         }
 
         let rowWidth = contentWidth - 2
@@ -257,6 +311,7 @@ public struct SessionsDialog: Equatable, Sendable {
             Self.put(ScreenText.fit(position, contentWidth), row: top + 2, column: contentX, style: .muted,
                      limit: contentRight, into: &canvas)
         }
+        return caret
     }
 
     private static func showsDetails(listHeight: Int, resultCount: Int) -> Bool {

@@ -161,7 +161,10 @@ keeps its current and running marks on the first row. When the title alone
 needs more than the list's height, the heading shows its page and Left/Right
 move through it without changing the selection. The picker uses g/G to jump,
 Ctrl+U/D to page, Enter to open, n to create, and q/Esc to close. `/` enters search;
-Enter/Esc returns to normal mode without opening a row. `e` opens management for
+Left/Right move by grapheme and Home/End go to the ends of the query. Typing,
+paste and Backspace edit at the caret, and Ctrl+U clears the whole query.
+Long queries scroll within the search row to keep the caret and match count
+visible. Enter/Esc returns to normal mode without opening a row. `e` opens management for
 the selected stable session ID (not the live filtered index). The nested panel
 offers rename (r), move workspace (m), and delete (d); j/k selects, Enter
 continues, and q/Esc returns without changing data. Editing fields keep

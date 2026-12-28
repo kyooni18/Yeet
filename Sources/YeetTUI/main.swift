@@ -1437,8 +1437,8 @@ var goalForNewSession: GoalDialog.Mode = .off
         canvas = welcome.canvas(width: cols, height: rows, tabs: tabs)
         caret = welcome.caret(width: cols, height: rows)
     }
-    // The Sessions picker, when open, is drawn over the tab and takes the cursor away. The manager draws over the picker.
-    picker?.draw(into: &canvas, now: Date())
+    // The Sessions picker is drawn over the tab. The manager draws over the picker.
+    let pickerCaret = picker?.draw(into: &canvas, now: Date())
     manager?.draw(into: &canvas)
     settings?.draw(into: &canvas)
     memories?.draw(into: &canvas)
@@ -1457,6 +1457,10 @@ var goalForNewSession: GoalDialog.Mode = .off
     stopDialog?.draw(into: &canvas)
     if dialogOpen() {
         caret = nil
+    }
+    if let pickerCaret, manager == nil, sectionDialog == nil,
+       permissionPrompt == nil, questionPrompt == nil, stopDialog == nil {
+        caret = pickerCaret
     }
     if let models, reasoning == nil, sectionDialog == nil, permissionPrompt == nil, questionPrompt == nil {
         caret = models.caret(width: cols, height: rows)

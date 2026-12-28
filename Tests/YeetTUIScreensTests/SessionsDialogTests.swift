@@ -111,6 +111,37 @@ import YeetCore
         #expect(dialog.filtered.map(\.id) == ["a"])
     }
 
+    @Test func longSearchEditsAtItsGraphemeCaretAndKeepsTheCountVisible() throws {
+        let prefix = String(repeating: "한국어", count: 24)
+        let suffix = "작업공간"
+        var dialog = SessionsDialog(items: [item("match", prefix + "가" + suffix)], currentSessionID: nil)
+        _ = dialog.handle(.character("/"))
+        _ = dialog.handle(.paste(prefix + "👩🏽‍💻" + suffix))
+        #expect(dialog.filtered.isEmpty)
+        for _ in suffix { _ = dialog.handle(.left) }
+
+        var canvas = ScreenCanvas(width: 60, height: 20)
+        let caret = try #require(dialog.draw(into: &canvas, now: Date()))
+        let search = canvas.text(row: caret.row)
+        #expect(search.contains("▏작업"))
+        #expect(search.contains("0/1"))
+        let beforeCaret = try #require(search.split(separator: "▏").first)
+        #expect(ScreenText.columns(of: beforeCaret) == caret.column)
+
+        _ = dialog.handle(.backspace)
+        #expect(dialog.filter == prefix + suffix)
+        _ = dialog.handle(.character("가"))
+        #expect(dialog.filtered.map(\.id) == ["match"])
+        _ = dialog.handle(.right)
+        _ = dialog.handle(.paste("붙"))
+        #expect(dialog.filter == prefix + "가작붙업공간")
+        _ = dialog.handle(.home)
+        _ = dialog.handle(.clearLine)
+        #expect(dialog.filter.isEmpty)
+        _ = dialog.handle(.enter)
+        #expect(dialog.searching == false)
+    }
+
     @Test func resultPositionTracksVisibleSavedSessions() {
         let items = (1...9).map { item("\($0)", "정산 \($0)") }
         var dialog = SessionsDialog(items: items, currentSessionID: nil)
