@@ -79,7 +79,7 @@ public struct CapabilitiesDialog: Equatable, Sendable {
 
     /// Reads one key. The arrows move, Enter or Space toggles the highlighted row, and `r` asks for a fresh list.
     public mutating func handle(_ key: ScreenKey) -> Outcome {
-        switch key {
+        switch KeyboardLayout.command(key) {
         case .escape:
             return .close
         case .up, .character("k"):

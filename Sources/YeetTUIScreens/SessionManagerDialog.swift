@@ -75,7 +75,9 @@ public struct SessionManagerDialog: Equatable, Sendable {
     /// The first screen: `j`/`k` and the arrows move the highlight, `r`, `m` and `d` choose an action, and `q` or Esc
     /// closes the manager.
     private mutating func handleAction(_ key: ScreenKey, currentSessionID: String?) -> Outcome {
-        switch key {
+        // The actions stage has no text field: a jamo reads as the letter on its key. In a form stage the same
+        // jamo is typed instead (see `handle`).
+        switch KeyboardLayout.command(key) {
         case .escape, .character("q"):
             return .close
         case .up, .character("k"):

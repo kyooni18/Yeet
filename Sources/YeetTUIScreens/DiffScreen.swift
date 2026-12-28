@@ -157,7 +157,8 @@ public struct DiffScreen: Equatable, Sendable {
         self.root = root
         self.paths = paths
         self.statuses = statuses
-        self.previousPaths = previousPaths
+        // A file with no earlier name has none listed: keep the list as long as `paths`, which `queuePatch` indexes.
+        self.previousPaths = previousPaths + Array(repeating: nil, count: max(paths.count - previousPaths.count, 0))
         self.selected = selected
         self.lines = lines
         self.error = error
@@ -245,6 +246,8 @@ public struct DiffScreen: Equatable, Sendable {
     /// shown in Files; the caller takes that request with `takeFileRequest` and opens the tab.
     public mutating func handle(_ key: ScreenKey, width: Int, height: Int) -> Bool {
         notice = nil
+        // No text field on this screen: a jamo reads as the letter on its key (`ㅓ` is `j`, `ㅏ` is `k`).
+        let key = KeyboardLayout.command(key)
         switch key {
         case .escape:
             return true

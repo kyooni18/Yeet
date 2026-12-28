@@ -78,7 +78,10 @@ Up brings it back), else shows "Press Ctrl+C again to quit" and quits on a
 second press while that notice is up. A press within one second of a stop
 request is ignored, so mashing the key on a run does not quit. Ctrl and Alt
 shortcuts also work with the Korean two-set input source, which kitty-protocol
-terminals report as jamo. `yeet agent` cancels its run on Ctrl+C, stops its
+terminals report as jamo. Single-letter commands work from the same 두벌식 keys
+wherever no text field is under the key (prompts, transcript focus, diff, list
+dialogs), through `KeyboardLayout.command`; composers, searches, edits and form
+fields keep the Hangul typed. `yeet agent` cancels its run on Ctrl+C, stops its
 shell jobs and exits 130.
 Ctrl+D detaches an active run or exits when idle. During a run, the
 transcript's q key opens a compact, opaque quit confirmation. It names both

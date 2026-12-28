@@ -39,7 +39,7 @@ public struct ReasoningDialog: Equatable, Sendable {
 
     /// Reads one key. The arrows move, Enter or Space applies the highlighted choice, and Esc closes.
     public mutating func handle(_ key: ScreenKey) -> Outcome {
-        switch key {
+        switch KeyboardLayout.command(key) {
         case .escape:
             return .close
         case .up, .character("k"):

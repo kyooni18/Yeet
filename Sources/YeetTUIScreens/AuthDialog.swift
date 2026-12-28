@@ -63,7 +63,9 @@ public struct AuthDialog: Equatable, Sendable {
             return .keep
         }
         let current = rows.indices.contains(selected) ? rows[selected].provider : nil
-        switch key {
+        // No API-key field is open: a jamo reads as the letter on its key (`ㅏ` is `k`, the API key action). While
+        // the field is open (above) the same jamo is typed into it.
+        switch KeyboardLayout.command(key) {
         case .escape: return .close
         case .up: selected = max(selected - 1, 0)
         case .down: selected = min(selected + 1, max(rows.count - 1, 0))

@@ -37,7 +37,7 @@ public struct GoalDialog: Equatable, Sendable {
     }
 
     public mutating func handle(_ key: ScreenKey) -> Outcome {
-        switch key {
+        switch KeyboardLayout.command(key) {
         case .escape:
             return .close
         case .up, .character("k"):

@@ -204,6 +204,9 @@ public struct SessionScreen: Equatable, Sendable {
     /// through.
     @discardableResult
     public mutating func handle(_ key: ScreenKey, width: Int, height: Int) -> SessionAction {
+        // In the transcript no text field is under the key, so a jamo reads as the letter on its key (`ㅏ` is `k`).
+        // In the composer the key passes through, and typed Hangul stays Hangul.
+        let key = focus == .transcript ? KeyboardLayout.command(key) : key
         if focus == .transcript {
             switch key {
             case .character("y"), .up, .down, .character("k"), .character("j"), .enter, .escape:

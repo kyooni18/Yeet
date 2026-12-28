@@ -176,7 +176,8 @@ public struct SettingsDialog: Equatable, Sendable {
         }
         let list = controls
         let index = list.firstIndex { $0.id == selectedID } ?? 0
-        switch key {
+        // No edit is open: a jamo reads as the letter on its key. While editing (above) it is typed instead.
+        switch KeyboardLayout.command(key) {
         case .escape:
             return .close
         case .up, .character("k"):

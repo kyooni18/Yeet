@@ -78,7 +78,7 @@ public struct SectionDialog: Equatable, Sendable {
 
     public mutating func handle(_ key: ScreenKey, pageSize: Int = 8) -> Outcome {
         let last = max(Self.lineCount(sections) - 1, 0)
-        switch key {
+        switch KeyboardLayout.command(key) {
         case .escape, .enter, .character("q"): return .close
         case .character("r") where refreshable: return .refresh
         case .up, .character("k"), .wheelUp: offset = max(offset - 1, 0)

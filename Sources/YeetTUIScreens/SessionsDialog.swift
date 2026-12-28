@@ -103,6 +103,9 @@ public struct SessionsDialog: Equatable, Sendable {
             titlePage = 0
             return .keep
         }
+        // Not searching: no text field is under the key, so a jamo reads as the letter on its key. While searching
+        // (above) the same jamo is typed into the query.
+        let key = KeyboardLayout.command(key)
         let shown = filtered
         let count = shown.count
         switch key {

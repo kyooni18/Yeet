@@ -59,7 +59,7 @@ public struct PermissionsDialog: Equatable, Sendable {
     /// Reads one key. The arrows move, Enter or Space applies the highlighted preset, and `r` asks for a fresh policy.
     public mutating func handle(_ key: ScreenKey) -> Outcome {
         let index = Self.rows.firstIndex { $0.preset == selected } ?? 0
-        switch key {
+        switch KeyboardLayout.command(key) {
         case .escape:
             return .close
         case .up, .character("k"):

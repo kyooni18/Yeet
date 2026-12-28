@@ -81,7 +81,9 @@ public struct TasksDialog: Equatable, Sendable {
     }
 
     private mutating func browse(_ key: ScreenKey) -> Outcome {
-        switch key {
+        // Browsing has no text field: a jamo reads as the letter on its key. In the edit and delete stages the
+        // same jamo is typed instead (see `handle`).
+        switch KeyboardLayout.command(key) {
         case .character("q"): return .close
         case .down, .character("j"): selected = min(selected + 1, max(tasks.count - 1, 0))
         case .up, .character("k"): selected = max(selected - 1, 0)

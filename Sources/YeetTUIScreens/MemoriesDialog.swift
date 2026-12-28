@@ -72,7 +72,7 @@ public struct MemoriesDialog: Equatable, Sendable {
             }
             return .keep
         }
-        switch key {
+        switch KeyboardLayout.command(key) {
         case .escape, .character("q"):
             return .close
         case .up, .character("k"):
