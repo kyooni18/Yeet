@@ -193,6 +193,31 @@ import Testing
         #expect(palette.handle(.enter) == .pick(.model("openai/gpt-x")))
     }
 
+    /// Completing with the caret inside an `@` word takes the whole word, leaves the rest of the line and one space, and
+    /// Esc keeps the list hidden while the caret moves within that word.
+    @Test func fileMentionReplacesTheWholeWord() {
+        WorkspaceFiles.shared.set(["src/가격표.txt"])
+        func composer(_ text: String, left: Int) -> Composer {
+            var composer = Composer(history: [])
+            for character in text { _ = composer.handle(.character(character), wrapWidth: 60) }
+            for _ in 0..<left { _ = composer.handle(.left, wrapWidth: 60) }
+            return composer
+        }
+        var inside = composer("검토 @가격ZZ 뒤문장", left: 6)
+        #expect(inside.handle(.tab, wrapWidth: 60) == .handled)
+        #expect(inside.text == "검토 @src/가격표.txt 뒤문장")
+        #expect(inside.buffer.textBeforeCursor == "검토 @src/가격표.txt ")
+
+        var atEnd = composer("@가격ZZ", left: 2)
+        _ = atEnd.handle(.tab, wrapWidth: 60)
+        #expect(atEnd.text == "@src/가격표.txt ")
+
+        var hidden = composer("@가격", left: 0)
+        _ = hidden.handle(.escape, wrapWidth: 60)
+        _ = hidden.handle(.left, wrapWidth: 60)
+        #expect(!hidden.mentions.isShowing(hidden.buffer))
+    }
+
     /// Two long Korean paths with the same prefix stay distinguishable at every width: the kept middle and the file's
     /// name at the end show the difference, the marker and position stay, and decomposed input draws composed.
     @Test func longKoreanFileMentionsKeepDistinctEndings() {

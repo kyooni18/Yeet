@@ -104,7 +104,7 @@ public final class WorkspaceFiles: @unchecked Sendable {
 }
 
 /// The `@` popup over the composer: while the word at the caret starts with `@`, it lists the workspace files that match
-/// the rest of the word. Tab or Enter puts `@path ` in its place; Esc hides the popup until the word changes.
+/// the rest of the word. Tab or Enter puts `@path ` in place of the whole word, caret inside it or not; Esc hides the popup until the word changes.
 struct FileMentions: Equatable, Sendable {
     private var selected = 0
     /// The word Esc hid the popup for.
@@ -118,8 +118,14 @@ struct FileMentions: Equatable, Sendable {
         return String(before[at...])
     }
 
+    /// The rest of that word, from the caret to the next space or line break.
+    private static func tail(_ buffer: TextBuffer) -> Substring {
+        buffer.text.dropFirst(buffer.cursor).prefix { !$0.isWhitespace }
+    }
+
+    /// The part of the word before the caret, which the list is matched against, unless Esc hid the list for this word.
     private func active(_ buffer: TextBuffer) -> String? {
-        guard let token = Self.token(buffer), token != dismissedFor else { return nil }
+        guard let token = Self.token(buffer), token + Self.tail(buffer) != dismissedFor else { return nil }
         return token
     }
 
@@ -143,12 +149,20 @@ struct FileMentions: Equatable, Sendable {
         case .tab, .enter:
             guard found.indices.contains(selected) else { return false }
             let path = found[selected]
-            buffer.deleteBackward(token.count)
-            buffer.insert("@" + path + " ")
+            let rest = Self.tail(buffer).count
+            for _ in 0..<rest { buffer.moveRight() }
+            buffer.deleteBackward(token.count + rest)
+            // A space that already follows the word serves as the one after the path.
+            if buffer.text.dropFirst(buffer.cursor).first == " " {
+                buffer.insert("@" + path)
+                buffer.moveRight()
+            } else {
+                buffer.insert("@" + path + " ")
+            }
             selected = 0
             return true
         case .escape:
-            dismissedFor = token
+            dismissedFor = token + Self.tail(buffer)
             return true
         default:
             selected = 0
