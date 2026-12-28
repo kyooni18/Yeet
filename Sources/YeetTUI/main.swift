@@ -1400,6 +1400,10 @@ var goalForNewSession: GoalDialog.Mode = .off
 @MainActor func redraw() {
     repaintNeeded = false
     let (cols, rows) = terminal.size
+    // A queued repaint can see the new dimensions before the resize event reaches the loop.
+    if let shownCanvas, shownCanvas.width != cols || shownCanvas.height != rows {
+        discardMouseState()
+    }
     let tabs = WorkbenchChrome.tabs(
         sessionTitle: sessionTabTitle(), diffTitles: diffs.map(\.title), active: place, hasFiles: files != nil)
     var canvas: ScreenCanvas
@@ -1478,6 +1482,8 @@ var repaintQueued = false
 /// Copies the selection, if it holds any text, and says so on the status row. Returns whether it copied.
 @MainActor func copySelection() -> Bool {
     guard let selection, let shownCanvas else { return false }
+    let (cols, rows) = terminal.size
+    guard shownCanvas.width == cols, shownCanvas.height == rows else { return false }
     let text = selection.text(in: shownCanvas)
     guard !text.isEmpty else { return false }
     terminal.copy(text)
@@ -1556,6 +1562,14 @@ var repaintQueued = false
 @MainActor func closeContextMenu() {
     contextMenu = nil
     terminal.setMouseMotion(false)
+}
+
+/// Screen coordinates belong to the layout in which the press or menu opened.
+@MainActor func discardMouseState() {
+    selection = nil
+    selecting = false
+    lastClick = nil
+    if contextMenu != nil { closeContextMenu() }
 }
 
 /// Runs a context menu item.
@@ -2114,14 +2128,19 @@ loop: for await input in terminal.inputs {
             }
         }
         if changed { requestRepaint() }
-    case .key(3) where selection.map({ !$0.isEmpty }) ?? false:
-        // Ctrl-C with text selected copies it, as a terminal does, and lets the selection go.
-        if repaintNeeded { redraw() }
-        _ = copySelection()
-        selection = nil
-        if contextMenu != nil { closeContextMenu() }
-        redraw()
     case .key(3):
+        if selection?.isEmpty == false {
+            if repaintNeeded { redraw() }
+            let copied = copySelection()
+            // An empty or invalidated selection leaves Ctrl-C available to the normal interrupt handling.
+            selection = nil
+            selecting = false
+            if copied {
+                if contextMenu != nil { closeContextMenu() }
+                redraw()
+                break
+            }
+        }
         guard runner.isBusy else {
             if await interruptWhileIdle() == .quit { break loop }
             requestRepaint()
@@ -2155,9 +2174,11 @@ loop: for await input in terminal.inputs {
         requestRepaint()
     case .mouse(let mouse):
         // Hit testing uses the canvas and its layout for the current view state.
-        if repaintNeeded { redraw() }
+        let (cols, rows) = terminal.size
+        if repaintNeeded || shownCanvas?.width != cols || shownCanvas?.height != rows { redraw() }
         if await handleMouse(mouse) { redraw() }
     case .resize:
+        discardMouseState()
         terminal.invalidate()
         redraw()
     case .background(let color):

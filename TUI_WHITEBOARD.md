@@ -50,6 +50,10 @@ and clear have explicit enabled states, and pointer movement highlights the
 active menu item. Message edit/regenerate controls remain available below the
 clipboard actions.
 
+Resizing clears the mouse highlight, cancels any drag in progress and
+closes the pointer menu. A cancelled drag's release does not click through
+to the new layout. Ctrl+C then follows its usual interrupt behavior.
+
 From transcript focus, press `y` to pick a whole message. Yeet marks the
 latest visible message when following the transcript and the first visible
 message when scrolled back. Up/Down or j/k move between messages and scroll them
