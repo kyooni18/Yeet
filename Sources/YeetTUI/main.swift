@@ -1300,19 +1300,25 @@ var goalForNewSession: GoalDialog.Mode = .off
     }
 }
 
+/// Records an accepted send or a handled local command in the workspace and welcome histories.
+@MainActor func rememberPrompt(_ prompt: String) {
+    promptHistory.append(prompt)
+    welcome.remember(prompt)
+}
+
 /// Sends a line from the welcome composer: a command, or the first prompt of a new conversation, which the session tab then shows.
 @MainActor func submitWelcome(_ prompt: String) async {
     if let unknown = CommandSuggestions.unknownCommand(prompt) {
         notice = "Unknown command \(unknown) · Ctrl+P lists the commands"
         return
     }
-    promptHistory.append(prompt)
-    welcome.remember(prompt)
     if await runCommand(prompt) {
+        rememberPrompt(prompt)
         welcome.clearDraft()
         return
     }
     guard let started = await startRun(prompt, in: nil) else { return }
+    rememberPrompt(prompt)
     welcome.clearDraft()
     await refreshSessions()
     session = await openSession(
@@ -1328,16 +1334,17 @@ var goalForNewSession: GoalDialog.Mode = .off
         notice = "Unknown command \(unknown) · Ctrl+P lists the commands"
         return
     }
-    promptHistory.append(prompt)
+    let handled = await runCommand(prompt)
+    if !handled {
+        guard await startRun(prompt, in: current.sessionID) != nil else { return }
+    }
+    rememberPrompt(prompt)
     current.remember(prompt)
-    welcome.remember(prompt)
-    if await runCommand(prompt) {
+    current.clearDraft()
+    if handled {
         current.model = session?.model ?? current.model
-        current.clearDraft()
         return
     }
-    guard await startRun(prompt, in: current.sessionID) != nil else { return }
-    current.clearDraft()
     if let stored = try? await store.load(current.sessionID) {
         current.setTranscript(items: TranscriptItem.items(from: stored.conversation),
                               turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
