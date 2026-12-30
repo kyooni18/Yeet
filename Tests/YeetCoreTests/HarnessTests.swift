@@ -133,7 +133,7 @@ private actor InstructionProbe: Provider {
 
     @Test func stopHookOutputKeepsTheTurnGoingOnce() async throws {
         let h = Harness(settings: .init())
-        await h.setHooks(try HookEngine.parse(Data(#"{"hooks":{"Stop":[{"command":"echo keep going"}]}}"#.utf8)))
+        await h.setHooks(try HookEngine.parse(Data(#"{"hooks":{"Stop":[{"command":"echo keep going","timeoutSecs":60}]}}"#.utf8)))
         await h.register(NoteThenAnswer(), as: "mock")
         let (text, r) = try await h.complete("go", model: "mock/m")
         // The second answer ends the turn: the unchanged hook output is not repeated. The note is request-only.

@@ -6,6 +6,9 @@
 
 - Release binaries no longer include Yeet Remote (`yeet remote`) or its web UI. Build from source to keep using it; `YEET_WITHOUT_REMOTE=1` builds the same binary the release ships.
 
+- macOS: commands in the sandbox work when Xcode is not at `/Applications/Xcode.app` (Xcode-beta, versioned installs).
+- Windows: a running command shows its output as it arrives, and the stdio MCP bridge no longer holds back a server's replies.
+
 - `yeet remote stop` and `status` no longer mistake another program for the server when its pid was reused, for example after a restart (macOS and Linux). `stop` now also waits until the process has ended.
 
 - Commands that run without asking can no longer write to `.yeet`, where they could have loosened their own sandbox policy. Sandboxed `git` on macOS no longer fails with "You have not agreed to the Xcode license agreements".

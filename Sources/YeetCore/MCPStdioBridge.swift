@@ -93,7 +93,7 @@ final class MCPStdioBridge: @unchecked Sendable {
 
     private func readServer(_ handle: FileHandle) {
         var buffer = Data()
-        while let chunk = try? handle.read(upToCount: 65536), !chunk.isEmpty {
+        while case let chunk = handle.availableData, !chunk.isEmpty {
             buffer.append(chunk)
             while let newline = buffer.firstIndex(of: 0x0A) {
                 let line = buffer[buffer.startIndex..<newline]

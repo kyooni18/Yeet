@@ -162,7 +162,14 @@ public enum BuiltinTools {
         let home = NSHomeDirectory()
         var roots = ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/libexec", "/usr/local", "/opt/homebrew", "/Applications/Xcode.app", "/Library/Developer"]
         roots += [".cargo/bin", ".cargo/registry", ".cargo/git", ".rustup", ".rustup/toolchains", ".local/bin", ".bun/bin", "Library/pnpm"].map { home + "/" + $0 }
-        if let d = ProcessInfo.processInfo.environment["DEVELOPER_DIR"] { roots.append(d) }
+        // The Xcode chosen with DEVELOPER_DIR or `xcode-select` (Xcode-beta, a versioned install). /usr/bin/git and friends
+        // load from it, and reach frameworks elsewhere in the app, so the whole bundle is trusted.
+        let chosen = [ProcessInfo.processInfo.environment["DEVELOPER_DIR"],
+                      try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link")]
+        for developer in chosen.compactMap({ $0 }) {
+            roots.append(developer)
+            if developer.hasSuffix(".app/Contents/Developer") { roots.append(String(developer.dropLast("/Contents/Developer".count))) }
+        }
         return roots.filter { FileManager.default.fileExists(atPath: $0) }
     }
 

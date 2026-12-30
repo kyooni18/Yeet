@@ -47,7 +47,7 @@ public final class RemoteAuth: @unchecked Sendable {
         webauthn = publicOrigin.flatMap { origin in origin.host.map { WebAuthn(rpID: $0, origin: origin) } }
         if let stored = Self.readJSON(authPath), Self.isAuthDocument(stored) {
             document = stored
-        } else if !FileManager.default.fileExists(atPath: authPath.path) {
+        } else if Self.isMissing(authPath) {
             document = ["version": 1, "passkeys": [Any]()]
         } else { // Never read a damaged file as "no key is set": that would let everyone in.
             throw AuthError("\(authPath.path) cannot be read; restore it, or delete it to set up Remote again")
@@ -64,6 +64,16 @@ public final class RemoteAuth: @unchecked Sendable {
         _ = try keyStore.list() // A damaged key file stops the start rather than reading as "no keys".
         if !passkeys.isEmpty && webauthn == nil {
             throw AuthError("Remote has passkeys configured; restart with --origin https://host when not using localhost")
+        }
+    }
+
+    /// True only when nothing is there. A file that cannot be examined is not missing.
+    static func isMissing(_ url: URL) -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return false
+        } catch {
+            return (error as? CocoaError)?.code == .fileReadNoSuchFile
         }
     }
 
