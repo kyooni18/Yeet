@@ -182,7 +182,16 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
         let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
         let (updates, continuation) = AsyncStream<RunUpdate>.makeStream()
         let id = try await runner.start("Try it") { continuation.yield($0) }
-        let deadline = ContinuousClock.now + .seconds(3)
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(30))
+            continuation.finish()
+        }
+        defer { watchdog.cancel() }
+        // The request can be pending before the runner has recorded the call; a person only cancels what is on screen.
+        for await update in updates {
+            if case .transcript(let entries) = update, entries.contains(where: { $0["kind"]?["toolCall"] != nil }) { break }
+        }
+        let deadline = ContinuousClock.now + .seconds(30)
         while broker.pending == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -191,11 +200,6 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
 
         runner.cancel()
         runner.cancel()
-        let watchdog = Task {
-            try await Task.sleep(for: .seconds(3))
-            continuation.finish()
-        }
-        defer { watchdog.cancel() }
         var status: RunOutcome.Status?
         for await update in updates {
             if case .settled(let outcome) = update {

@@ -163,6 +163,8 @@ public enum BuiltinTools {
         var roots = ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/libexec", "/usr/local", "/opt/homebrew", "/Applications/Xcode.app", "/Library/Developer"]
         roots += [".cargo/bin", ".cargo/registry", ".cargo/git", ".rustup", ".rustup/toolchains", ".local/bin", ".bun/bin", "Library/pnpm"].map { home + "/" + $0 }
         if let d = ProcessInfo.processInfo.environment["DEVELOPER_DIR"] { roots.append(d) }
+        // The Xcode chosen with `xcode-select` (Xcode-beta, a versioned install): /usr/bin/git and friends load from it.
+        if let d = try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link") { roots.append(d) }
         return roots.filter { FileManager.default.fileExists(atPath: $0) }
     }
 
