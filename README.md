@@ -99,7 +99,7 @@ yeet install status
 
 The built-in `computer_use` tool uses [Open Computer Use](https://github.com/iFurySt/open-computer-use), installed by `yeet install computer-use`. This requires npm and installs the pinned upstream package in `<Yeet state>/computer-use`, independently of Codex. `YEET_CONFIG_DIR` controls the state directory; `YEET_NPM` overrides npm. No source checkout or separate MCP registration is required. Use `yeet install status` to check it and `yeet uninstall computer-use` to remove it. Restart active Yeet sessions after installing or removing the runtime. macOS requires 14+ with Accessibility and Screen Recording permissions; Linux and Windows need a logged-in graphical session.
 
-The Remote server and prebuilt compatibility WebUI are included in release binaries.
+Release binaries do not include Yeet Remote (`yeet remote`) or its WebUI. Build from source to use them.
 
 ## Use
 
@@ -170,7 +170,7 @@ as `Authorization: Bearer ...`; use `add-http --header` for other authentication
 
 ### Experimental Remote WebUI
 
-Release packages include the prebuilt Remote WebUI embedded in the binary, so standard binary installers need no frontend build. Source and Docker builds remain opt-in. To build it into Yeet from a source checkout, first build the compatible Mün workspace and set `MUN_PATH` as described in [`docs/RELEASING.md`](docs/RELEASING.md), then run:
+Release packages leave out Yeet Remote and the WebUI, so `yeet remote` needs a source or Docker build. To build it into Yeet from a source checkout, first build the compatible Mün workspace and set `MUN_PATH` as described in [`docs/RELEASING.md`](docs/RELEASING.md), then run:
 
 ```sh
 ./install.sh --build --experimental-webui

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
+- Release binaries no longer include Yeet Remote (`yeet remote`) or its web UI. Build from source to keep using it; `YEET_WITHOUT_REMOTE=1` builds the same binary the release ships.
+
 - `yeet remote stop` and `status` no longer mistake another program for the server when its pid was reused, for example after a restart (macOS and Linux). `stop` now also waits until the process has ended.
 
 - Commands that run without asking can no longer write to `.yeet`, where they could have loosened their own sandbox policy. Sandboxed `git` on macOS no longer fails with "You have not agreed to the Xcode license agreements".

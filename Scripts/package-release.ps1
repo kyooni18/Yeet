@@ -1,6 +1,7 @@
 # Builds a Windows release archive of the Swift `yeet`: bin\yeet.exe with the Swift runtime DLLs beside it,
 # plus the Remote web UI in share\yeet\webui. The Windows counterpart of Scripts/package-release.sh.
 #   YEET_VERSION  release version (default: the source version)
+#   YEET_WITHOUT_REMOTE=1  build without Yeet Remote and skip the web UI
 #   YEET_SIGN_PFX / YEET_SIGN_PASSWORD  optional Authenticode signing of yeet.exe
 $ErrorActionPreference = "Stop"
 
@@ -19,6 +20,7 @@ $Target = switch ($env:PROCESSOR_ARCHITECTURE) {
     default { throw "Unsupported host architecture $env:PROCESSOR_ARCHITECTURE" }
 }
 $Name = "yeet-$Version-$Target"
+$Remote = -not $env:YEET_WITHOUT_REMOTE -or $env:YEET_WITHOUT_REMOTE -eq "0"
 $Stage = Join-Path $Root ".build\package-stage\$Name"
 
 Push-Location $Root
@@ -41,17 +43,18 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
     }
 
-    Push-Location web
-    try {
-        bun install
-        if ($LASTEXITCODE -ne 0) { throw "Web UI dependency install failed." }
-        bun run build
-        if ($LASTEXITCODE -ne 0) { throw "Web UI build failed." }
-    } finally { Pop-Location }
+    if ($Remote) {
+        Push-Location web
+        try {
+            bun install
+            if ($LASTEXITCODE -ne 0) { throw "Web UI dependency install failed." }
+            bun run build
+            if ($LASTEXITCODE -ne 0) { throw "Web UI build failed." }
+        } finally { Pop-Location }
+    }
 
     if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
     $Bin = New-Item -ItemType Directory -Force (Join-Path $Stage "bin")
-    New-Item -ItemType Directory -Force (Join-Path $Stage "share\yeet") | Out-Null
     New-Item -ItemType Directory -Force $Out | Out-Null
     Copy-Item $Built $Bin
     # Bundle the Swift runtime so the binary runs on machines without the toolchain.
@@ -62,7 +65,10 @@ try {
     }
     if (-not $Runtime) { throw "Swift runtime DLLs not found." }
     Get-ChildItem $Runtime -Filter *.dll | Copy-Item -Destination $Bin
-    Copy-Item -Recurse web\dist (Join-Path $Stage "share\yeet\webui")
+    if ($Remote) {
+        New-Item -ItemType Directory -Force (Join-Path $Stage "share\yeet") | Out-Null
+        Copy-Item -Recurse web\dist (Join-Path $Stage "share\yeet\webui")
+    }
     Copy-Item README.md, CHANGELOG.md, LICENSE.txt, install.ps1 $Stage
 
     $Staged = Join-Path $Bin "yeet.exe"

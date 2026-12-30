@@ -2,10 +2,12 @@
 import Foundation
 import PackageDescription
 
-// GenericAI is a Git submodule. A clone without submodules, and GitHub's source archives, leave its folder empty.
-guard FileManager.default.fileExists(atPath: Context.packageDirectory + "/third_party/GenericAI/Package.swift") else {
-    fatalError("third_party/GenericAI is empty. Run `git submodule update --init` in the Yeet checkout. "
-        + "GitHub's source archives leave submodules out, so build from a Git clone.")
+// GenericAI and Tessera are Git submodules. A clone without submodules, and GitHub's source archives, leave their folders empty.
+for submodule in ["GenericAI", "Tessera"] {
+    guard FileManager.default.fileExists(atPath: Context.packageDirectory + "/third_party/\(submodule)/Package.swift") else {
+        fatalError("third_party/\(submodule) is empty. Run `git submodule update --init` in the Yeet checkout. "
+            + "GitHub's source archives leave submodules out, so build from a Git clone.")
+    }
 }
 
 // PDCursesMod has one terminal backend per platform: the VT backend for macOS and Linux, the console backend for Windows.
@@ -32,8 +34,8 @@ let package = Package(
     dependencies: [
         // The provider layer, a Git submodule pinned to one commit.
         .package(path: "third_party/GenericAI"),
-        // The generic terminal layer and screen kit. A path dependency while Tessera lives beside Yeet.
-        .package(path: "../Tessera"),
+        // The generic terminal layer and screen kit, a Git submodule pinned to one commit.
+        .package(path: "third_party/Tessera"),
         // CryptoKit is Apple-only; swift-crypto supplies the same SHA-256 API on Linux and Windows.
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),

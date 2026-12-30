@@ -61,11 +61,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
-      - uses: oven-sh/setup-bun@v2
-      - uses: ./.github/actions/setup-mun
       - name: Package
         env:
           YEET_VERSION: ${{ github.ref_name }}
+          # Releases ship without Yeet Remote and its web UI.
+          YEET_WITHOUT_REMOTE: "1"
         run: ./Scripts/package-release.sh
       - uses: ./.github/actions/publish-package
         with:
@@ -94,11 +94,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
-      - uses: oven-sh/setup-bun@v2
-      - uses: ./.github/actions/setup-mun
       - name: Package
         env:
           YEET_VERSION: ${{ github.ref_name }}
+          # Releases ship without Yeet Remote and its web UI.
+          YEET_WITHOUT_REMOTE: "1"
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           ./Scripts/package-release.sh
@@ -131,12 +131,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
-      - uses: oven-sh/setup-bun@v2
-      - uses: ./.github/actions/setup-mun
       - name: Package
         shell: pwsh
         env:
           YEET_VERSION: ${{ github.ref_name }}
+          # Releases ship without Yeet Remote and its web UI.
+          YEET_WITHOUT_REMOTE: "1"
         run: ./Scripts/package-release.ps1
       - uses: ./.github/actions/publish-package
         with:

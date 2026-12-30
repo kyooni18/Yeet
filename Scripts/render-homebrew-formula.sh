@@ -55,7 +55,7 @@ LINUX_X64_SHA=$(checksum "$LINUX_X64")
 mkdir -p "$(dirname "$OUTPUT")"
 cat > "$OUTPUT" <<FORMULA
 class Yeet < Formula
-  desc "Native multiplatform agent CLI/TUI with a built-in Remote web UI"
+  desc "Native multiplatform agent CLI/TUI"
   homepage "https://github.com/kyooni18/Yeet"
   version "$VERSION"
   license "Apache-2.0"
