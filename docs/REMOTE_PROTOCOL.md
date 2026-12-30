@@ -30,6 +30,19 @@ Browser authentication remains HTTP-based and precedes the WebSocket upgrade:
 | `POST /api/auth/passkey/register/begin` | Starts one-time enrollment with `{ "token": "..." }`. |
 | `POST /api/auth/passkey/register/finish` | Finishes passkey enrollment. |
 
+### Scoped access keys
+
+`remote/keys.json` holds extra keys (only their SHA-256). Each has permissions (`prompt`, `approve`, `manage`, `admin`; reading is always allowed), optional folders, and an optional expiry. `POST /api/auth/key` accepts them like the owner key. A folder-limited key gets `workspace_forbidden` for a `hello` outside its folders and sees only their sessions. Folder limits bound what the client may open and browse; what a run can touch is still set by the workspace sandbox.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/keys` | Lists keys. |
+| `POST /api/keys` | `{ name, permissions, workspaces, expiresInDays? }`; returns the secret once. |
+| `DELETE /api/keys/<id>` | Revokes a key; its sockets close within seconds. |
+| `POST /api/auth/logout` | Ends this session. |
+
+The `/api/keys` endpoints need a signed-in admin: an admin key, the owner key or a passkey. On a server without authentication they answer `403`; create the first admin key with `/keys` in the TUI or `yeet remote key add`, which act on the local files.
+
 Successful access-key or passkey authentication issues a Remote-wide session cookie. Authentication is deliberately independent of the workspace selected after login, so one access key or synced WebAuthn passkey can be reused by multiple clients and Remote instances that use the same Remote credential store. The cookie is `HttpOnly`, `SameSite=Strict`, has a 12-hour max age, and gains `Secure` whenever the configured public origin is HTTPS. Access keys remain stored as Argon2 password hashes; passkeys remain backed by the WebAuthn credential store and enrollment flow. WebAuthn still scopes credentials to the configured relying-party ID/origin as required by the standard; workspace paths do not participate in passkey identity. Browser auth POSTs validate `Origin` whenever the browser supplies it; non-browser clients without an `Origin` remain supported.
 
 `/api/ws` requires a valid authenticated session when Remote auth is enabled. The server rejects an unauthenticated upgrade with HTTP `401`, and rejects a browser `Origin` that does not match the configured public origin (or, without an explicit public origin, the request `Host`) with HTTP `403`. Browser clients must send an `Origin`; a missing origin is rejected. The preferred WebSocket subprotocol is `yeet.remote.v1`.

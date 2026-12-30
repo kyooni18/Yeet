@@ -126,6 +126,7 @@ public final class RemoteServer: @unchecked Sendable {
                                          "key": methods.key, "passkey": methods.passkey,
                                          "enrollmentValid": request.query["enroll"].map(auth.enrollmentValid) ?? false]
             if let access { status["access"] = Self.describe(access) }
+            status["manageKeys"] = auth.required && access?.can(.admin) == true
             return .json(.ok, status)
         case (.POST, "/api/auth/logout"):
             guard originOK else { return .error(.forbidden, "browser origin is not allowed") }
@@ -204,8 +205,13 @@ public final class RemoteServer: @unchecked Sendable {
     /// `/api/keys`: list (GET), create (POST) and revoke (DELETE `/api/keys/<id>`) scoped access keys.
     private func keys(_ request: Request, body: [String: Any]) -> Response {
         let cookie = request.headers.first(name: "cookie")
+        // Only a signed-in admin (an admin key, the owner key or a passkey). A server without authentication has no one
+        // signed in, so its first admin key comes from the TUI or `yeet remote key add`.
+        guard auth.required else {
+            return .error(.forbidden, "create an admin key first: /keys in the TUI, or yeet remote key add <name> --allow admin")
+        }
         guard let access = auth.access(cookie: cookie) else { return .error(.unauthorized, "authentication required") }
-        guard access.can(.admin) else { return .error(.forbidden, "this access key may not manage access keys") }
+        guard access.can(.admin) else { return .error(.forbidden, "managing access keys needs an admin key") }
         let store = auth.keyStore
         do {
             switch (request.method, request.path) {
@@ -220,14 +226,11 @@ public final class RemoteServer: @unchecked Sendable {
                 let permissions = body["permissions"] as? [String] ?? []
                 let granted = Set(permissions.compactMap(RemotePermission.init(rawValue:)))
                 guard granted.count == Set(permissions).count else { return .error(.badRequest, "unknown permission") }
-                let wasOpen = !auth.required
                 let created = try store.create(name: body["name"] as? String ?? "", permissions: granted,
                                                workspaces: body["workspaces"] as? [String] ?? [],
                                                expiresInDays: (body["expiresInDays"] as? NSNumber)?.intValue)
-                var response = Response.json(.ok, ["key": Self.describe(created.key), "secret": created.secret,
+                return Response.json(.ok, ["key": Self.describe(created.key), "secret": created.secret,
                                                    "ownerSecret": created.ownerSecret as Any? ?? NSNull()])
-                if wasOpen { response.headers.add(name: "Set-Cookie", value: auth.sessionCookie(auth.issueOwnerSession())) }
-                return response
             case (.DELETE, let path) where path.hasPrefix("/api/keys/"):
                 return try store.revoke(String(path.dropFirst("/api/keys/".count)))
                     ? .json(.ok, ["ok": true]) : .error(.notFound, "no such key")

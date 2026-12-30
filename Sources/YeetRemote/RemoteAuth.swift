@@ -225,9 +225,6 @@ public final class RemoteAuth: @unchecked Sendable {
         return token
     }
 
-    /// A full-access session for the client that just turned authentication on, so it is not locked out.
-    func issueOwnerSession() -> String { lock.withLock { issueSessionLocked() } }
-
     // MARK: Access key
 
     /// Counts a guess before its slow check, so parallel guesses share one limit; a correct key clears the count.
