@@ -5,8 +5,9 @@ import { sidebarRef } from "./drawer"
 import { Spinner, IconButton, ActionButton } from "./Common.mun"
 import { interactProps, look, surface, rowHeight } from "./surfaces"
 import { SIDEBAR_WIDTH } from "./panes"
+import { canManageKeys, openAccessKeys } from "./keyStore"
 import {
-  runtimeState, workspaceChanges, activeAgents, connection, page, isWide, connected, openPage, openSheet, newSession, openSession, toggleSidebar, age, sessionQuery, clearSessionSearch, filteredSessions, visibleSessions, sessionsExpanded, SESSION_PREVIEW_COUNT, manageSession, spansWorkspaces,
+  runtimeState, workspaceChanges, activeAgents, connection, page, isWide, connected, openPage, openSheet, newSession, openSession, toggleSidebar, age, sessionQuery, clearSessionSearch, filteredSessions, visibleSessions, sessionsExpanded, SESSION_PREVIEW_COUNT, manageSession, spansWorkspaces, remote,
 } from "./state"
 
 /** One source-list row: icon, title, optional count. Selection is a fill plus weight. */
@@ -198,6 +199,10 @@ struct Footer: View {
     HStack(spacing: 8) {
       NavRow(title: "Settings", icon: "settings", badge: "", selected: false, enabled: true, opensSheet: true, action: () => { openSheet("settings") })
         .style({ width: "auto" })
+      if canManageKeys.value {
+        NavRow(title: "Access keys", icon: "key", badge: "", selected: false, enabled: true, opensSheet: true, action: () => { openAccessKeys(remote.value.state.workspace_root); openSheet("keys") })
+          .style({ width: "auto" })
+      }
       Spacer()
       if !connected() {
         Text(connectionState()).fontSize(12).foregroundStyle(color.muted)

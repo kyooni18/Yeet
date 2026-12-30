@@ -1,0 +1,172 @@
+import { Icon } from "@munar/core"
+import { ActionButton, PrimaryButton, Segmented } from "./Common.mun"
+import { workIcon } from "./workIcons"
+import { color, mono } from "./theme"
+import { remote, showToast } from "./state"
+import { canManageKeys, accessKeys, currentKey, keyError, keyBusy, createdKey, confirmRevoke, creating, draftName, draftPermissions, draftEverywhere, draftFolders, draftPath, draftExpiry, permissionChoices, expiryChoices, togglePermission, chooseScope, toggleFolder, createKey, revokeKey, signOut, keySummary } from "./keyStore"
+
+function folderChoices(): string[] {
+  const known = remote.value.state.known_workspaces.map(item => item.path)
+  return [...new Set([remote.value.state.workspace_root, ...known, ...draftFolders.value].filter(Boolean))]
+}
+
+function copy(text: string) {
+  navigator.clipboard?.writeText(text).then(() => { showToast("Copied") }, () => { showToast("Select the key and copy it") })
+}
+
+struct CheckRow: View {
+  let title: String
+  let detail: String
+  let checked: Bool
+  let action: () => void
+  var body: some View {
+    Button(action: action, label: {
+      HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 1) {
+          Text(title).fontSize(13).lineLimit(1)
+          if detail {
+            Text(detail).fontSize(12).foregroundStyle(color.muted)
+          }
+        }
+        .style({ flex: "1", minWidth: "0", overflowWrap: "anywhere" })
+        Group() {
+          if checked {
+            Icon(workIcon("check"), { width: 14, height: 14 }).foregroundStyle(color.accent)
+          }
+        }.frame(width: 14)
+      }
+      .style({ width: "100%" })
+    })
+    .withProps({ className: "key-check", role: "checkbox", "aria-checked": checked, "aria-label": title })
+  }
+}
+
+struct SecretBlock: View {
+  let label: String
+  let secret: String
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 6) {
+      Text(label).fontSize(12).foregroundStyle(color.muted)
+      Text(secret).fontSize(12).style({ fontFamily: mono, overflowWrap: "anywhere", userSelect: "all" }).withProps({ className: "key-secret" })
+      HStack(spacing: 0) {
+        ActionButton(title: "Copy", kind: "secondary", small: true, enabled: true, action: () => { copy(secret) }, icon: "copy")
+        Spacer()
+      }
+    }
+  }
+}
+
+struct CreatedKey: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 14) {
+      Text("Copy it now. It is shown only once.").fontSize(13)
+      SecretBlock(label: createdKey.value.name, secret: createdKey.value.secret)
+      if createdKey.value.ownerSecret {
+        SecretBlock(label: "Owner key (full access)", secret: createdKey.value.ownerSecret)
+      }
+      PrimaryButton(title: "I saved it", enabled: true, action: () => { createdKey.value = null })
+    }
+  }
+}
+
+struct KeyRow: View {
+  let item: Any
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 6) {
+      HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(item.name + (item.id === currentKey.value ? " · this browser" : "")).fontSize(13)
+          Text(item.hint + "… · " + keySummary(item)).fontSize(12).foregroundStyle(item.expired ? color.del : color.muted)
+        }
+        .style({ flex: "1", minWidth: "0", overflowWrap: "anywhere" })
+        if confirmRevoke.value !== item.id {
+          ActionButton(title: "Revoke", kind: "quiet", small: true, enabled: !keyBusy.value, action: () => { confirmRevoke.value = item.id }, aria: "Revoke " + item.name)
+        }
+      }
+      .style({ width: "100%" })
+      if confirmRevoke.value === item.id {
+        HStack(spacing: 8) {
+          Text(item.id === currentKey.value ? "This signs you out." : "Its devices are signed out.").fontSize(12).style({ flex: "1" })
+          ActionButton(title: "Keep", kind: "quiet", small: true, enabled: true, action: () => { confirmRevoke.value = "" })
+          ActionButton(title: "Revoke key", kind: "danger", small: true, enabled: !keyBusy.value, action: () => { revokeKey(item.id) })
+        }
+        .style({ width: "100%" })
+      }
+    }
+    .withProps({ className: "key-row" })
+  }
+}
+
+struct KeyForm: View {
+  var body: some View {
+    VStack(alignment: .stretch, spacing: 14) {
+      TextField(Binding(draftName), "Name, for example Phone")
+        .accessibilityLabel("Key name")
+        .withProps({ className: "auth-input", maxlength: 64 })
+      VStack(alignment: .stretch, spacing: 2) {
+        Text("Permissions").withProps({ className: "sheet-section-label" })
+        Text("Reading sessions, files and changes is always included.").fontSize(12).foregroundStyle(color.muted)
+        ForEach(permissionChoices, { id: choice => choice.id }) { choice in
+          CheckRow(title: choice.title, detail: choice.detail, checked: draftPermissions.value.includes(choice.id), action: () => { togglePermission(choice.id) })
+        }
+      }
+      VStack(alignment: .stretch, spacing: 6) {
+        Text("Workspaces").withProps({ className: "sheet-section-label" })
+        Segmented(label: "Workspaces", options: [{ value: "folders", label: "Chosen folders" }, { value: "all", label: "Every workspace" }], value: draftEverywhere.value ? "all" : "folders", onChange: value => { chooseScope(value === "all") }, enabled: true)
+        if !draftEverywhere.value {
+          ForEach(folderChoices(), { id: path => path }) { path in
+            CheckRow(title: path.split("/").filter(Boolean).pop() || path, detail: path, checked: draftFolders.value.includes(path), action: () => { toggleFolder(path) })
+          }
+          TextField(Binding(draftPath), "Another folder path")
+            .accessibilityLabel("Another folder path")
+            .withProps({ className: "auth-input" })
+          Text("Limits what the key can open. What a run can touch is set by the sandbox.").fontSize(12).foregroundStyle(color.muted)
+        }
+      }
+      VStack(alignment: .stretch, spacing: 6) {
+        Text("Expires").withProps({ className: "sheet-section-label" })
+        Segmented(label: "Expires", options: expiryChoices, value: draftExpiry.value, onChange: value => { draftExpiry.value = value }, enabled: true)
+      }
+      HStack(spacing: 8) {
+        Spacer()
+        ActionButton(title: "Cancel", kind: "quiet", small: false, enabled: true, action: () => { creating.value = false; keyError.value = "" })
+        PrimaryButton(title: "Create key", enabled: !keyBusy.value && !!draftName.value.trim(), action: () => { createKey() })
+      }
+    }
+  }
+}
+
+export struct AccessKeysSheet: View {
+  var body: some View {
+    ScrollView() {
+      VStack(alignment: .stretch, spacing: 14) {
+        if keyError.value {
+          Text(keyError.value).withProps({ role: "alert" }).fontSize(13).foregroundStyle(color.del)
+        }
+        if !canManageKeys.value {
+          Text("Sign in with an admin key to manage access keys.").fontSize(13).foregroundStyle(color.muted)
+        } else if createdKey.value {
+          CreatedKey()
+        } else if creating.value {
+          KeyForm()
+        } else {
+          PrimaryButton(title: "New access key", enabled: true, action: () => { creating.value = true; keyError.value = "" })
+          VStack(alignment: .stretch, spacing: 12) {
+            ForEach(accessKeys.value, { id: item => item.id }) { item in
+              KeyRow(item: item)
+            }
+          }
+          if accessKeys.value.length === 0 && !keyBusy.value {
+            Text("No scoped keys yet.").fontSize(13).foregroundStyle(color.muted)
+          }
+          HStack(spacing: 0) {
+            ActionButton(title: "Sign out", kind: "quiet", small: true, enabled: true, action: () => { signOut() })
+            Spacer()
+          }
+        }
+      }.style({ width: "100%", minWidth: "0" })
+    }
+    .withProps({ className: "sheet-scroll" })
+    .style({ minHeight: "0", flex: "1 1 auto" })
+  }
+}

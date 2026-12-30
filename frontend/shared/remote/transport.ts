@@ -280,7 +280,8 @@ export class RemoteTransport {
       if (message.type === 'error') {
         this.events.onError(`${message.code}: ${message.message}`)
         if (message.fatal) {
-          if (message.code === 'workspace_mismatch') {
+          // A key limited to other folders starts over in one it may open.
+          if (message.code === 'workspace_mismatch' || (message.code === 'workspace_forbidden' && this.resume.workspace)) {
             this.resume = {}
             this.lastReceivedSequence = null
             writeResumeState(this.adapter, this.resume)

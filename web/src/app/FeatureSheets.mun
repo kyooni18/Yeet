@@ -5,7 +5,7 @@ import { PrimaryButton, Chip, ActionButton, FieldLabel, StopSlider } from "./Com
 import { SandboxSheet } from "./Sandbox.mun"
 
 export function sheetTitle() {
-  return ({ model: "Model & reasoning", settings: "Settings", reasoning: "Response controls", permissions: "Sandbox & permissions", auth: "Authentication", providers: "Custom providers", capabilities: "Capabilities", "agent-settings": "Agent Group settings", session: "Manage session", workspace: "Open workspace" })[sheet.value] || "Settings"
+  return ({ model: "Model & reasoning", settings: "Settings", reasoning: "Response controls", permissions: "Sandbox & permissions", auth: "Authentication", providers: "Custom providers", capabilities: "Capabilities", "agent-settings": "Agent Group settings", session: "Manage session", workspace: "Open workspace", keys: "Access keys" })[sheet.value] || "Settings"
 }
 
 /** Native labelled controls; values always come back from the Rust projection. */

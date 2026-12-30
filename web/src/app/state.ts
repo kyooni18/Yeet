@@ -145,7 +145,7 @@ function resetTranscriptWindow() {
 }
 
 export type Page = 'chat' | 'files' | 'diff' | 'agents' | 'tasks' | 'debate' | 'extensions'
-export type Sheet = 'none' | 'settings' | 'model' | 'reasoning' | 'permissions' | 'auth' | 'providers' | 'capabilities' | 'agent-settings' | 'session' | 'workspace'
+export type Sheet = 'none' | 'settings' | 'model' | 'reasoning' | 'permissions' | 'auth' | 'providers' | 'capabilities' | 'agent-settings' | 'session' | 'workspace' | 'keys'
 
 const wide = () => window.matchMedia('(min-width: 900px)').matches
 const desktop = () => window.matchMedia('(min-width: 1280px)').matches

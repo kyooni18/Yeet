@@ -8,6 +8,7 @@ import { material, interactive, sheetEntrance, disclosureTransition } from "./mo
 import { surface, look, interactProps } from "./surfaces"
 import { FeatureSheet, sheetTitle } from "./FeatureSheets.mun"
 import { modalRef } from "./modal"
+import { AccessKeysSheet } from "./AccessKeys.mun"
 
 const modelQuery = State("")
 
@@ -238,6 +239,8 @@ export struct SheetLayer: View {
           ModelSheet()
         } else if sheet.value === "settings" {
           SettingsSheet()
+        } else if sheet.value === "keys" {
+          AccessKeysSheet()
         } else {
           FeatureSheet().id(sheet.value)
         }
