@@ -1,4 +1,6 @@
 import Foundation
+import NIOHTTP1
+import YeetGateway
 import XCTest
 import YeetCore
 @testable import YeetRemote
@@ -37,6 +39,27 @@ final class AccessKeyTests: XCTestCase {
         XCTAssertNil(auth.access(cookie: cookie))
         XCTAssertNil(auth.verifyAccessKey(created.secret))
         XCTAssertTrue(auth.required, "revoking the last key must not open a running server")
+    }
+
+    func testOnlyASignedInAdminManagesKeys() async throws {
+        let config = try temporary()
+        defer { try? FileManager.default.removeItem(at: config) }
+        let auth = try RemoteAuth(configDirectory: config, publicOrigin: nil)
+        let server = RemoteServer(gateway: Gateway(configDirectory: config), auth: auth, webDirectory: nil)
+        func status(_ token: String?) async -> UInt {
+            var headers = HTTPHeaders()
+            if let token { headers.add(name: "Cookie", value: "\(RemoteAuth.cookieName)=\(token)") }
+            return await server.handle(.init(method: .GET, path: "/api/keys", query: [:], headers: headers, body: [])).status.code
+        }
+        let open = await status(nil)
+        XCTAssertEqual(open, 403, "a server without authentication has no admin to act for")
+
+        let admin = try auth.keyStore.create(name: "admin", permissions: [.admin], workspaces: [])
+        let reader = try auth.keyStore.create(name: "reader", permissions: [.prompt, .approve, .manage], workspaces: [])
+        let adminToken = try XCTUnwrap(auth.verifyAccessKey(admin.secret))
+        let readerToken = try XCTUnwrap(auth.verifyAccessKey(reader.secret))
+        let anonymous = await status(nil), other = await status(readerToken), allowed = await status(adminToken)
+        XCTAssertEqual([anonymous, other, allowed], [401, 403, 200])
     }
 
     func testKeyRulesAndDamagedStore() throws {
