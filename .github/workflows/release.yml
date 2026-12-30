@@ -25,7 +25,8 @@ jobs:
         with:
           xcode-version: latest-stable
       - run: node Scripts/verify-release-version.mjs "$GITHUB_REF_NAME"
-      - run: swift test
+      # One test at a time: hosted runners are small, and tests that spawn processes time out when they all run at once.
+      - run: swift test --no-parallel
 
   prepare-release:
     needs: check
