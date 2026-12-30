@@ -114,7 +114,8 @@ extension ShellJobs {
             readers.enter()
             Thread.detachNewThread {
                 let handle = pipe.fileHandleForReading
-                while let chunk = try? handle.read(upToCount: 8192), !chunk.isEmpty { job.append(name, chunk) }
+                // `read(upToCount:)` waits here for the whole count or the end, which hides a running command's output.
+                while case let chunk = handle.availableData, !chunk.isEmpty { job.append(name, chunk) }
                 readers.leave()
             }
         }
