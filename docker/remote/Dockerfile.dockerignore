@@ -1,0 +1,10 @@
+.git
+.build
+**/.build
+**/.DS_Store
+**/node_modules
+web/dist
+web/test-results*
+web/playwright-report
+.tmp*
+.yeet

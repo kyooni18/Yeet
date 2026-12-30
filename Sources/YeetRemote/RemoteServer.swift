@@ -29,7 +29,8 @@ public final class RemoteServer: @unchecked Sendable {
     public static func installedWebUI() -> URL? {
         let candidates = [
             ProcessInfo.processInfo.environment["YEET_WEBUI_DIR"].map { URL(fileURLWithPath: $0) },
-            URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
+            // Not `arguments[0]`: started from PATH it is a bare name, which would resolve against the current folder.
+            (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath().deletingLastPathComponent()
                 .deletingLastPathComponent().appendingPathComponent("share/yeet/webui"),
         ]
         return candidates.compactMap { $0 }.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("index.html").path) }

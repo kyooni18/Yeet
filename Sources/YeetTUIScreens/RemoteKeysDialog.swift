@@ -153,10 +153,16 @@ public struct RemoteKeysDialog: Equatable, Sendable {
         return .keep
     }
 
+    /// `path` with the home folder shown as `~`. Foundation on Linux has no `abbreviatingWithTildeInPath`.
+    static func tilde(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return path == home || path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
     static func summary(_ key: RemoteAccessKey) -> String {
         let allowed = RemotePermission.allCases.filter(key.granted.contains).map(\.rawValue)
         var text = allowed.isEmpty ? "read only" : allowed.joined(separator: ", ")
-        text += " · " + (key.workspaces.isEmpty ? "every workspace" : key.workspaces.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: ", "))
+        text += " · " + (key.workspaces.isEmpty ? "every workspace" : key.workspaces.map { tilde($0) }.joined(separator: ", "))
         if let expiresAt = key.expiresAt {
             let days = (Int(expiresAt) - Int(RemoteAccessKeyStore.now) + 86_399) / 86_400
             text += key.isExpired() ? " · expired" : " · \(days)d left"
@@ -210,7 +216,7 @@ public struct RemoteKeysDialog: Equatable, Sendable {
             }
             field(count + 1, "Workspace  ‹ \(scope) ›")
             let folder = draft.scope == .folder ? draft.folder + (row == count + 2 ? "▏" : "")
-                : draft.scope == .current ? (workspace as NSString).abbreviatingWithTildeInPath : "—"
+                : draft.scope == .current ? Self.tilde(workspace) : "—"
             field(count + 2, "Folder     " + folder)
             field(count + 3, "Expires    ‹ \(Self.expiries[draft.expiry].label) ›")
             field(count + 4, "[ Create key ]")
