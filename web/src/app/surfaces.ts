@@ -1,4 +1,4 @@
-import { State, type StateRef, type View } from '@mun/core'
+import { State, type StateRef, type View } from '@munar/core'
 import { color } from './theme'
 import { isTouch } from './state'
 import { interactive } from './motion'

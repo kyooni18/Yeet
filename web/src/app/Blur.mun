@@ -1,4 +1,4 @@
-import { BlurProfile, ProgressiveBlur } from "@mun-ui/progressive-blur"
+import { BlurProfile, ProgressiveBlur } from "@munar/ui/progressive-blur"
 import { materialMs } from "./motion"
 
 // The interface's blur material. These are the only recipes in use: a blur says

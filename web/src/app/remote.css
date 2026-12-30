@@ -184,6 +184,9 @@ textarea.form-field { resize: vertical; min-height: 96px; }
    (the sidebar on wide layouts, the workspace panel on desktop) keeps its space free in
    the main area; a drawer overlays the main area behind a scrim. Height comes from the
    slot (docked) or from top/bottom (drawer), never inline, so an exit can pin it. */
+/* Mün stretches these stacks with an inline height of 100%, which ignores their margins and
+   runs them off the window: the flex slot's own stretch sizes them instead. */
+#sidebar, #workspace-panel { height: auto !important; }
 #sidebar, #workspace-panel { border-radius: var(--r-surface); box-shadow: var(--shadow-pane); top: 0; bottom: 0; overflow: hidden; }
 #sidebar { background: var(--sidebar); margin: max(8px, env(safe-area-inset-top)) 0 max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); padding: 0 8px 8px; }
 #sidebar > :not(.sidebar-scroll) { flex-shrink: 0; }

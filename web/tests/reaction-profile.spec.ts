@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { installMockRemote } from './mockRemote'
 import { realpathSync } from 'node:fs'
 
-const devtoolsUrl = '/@fs' + realpathSync(new URL('../node_modules/@mun/web/dist/devtools.js', import.meta.url))
+const devtoolsUrl = '/@fs' + realpathSync(new URL('../node_modules/@munar/web/dist/devtools.js', import.meta.url))
 
 test('typing and unrelated status updates stay independent of a long transcript', async ({ page }, info) => {
   await installMockRemote(page)

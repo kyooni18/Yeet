@@ -1,4 +1,4 @@
-import { State, withAnimation } from '@mun/core'
+import { State, withAnimation } from '@munar/core'
 import { snappy } from './motion'
 import { releaseModal, setSheetOrigin } from './modal'
 import { releaseDrawer, type DrawerId } from './drawer'

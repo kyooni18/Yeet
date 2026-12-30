@@ -1,4 +1,4 @@
-import { State, subscribeState } from '@mun/core'
+import { State, subscribeState } from '@munar/core'
 import type { ComposerContext, ComposerSuggestion, EditorSnapshot } from '@/remote/protocol'
 import { deleteAttachment, remoteFeatureSet, uploadAttachment } from '@/remote/attachments'
 import { remoteStore } from '@/store/remoteStore'

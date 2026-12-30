@@ -1,4 +1,4 @@
-import { Icon, Transition } from "@mun/core"
+import { Icon, Transition } from "@munar/core"
 import { remoteStore } from "@/store/remoteStore"
 import { workIcon } from "./workIcons"
 import { color } from "./theme"

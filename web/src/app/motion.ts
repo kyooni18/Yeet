@@ -1,13 +1,13 @@
-import { Animation, Transition, animationCSSStyle } from '@mun/core'
-import { animateNative } from '@mun/animation/dom'
+import { Animation, Transition, animationCSSStyle } from '@munar/core'
+import { animateNative } from '@munar/animation/dom'
 
 /**
  * Yeet's motion vocabulary. Every value is a Mün `Animation`, so `.animation()`,
  * `.transition()` and `withAnimation` play it on the Mün animation runtime
- * (`@mun-ui/animation`): interruptible springs that retarget from their current
+ * (`@munar/animation`): interruptible springs that retarget from their current
  * position and velocity instead of restarting.
  *
- * The parameters are the runtime's own profiles (`@mun-ui/animation` specs.js)
+ * The parameters are the runtime's own profiles (`@munar/animation` specs.js)
  * at the response a UI-sized move resolves to, so app motion and runtime-driven
  * motion feel like one system.
  */

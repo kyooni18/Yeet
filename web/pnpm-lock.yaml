@@ -8,9 +8,18 @@ importers:
 
   .:
     dependencies:
-      '@mun-ui/ui':
-        specifier: ^0.2.1
-        version: 0.2.1
+      '@munar/animation':
+        specifier: ^0.3.1
+        version: 0.3.1
+      '@munar/core':
+        specifier: ^0.3.1
+        version: 0.3.1
+      '@munar/ui':
+        specifier: ^0.3.1
+        version: 0.3.1(vite@8.3.8(@types/node@26.6.6))
+      '@munar/web':
+        specifier: ^0.3.1
+        version: 0.3.1
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -18,12 +27,15 @@ importers:
         specifier: ^6.0.0
         version: 6.0.0
       dompurify:
-        specifier: ^3.2.6
+        specifier: ^3.5.0
         version: 3.5.0
       markdown-it:
         specifier: ^14.1.0
         version: 14.3.3
     devDependencies:
+      '@munar/vite':
+        specifier: ^0.3.1
+        version: 0.3.1
       '@playwright/test':
         specifier: ^1.62.1
         version: 1.65.1
@@ -37,7 +49,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
       vite:
-        specifier: ^8.2.1
+        specifier: ^8.3.8
         version: 8.3.8(@types/node@26.6.6)
 
 packages:
@@ -51,32 +63,44 @@ packages:
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
 
-  '@mun-ui/animation@0.2.1':
-    resolution: {integrity: sha512-Sp+yZasTtPFsv7CXlXofPh0rfb0TiiyYem1QLAXbOQYkT63/+0VhD1lVStaoD7oc3TGRoSHhe04O+Fke//6FZg==}
+  '@munar/animation@0.3.1':
+    resolution: {integrity: sha512-RkLyKEme/oM0OpOZrzZlvU0jOIUcgGEVcd1R+NU/XSYPNDBs/+GcwXgkSTzgEa6rV5mdH83eeDGWDIBe3IWqwA==}
     engines: {node: '>=20.19.0'}
 
-  '@mun-ui/astro@0.2.1':
-    resolution: {integrity: sha512-lPkZGV8ABBki6UnVzSq7fRnEA/tpEWBBPubSjFZYkfq5z2foamxBa959jgOzlNkXRkJbwBU2GueTBi9jlLk0xA==}
+  '@munar/astro@0.3.1':
+    resolution: {integrity: sha512-0lF188KbZsIyTOx1BztDek8ZJB4Ed4k3AOPzYvOHKEOGG4K97//hTHfOHdBrzVbNtjAqJ3Jz6MML9hRdGPD17w==}
     peerDependencies:
-      astro: '>=7.0.0 <8'
+      astro: '>=7.4.7 <8'
     peerDependenciesMeta:
       astro:
         optional: true
 
-  '@mun-ui/compiler@0.2.1':
-    resolution: {integrity: sha512-9clL1Be8v/kXohkXxQHU7DX962bFFbIVQZhsBYxuHMJMl/QAIDkwevSTFei7vLa9gPXW/DmtAdLmO/xWpl9cMg==}
+  '@munar/compiler@0.3.1':
+    resolution: {integrity: sha512-HgAH1ld5xLw6lXoQ1rm5ymoIobY7ynLCMhmFeUcy4/N7BGQ9oIKgM8lOkbEpIdvjsUtj22+TGw16Wdze31e6IA==}
+    hasBin: true
 
-  '@mun-ui/core@0.2.1':
-    resolution: {integrity: sha512-0f07StxgNG/cet+//gO030o41QnsfpkvMb3/h0Eoe29tgIgzzKHQOZxi6DjiJnwBPrJI1Jxm7xwvxECZIpNhQA==}
+  '@munar/core@0.3.1':
+    resolution: {integrity: sha512-e8uC9AsxpumvfF0HT6/y+Ce0SHmkBEyIGs4pUdt6HG54A0PY0JiFtB/ex+JNJqPvinsgLUMZWePdc75wjWRDjQ==}
 
-  '@mun-ui/execution@0.2.1':
-    resolution: {integrity: sha512-9x/fEL8hHAvsyunEcsEeaGE8mBs8168zMw5vEhUx4DD/M2vnXOPTmLnriJFqkACPPLQIl+K64PbOzIaEGSlDyQ==}
+  '@munar/execution@0.3.1':
+    resolution: {integrity: sha512-j39N+Sc/Hcg+WVJ6FSFn72+GFICFceqsxY/5Z9PV9627DtvRV16cfvCJB4vfstVs7oG3XIVj+1+39KxqZvdfZQ==}
 
-  '@mun-ui/progressive-blur@0.2.1':
-    resolution: {integrity: sha512-x91KR0ZelbPUKlcxUzCdgC6oJAz9/3nM0cX3TGdD2ghfkGLm55vvP0r2H7ypopOq3LhEfUsCdyboa88SzyHNtA==}
+  '@munar/filters@0.3.1':
+    resolution: {integrity: sha512-/A6wu5cu3FacNsChogb5y4yHy+VfsMd3RMzmxxFQaMJXwzjDxdCNlNvbhUbRgeG9wAy0l+XtJeqVR7bY6EOv5A==}
 
-  '@mun-ui/react@0.2.1':
-    resolution: {integrity: sha512-FlN3iWL/6E3ZjRs99Lu9ArN4tf+GfO/CqbgXnOlDSjT4qqoYBqnv7S3hKbwa6LZ6Iv5VYTNrTYIjRPDPw9lqwg==}
+  '@munar/notifications@0.3.1':
+    resolution: {integrity: sha512-QSOJXiPhzyU1Ni+DgrcFJndOp5H2kaieKwUaDful4uz/a14gZ41M2t7rjoJDo93GFqVqVv+Wm/3N5fRdU3QKkg==}
+    peerDependencies:
+      vite: '>=6'
+    peerDependenciesMeta:
+      vite:
+        optional: true
+
+  '@munar/progressive-blur@0.3.1':
+    resolution: {integrity: sha512-87g6JlaUsQBnpjThLyMcew6QninZQ7+1Nuyb5a3Kihoz7ut1b7MgQB0ygxX9MUTRq9Y45jeBuALA1mgIO5ZimQ==}
+
+  '@munar/react@0.3.1':
+    resolution: {integrity: sha512-gSamGStua5jZDsK/L52/IIa39busUvy5VaSGESitYxsXLJXayoFWxjpokVIAChCqmshtQ/068Cn3Ds2PD1WVLg==}
     peerDependencies:
       react: '>=18 <20'
       react-dom: '>=18 <20'
@@ -86,24 +110,24 @@ packages:
       react-dom:
         optional: true
 
-  '@mun-ui/ui@0.2.1':
-    resolution: {integrity: sha512-Ea0BL/YuSwCuo2n90N4H8xJBdGk9qJA/TDyWzEj0v1ESztGc365y1Ub8dl2alzJbdNyootw05yh7qVjVpFHHlQ==}
+  '@munar/ui@0.3.1':
+    resolution: {integrity: sha512-V00PCqi49cmSTltvCdLB7k8leYUaZ1ifsVHMm9qFv26cQZGlt4cSPsGpcamA5tGxcUbAxcA0uRupr9Zozhx/Vg==}
     engines: {node: '>=20.19.0'}
     hasBin: true
 
-  '@mun-ui/vite@0.2.1':
-    resolution: {integrity: sha512-beH7ONw+sJXW3pDlM0hCV99X9dEd2/o7clYsWh4B/NjQ6uoLHxkMD8CDPUUDico12TNCBaqjt3sVAN3j4grJJQ==}
+  '@munar/vite@0.3.1':
+    resolution: {integrity: sha512-wd1epwpD/1C1SKw5fcF6TJfLaTHQI1BXHIjZTh6sITEKxpOsMToGz5qkz0YFcihrOo51Po2rwV9hr0kgvrqxTw==}
 
-  '@mun-ui/vue@0.2.1':
-    resolution: {integrity: sha512-cUx3G7Ufm1cSEmirY1OuGjV2bILwo+/ml42zOSAAhNNWX1PTLnlFoz0wFbQIVwYV1EOiZKUG/iRa7S64SADWIg==}
+  '@munar/vue@0.3.1':
+    resolution: {integrity: sha512-f4kiHNoualg7gZSpjybkZD5JSxntdMNSn76Y513asz3kKT8rEeEcgCT62O3iM6HmPW4MUYSUOIuMJIQN9kxwnw==}
     peerDependencies:
       vue: '>=3.4 <4'
     peerDependenciesMeta:
       vue:
         optional: true
 
-  '@mun-ui/web@0.2.1':
-    resolution: {integrity: sha512-zufJZ9obQB2ZDJIgG3xBOC9fTUYmexxirm0MHVN1e66xHKYN4deSSYZFz7V++d1uIRQRNgsNTC1Ih8aDFndDGg==}
+  '@munar/web@0.3.1':
+    resolution: {integrity: sha512-OE+3Rh8D5L9sPLy1GqHBOf/1WUGlMOYvxQEjdVXsTxdbFFBwb+6B2OKdXRyO6+NkDhdTrnv4kMIXUqFAztbkTg==}
 
   '@napi-rs/wasm-runtime@1.2.6':
     resolution: {integrity: sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw==}
@@ -478,71 +502,82 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
-  '@mun-ui/animation@0.2.1':
+  '@munar/animation@0.3.1':
     dependencies:
-      '@mun-ui/execution': 0.2.1
+      '@munar/execution': 0.3.1
 
-  '@mun-ui/astro@0.2.1':
+  '@munar/astro@0.3.1':
     dependencies:
-      '@mun-ui/compiler': 0.2.1
-      '@mun-ui/core': 0.2.1
-      '@mun-ui/vite': 0.2.1
-      '@mun-ui/web': 0.2.1
+      '@munar/compiler': 0.3.1
+      '@munar/core': 0.3.1
+      '@munar/vite': 0.3.1
+      '@munar/web': 0.3.1
       typescript: 5.9.3
 
-  '@mun-ui/compiler@0.2.1':
+  '@munar/compiler@0.3.1':
     dependencies:
-      '@mun-ui/animation': 0.2.1
-      '@mun-ui/core': 0.2.1
-      '@mun-ui/execution': 0.2.1
+      '@munar/animation': 0.3.1
+      '@munar/core': 0.3.1
+      '@munar/execution': 0.3.1
       typescript: 5.9.3
 
-  '@mun-ui/core@0.2.1':
+  '@munar/core@0.3.1':
     dependencies:
-      '@mun-ui/execution': 0.2.1
+      '@munar/execution': 0.3.1
 
-  '@mun-ui/execution@0.2.1': {}
+  '@munar/execution@0.3.1': {}
 
-  '@mun-ui/progressive-blur@0.2.1':
+  '@munar/filters@0.3.1':
     dependencies:
-      '@mun-ui/animation': 0.2.1
-      '@mun-ui/core': 0.2.1
+      '@munar/core': 0.3.1
 
-  '@mun-ui/react@0.2.1':
+  '@munar/notifications@0.3.1(vite@8.3.8(@types/node@26.6.6))':
+    optionalDependencies:
+      vite: 8.3.8(@types/node@26.6.6)
+
+  '@munar/progressive-blur@0.3.1':
     dependencies:
-      '@mun-ui/core': 0.2.1
+      '@munar/animation': 0.3.1
+      '@munar/core': 0.3.1
+
+  '@munar/react@0.3.1':
+    dependencies:
+      '@munar/core': 0.3.1
       typescript: 5.9.3
 
-  '@mun-ui/ui@0.2.1':
+  '@munar/ui@0.3.1(vite@8.3.8(@types/node@26.6.6))':
     dependencies:
-      '@mun-ui/animation': 0.2.1
-      '@mun-ui/astro': 0.2.1
-      '@mun-ui/compiler': 0.2.1
-      '@mun-ui/core': 0.2.1
-      '@mun-ui/execution': 0.2.1
-      '@mun-ui/progressive-blur': 0.2.1
-      '@mun-ui/react': 0.2.1
-      '@mun-ui/vite': 0.2.1
-      '@mun-ui/vue': 0.2.1
-      '@mun-ui/web': 0.2.1
+      '@munar/animation': 0.3.1
+      '@munar/astro': 0.3.1
+      '@munar/compiler': 0.3.1
+      '@munar/core': 0.3.1
+      '@munar/execution': 0.3.1
+      '@munar/filters': 0.3.1
+      '@munar/notifications': 0.3.1(vite@8.3.8(@types/node@26.6.6))
+      '@munar/progressive-blur': 0.3.1
+      '@munar/react': 0.3.1
+      '@munar/vite': 0.3.1
+      '@munar/vue': 0.3.1
+      '@munar/web': 0.3.1
     transitivePeerDependencies:
       - astro
       - react
       - react-dom
+      - vite
       - vue
 
-  '@mun-ui/vite@0.2.1':
+  '@munar/vite@0.3.1':
     dependencies:
-      '@mun-ui/compiler': 0.2.1
+      '@munar/compiler': 0.3.1
 
-  '@mun-ui/vue@0.2.1':
+  '@munar/vue@0.3.1':
     dependencies:
-      '@mun-ui/core': 0.2.1
+      '@munar/core': 0.3.1
 
-  '@mun-ui/web@0.2.1':
+  '@munar/web@0.3.1':
     dependencies:
-      '@mun-ui/animation': 0.2.1
-      '@mun-ui/core': 0.2.1
+      '@munar/animation': 0.3.1
+      '@munar/core': 0.3.1
 
   '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)':
     dependencies:

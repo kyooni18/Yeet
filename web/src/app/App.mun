@@ -1,4 +1,4 @@
-import { Transition } from "@mun/core"
+import { Transition } from "@munar/core"
 import { snappy, material, floatingTransition, disclosureTransition } from "./motion"
 import { SIDEBAR_WIDTH, INSPECTOR_WIDTH, slideDistance } from "./panes"
 import { color } from "./theme"

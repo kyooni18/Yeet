@@ -1,4 +1,4 @@
-import { mount } from '@mun/web'
+import { mount } from '@munar/web'
 import { remoteStore } from '@/store/remoteStore'
 import { remote, startRemote } from '@/app/state'
 import { beginEdit } from '@/app/composer'

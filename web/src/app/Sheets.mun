@@ -1,4 +1,4 @@
-import { Icon, Transition } from "@mun/core"
+import { Icon, Transition } from "@munar/core"
 import { ActionButton, Segmented, StopSlider } from "./Common.mun"
 import { workIcon } from "./workIcons"
 import { remoteStore } from "@/store/remoteStore"

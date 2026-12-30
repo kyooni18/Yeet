@@ -1,4 +1,4 @@
-import { Icon, Transition } from "@mun/core"
+import { Icon, Transition } from "@munar/core"
 import { snappy, interactive } from "./motion"
 import { workIcon } from "./workIcons"
 import { color } from "./theme"

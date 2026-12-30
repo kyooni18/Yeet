@@ -1,4 +1,4 @@
-import { Icon, Transition } from "@mun/core"
+import { Icon, Transition } from "@munar/core"
 import { workIcon } from "./workIcons"
 import { color, mono } from "./theme"
 import { isRoomy, isTouch } from "./state"

@@ -1,4 +1,4 @@
-import { Icon } from "@mun/core"
+import { Icon } from "@munar/core"
 import { color } from "./theme"
 import { workIcon } from "./workIcons"
 import { sidebarRef } from "./drawer"

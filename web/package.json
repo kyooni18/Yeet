@@ -4,23 +4,24 @@
   "version": "0.3.0",
   "type": "module",
   "scripts": {
-    "link:mun": "node scripts/link-mun.mjs",
-    "predev": "node scripts/link-mun.mjs",
     "dev": "vite --host 0.0.0.0",
-    "prebuild": "node scripts/link-mun.mjs",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test:e2e": "playwright test",
     "test:e2e:legacy": "YEET_LEGACY_TESTS=1 playwright test"
   },
   "dependencies": {
-    "@mun-ui/ui": "^0.2.2",
+    "@munar/animation": "^0.3.1",
+    "@munar/core": "^0.3.1",
+    "@munar/ui": "^0.3.1",
+    "@munar/web": "^0.3.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "dompurify": "^3.5.0",
     "markdown-it": "^14.1.0"
   },
   "devDependencies": {
+    "@munar/vite": "^0.3.1",
     "@playwright/test": "^1.62.1",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^26.5.0",

@@ -1,4 +1,4 @@
-import { Transition } from "@mun/core"
+import { Transition } from "@munar/core"
 import { remoteStore } from "@/store/remoteStore"
 import { color } from "./theme"
 import { Spinner, PrimaryButton, ActionButton, SectionHeading } from "./Common.mun"

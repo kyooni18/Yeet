@@ -1,4 +1,4 @@
-import { State } from '@mun/core'
+import { State } from '@munar/core'
 import { fetchRemoteAuthStatus, loginWithAccessKey, loginWithPasskey, registerPasskey } from '@/remote/auth'
 import type { RemoteAuthStatus } from '@/remote/protocol'
 import { remoteStore } from '@/store/remoteStore'

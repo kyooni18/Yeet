@@ -1,4 +1,4 @@
-import type { SVGIconNode } from '@mun/core'
+import type { SVGIconNode } from '@munar/core'
 
 // Rounded outline symbols on a 24px grid: 3–4px corner radii on boxes, round caps and joins,
 // one stroke width (set in CSS as --icon-stroke) so every glyph carries the same weight.

@@ -1,9 +1,16 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
-import { munPlugin } from '@mun/vite'
+import { munPlugin } from '@munar/vite'
 
 export default defineConfig({
-  plugins: [munPlugin()],
+  plugins: [
+    // Only run the Mün compiler on the files that actually author Mün views.
+    // Without this, its builder rewriter also mangles unrelated plain TS
+    // (e.g. class constructors) into `overloadClosure(...)` calls.
+    munPlugin({
+      include: /(?:[\\/]src[\\/](?:main|app[\\/](?:state|motion|authState|workIcons|composer|surfaces))\.ts|\.mun(?:\.tsx?)?)$/,
+    }),
+  ],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
