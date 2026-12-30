@@ -22,6 +22,7 @@ extension ClientRuntime {
             guard let value = command[key]?.string else { throw CommandError("\(name) requires \(key)") }
             return value
         }
+        try await authorize(name, command)
         switch name {
         case "submit":
             let text = try string("text")
@@ -122,6 +123,40 @@ extension ClientRuntime {
             try manageTask(command["action"] ?? .null, requestID: command["request_id"]?.string ?? requestID)
         default:
             throw UnsupportedCommand(name: name)
+        }
+    }
+
+    /// Refuses what this client's access key does not allow. An unknown command needs `manage`.
+    func authorize(_ name: String, _ command: JSON) async throws {
+        guard access != .owner else { return }
+        let needed: RemotePermission?
+        switch name {
+        case "request_models", "request_sessions", "request_capabilities", "request_settings", "request_auth",
+             "request_providers", "request_tasks", "request_sandbox", "request_web_search_status", "load_session", "new_session":
+            needed = nil
+        case "submit", "interrupt", "regenerate_last", "edit_last", "answer_question", "set_goal", "set_autonomy_mode",
+             "rename_session", "deny_shell", "deny_native_app":
+            needed = .prompt
+        case "resolve_permission":
+            needed = command["granted"]?.bool == true ? .approve : .prompt
+        case "allow_shell", "allow_native_app":
+            needed = .approve
+        default:
+            needed = .manage
+        }
+        if let needed, !access.can(needed) { throw CommandError("This access key may not \(needed.title.lowercased())") }
+        guard access.isRestricted else { return }
+        if ["save_provider", "remove_provider", "set_theme", "set_appearance", "set_context_length", "manage_task"].contains(name) {
+            throw CommandError("\(name) changes every workspace; this access key is limited to some")
+        }
+        if ["load_session", "rename_session", "delete_session", "move_session"].contains(name),
+           let id = command["session_id"]?.string {
+            guard let saved = try? await store.load(id), access.allows(path: saved.workspaceRoot) else {
+                throw CommandError("This access key cannot open that session")
+            }
+        }
+        if name == "move_session", !access.allows(path: command["workspace_path"]?.string ?? "") {
+            throw CommandError("This access key cannot move a session there")
         }
     }
 

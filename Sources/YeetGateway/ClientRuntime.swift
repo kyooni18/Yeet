@@ -10,6 +10,8 @@ public actor ClientRuntime {
     public let clientID: String
     public let workspace: URL
     let configDirectory: URL
+    /// What the clients of this runtime may see and do.
+    public let access: RemoteAccess
     let harness: Harness
     let store: SessionStore
     let runner: SessionRunner
@@ -39,14 +41,17 @@ public actor ClientRuntime {
     static let unpatchedKeys: Set<String> = ["conversation", "conversation_revision", "active_assistant_text",
                                              "active_reasoning_text", "active_reasoning_summary"]
 
-    public init(clientID: String, workspace: URL, configDirectory: URL) async {
+    public init(clientID: String, workspace: URL, configDirectory: URL, access: RemoteAccess = .owner) async {
+        self.access = access
         self.clientID = clientID
         self.workspace = workspace
         self.configDirectory = configDirectory
         harness = await HarnessSetup.make(configDirectory: configDirectory, workspace: workspace, interactive: true)
         store = SessionStore(configDirectory: configDirectory)
         runner = SessionRunner(harness: harness, store: store, workspace: workspace)
-        state = BridgeStateBuilder.initial(configDirectory: configDirectory, workspace: workspace)
+        var initial = BridgeStateBuilder.initial(configDirectory: configDirectory, workspace: workspace)
+        Self.limit(&initial, to: access)
+        state = initial
         application = ApplicationSession(state: state, workspace: workspace)
         let (stream, continuation) = AsyncStream<RunUpdate>.makeStream()
         updates = continuation
@@ -154,6 +159,7 @@ public actor ClientRuntime {
     func update(_ change: (inout JSON) -> Void) {
         let before = state
         change(&state)
+        Self.limit(&state, to: access)
         guard case .object(let old) = before, case .object(let new) = state else { return }
         var patch: [String: JSON] = [:]
         for (key, value) in new where !Self.unpatchedKeys.contains(key) && old[key] != value { patch[key] = value }
@@ -310,7 +316,7 @@ public actor ClientRuntime {
     }
 
     func loadSession(_ id: String) async {
-        guard let saved = try? await store.load(id) else { return }
+        guard let saved = try? await store.load(id), access.allows(path: saved.workspaceRoot) else { return }
         transientEntries = []
         update {
             $0["current_session_id"] = .string(id)
@@ -329,8 +335,9 @@ public actor ClientRuntime {
     func refreshSessions(publish: Bool) async {
         // The catalog covers every workspace the store knows, not only this one. Listing just this workspace hid the rest.
         let catalog = try? await store.listWorkspaceCatalog(current: workspace)
-        let workspaces = catalog?.workspaces ?? []
-        let groups = catalog?.sessionGroups ?? []
+        let workspaces = (catalog?.workspaces ?? []).filter { access.allows(path: $0.path) }
+        let allowed = Set(workspaces.map(\.id))
+        let groups = (catalog?.sessionGroups ?? []).filter { !access.isRestricted || allowed.contains($0.workspaceId) }
         let currentID = workspaces.first { $0.isCurrent }?.id
         let currentSessions = groups.first { $0.workspaceId == currentID }?.sessions ?? []
         let change: (inout JSON) -> Void = {
@@ -338,7 +345,17 @@ public actor ClientRuntime {
             $0["known_workspaces"] = .array(workspaces.map(BridgeStateBuilder.workspaceSummary))
             $0["workspace_session_groups"] = .array(groups.map(BridgeStateBuilder.workspaceSessionGroup))
         }
-        if publish { update(change) } else { change(&state) }
+        if publish { update(change) } else { change(&state); Self.limit(&state, to: access) }
+    }
+
+    /// Removes what a scoped key must not read: other folders' tasks, and environment values it cannot edit.
+    static func limit(_ state: inout JSON, to access: RemoteAccess) {
+        if access.isRestricted, let tasks = state["scheduled_tasks"]?.array {
+            state["scheduled_tasks"] = .array(tasks.filter { access.allows(path: $0["draft"]?["folder"]?.string ?? "") })
+        }
+        if !access.can(.manage), let environment = state["sandbox_settings"]?["environment"]?.array {
+            state["sandbox_settings"]?["environment"] = .array(environment.map { ["key": $0["key"] ?? .null, "value": "••••"] })
+        }
     }
 
     // MARK: Prompts

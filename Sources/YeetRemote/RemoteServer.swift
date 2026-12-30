@@ -1,4 +1,5 @@
 import Foundation
+import YeetCore
 import GenericAI
 import NIOCore
 import NIOHTTP1
@@ -120,9 +121,21 @@ public final class RemoteServer: @unchecked Sendable {
                                "maxVersion": RemoteProtocol.maxVersion, "websocket": "/api/ws", "features": RemoteProtocol.features])
         case (.GET, "/api/auth/status"):
             let methods = auth.methods
-            return .json(.ok, ["required": auth.required, "authenticated": auth.isAuthorized(cookie: headers.first(name: "cookie")),
-                               "key": methods.key, "passkey": methods.passkey,
-                               "enrollmentValid": request.query["enroll"].map(auth.enrollmentValid) ?? false])
+            let access = auth.access(cookie: headers.first(name: "cookie"))
+            var status: [String: Any] = ["required": auth.required, "authenticated": access != nil,
+                                         "key": methods.key, "passkey": methods.passkey,
+                                         "enrollmentValid": request.query["enroll"].map(auth.enrollmentValid) ?? false]
+            if let access { status["access"] = Self.describe(access) }
+            return .json(.ok, status)
+        case (.POST, "/api/auth/logout"):
+            guard originOK else { return .error(.forbidden, "browser origin is not allowed") }
+            auth.signOut(cookie: headers.first(name: "cookie"))
+            var response = Response.json(.ok, ["ok": true])
+            response.headers.add(name: "Set-Cookie", value: auth.clearedCookie)
+            return response
+        case (_, let path) where path == "/api/keys" || path.hasPrefix("/api/keys/"):
+            guard originOK else { return .error(.forbidden, "browser origin is not allowed") }
+            return keys(request, body: body)
         case (.POST, "/api/auth/key"):
             guard originOK else { return .error(.forbidden, "browser origin is not allowed") }
             if !auth.takeGuess() {
@@ -157,7 +170,8 @@ public final class RemoteServer: @unchecked Sendable {
             } catch { return .error(.unauthorized, "\(error)") }
         case (.POST, "/api/attachments"):
             guard originOK else { return .error(.forbidden, "browser origin is not allowed") }
-            guard auth.isAuthorized(cookie: headers.first(name: "cookie")) else { return .error(.unauthorized, "authentication required") }
+            guard let access = auth.access(cookie: headers.first(name: "cookie")) else { return .error(.unauthorized, "authentication required") }
+            guard access.can(.prompt) else { return .error(.forbidden, "this access key may not send prompts") }
             let name = headers.first(name: "x-yeet-name").map { $0.removingPercentEncoding ?? $0 }
             do {
                 let stored = try AttachmentStore.shared.store(
@@ -174,6 +188,54 @@ public final class RemoteServer: @unchecked Sendable {
             return asset(path)
         default:
             return .error(.methodNotAllowed, "method not allowed")
+        }
+    }
+
+    static func describe(_ access: RemoteAccess) -> [String: Any] {
+        ["name": access.name, "keyId": access.keyID as Any? ?? NSNull(),
+         "permissions": RemotePermission.allCases.filter(access.can).map(\.rawValue), "workspaces": access.workspaces]
+    }
+
+    static func describe(_ key: RemoteAccessKey) -> [String: Any] {
+        ["id": key.id, "name": key.name, "hint": key.hint, "permissions": key.permissions, "workspaces": key.workspaces,
+         "createdAt": key.createdAt, "expiresAt": key.expiresAt as Any? ?? NSNull(), "expired": key.isExpired()]
+    }
+
+    /// `/api/keys`: list (GET), create (POST) and revoke (DELETE `/api/keys/<id>`) scoped access keys.
+    private func keys(_ request: Request, body: [String: Any]) -> Response {
+        let cookie = request.headers.first(name: "cookie")
+        guard let access = auth.access(cookie: cookie) else { return .error(.unauthorized, "authentication required") }
+        guard access.can(.admin) else { return .error(.forbidden, "this access key may not manage access keys") }
+        let store = auth.keyStore
+        do {
+            switch (request.method, request.path) {
+            case (.GET, "/api/keys"):
+                return .json(.ok, ["keys": try store.list().map(Self.describe), "ownerKey": auth.hasOwnerKey,
+                                   "current": access.keyID as Any? ?? NSNull()])
+            case (.POST, "/api/keys"):
+                // Only a JSON client gets here, so another site's plain form cannot make one.
+                guard request.headers.first(name: "content-type")?.hasPrefix("application/json") == true else {
+                    return .error(.badRequest, "send JSON")
+                }
+                let permissions = body["permissions"] as? [String] ?? []
+                let granted = Set(permissions.compactMap(RemotePermission.init(rawValue:)))
+                guard granted.count == Set(permissions).count else { return .error(.badRequest, "unknown permission") }
+                let wasOpen = !auth.required
+                let created = try store.create(name: body["name"] as? String ?? "", permissions: granted,
+                                               workspaces: body["workspaces"] as? [String] ?? [],
+                                               expiresInDays: (body["expiresInDays"] as? NSNumber)?.intValue)
+                var response = Response.json(.ok, ["key": Self.describe(created.key), "secret": created.secret,
+                                                   "ownerSecret": created.ownerSecret as Any? ?? NSNull()])
+                if wasOpen { response.headers.add(name: "Set-Cookie", value: auth.sessionCookie(auth.issueOwnerSession())) }
+                return response
+            case (.DELETE, let path) where path.hasPrefix("/api/keys/"):
+                return try store.revoke(String(path.dropFirst("/api/keys/".count)))
+                    ? .json(.ok, ["ok": true]) : .error(.notFound, "no such key")
+            default:
+                return .error(.methodNotAllowed, "method not allowed")
+            }
+        } catch {
+            return .error(.badRequest, "\(error)")
         }
     }
 
@@ -328,15 +390,17 @@ final class SocketHandler: ChannelInboundHandler, @unchecked Sendable {
         let channel = context.channel
         let server = self.server, cookie = self.cookie
         // A socket ends with the session that opened it, also when it only listens.
+        let access = server.auth.access(cookie: cookie)
         sessionCheck = channel.eventLoop.scheduleRepeatedTask(initialDelay: .seconds(5), delay: .seconds(5)) { _ in
-            if !server.auth.isAuthorized(cookie: cookie) { channel.close(promise: nil) }
+            if server.auth.access(cookie: cookie) != access { channel.close(promise: nil) }
         }
         let (stream, continuation) = AsyncStream<String>.makeStream()
         queue = continuation
         let gateway = server.gateway
         let id = self.id
         Task {
-            await gateway.open(id) { text in
+            guard let access else { channel.close(promise: nil); return }
+            await gateway.open(id, access: access) { text in
                 if let text {
                     var buffer = channel.allocator.buffer(capacity: text.utf8.count)
                     buffer.writeString(text)

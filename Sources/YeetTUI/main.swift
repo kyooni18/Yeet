@@ -206,6 +206,7 @@ var capabilities: CapabilitiesDialog?
 var reasoning: ReasoningDialog?
 /// The Authentication dialog `/login` opens.
 var authDialog: AuthDialog?
+var keysDialog: RemoteKeysDialog?
 /// A ChatGPT sign-in `/login` started; closing the dialog leaves it running until it completes or times out.
 var authLogin: Task<Void, Never>?
 /// The Ctrl+P command palette, over every other dialog but the prompts a tool waits on.
@@ -1084,6 +1085,8 @@ func resetCountdown(_ iso: String) -> String? {
         settings = SettingsDialog(snapshot: await settingsSnapshot())
     case "/permissions":
         permissions = openPermissions()
+    case "/keys":
+        keysDialog = openKeys()
     case "/tasks":
         tasksDialog = openTasks()
     case "/capabilities":
@@ -1194,6 +1197,16 @@ func resetCountdown(_ iso: String) -> String? {
     if scheduler.isOwner { return "Scheduler running in this TUI · tasks run while a Yeet TUI, yeet remote or the app is open" }
     if scheduler.isRunningAnywhere { return "Scheduler running in another Yeet process" }
     return "Scheduler unavailable"
+}
+
+/// The Remote access keys dialog.
+@MainActor func openKeys() -> RemoteKeysDialog {
+    let store = RemoteAccessKeyStore(configDirectory: configDirectory)
+    let auth = configDirectory.appendingPathComponent("remote/auth.json")
+    let hasOwnerKey = (try? Data(contentsOf: auth)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["key_hash"] is String
+    var dialog = RemoteKeysDialog(keys: [], workspace: workspace.path, hasOwnerKey: hasOwnerKey)
+    do { dialog.reload(try store.list()) } catch { dialog.fail(String(describing: error)) }
+    return dialog
 }
 
 /// The Tasks dialog over the saved tasks, with new tasks defaulting to this workspace and the current model.
@@ -1464,6 +1477,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     models?.draw(into: &canvas)
     reasoning?.draw(into: &canvas)
     authDialog?.draw(into: &canvas)
+    keysDialog?.draw(into: &canvas)
     goalDialog?.draw(into: &canvas)
     tasksDialog?.draw(into: &canvas)
     sectionDialog?.draw(into: &canvas)
@@ -1511,7 +1525,7 @@ var repaintQueued = false
 /// Whether a dialog is drawn over the tab, which takes the keys and the cursor.
 @MainActor func dialogOpen() -> Bool {
     picker != nil || settings != nil || permissions != nil || capabilities != nil || models != nil || memories != nil
-        || reasoning != nil || authDialog != nil || goalDialog != nil || tasksDialog != nil || sectionDialog != nil || permissionPrompt != nil
+        || reasoning != nil || authDialog != nil || keysDialog != nil || goalDialog != nil || tasksDialog != nil || sectionDialog != nil || permissionPrompt != nil
         || questionPrompt != nil || stopDialog != nil || palette != nil
 }
 
@@ -1910,6 +1924,27 @@ var repaintQueued = false
                 models?.fail("\(error)")
             }
         }
+        return .keep
+    }
+    if var open = keysDialog {
+        guard let key = modalKey(code) else { return .keep }
+        let outcome = open.handle(key)
+        keysDialog = open
+        let store = RemoteAccessKeyStore(configDirectory: configDirectory)
+        do {
+            switch outcome {
+            case .keep: break
+            case .close: keysDialog = nil
+            case .create(let name, let permissions, let workspaces, let days):
+                let made = try store.create(name: name, permissions: permissions, workspaces: workspaces, expiresInDays: days)
+                keysDialog?.created(try store.list(), secret: made.secret, owner: made.ownerSecret)
+            case .revoke(let id):
+                try store.revoke(id)
+                keysDialog?.reload(try store.list(), notice: "Key revoked")
+            case .copy(let secret):
+                terminal.copy(secret)
+            }
+        } catch { keysDialog?.fail(String(describing: error)) }
         return .keep
     }
     if var open = tasksDialog {

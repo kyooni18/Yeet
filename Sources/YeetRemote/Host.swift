@@ -11,6 +11,7 @@ extension YeetHost {
         switch arguments.first {
         case "status": return BackgroundService.remote.printStatus(configDirectory)
         case "stop": return BackgroundService.remote.stopRunning(configDirectory)
+        case "key": return try remoteKey(Array(arguments.dropFirst()), configDirectory: configDirectory)
         default:
             break
         }
@@ -55,5 +56,55 @@ extension YeetHost {
         print("Yeet Remote listening on http://\(bind)" + (publicOrigin.map { " (origin \($0.absoluteString))" } ?? ""))
         fflush(nil) // Linux keeps stdout fully buffered into the background log.
         try await server.run(host: host, port: port)
+    }
+
+    /// `yeet remote key [list|add <name>|revoke <id>]`.
+    static func remoteKey(_ arguments: [String], configDirectory: URL) throws {
+        let store = RemoteAccessKeyStore(configDirectory: configDirectory)
+        let usage = """
+        usage: yeet remote key list
+               yeet remote key add <name> [--allow prompt,approve,manage,admin] [--workspace <folder>]... [--expires <days>]
+               yeet remote key revoke <id>
+        """
+        func fail() -> Never { FileHandle.standardError.write(Data((usage + "\n").utf8)); exit(2) }
+        switch arguments.first ?? "list" {
+        case "list":
+            let keys = try store.list()
+            if keys.isEmpty { print("No scoped access keys.") }
+            for key in keys {
+                let scope = key.workspaces.isEmpty ? "every workspace" : key.workspaces.joined(separator: ", ")
+                let allowed = key.permissions.isEmpty ? "read only" : key.permissions.joined(separator: ",")
+                print("\(key.id)  \(key.hint)…  \(key.name)  [\(allowed)]  \(scope)\(key.isExpired() ? "  (expired)" : "")")
+            }
+        case "add":
+            var rest = Array(arguments.dropFirst())
+            guard !rest.isEmpty, !rest[0].hasPrefix("--") else { fail() }
+            let name = rest.removeFirst()
+            var permissions: Set<RemotePermission> = [], workspaces: [String] = [], days: Int?
+            while !rest.isEmpty {
+                let flag = rest.removeFirst()
+                guard !rest.isEmpty else { fail() }
+                let value = rest.removeFirst()
+                switch flag {
+                case "--allow":
+                    for part in value.split(separator: ",") {
+                        guard let permission = RemotePermission(rawValue: String(part)) else { fail() }
+                        permissions.insert(permission)
+                    }
+                case "--workspace": workspaces.append(value)
+                case "--expires": guard let number = Int(value) else { fail() }; days = number
+                default: fail()
+                }
+            }
+            let created = try store.create(name: name, permissions: permissions, workspaces: workspaces, expiresInDays: days)
+            if let owner = created.ownerSecret { print("Owner key (full access, shown once): \(owner)") }
+            print("Access key \(created.key.name) (shown once): \(created.secret)")
+        case "revoke":
+            guard arguments.count == 2 else { fail() }
+            guard try store.revoke(arguments[1]) else { throw RemoteAccessKeyError("no key has the id \(arguments[1])") }
+            print("Revoked. Its signed-in clients disconnect within a few seconds.")
+        default:
+            fail()
+        }
     }
 }

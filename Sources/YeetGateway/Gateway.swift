@@ -14,6 +14,7 @@ public actor Gateway {
 
     private struct Connection {
         let send: @Sendable (String?) -> Void
+        let access: RemoteAccess
         var runtime: ClientRuntime?
     }
 
@@ -22,8 +23,8 @@ public actor Gateway {
     }
 
     /// Opens a connection. `send` gets each server message as JSON text, and nil once when the connection ends.
-    public func open(_ id: Int, send: @escaping @Sendable (String?) -> Void) {
-        connections[id] = Connection(send: send)
+    public func open(_ id: Int, access: RemoteAccess = .owner, send: @escaping @Sendable (String?) -> Void) {
+        connections[id] = Connection(send: send, access: access)
     }
 
     public func close(_ id: Int) async {
@@ -88,15 +89,22 @@ public actor Gateway {
         guard RemoteProtocol.isValidClientID(clientID) else {
             return fail(id, RemoteProtocol.error("invalid_client_id", "client_id must be 1-128 letters, digits, . _ or -", fatal: true))
         }
-        guard let workspace = Self.resolveWorkspace(message["workspace"]?.string) else {
+        guard let access = connections[id]?.access else { return }
+        let requested = message["workspace"]?.string?.trimmingCharacters(in: .whitespaces)
+        let wanted = requested?.isEmpty == false ? requested : access.workspaces.first
+        guard let workspace = Self.resolveWorkspace(wanted) else {
             return fail(id, RemoteProtocol.error("workspace_invalid", "the workspace is not a directory", fatal: true))
         }
-        let key = workspace.path + "\u{0}" + clientID
+        guard access.allows(path: workspace.path) else {
+            return fail(id, RemoteProtocol.error("workspace_forbidden", "this access key cannot open \(workspace.path)", fatal: true))
+        }
+        // A runtime holds one key's view of the state, so keys never share one.
+        let key = workspace.path + "\u{0}" + clientID + "\u{0}" + (access.keyID ?? "")
         let runtime: ClientRuntime
         if let existing = runtimes[key] {
             runtime = existing
         } else {
-            runtime = await ClientRuntime(clientID: clientID, workspace: workspace, configDirectory: configDirectory)
+            runtime = await ClientRuntime(clientID: clientID, workspace: workspace, configDirectory: configDirectory, access: access)
             runtimes[key] = runtime
         }
         guard let send = connections[id]?.send else { return }

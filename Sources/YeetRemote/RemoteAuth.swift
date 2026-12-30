@@ -4,6 +4,7 @@ import CryptoKit
 import Crypto
 #endif
 import Foundation
+import YeetCore
 
 /// Remote authentication (Rust `RemoteAuthRuntime`), on the same files: `remote/auth.json` holds the argon2id access-key
 /// hash and the passkeys in webauthn-rs form, and `remote/sessions.json` the SHA-256 of each browser session token.
@@ -25,6 +26,14 @@ public final class RemoteAuth: @unchecked Sendable {
     private var enrolling = false
     private var pending: [String: (challenge: [UInt8], enrollment: String?, expires: UInt64)] = [:]
     private var failures: [UInt64] = []
+    /// Sessions signed in with a scoped key, apart from `sessions` so an older server never reads them as full access.
+    private var scopedSessions: [String: (key: String, expires: UInt64)] = [:]
+    private var authStamp = ""
+    private var keysStamp = ""
+    private var scopedKeys: [RemoteAccessKey] = []
+    /// Once authentication was asked for, revoking the last key never opens a running server.
+    private var latched = false
+    public let keyStore: RemoteAccessKeyStore
 
     var authPath: URL { directory.appendingPathComponent("auth.json") }
     var sessionsPath: URL { directory.appendingPathComponent("sessions.json") }
@@ -34,10 +43,11 @@ public final class RemoteAuth: @unchecked Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         self.publicOrigin = publicOrigin
+        keyStore = RemoteAccessKeyStore(configDirectory: configDirectory)
         webauthn = publicOrigin.flatMap { origin in origin.host.map { WebAuthn(rpID: $0, origin: origin) } }
         if let stored = Self.readJSON(authPath), Self.isAuthDocument(stored) {
             document = stored
-        } else if access(authPath.path, F_OK) != 0 && errno == ENOENT {
+        } else if !FileManager.default.fileExists(atPath: authPath.path) {
             document = ["version": 1, "passkeys": [Any]()]
         } else { // Never read a damaged file as "no key is set": that would let everyone in.
             throw AuthError("\(authPath.path) cannot be read; restore it, or delete it to set up Remote again")
@@ -45,6 +55,13 @@ public final class RemoteAuth: @unchecked Sendable {
         let now = Self.now
         sessions = ((Self.readJSON(sessionsPath)?["sessions"] as? [String: Any]) ?? [:])
             .compactMapValues { ($0 as? NSNumber)?.uint64Value }.filter { $0.value > now }
+        for (token, value) in (Self.readJSON(sessionsPath)?["scoped"] as? [String: [String: Any]]) ?? [:] {
+            if let key = value["key"] as? String, let expires = (value["expires"] as? NSNumber)?.uint64Value, expires > now {
+                scopedSessions[token] = (key, expires)
+            }
+        }
+        authStamp = Self.stamp(authPath)
+        _ = try keyStore.list() // A damaged key file stops the start rather than reading as "no keys".
         if !passkeys.isEmpty && webauthn == nil {
             throw AuthError("Remote has passkeys configured; restart with --origin https://host when not using localhost")
         }
@@ -76,28 +93,81 @@ public final class RemoteAuth: @unchecked Sendable {
         let now = Self.now
         enrollments = enrollments.filter { $0.value > now }
         sessions = sessions.filter { $0.value > now }
+        scopedSessions = scopedSessions.filter { $0.value.expires > now }
         pending = pending.filter { $0.value.expires > now }
     }
 
     // MARK: Status
 
-    public var required: Bool {
-        lock.withLock { pruneLocked(); return keyHash != nil || !passkeys.isEmpty || enrolling }
+    static func stamp(_ url: URL) -> String {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return "" }
+        return "\((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0):\(attributes[.size] ?? 0):\(attributes[.systemFileNumber] ?? 0)"
     }
+
+    /// Picks up changes another process (the TUI, `yeet remote`) made to the key files.
+    private func reloadLocked() {
+        let auth = Self.stamp(authPath)
+        if auth != authStamp, let stored = Self.readJSON(authPath), Self.isAuthDocument(stored) {
+            authStamp = auth
+            if stored["key_hash"] as? String != keyHash { sessions = [:] }
+            document = stored
+        }
+        let keys = Self.stamp(keyStore.path)
+        if keys != keysStamp {
+            keysStamp = keys
+            // An unreadable file keeps authentication on and signs no scoped key in.
+            do { scopedKeys = try keyStore.list() } catch { scopedKeys = []; latched = true }
+        }
+    }
+
+    private func requiredLocked() -> Bool {
+        pruneLocked()
+        reloadLocked()
+        if keyHash != nil || !passkeys.isEmpty || enrolling || !scopedKeys.isEmpty { latched = true }
+        return latched
+    }
+
+    public var required: Bool { lock.withLock { requiredLocked() } }
 
     var methods: (key: Bool, passkey: Bool) {
-        lock.withLock { (keyHash != nil, !passkeys.isEmpty && webauthn != nil) }
+        lock.withLock { _ = requiredLocked(); return (keyHash != nil || !scopedKeys.isEmpty, !passkeys.isEmpty && webauthn != nil) }
     }
 
-    func isAuthorized(cookie header: String?) -> Bool {
-        guard required else { return true }
-        let token = header?.split(separator: ";").lazy.compactMap { pair -> Substring? in
+    var hasOwnerKey: Bool { lock.withLock { reloadLocked(); return keyHash != nil } }
+
+    static func token(cookie header: String?) -> String? {
+        header?.split(separator: ";").lazy.compactMap { pair -> String? in
             let parts = pair.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1)
-            return parts.count == 2 && parts[0] == Self.cookieName ? parts[1] : nil
+            return parts.count == 2 && parts[0] == Self.cookieName ? String(parts[1]) : nil
         }.first
-        guard let token else { return false }
-        return lock.withLock { (sessions[Self.sessionKey(String(token))] ?? 0) > Self.now }
     }
+
+    /// What the cookie's session may do, or nil when it may do nothing.
+    func access(cookie header: String?) -> RemoteAccess? {
+        lock.withLock {
+            guard requiredLocked() else { return .owner }
+            guard let token = Self.token(cookie: header) else { return nil }
+            let session = Self.sessionKey(token), now = Self.now
+            if (sessions[session] ?? 0) > now { return .owner }
+            guard let scoped = scopedSessions[session], scoped.expires > now,
+                  let key = scopedKeys.first(where: { $0.id == scoped.key }), !key.isExpired(at: now) else { return nil }
+            return key.access
+        }
+    }
+
+    func isAuthorized(cookie header: String?) -> Bool { access(cookie: header) != nil }
+
+    func signOut(cookie header: String?) {
+        guard let token = Self.token(cookie: header) else { return }
+        lock.withLock {
+            let session = Self.sessionKey(token)
+            sessions[session] = nil
+            scopedSessions[session] = nil
+            persistSessionsLocked()
+        }
+    }
+
+    var clearedCookie: String { "\(Self.cookieName)=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" }
 
     /// Browsers send `Origin` on cross-site POSTs and WebSocket upgrades; only this server's own origin may drive it.
     func originAllowed(origin: String?, host: String?) -> Bool {
@@ -128,16 +198,35 @@ public final class RemoteAuth: @unchecked Sendable {
         return "\(Self.cookieName)=\(token); Path=/; HttpOnly; SameSite=Strict; Max-Age=\(Self.sessionSeconds)\(secure)"
     }
 
-    private func issueSessionLocked() -> String {
+    private func persistSessionsLocked() {
+        let scoped = scopedSessions.mapValues { ["key": $0.key, "expires": $0.expires] as [String: Any] }
+        try? Self.writePrivate(["version": 1, "sessions": sessions, "scoped": scoped] as [String: Any], to: sessionsPath)
+    }
+
+    private func issueSessionLocked(key: RemoteAccessKey? = nil) -> String {
         pruneLocked()
-        if sessions.count >= Self.maxSessions, let oldest = sessions.min(by: { $0.value < $1.value })?.key {
-            sessions[oldest] = nil
+        if sessions.count + scopedSessions.count >= Self.maxSessions {
+            let oldest = sessions.min { $0.value < $1.value }
+            let oldestScoped = scopedSessions.min { $0.value.expires < $1.value.expires }
+            if let oldestScoped, oldestScoped.value.expires <= (oldest?.value ?? .max) {
+                scopedSessions[oldestScoped.key] = nil
+            } else if let oldest {
+                sessions[oldest.key] = nil
+            }
         }
         let token = Self.randomToken("session")
-        sessions[Self.sessionKey(token)] = Self.now + Self.sessionSeconds
-        try? Self.writePrivate(["version": 1, "sessions": sessions], to: sessionsPath)
+        let expires = Self.now + Self.sessionSeconds
+        if let key {
+            scopedSessions[Self.sessionKey(token)] = (key.id, min(expires, key.expiresAt ?? expires))
+        } else {
+            sessions[Self.sessionKey(token)] = expires
+        }
+        persistSessionsLocked()
         return token
     }
+
+    /// A full-access session for the client that just turned authentication on, so it is not locked out.
+    func issueOwnerSession() -> String { lock.withLock { issueSessionLocked() } }
 
     // MARK: Access key
 
@@ -153,7 +242,14 @@ public final class RemoteAuth: @unchecked Sendable {
 
     /// A session token for a correct key, nil otherwise.
     func verifyAccessKey(_ key: String) -> String? {
-        guard let hash = lock.withLock({ keyHash }) else { return nil }
+        if let scoped = keyStore.find(secret: key) {
+            return lock.withLock {
+                reloadLocked()
+                failures.removeAll()
+                return issueSessionLocked(key: scoped)
+            }
+        }
+        guard let hash = lock.withLock({ reloadLocked(); return keyHash }) else { return nil }
         guard Argon2.verify(key, phc: hash) else { return nil }
         return lock.withLock { failures.removeAll(); return issueSessionLocked() }
     }
@@ -169,7 +265,7 @@ public final class RemoteAuth: @unchecked Sendable {
             document["key_hash"] = hash
             try Self.writePrivate(document, to: authPath)
             sessions = [:] // A changed key signs every browser out.
-            try Self.writePrivate(["version": 1, "sessions": sessions], to: sessionsPath)
+            persistSessionsLocked()
         }
         return value
     }

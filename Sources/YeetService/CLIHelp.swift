@@ -8,9 +8,10 @@ Usage:
   yeet remote status
   yeet remote stop
   yeet kill [--dry-run]
-  yeet remote auth status
-  yeet remote auth key generate|set|clear
-  yeet remote auth passkey add|clear
+  yeet remote --set-key [KEY] | --enroll
+  yeet remote key list
+  yeet remote key add NAME [--allow prompt,approve,manage,admin] [--workspace FOLDER]... [--expires DAYS]
+  yeet remote key revoke ID
   yeet doctor
   yeet install [binary|runtime|web|remote|computer-use|all]...
   yeet uninstall [binary|runtime|web|remote|computer-use|all]...
