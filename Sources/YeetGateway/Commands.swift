@@ -421,15 +421,16 @@ enum BuiltinCapabilities {
     ]
 }
 
-/// Provider credentials as Rust `AuthProviderItem`: whether an API key is set in the environment. `codex-cli` is signed in
-/// with `yeet auth login codex-cli`.
+/// Provider credentials as Rust `AuthProviderItem`: whether an API key is set in the environment. `codex-cli` and
+/// `grok-cli` are signed in with `yeet auth login`.
 enum AuthStatus {
     static func providers() -> [JSON] {
         let environment = ProcessInfo.processInfo.environment
-        let codex = CodexCLI.isSignedIn
-        let codexItem: JSON = ["provider": "codex-cli", "authenticated": .bool(codex), "method": .string(codex ? "oauth" : "none"),
-                               "error": .null, "expires_at": .null, "usage": .null]
-        return [codexItem] + [("anthropic", "ANTHROPIC_API_KEY"), ("openai", "OPENAI_API_KEY"), ("gemini", "GEMINI_API_KEY"),
+        let signIns: [JSON] = [("codex-cli", CodexCLI.isSignedIn), (GrokCLI.providerID, GrokCLI.isSignedIn)].map { provider, ok in
+            ["provider": .string(provider), "authenticated": .bool(ok), "method": .string(ok ? "oauth" : "none"),
+             "error": .null, "expires_at": .null, "usage": .null]
+        }
+        return signIns + [("anthropic", "ANTHROPIC_API_KEY"), ("openai", "OPENAI_API_KEY"), ("gemini", "GEMINI_API_KEY"),
                 ("openrouter", "OPENROUTER_API_KEY")].map { provider, variable in
             let set = !(environment[variable] ?? "").isEmpty
             return ["provider": .string(provider), "authenticated": .bool(set), "method": .string(set ? "api_key" : "none"),

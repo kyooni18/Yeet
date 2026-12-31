@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add the `grok-cli` provider: sign in with a Grok subscription using `yeet auth login grok-cli` or the TUI's Authentication dialog, then use `grok-cli/` models. Yeet keeps its own sign-in, separate from Grok Build's.
+
 ## [0.3.0] - 2026-12-30
 
 - Release binaries no longer include Yeet Remote (`yeet remote`) or its web UI. Build from source to keep using it; `YEET_WITHOUT_REMOTE=1` builds the same binary the release ships.

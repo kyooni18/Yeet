@@ -791,6 +791,28 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
                 authLogin = nil
                 redraw()
             }
+        case GrokCLI.providerID:
+            let env = ProcessInfo.processInfo.environment
+            let headless = env["SSH_CONNECTION"] != nil || env["SSH_TTY"] != nil
+            authLogin?.cancel()
+            authLogin = Task { @MainActor in
+                do {
+                    try await GrokLogin.login(directory: GrokCLI.directory, openBrowser: !headless) { prompt in
+                        Task { @MainActor in
+                            authDialog?.fail(headless ? "Open on any device: \(prompt.url.absoluteString) (code \(prompt.code))"
+                                                      : "Finish signing in in your browser… (code \(prompt.code))")
+                            authDialog?.working = true
+                            redraw()
+                        }
+                    }
+                    authDialog?.reload(authRows(), notice: "\(provider): authenticated via browser")
+                    notice = "\(provider): authenticated via browser"
+                } catch {
+                    authDialog?.fail("Sign-in failed: \(error)")
+                }
+                authLogin = nil
+                redraw()
+            }
         case "claude":
             authDialog?.fail("Headless Claude login is managed by Claude Code. Run `claude auth login` on this host or set CLAUDE_CODE_OAUTH_TOKEN.")
         case "claude-api":

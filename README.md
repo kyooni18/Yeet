@@ -137,6 +137,14 @@ manually—no browser is launched on the server. See
 [headless login](docs/PLATFORM_SUPPORT.md#headless--ssh-login) for details and
 provider limitations.
 
+### Grok subscription
+
+`yeet auth login grok-cli` (alias `grok`) signs in with a SuperGrok or X Premium account: approve the shown code at
+x.ai, then pick a `grok-cli/` model. Yeet keeps its own sign-in and does not read or change `~/.grok/auth.json`, so the
+`grok` command stays signed in. Requests go to the subscription endpoint Grok Build uses (`cli-chat-proxy.grok.com`), not
+the separately billed `api.x.ai`. It requires a Grok CLI version, which Yeet declares; if it answers HTTP 426, set
+`YEET_GROK_CLIENT_VERSION` to a current one. xAI does not document this endpoint for other clients and may change or block it.
+
 ### Mistral Vibe
 
 Sign in from Provider settings or run `yeet auth login mistral` to open Mistral's browser sign-in and provision a Vibe key. Alternatively set `MISTRAL_API_KEY`, or save a key with `printf '%s' "$MISTRAL_API_KEY" | yeet auth set-key mistral`. Select an available `mistral/` model. Yeet calls Mistral's hosted API directly and runs its own tools; it does not run the Vibe CLI or import its keyring. The monthly Vibe allowance and plan are shown when the account and key permit access to Mistral's billing API (organization usage permission may be required). Model access and billing depend on the account.

@@ -19,6 +19,7 @@ public enum ReasoningPolicy {
             routed = String(routed[routed.index(after: slash)...])
         }
         if provider == "exaone" { return extended }
+        if provider == GrokCLI.providerID { return GrokCLI.takesXHigh(routed) ? standard + ["xhigh"] : standard }
         if routed.lowercased().hasPrefix("gpt-") {
             let numeric = routed.dropFirst(4).prefix { $0.isNumber || $0 == "." }
             let pieces = numeric.split(separator: ".", omittingEmptySubsequences: false)
@@ -51,6 +52,8 @@ public enum ReasoningPolicy {
             let m = model.split(separator: "/", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
             let base = want ?? "low"
             req.reasoning = ReasoningEffort(vendor == "openai" ? openAIEffort(m, base) : base)
+        } else if provider == GrokCLI.providerID {
+            if let e = want.flatMap({ GrokCLI.effort(routed, $0) }) { req.reasoning = ReasoningEffort(e) }
         } else if let want {
             req.reasoning = ReasoningEffort(want)     // custom OpenAI-compatible: send only when asked
         }

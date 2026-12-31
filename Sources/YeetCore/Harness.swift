@@ -23,7 +23,7 @@ public actor Harness {
         public var maxTokens: Int?
         public var temperature: Double?
         public var reasoning: String?             // low | medium | high | xhigh | max (see ReasoningPolicy)
-        /// Prompt caching: Anthropic auto cache marker, OpenAI `prompt_cache_key` (per `cacheKey`).
+        /// Prompt caching: Anthropic auto cache marker, OpenAI and Grok `prompt_cache_key` (per `cacheKey`).
         public var promptCache: Bool = true
         /// Compact when the estimated (or last reported) input exceeds this many tokens. nil = off.
         public var compactAtTokens: Int?
@@ -290,6 +290,9 @@ public actor Harness {
         case "codex-cli", "codex":
             guard let p = CodexCLI.provider(session: session) else { throw HarnessError.missingKey("codex-cli (run `yeet auth login codex-cli`)") }
             return (p, name)
+        case GrokCLI.providerID:
+            guard let p = GrokCLI.provider(session: session) else { throw HarnessError.missingKey("grok-cli (run `yeet auth login grok-cli`)") }
+            return (p, name)
         case "openrouter":
             guard let k = key(id) else { throw HarnessError.missingKey(id) }
             return (HTTPProvider(name: id, baseURL: try url("https://openrouter.ai/api/v1"),
@@ -306,7 +309,7 @@ public actor Harness {
     }
 
     /// The embeddings endpoint for `"provider/model"`, behind the same credential a chat call would use. Providers whose
-    /// sign-in has no public embeddings API (Codex, Claude, Anthropic) are refused, as in the TypeScript runtime.
+    /// sign-in has no public embeddings API (Codex, Grok, Claude, Anthropic) are refused, as in the TypeScript runtime.
     public func embeddingEndpoint(_ model: String) throws -> EmbeddingEndpoint {
         guard let slash = model.firstIndex(of: "/"), slash != model.startIndex, model.index(after: slash) != model.endIndex
         else { throw HarnessError.badModel(model) }
@@ -324,7 +327,7 @@ public actor Harness {
         case "openrouter":
             guard let k = key(id) else { throw HarnessError.missingKey(id) }
             return EmbeddingEndpoint(baseURL: "https://openrouter.ai/api/v1", headers: ["authorization": "Bearer \(k)"], format: .openai)
-        case "anthropic", "claude-api", "claude", "codex-cli", "codex":
+        case "anthropic", "claude-api", "claude", "codex-cli", "codex", GrokCLI.providerID:
             throw MemoryError.invalid("Provider \(id) does not support embeddings")
         default:
             guard let c = settings.providers[id] else { throw HarnessError.unknownProvider(id) }
@@ -345,7 +348,7 @@ public actor Harness {
     /// Lists models from providers that can be resolved with the current configuration. A provider that
     /// does not support listing, or fails to respond, does not prevent the other catalogs from loading.
     public func discoverModels() async -> [ModelCatalogItem] {
-        let ids = Set(["openai", "codex-cli", "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
+        let ids = Set(["openai", "codex-cli", GrokCLI.providerID, "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
             .subtracting(Self.pickerHiddenProviders)
         return await withTaskGroup(of: [ModelCatalogItem].self, returning: [ModelCatalogItem].self) { group in
             for id in ids {
@@ -364,6 +367,13 @@ public actor Harness {
             for await batch in group { models += batch }
             return models
         }
+    }
+
+    /// Why listing `provider`'s models fails, or nil when it succeeds or the provider is not configured.
+    public func discoveryFailure(_ provider: String) async -> String? {
+        guard let resolved = try? resolve("\(provider)/_") else { return nil }
+        do { _ = try await resolved.provider.models() } catch { return String(describing: error) }
+        return nil
     }
 
     /// Whether `model` (`provider/model`) resolves with the current configuration, so a run on it can start.
@@ -662,7 +672,7 @@ public actor Harness {
             var req = ChatRequest(model: name, messages: wire, tools: box.tools, toolChoice: box.tools.isEmpty ? nil : choice,
                                   maxTokens: s.maxTokens, temperature: s.temperature)
             ReasoningPolicy.apply(&req, provider: providerId, model: name, level: level ?? s.reasoning)
-            if s.promptCache, providerId == "openai", let key = cacheKey {
+            if s.promptCache, ["openai", GrokCLI.providerID].contains(providerId), let key = cacheKey {
                 req.extra["prompt_cache_key"] = .string(Self.cacheKeyHash(model: name, family: key))
             }
             var response: ChatResponse?

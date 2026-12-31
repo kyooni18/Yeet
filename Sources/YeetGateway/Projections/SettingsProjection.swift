@@ -8,6 +8,7 @@ public func providerDisplayName(_ provider: String) -> String {
     switch gatewayASCIILowercased(provider) {
     case "openai": return "OpenAI API"
     case "codex", "codex-cli": return "OpenAI Codex"
+    case "grok-cli": return "Grok Build"
     case "anthropic": return "Claude API"
     case "claude": return "Claude Code"
     case "google", "gemini": return "Gemini API"

@@ -39,8 +39,8 @@ public struct CLICommands {
         self.workspace = workspace.resolvingSymlinksInPath()
     }
 
-    /// The providers `yeet auth status` lists, in Rust's order.
-    static let authProviders = ["openai", "codex-cli", "anthropic", "claude", "claude-api", "gemini", "gemini-web",
+    /// The providers `yeet auth status` lists, in Rust's order with `grok-cli` after `codex-cli`.
+    static let authProviders = ["openai", "codex-cli", "grok-cli", "anthropic", "claude", "claude-api", "gemini", "gemini-web",
                                 "openrouter", "mistral", "antigravity"]
     static let authEnvKeys = ["openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "claude-api": "ANTHROPIC_API_KEY",
                               "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "mistral": "MISTRAL_API_KEY"]
@@ -69,6 +69,8 @@ public struct CLICommands {
 
     /// Saves `key` as the provider's api-key record in credentials.json.
     public func saveAPIKey(_ key: String, for p: String) throws {
+        // A key here would replace the sign-in record.
+        guard p != GrokCLI.providerID else { throw CLIError("grok-cli signs in with a Grok subscription; run `yeet auth login grok-cli`") }
         var o = readCredentials()
         var providers = (o["providers"] as? [String: Any]) ?? [:]
         providers[p] = ["type": "api-key", "value": key, "source": "manual", "createdAt": ISO8601DateFormatter().string(from: Date())]
@@ -77,9 +79,15 @@ public struct CLICommands {
         try writeCredentials(o)
     }
 
+    /// The provider id behind a name `yeet auth` accepts.
+    static func canonicalProvider(_ raw: String) -> String {
+        if ["codex", "openai-oauth"].contains(raw) { return CodexCLI.providerID }
+        return GrokCLI.aliases.contains(raw) ? GrokCLI.providerID : raw
+    }
+
     /// Signs a provider out: the ChatGPT sign-in for codex-cli/openai, and its credentials.json record.
     public func logout(_ raw: String) throws {
-        let p = ["codex", "openai-oauth"].contains(raw) ? CodexCLI.providerID : raw
+        let p = Self.canonicalProvider(raw)
         if p == CodexCLI.providerID || raw == "openai" { try? CodexLogin.logout(directory: CodexCLI.directory) }
         var o = readCredentials()
         var providers = (o["providers"] as? [String: Any]) ?? [:]
@@ -94,6 +102,7 @@ public struct CLICommands {
     private func authStatus(_ p: String) -> (Bool, String) {
         let env = ProcessInfo.processInfo.environment
         if p == CodexCLI.providerID { return (CodexCLI.isSignedIn, CodexCLI.isSignedIn ? "browser" : "none") }
+        if p == GrokCLI.providerID { return (GrokCLI.isSignedIn, GrokCLI.isSignedIn ? "browser" : "none") }
         if let record = (readCredentials()["providers"] as? [String: Any])?[p] as? [String: Any] {
             return (true, record["source"] as? String == "browser" ? "browser" : "api-key")
         }
@@ -105,7 +114,7 @@ public struct CLICommands {
     /// `yeet auth status|set-key|login|logout [provider]`, as the Rust CLI.
     func auth(_ arguments: [String]) async throws -> [String] {
         let rest = Array(arguments.dropFirst())
-        func canonical(_ p: String) -> String { ["codex", "openai-oauth"].contains(p) ? CodexCLI.providerID : p }
+        func canonical(_ p: String) -> String { Self.canonicalProvider(p) }
         func line(_ p: String) -> String {
             let (ok, method) = authStatus(p)
             return "\(p): \(ok ? "authenticated" : "not authenticated") via \(method)"
@@ -136,6 +145,13 @@ public struct CLICommands {
             let p = raw == "openai" ? CodexCLI.providerID : canonical(raw)
             switch p {
             case CodexCLI.providerID: break
+            case GrokCLI.providerID:
+                try await GrokLogin.login(directory: GrokCLI.directory, openBrowser: !noBrowser) { [noBrowser] prompt in
+                    let text = "Approve the Grok sign-in in \(noBrowser ? "a browser on any device" : "your browser"):\n\n"
+                        + "\(prompt.url.absoluteString)\n\nCode: \(prompt.code)\n\nLeave this login running until it completes.\n"
+                    FileHandle.standardError.write(Data(text.utf8))
+                }
+                return ["\(raw): authenticated via browser"]
             case "claude":
                 if noBrowser {
                     throw CLIError("Headless Claude login is managed by Claude Code. Run `claude auth login` on this host or set CLAUDE_CODE_OAUTH_TOKEN.")
@@ -345,6 +361,8 @@ public struct CLICommands {
         let harness = Harness(settingsDirectory: config.directory)
         let discovered = await harness.discoverModels().filter { args.isEmpty || $0.provider == args[0] }
         guard !discovered.isEmpty else {
+            // Discovery skips a failing provider, so a single one is asked again to say why it listed nothing.
+            if let id = args.first, let reason = await harness.discoveryFailure(id) { throw CLIError("\(id): \(reason)") }
             return [args.first.map { "No models from \($0). Is the endpoint running?" } ?? "No models discovered."]
         }
         var merged = Dictionary(((try? config.modelCatalogCache()) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
