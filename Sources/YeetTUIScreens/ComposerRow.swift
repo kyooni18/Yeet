@@ -60,7 +60,7 @@ enum ComposerRow {
     @discardableResult
     static func drawComposer(
         into canvas: inout ScreenCanvas, bottom: Int, origin: Int = 0, width: Int, anchor: Int, composer: Composer,
-        placeholder: String?, focused: Bool = true
+        placeholder: String?, focused: Bool = true, stoppable: Bool = false
     ) -> Int {
         let layout = layout(origin: origin, width: width, anchor: anchor)
         let markerColumn = layout.textColumn - marker.count
@@ -94,8 +94,12 @@ enum ComposerRow {
                 }
             }
         }
-        canvas.write("→", row: bottom, column: origin + width - 5,
-                     style: composer.isEmpty || !focused ? .muted : ScreenLine.Style(.accentHot, bold: true))
+        if stoppable, composer.isEmpty {
+            canvas.write("■", row: bottom, column: origin + width - 5, style: ScreenLine.Style(.warning, bold: true))
+        } else {
+            canvas.write("→", row: bottom, column: origin + width - 5,
+                         style: composer.isEmpty || !focused ? .muted : ScreenLine.Style(.accentHot, bold: true))
+        }
         return top
     }
 

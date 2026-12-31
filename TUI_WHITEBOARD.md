@@ -43,6 +43,23 @@ Up to four jobs execute concurrently, never overlapping the same task. Mutations
 have correlated backend acknowledgements so stale refreshes cannot discard an
 edit. The header reports scheduler availability. See docs/SCHEDULED_TASKS.md.
 
+# TUI pointer and trail
+
+Direction: modern, plain and clean, with one thing that is Yeet's own. Keep the
+existing layout and keys; do not turn the TUI into a niche or themed interface.
+
+Anything a click does lights up under the pointer (`?1003` motion, repainted only
+when the target changes): tabs, `+ New session` and sidebar sessions, tool and
+reasoning rows, the composer's `→` (`■` stops a run this TUI owns while the draft
+is empty), the model label and, when scrolled back, the status row (jumps to the
+latest). Command palette and Sessions entries open on click.
+`SessionScreen.pointerTarget` is the one hit map for both hover and click.
+
+The trail is the transcript's scrollbar drawn as a map of the conversation: a `●`
+marks each prompt. Hovering a mark shows that prompt's first line, clicking it
+goes there, and dragging the trail scrubs. It appears only when the transcript
+overflows. Other dialogs are still keys and wheel only.
+
 # TUI response selection and context menu
 
 Dragging from the transcript selects conversation text across the scrollback.

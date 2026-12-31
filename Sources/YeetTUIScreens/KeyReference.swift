@@ -56,7 +56,8 @@ public enum KeyReference {
             ("Ctrl+W", "close the tab (the composer must be empty)"),
         ]),
         group("Mouse", [
-            ("Click", "focus the composer, open a tool row, pick a tab or row"),
+            ("Click", "open a tool row, tab, session, model or list entry; → send, ■ stop"),
+            ("Trail", "click a ● beside the transcript for that prompt, drag to scrub"),
             ("Drag  Double  Triple", "select text, a word, a line"),
             ("Right-click", "copy, paste and message actions"),
             ("Shift+drag", "the terminal's own selection"),

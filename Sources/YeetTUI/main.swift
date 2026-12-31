@@ -290,6 +290,11 @@ let dragScrollInterval: Duration = .milliseconds(120)
 /// The last left press, to count double and triple clicks, and whether a drag from it is under way.
 var lastClick: (point: ScreenSelection.Point, time: Date, count: Int)?
 var selecting = false
+/// Where the pointer last was, and what it is over on the session screen.
+var pointerAt: ScreenSelection.Point?
+var pointerTarget: SessionScreen.PointerTarget?
+/// A left drag that began on the trail, which scrubs the transcript and selects nothing.
+var scrubbing = false
 /// The right-click menu, with the actions available at the point where it opened.
 var contextMenu: ContextMenu?
 
@@ -347,7 +352,7 @@ var terminalFocused = true
     var entries: [SidebarSession] = []
     for summary in sessions.filter({ $0.id != id }).prefix(4) {
         let running = await isSessionRunning(summary.id)
-        entries.append(SidebarSession(title: summary.title, updatedAt: summary.updatedAt, running: running))
+        entries.append(SidebarSession(id: summary.id, title: summary.title, updatedAt: summary.updatedAt, running: running))
     }
     return entries
 }
@@ -1548,6 +1553,8 @@ var goalForNewSession: GoalDialog.Mode = .off
         caret = questionCaret
     }
     shownCanvas = canvas
+    drawPointer(into: &canvas)
+    shownCanvas = canvas
     selection?.highlight(&canvas)
     if let contextMenu {
         contextMenu.draw(into: &canvas)
@@ -1658,6 +1665,15 @@ var repaintQueued = false
             return false
         }
     }
+    if mouse.kind == .move { return movePointer(to: point) }
+    if scrubbing {
+        if mouse.kind == .release { scrubbing = false }
+        guard mouse.kind == .drag, var shown = session else { return false }
+        pointerAt = point
+        shown.scrub(toRow: point.row, width: canvas.width, height: canvas.height)
+        session = shown
+        return true
+    }
     switch (mouse.button, mouse.kind) {
     case (.right, .press):
         // Right-clicking inside the selection keeps it; anywhere else lets it go.
@@ -1682,9 +1698,18 @@ var repaintQueued = false
         contextMenu = ContextMenu(row: point.row, column: point.column, message: message,
                                   hasSelection: hasMouseSelection(),
                                   canPaste: onSession && session != nil && Clipboard.canRead())
-        terminal.setMouseMotion(true)
         return true
     case (.left, .press):
+        if place == .session, !dialogOpen(), var shown = session,
+           case .trail = shown.pointerTarget(row: point.row, column: point.column,
+                                             width: canvas.width, height: canvas.height)?.action {
+            clearMouseSelection()
+            shown.scrub(toRow: point.row, width: canvas.width, height: canvas.height)
+            session = shown
+            pointerAt = point
+            scrubbing = true
+            return true
+        }
         let now = Date()
         var count = 1
         if let last = lastClick, last.point == point, now.timeIntervalSince(last.time) < 0.4 { count = last.count % 3 + 1 }
@@ -1734,7 +1759,7 @@ var repaintQueued = false
         let dragged = transcriptSelection?.pointer != nil
         clearMouseSelection()
         if dragged { return false }
-        return click(at: point)
+        return await click(at: point)
     default:
         return false
     }
@@ -1742,7 +1767,6 @@ var repaintQueued = false
 
 @MainActor func closeContextMenu() {
     contextMenu = nil
-    terminal.setMouseMotion(false)
 }
 
 @MainActor func clearMouseSelection() {
@@ -1754,6 +1778,7 @@ var repaintQueued = false
 /// Mouse endpoints and menus belong to the layout in which they were opened.
 @MainActor func discardMouseState() {
     clearMouseSelection()
+    scrubbing = false
     lastClick = nil
     if contextMenu != nil { closeContextMenu() }
 }
@@ -1787,14 +1812,29 @@ var repaintQueued = false
     }
 }
 
-/// A plain click: the tab row switches to the tab under it or closes it at its ×, and on the session tab a tool row opens or
-/// shuts. Dialogs take only keys.
-@MainActor func click(at point: ScreenSelection.Point) -> Bool {
-    guard !dialogOpen() else { return false }
+/// A plain click: the tab row switches to the tab under it or closes it at its ×, a listed entry of the palette or the
+/// session picker is chosen, and on the session tab the control under the pointer acts.
+@MainActor func click(at point: ScreenSelection.Point) async -> Bool {
     let (cols, rows) = terminal.size
+    // A prompt that waits on an answer is drawn over the lists, so they take no clicks under it.
+    if permissionPrompt == nil, questionPrompt == nil, stopDialog == nil {
+        // The key path carries out the choice, so a click and Enter cannot differ.
+        if var dialog = palette {
+            guard dialog.click(row: point.row, column: point.column, width: cols, height: rows) else { return false }
+            palette = dialog
+            _ = await handleKey(.code(13))
+            return true
+        }
+        if var dialog = picker, manager == nil, sectionDialog == nil {
+            guard dialog.click(row: point.row, column: point.column, width: cols, height: rows) else { return false }
+            picker = dialog
+            _ = await handleKey(.code(13))
+            return true
+        }
+    }
+    guard !dialogOpen() else { return false }
     if point.row == 0, cols >= 70 {
-        let tabs = WorkbenchChrome.tabs(
-            sessionTitle: sessionTabTitle(), diffTitles: diffs.map(\.title), active: place, hasFiles: files != nil)
+        let tabs = workbenchTabs()
         guard let hit = WorkbenchChrome.tabHit(column: point.column, width: cols, tabs: tabs) else { return false }
         let places = TabOrder.places(diffCount: diffs.count, hasFiles: files != nil)
         guard places.indices.contains(hit.index) else { return false }
@@ -1802,11 +1842,137 @@ var repaintQueued = false
         if hit.close { moveTab(.close) }
         return true
     }
-    if place == .session, var shown = session, shown.click(row: point.row, column: point.column, width: cols, height: rows) {
-        session = shown
+    if place == .session, session == nil {
+        switch welcomeControl(at: point)?.action {
+        case .send: if !welcome.draft.isEmpty { _ = await handleKey(.code(13)) }
+        case .model: await openModelPicker()
+        default: return false
+        }
         return true
     }
-    return false
+    guard place == .session, var shown = session else { return false }
+    let target = shown.pointerTarget(row: point.row, column: point.column, width: cols, height: rows)
+    switch target?.action {
+    case .newSession:
+        startNewConversation()
+    case .openSession(let id):
+        guard let item = sessions.first(where: { $0.id == id }) else { return false }
+        session = await openSession(
+            id, title: item.title, model: item.model ?? "", storedMessageCount: item.messageCount, updatedAt: item.updatedAt)
+    case .send:
+        shown.focusComposer()
+        session = shown
+        if composerHasText() { _ = await handleKey(.code(13)) }
+    case .stop:
+        stopRun()
+    case .model:
+        await openModelPicker()
+    case .latest:
+        shown.followLatest()
+        session = shown
+    case .trail:
+        return true
+    case .disclosure, nil:
+        if shown.click(row: point.row, column: point.column, width: cols, height: rows) {
+            session = shown
+            return true
+        }
+        guard row(point.row, isInComposerOf: rows) else { return false }
+        shown.focusComposer()
+        session = shown
+    }
+    return true
+}
+
+/// The composer's rows are the ones just above the status and hint rows.
+private func row(_ row: Int, isInComposerOf height: Int) -> Bool {
+    row >= height - 5 && row < height - 1
+}
+
+/// The welcome's two controls: the send arrow, and the model line under the question.
+@MainActor func welcomeControl(at point: ScreenSelection.Point)
+    -> (action: SessionScreen.PointerTarget.Action, columns: Range<Int>)? {
+    let (cols, rows) = terminal.size
+    if point.row == rows - 3, point.column >= cols - 6, point.column < cols - 3 { return (.send, cols - 6..<cols - 3) }
+    guard let model = welcome.model, let shownCanvas, point.row < shownCanvas.height else { return nil }
+    let label = "Model: \(model)"
+    let line = shownCanvas.text(row: point.row)
+    guard let found = line.range(of: label) else { return nil }
+    let start = ScreenText.columns(of: String(line[..<found.lowerBound]))
+    let columns = start..<start + ScreenText.columns(of: label)
+    return columns.contains(point.column) ? (.model, columns) : nil
+}
+
+@MainActor func workbenchTabs() -> [YeetTUIScreens.WorkbenchTab] {
+    WorkbenchChrome.tabs(sessionTitle: sessionTabTitle(), diffTitles: diffs.map(\.title), active: place, hasFiles: files != nil)
+}
+
+/// Records where the pointer is. Returns whether what it is over changed, which is when the screen needs painting again.
+@MainActor func movePointer(to point: ScreenSelection.Point) -> Bool {
+    let previous = pointerAt
+    pointerAt = point
+    let (cols, rows) = terminal.size
+    if point.row == 0 || previous?.row == 0 { return tabColumns(at: previous) != tabColumns(at: point) }
+    if place == .session, session == nil {
+        return welcomeControl(at: point)?.columns != previous.flatMap { welcomeControl(at: $0)?.columns }
+    }
+    let target = place == .session && !dialogOpen()
+        ? session?.pointerTarget(row: point.row, column: point.column, width: cols, height: rows) : nil
+    return target != pointerTarget
+}
+
+/// The columns of the tab under `point`, which light up while the pointer is on it.
+@MainActor func tabColumns(at point: ScreenSelection.Point?) -> Range<Int>? {
+    let cols = terminal.size.columns
+    guard let point, point.row == 0, cols >= 70, !dialogOpen() else { return nil }
+    let tabs = workbenchTabs()
+    func index(_ column: Int) -> Int? { WorkbenchChrome.tabHit(column: column, width: cols, tabs: tabs)?.index }
+    guard let hit = index(point.column) else { return nil }
+    var lower = point.column, upper = point.column + 1
+    while lower > 0, index(lower - 1) == hit { lower -= 1 }
+    while upper < cols, index(upper) == hit { upper += 1 }
+    return lower..<upper
+}
+
+/// Lights what the pointer is over, and beside a mark on the trail shows the prompt it stands for.
+@MainActor func drawPointer(into canvas: inout ScreenCanvas) {
+    pointerTarget = nil
+    guard let pointerAt, contextMenu == nil, !dialogOpen() else { return }
+    if let columns = tabColumns(at: pointerAt) {
+        canvas.restyle(row: 0, columns: columns) { $0.background = .selected }
+        return
+    }
+    if place == .session, session == nil, let control = welcomeControl(at: pointerAt) {
+        canvas.restyle(row: pointerAt.row, columns: control.columns) { $0.background = .selected }
+        return
+    }
+    guard place == .session, let session, !selecting,
+          let target = session.pointerTarget(row: pointerAt.row, column: pointerAt.column,
+                                             width: canvas.width, height: canvas.height) else { return }
+    pointerTarget = target
+    switch target.action {
+    case .latest:
+        canvas.restyle(row: target.row, columns: target.columns) { $0.isUnderlined = true }
+    case .trail(let prompt):
+        canvas.restyle(row: target.row, columns: target.columns) { $0.background = .selected }
+        guard let prompt, let line = prompt.split(whereSeparator: \.isNewline).first else { return }
+        let room = min(48, target.columns.lowerBound - 4)
+        guard room >= 8 else { return }
+        let label = " " + ScreenText.fit(String(line), room - 2) + " "
+        canvas.write(label, row: target.row, column: target.columns.lowerBound - 1 - ScreenText.columns(of: label),
+                     style: .selected)
+    default:
+        canvas.restyle(row: target.row, columns: target.columns) { $0.background = .selected }
+    }
+}
+
+/// Stops the run this TUI owns, as Ctrl+C and the composer's ■ do.
+@MainActor func stopRun() {
+    lastStopRequest = .now
+    stopDialog = nil
+    if contextMenu != nil { closeContextMenu() }
+    runner.cancel()
+    notice = "Stopping run…"
 }
 
 /// Quits the TUI, or asks first when a reply is running: quitting stops that reply, so the stop confirmation opens instead.
@@ -2291,6 +2457,8 @@ WorkspaceFiles.shared.load(root: workspace)
 scheduler.start()
 /// Set when Ctrl-D leaves the loop while a reply runs, so the run is detached rather than stopped.
 var detach = false
+// Motion is reported with no button held, so what the pointer is over can light up.
+terminal.setMouseMotion(true)
 loop: for await input in terminal.inputs {
     switch input {
     case .repaint:
@@ -2354,11 +2522,7 @@ loop: for await input in terminal.inputs {
             requestRepaint()
             continue
         }
-        lastStopRequest = .now
-        stopDialog = nil
-        if contextMenu != nil { closeContextMenu() }
-        runner.cancel()
-        notice = "Stopping run…"
+        stopRun()
         requestRepaint()
     case .key(let code) where contextMenu != nil:
         await handleMenuKey(.code(code))
@@ -2388,6 +2552,7 @@ loop: for await input in terminal.inputs {
         if repaintNeeded || shownCanvas?.width != cols || shownCanvas?.height != rows { redraw() }
         if await handleMouse(mouse) { redraw() }
     case .resize:
+        pointerAt = nil
         discardMouseState()
         terminal.invalidate()
         redraw()
@@ -2398,12 +2563,17 @@ loop: for await input in terminal.inputs {
         if terminal.theme != previousTheme { requestRepaint() }
     case .focus(let focused):
         terminalFocused = focused
+        if !focused, pointerAt != nil {
+            pointerAt = nil
+            requestRepaint()
+        }
         if !focused && selecting {
             discardMouseState()
             requestRepaint()
         }
     case .suspend:
         terminal.suspend()
+        terminal.setMouseMotion(true)
         redraw()
     }
     startDiffLoads()

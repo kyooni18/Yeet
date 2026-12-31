@@ -20,11 +20,13 @@ public enum SessionFocus: Equatable, Sendable {
 /// `setTranscript` once the run settles.
 /// One session the sidebar lists beside the current one: its title, when it was last updated, and whether a run is writing it.
 public struct SidebarSession: Equatable, Sendable {
+    public let id: String
     public let title: String
     public let updatedAt: SessionTimestamp
     public let running: Bool
 
-    public init(title: String, updatedAt: SessionTimestamp, running: Bool = false) {
+    public init(id: String = "", title: String, updatedAt: SessionTimestamp, running: Bool = false) {
+        self.id = id
         self.title = title
         self.updatedAt = updatedAt
         self.running = running
@@ -310,8 +312,8 @@ public struct SessionScreen: Equatable, Sendable {
                     }
                 }
             }
-            drawScrollbar(into: &canvas, column: left + transcriptWidth, top: top, capacity: view.viewport,
-                          total: rows.count, position: view.top)
+            drawTrail(into: &canvas, column: left + transcriptWidth, top: top, capacity: view.viewport,
+                      total: rows.count, position: view.top, prompts: transcript.prompts)
         }
         // The task row sits one blank row under the transcript.
         if taskCount > 0 {
@@ -323,7 +325,8 @@ public struct SessionScreen: Equatable, Sendable {
             let input = ComposerRow.layout(origin: side, width: width - side, anchor: anchor)
             let composerTop = ComposerRow.drawComposer(
                 into: &canvas, bottom: composerBottom, origin: side, width: width - side, anchor: anchor,
-                composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer)
+                composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer,
+                stoppable: isRunning && !runsElsewhere)
             let hintEnd = drawHint(into: &canvas, row: composerBottom + 1, column: input.textColumn, arrow: width - 5,
                                    pickingMessage: copyTarget != nil, hasWork: hasWork, selectingWork: selectingWork, now: now)
             Self.drawModel(model, into: &canvas, row: composerBottom + 1, after: hintEnd, arrow: width - 5)
@@ -646,8 +649,7 @@ public struct SessionScreen: Equatable, Sendable {
     /// is selected, and up to four others, each with its age on the right. The list starts under the header's two rows.
     private func drawSidebar(into canvas: inout ScreenCanvas, side: Int, height: Int, now: Date) {
         let innerWidth = side - 2
-        let plusColumn = 1 + max(0, innerWidth - 1) / 2
-        canvas.write("+", row: 2, column: plusColumn, style: .bold)
+        canvas.write(" + New session", row: 2, column: 1, style: .bold, maxWidth: innerWidth)
 
         let currentDetail = updatedAt.map { RelativeAge.label(for: $0, now: now).replacingOccurrences(of: " ago", with: "") } ?? ""
         var rows: [(prefix: String, label: String, detail: String, current: Bool)] = [
@@ -895,6 +897,97 @@ public struct SessionScreen: Equatable, Sendable {
         return true
     }
 
+    /// What the pointer is over: something a click does, and the cells that light up to say so.
+    public struct PointerTarget: Equatable, Sendable {
+        public enum Action: Equatable, Sendable {
+            case newSession
+            case openSession(String)
+            case send
+            case stop
+            case model
+            case latest
+            /// A tool row, reasoning block or raw disclosure. `click(row:column:width:height:)` opens it.
+            case disclosure
+            /// The trail beside the transcript. `prompt` is the one marked under the pointer.
+            case trail(prompt: String?)
+        }
+
+        public let action: Action
+        public let row: Int
+        public let columns: Range<Int>
+    }
+
+    public func pointerTarget(row: Int, column: Int, width: Int, height: Int) -> PointerTarget? {
+        func target(_ action: PointerTarget.Action, _ columns: Range<Int>) -> PointerTarget? {
+            columns.contains(column) ? PointerTarget(action: action, row: row, columns: columns) : nil
+        }
+        let side = Self.sidebarWidth(width: width, height: height)
+        if side > 0, column < side, row < height - 1 {
+            if row == 2 { return target(.newSession, 1..<side - 1) }
+            // Row 4 is the shown session; the others follow it.
+            let index = row - 5
+            guard row < height - 2, index >= 0, index < min(4, sidebar.count), !sidebar[index].id.isEmpty else { return nil }
+            return target(.openSession(sidebar[index].id), 1..<side - 1)
+        }
+        let placement = transcriptLayout(width: width, height: height)
+        let portrait = placement.portrait
+        if height >= 3 {
+            let composerBottom = height - 3 - (portrait ? 1 : 0)
+            if row == composerBottom, column >= width - 6, column < width - 3 {
+                return target(isRunning && !runsElsewhere && composer.isEmpty ? .stop : .send, width - 6..<width - 3)
+            }
+            if row == composerBottom + 1, !model.isEmpty {
+                let columns = max(0, min(ScreenText.columns(of: model) + 7, (width - side) / 2))
+                if let hit = target(.model, width - 4 - columns..<width - 4) { return hit }
+            }
+        }
+        guard emptyState == nil else { return nil }
+        let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
+        let view = window(total: transcript.rows.count, capacity: placement.capacity,
+                          taskRows: taskRowCount(portrait: portrait), revealing: messageCopy?.rows(in: transcript))
+        if row == height - 1 {
+            return scrollY != nil && view.maxTop > view.top ? target(.latest, 0..<width) : nil
+        }
+        guard row >= placement.top, row < placement.top + view.viewport else { return nil }
+        let slot = row - placement.top
+        let rail = placement.left + placement.textWidth
+        if transcript.rows.count > view.viewport, column >= rail, column <= rail + 1 {
+            let prompt = transcript.prompts.last {
+                Self.trailSlot($0.row, capacity: view.viewport, total: transcript.rows.count) == slot
+            }
+            return PointerTarget(action: .trail(prompt: prompt?.text), row: row, columns: rail..<rail + 1)
+        }
+        guard transcript.stops.contains(where: { $0.row == view.top + slot }) else { return nil }
+        return target(.disclosure, max(0, placement.left - 2)..<placement.left + placement.textWidth)
+    }
+
+    /// Scrolls to the place `row` of the screen stands for on the trail: a prompt's mark goes to that prompt, the last row
+    /// to the newest rows, and anywhere else centres the view there.
+    public mutating func scrub(toRow row: Int, width: Int, height: Int) {
+        let placement = transcriptLayout(width: width, height: height)
+        let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
+        let total = transcript.rows.count
+        let view = window(total: total, capacity: placement.capacity, taskRows: taskRowCount(portrait: placement.portrait))
+        guard view.viewport > 0, total > view.viewport else { return }
+        let slot = min(max(0, row - placement.top), view.viewport - 1)
+        let marked = transcript.prompts.last { Self.trailSlot($0.row, capacity: view.viewport, total: total) == slot }
+        let next = marked?.row ?? (slot == view.viewport - 1 ? view.maxTop : slot * total / view.viewport - view.viewport / 2)
+        selectedWork = nil
+        messageCopy = nil
+        scrollY = next >= view.maxTop ? nil : max(0, next)
+    }
+
+    /// Returns to the newest rows and follows them.
+    public mutating func followLatest() {
+        scrollY = nil
+        selectedWork = nil
+    }
+
+    /// Puts the keys back in the composer, as a click on it does.
+    public mutating func focusComposer() {
+        focus = .composer
+    }
+
     /// The source text of the message drawn at screen `row`: a user prompt as typed, or a reply's original Markdown.
     public func message(atRow row: Int, width: Int, height: Int) -> String? {
         guard emptyState == nil else { return nil }
@@ -1022,17 +1115,24 @@ public struct SessionScreen: Equatable, Sendable {
         }
     }
 
-    /// The transcript's scrollbar, in the column past the text: a `│` track with a `┃` thumb, drawn only when the transcript
-    /// runs past the view. The thumb is placed as the Rust view's ratatui scrollbar places it.
-    private func drawScrollbar(into canvas: inout ScreenCanvas, column: Int, top: Int, capacity: Int, total: Int, position: Int) {
+    /// The trail: the transcript's scrollbar, in the column past the text, as a map of the conversation. A `│` track with a
+    /// `┃` thumb for the view, and a `●` where each prompt was thrown. It is drawn only when the transcript runs past the view.
+    private func drawTrail(into canvas: inout ScreenCanvas, column: Int, top: Int, capacity: Int, total: Int, position: Int,
+                           prompts: [(row: Int, text: String)]) {
         let maxScroll = max(0, total - capacity)
         guard maxScroll > 0, capacity > 0, column >= 0 else { return }
         let thumb = Self.thumb(track: capacity, contentLength: maxScroll + 1, position: position, viewport: capacity)
+        let marks = Set(prompts.map { Self.trailSlot($0.row, capacity: capacity, total: total) })
         for index in 0..<capacity {
             let inThumb = index >= thumb.start && index < thumb.start + thumb.length
-            canvas.write(inThumb ? "┃" : "│", row: top + index, column: column,
-                         style: ScreenLine.Style(inThumb ? .accent : .borderDim), maxWidth: 1)
+            let glyph = marks.contains(index) ? "●" : inThumb ? "┃" : "│"
+            let role: ScreenLine.Style.Foreground = inThumb ? .accent : marks.contains(index) ? .muted : .borderDim
+            canvas.write(glyph, row: top + index, column: column, style: ScreenLine.Style(role), maxWidth: 1)
         }
+    }
+
+    private static func trailSlot(_ row: Int, capacity: Int, total: Int) -> Int {
+        min(capacity - 1, row * capacity / max(1, total))
     }
 
     /// The thumb of a scrollbar `track` rows long, as ratatui computes it: its size is the viewport's share of the content,
@@ -1074,13 +1174,15 @@ public struct SessionScreen: Equatable, Sendable {
             if !live.isEmpty {
                 let start = stored.rows.count + gap.count
                 return TranscriptLayoutRows(rows: stored.rows + gap + live, stops: stored.stops,
-                                            messages: stored.messages + [(start..<start + live.count, streamingText)])
+                                            messages: stored.messages + [(start..<start + live.count, streamingText)],
+                                            promptMessages: stored.promptMessages)
             }
         }
         // Give the first response row to the waiting indicator until text or visible work takes its place.
         if isRunning, case .entry(let last)? = items.last, last.kind == .user {
             let waiting = Row.animated([ScreenLine("\(Self.spinnerFrames[0]) Waiting for a response…", .muted)])
-            return TranscriptLayoutRows(rows: stored.rows + gap + [waiting], stops: stored.stops, messages: stored.messages)
+            return TranscriptLayoutRows(rows: stored.rows + gap + [waiting], stops: stored.stops, messages: stored.messages,
+                                        promptMessages: stored.promptMessages)
         }
         return stored
     }
@@ -1174,6 +1276,7 @@ public struct SessionScreen: Equatable, Sendable {
         var stops: [Stop] = []
         var running: [RunningSlot] = []
         var messages: [(rows: Range<Int>, text: String)] = []
+        var promptMessages: [Int] = []
         let approvalCalls = Set(pendingPermissions.compactMap(\.callID))
 
         func liveStatus(_ call: TranscriptEntry) -> TranscriptEntry {
@@ -1224,6 +1327,7 @@ public struct SessionScreen: Equatable, Sendable {
                 let start = rows.count
                 rows += Self.entryRows(entry, width: width, bubbleWidth: bubbleWidth ?? width)
                 if entry.kind == .user || entry.kind == .assistant { messages.append((start..<rows.count, entry.text)) }
+                if entry.kind == .user { promptMessages.append(messages.count - 1) }
             case .tools(let tools):
                 for tool in tools { appendTool(liveStatus(tool), width: width, railed: false) }
             case .reasoning(let id, let summary):
@@ -1281,7 +1385,8 @@ public struct SessionScreen: Equatable, Sendable {
                 }
             }
         }
-        return TranscriptLayoutRows(rows: rows, stops: stops, messages: messages, running: running)
+        return TranscriptLayoutRows(rows: rows, stops: stops, messages: messages, running: running,
+                                    promptMessages: promptMessages)
     }
 
     /// Lays each running call's elapsed time and last output lines over its row. It happens outside the row cache, which
@@ -1340,6 +1445,12 @@ public struct SessionScreen: Equatable, Sendable {
         var stops: [Stop]
         var messages: [(rows: Range<Int>, text: String)] = []
         var running: [RunningSlot] = []
+        /// The messages that are the user's prompts, as indices into `messages`. Rows move; these stay.
+        var promptMessages: [Int] = []
+
+        var prompts: [(row: Int, text: String)] {
+            promptMessages.map { (messages[$0].rows.lowerBound, messages[$0].text) }
+        }
     }
 
     private struct MessageCopy: Equatable, Sendable {

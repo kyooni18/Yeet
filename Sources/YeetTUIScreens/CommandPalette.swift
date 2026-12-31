@@ -76,6 +76,24 @@ public struct CommandPalette: Equatable, Sendable {
         return remaining.isEmpty ? 3 : nil
     }
 
+    private static func firstShown(current: Int, count: Int, listRows: Int, visible: Int) -> Int {
+        min(max(0, current - listRows + 1), max(0, count - visible))
+    }
+
+    /// A click on a listed entry selects it, for the caller to run as Enter does. Returns whether the click was on one.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let layout = layout(width: width, height: height), !layout.found.isEmpty,
+              column >= layout.box.x + 2, column < layout.box.x + layout.box.width - 2 else { return false }
+        let current = min(selected, layout.found.count - 1)
+        let spelled = Self.detail(of: layout.found[current], width: layout.box.width - 4).prefix(layout.detailRows).count
+        let visible = layout.listRows + layout.detailRows - spelled
+        let offset = row - layout.box.y - 3
+        let index = Self.firstShown(current: current, count: layout.found.count, listRows: layout.listRows, visible: visible) + offset
+        guard offset >= 0, offset < visible, layout.found.indices.contains(index) else { return false }
+        selected = index
+        return true
+    }
+
     public mutating func handle(_ key: ScreenKey) -> Outcome {
         let count = matches.count
         switch key {
@@ -205,7 +223,7 @@ public struct CommandPalette: Equatable, Sendable {
         // worked out from the shortest list, so the highlight does not jump as those rows come and go.
         let spelled = Array(Self.detail(of: found[current], width: width).prefix(layout.detailRows))
         let visible = layout.listRows + layout.detailRows - spelled.count
-        let first = min(max(0, current - layout.listRows + 1), max(0, found.count - visible))
+        let first = Self.firstShown(current: current, count: found.count, listRows: layout.listRows, visible: visible)
         if first > 0 { canvas.write("↑ \(first) more", row: top + 2, column: x, style: .muted, maxWidth: width) }
         let below = found.count - first - visible
         // A rule sets the spelled-out entry apart from the list.

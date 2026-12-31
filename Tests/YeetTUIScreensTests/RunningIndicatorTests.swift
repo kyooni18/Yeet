@@ -48,7 +48,8 @@ import Testing
         let running = rows(120, 30)
         #expect(running[0].contains("\(WorkbenchChrome.runningMark) Refactor"))
         #expect(running[28].contains("Running · Ctrl+C stop · Ctrl+D detach · Esc transcript"))
-        #expect(running[27] == idle[27])
+        // The empty composer's send arrow turns into a stop control.
+        #expect(running[27] == idle[27].replacingOccurrences(of: "→", with: "■"))
         #expect(running[29] == idle[29])
         // A narrow row shortens the keys and keeps the model.
         #expect(rows(60, 20)[18].contains("Running · ^C stop · ^D detach"))

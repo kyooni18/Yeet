@@ -274,7 +274,8 @@ public struct SessionsDialog: Equatable, Sendable {
         let entryHeight = showDetails ? 2 : 1
         let selectedHeight = focused.map { max(1, $0.lines.count) + entryHeight - 1 } ?? 1
         // All rows above the selection are compact, so only format the entries that fit.
-        let offset = max(0, selected - (listHeight - selectedHeight) / entryHeight)
+        let offset = Self.firstShown(selected: selected, listHeight: listHeight, selectedHeight: selectedHeight,
+                                     entryHeight: entryHeight)
         var visibleEnd = offset
         var row = listTop
         let rowCount = shown.count + (searching ? 0 : 1)
@@ -323,6 +324,38 @@ public struct SessionsDialog: Equatable, Sendable {
                      limit: contentRight, into: &canvas)
         }
         return caret
+    }
+
+    private static func firstShown(selected: Int, listHeight: Int, selectedHeight: Int, entryHeight: Int) -> Int {
+        max(0, selected - (listHeight - selectedHeight) / entryHeight)
+    }
+
+    /// A click on a listed session, or on the New session row, selects it for the caller to open as Enter does. Returns
+    /// whether the click was on a row. While the search field is being edited it takes no clicks.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        let box = fittedBox(width: width, height: height)
+        let shown = filtered
+        guard !searching, !items.isEmpty, !shown.isEmpty, box.width >= 6, box.height >= 6,
+              column >= box.x + 2, column < box.x + box.width - 2 else { return false }
+        let bottom = box.y + box.height - 1
+        let listTop = box.y + 3
+        let listHeight = bottom - listTop
+        let selected = min(index, shown.count)
+        let entryHeight = Self.showsDetails(listHeight: listHeight, resultCount: shown.count) ? 2 : 1
+        let selectedHeight = selected < shown.count
+            ? max(1, focusedTitle(shown[selected], box: box, resultCount: shown.count).lines.count) + entryHeight - 1 : 1
+        var top = listTop
+        for position in Self.firstShown(selected: selected, listHeight: listHeight, selectedHeight: selectedHeight,
+                                        entryHeight: entryHeight)...shown.count {
+            let rows = position == selected ? selectedHeight : position == shown.count ? 1 : entryHeight
+            guard top + rows <= bottom else { break }
+            if row >= top, row < top + rows {
+                index = position
+                return true
+            }
+            top += rows
+        }
+        return false
     }
 
     private static func showsDetails(listHeight: Int, resultCount: Int) -> Bool {
