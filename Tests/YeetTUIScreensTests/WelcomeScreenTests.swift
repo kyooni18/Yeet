@@ -25,7 +25,9 @@ import Testing
         #expect((0..<28).contains { canvas.text(row: $0).contains("What are we building?") })
         #expect((0..<28).contains { canvas.text(row: $0).contains("No model set · /login, then /model") })
         #expect(canvas.text(row: 0).contains("New conversation"))
-        #expect(canvas.text(row: 25).contains("→"))
+        let row = welcome.caret(width: 100, height: 28)?.row ?? -1
+        #expect(canvas.text(row: row).contains("→"))
+        #expect(welcome.control(row: row, column: 85, width: 100, height: 28)?.action == .send)
 
         welcome.model = "fake/한국어"
         let configured = welcome.canvas(width: 60, height: 20, tabs: tabs)

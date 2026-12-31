@@ -55,6 +55,13 @@ enum ComposerRow {
         return nil
     }
 
+    static func drawSurface(into canvas: inout ScreenCanvas, row: Int, textColumn: Int, end: Int, focused: Bool) {
+        let edge = textColumn - marker.count - 1
+        guard end - edge > 2 else { return }
+        canvas.fill(row: row, column: edge, width: end - edge - 2, style: ScreenLine.Style(on: focused ? .raised : .surface))
+        canvas.write(focused ? "▌" : "│", row: row, column: edge, style: focused ? ScreenLine.Style(.accentHot) : .muted)
+    }
+
     /// Draws `composer` with its last row on `bottom`, growing upward: the marker on its first row, the arrow on its last,
     /// and the text wrapped at the layout's room. Returns the first row it took.
     @discardableResult
@@ -65,15 +72,13 @@ enum ComposerRow {
         let layout = layout(origin: origin, width: width, anchor: anchor)
         let markerColumn = layout.textColumn - marker.count
         let room = max(1, layout.room)
-        let rows = composer.rows(room: room)
+        let rows = min(max(1, bottom), composer.rows(room: room))
         let top = bottom - rows + 1
-        // Keep the editable area distinct from the transcript without consuming extra rows.
-        let surface = ScreenLine.Style(on: focused ? .raised : .surface)
         for row in top...bottom where layout.room > 0 {
-            canvas.fill(row: row, column: markerColumn - 1, width: origin + width - markerColumn - 1, style: surface)
+            drawSurface(into: &canvas, row: row, textColumn: layout.textColumn, end: origin + width, focused: focused)
         }
         let markerStyle = focused ? ScreenLine.Style(.accentHot, bold: true) : .muted
-        canvas.write(marker, row: top, column: markerColumn, style: markerStyle, maxWidth: max(0, layout.room + marker.count))
+        canvas.write(" › ", row: top, column: markerColumn, style: markerStyle, maxWidth: max(0, layout.room + marker.count))
         if composer.isEmpty, composer.search == nil {
             canvas.write(placeholder ?? "", row: top, column: layout.textColumn, style: .muted, maxWidth: layout.room)
         } else {
@@ -107,7 +112,7 @@ enum ComposerRow {
     static func composerCaret(bottom: Int, origin: Int = 0, width: Int, anchor: Int, composer: Composer) -> Caret {
         let layout = layout(origin: origin, width: width, anchor: anchor)
         let room = max(1, layout.room)
-        let rows = composer.rows(room: room)
+        let rows = min(max(1, bottom), composer.rows(room: room))
         let view = composer.view(room: room, rows: rows)
         return Caret(row: bottom - rows + 1 + view.caretRow,
                      column: min(layout.textColumn + view.caretColumn, max(0, origin + width - 1)))

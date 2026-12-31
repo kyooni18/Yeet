@@ -34,10 +34,10 @@ public struct WorkbenchTab: Equatable, Sendable {
 /// The chrome the workbench views share: the tab row above them and the status row below them, laid out as the Rust
 /// workbench lays them out.
 public enum WorkbenchChrome {
-    /// The Nerd Font glyphs of the tabs: a conversation, the Files browser, and a diff.
-    public static let sessionIcon = "\u{f27a}"
-    public static let filesIcon = "\u{f07b}"
-    public static let diffIcon = "\u{f407}"
+    /// The symbols of the tabs: a conversation, the Files browser, and a diff.
+    public static let sessionIcon = "›"
+    public static let filesIcon = "≡"
+    public static let diffIcon = "±"
     /// The mark a session carries while a run is writing it, on its tab and in the picker and sidebar.
     public static let runningMark = "●"
     /// Leads the status row while Goal mode is on for the shown session.

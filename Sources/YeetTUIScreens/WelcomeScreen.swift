@@ -26,7 +26,7 @@ public struct WelcomeScreen: Equatable, Sendable {
     /// Reads one key into the composer. Enter queues the trimmed prompt when the draft has text.
     /// `width` is the terminal's width, which the composer's text wraps in.
     public mutating func handle(_ key: ScreenKey, width: Int = 80, height: Int = 24) {
-        let room = max(1, ComposerRow.layout(width: width, anchor: Self.anchor(width: width, height: height)).room)
+        let room = max(1, Layout(width, height).input.room)
         if case .submit(let prompt) = composer.handle(key, wrapWidth: room) {
             submitRequest = prompt
         }
@@ -40,8 +40,21 @@ public struct WelcomeScreen: Equatable, Sendable {
         composer.remember(prompt)
     }
 
-    private static func anchor(width: Int, height: Int) -> Int {
-        SessionScreen.contentColumn(width: width, height: height, side: 0).x + 1
+    // Drawing, wrapping, pointer hits and the terminal cursor share the same centred strip.
+    private struct Layout {
+        let origin: Int
+        let width: Int
+        let bottom: Int
+        var anchor: Int { origin + 5 }
+        var input: (textColumn: Int, room: Int) {
+            ComposerRow.layout(origin: origin, width: width, anchor: anchor)
+        }
+
+        init(_ columns: Int, _ rows: Int) {
+            width = min(columns, 80)
+            origin = (columns - width) / 2
+            bottom = min(rows - 3, max(10, rows / 2 + 2))
+        }
     }
 
     /// The prompt to send, once. Nil when no send is pending.
@@ -55,61 +68,76 @@ public struct WelcomeScreen: Equatable, Sendable {
         composer.clear()
     }
 
-    /// The welcome canvas for a `width` by `height` terminal: the tab row `tabs` draws, the wordmark, the composer, and the
-    /// status row last.
+    private func modelLabel(room: Int) -> String {
+        let hint = room >= 34 ? "No model set · /login, then /model" : "/login, then /model"
+        return ScreenText.fit(model.map { "Model: \($0)" } ?? hint, room)
+    }
+
+    public func control(row: Int, column: Int, width: Int, height: Int)
+        -> (action: SessionScreen.PointerTarget.Action, columns: Range<Int>)? {
+        let strip = Layout(width, height)
+        let end = strip.origin + strip.width
+        let send = end - 6..<end - 3
+        if row == strip.bottom, send.contains(column) { return (.send, send) }
+        let input = strip.input
+        if row == strip.bottom + 1, model != nil {
+            let columns = input.textColumn..<(input.textColumn + ScreenText.columns(of: modelLabel(room: input.room)))
+            if columns.contains(column) { return (.model, columns) }
+        }
+        return nil
+    }
+
     public func canvas(width: Int, height: Int, now: Date = Date(), tabs: [WorkbenchTab]) -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height)
         WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
-        let column = SessionScreen.contentColumn(width: width, height: height, side: 0)
-        SessionScreen.drawContentGuides(
-            into: &canvas, width: width, height: height, top: 2, capacity: max(0, height - 8), side: 0)
-        // The body ends one row above the composer's input row, which has one blank row under it, as the Rust session view lays out.
-        drawWordmark(into: &canvas, top: 1, height: max(0, height - 5), width: width, column: column)
-        let composerTop = ComposerRow.drawComposer(
-            into: &canvas, bottom: height - 3, width: width, anchor: column.x + 1, composer: composer, placeholder: ComposerRow.placeholder)
-        let input = ComposerRow.layout(width: width, anchor: column.x + 1)
+        let strip = Layout(width, height)
+        let input = strip.input
+        let bottom = strip.bottom
+        let top = ComposerRow.drawComposer(
+            into: &canvas, bottom: bottom, origin: strip.origin, width: strip.width,
+            anchor: strip.anchor, composer: composer, placeholder: "What are we building?")
+        let hasPopup = composer.search != nil || composer.text.hasPrefix("/") || composer.mentions.isShowing(composer.buffer)
+        if !hasPopup {
+            drawWordmark(into: &canvas, above: top - 2, width: width)
+        }
+        for row in [top - 1, bottom + 1] where row > 0 {
+            ComposerRow.drawSurface(into: &canvas, row: row, textColumn: input.textColumn,
+                                    end: strip.origin + strip.width, focused: true)
+        }
+        canvas.write(modelLabel(room: input.room), row: bottom + 1, column: input.textColumn,
+                     style: model == nil ? .plain : .muted, maxWidth: input.room)
+        if bottom + 2 < height - 1 {
+            let keys = input.room >= 37 && !composer.history.isEmpty ? "/ commands    ↑ history    Enter send"
+                : input.room >= 24 ? "/ commands    Enter send" : "Enter send"
+            canvas.write(keys, row: bottom + 2, column: input.textColumn, style: .muted, maxWidth: input.room)
+        }
         if let label = composer.searchLabel {
-            canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
-            canvas.write(label, row: composerTop - 1, column: input.textColumn, style: .muted, maxWidth: input.room)
+            canvas.write(label, row: top - 1, column: input.textColumn, style: .muted, maxWidth: input.room)
         } else {
-            composer.drawPopup(into: &canvas, above: composerTop, column: input.textColumn, width: input.room)
+            composer.drawPopup(into: &canvas, above: top, column: input.textColumn, width: input.room)
         }
         WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: notice)
         return canvas
     }
 
-    /// Where the terminal caret goes: on the composer's input row, at the draft's caret.
     public func caret(width: Int, height: Int) -> Caret? {
         guard height >= 3 else { return nil }
-        return ComposerRow.composerCaret(bottom: height - 3, width: width, anchor: Self.anchor(width: width, height: height),
-                                  composer: composer)
+        let strip = Layout(width, height)
+        return ComposerRow.composerCaret(bottom: strip.bottom, origin: strip.origin, width: strip.width,
+                                         anchor: strip.anchor, composer: composer)
     }
 
-    /// The wordmark and its prompt, centred in the body when it is tall and wide enough, else the short brand line.
-    private func drawWordmark(into canvas: inout ScreenCanvas, top: Int, height: Int, width: Int,
-                              column: (x: Int, width: Int)) {
-        let wordmark = [
-            "█   █  █▀▀▀  █▀▀▀  ▀▀█▀▀",
-            "▀█ █▀  █▄▄   █▄▄     █  ",
-            "  █    █     █       █  ",
-            "  ▀    ▀▀▀▀  ▀▀▀▀    ▀  ",
-        ]
-        let showsWordmark = width >= 30 && height >= 9
-        let fullHint = "No model set · /login, then /model"
-        let modelLine = model.map { "Model: \($0)" } ?? (ScreenText.columns(of: fullHint) <= column.width
-            ? fullHint : "/login, then /model")
-        let lines: [(String, ScreenLine.Style)] =
-            (showsWordmark ? wordmark : ["YEET /"]).map { ($0, ScreenLine.Style(.accentHot, bold: true)) }
-            + [("", .plain), ("What are we building?", .plain)]
-            + (showsWordmark ? [("", .plain)] : [])
-            + [(modelLine, .muted)]
-        let first = top + max(0, height - lines.count) / 2
-        for (index, (label, style)) in lines.prefix(height).enumerated() {
-            let line = ScreenText.fit(label, column.width)
-            let columns = ScreenText.columns(of: line)
-            // Rust's centring rounds the spare columns up on the left, so a line one column short sits a column right.
-            let start = column.x + max(0, (column.width - columns + 1) / 2)
-            canvas.write(line, row: first + index, column: start, style: style)
+    private func drawWordmark(into canvas: inout ScreenCanvas, above end: Int, width: Int) {
+        guard end > 1 else { return }
+        let lines = width >= 36 && end >= 6 ? [
+            "   ██   ██  ██████  ██████  ███████",
+            "   ▀█▄█▀   ██▄▄    ██▄▄      ██",
+            "   ██     ██      ██        ██",
+            "  ██     ██████  ██████    ██",
+        ] : ["YEET"]
+        let x = max(0, (width - ScreenText.columns(of: lines[0])) / 2)
+        for (index, line) in lines.enumerated() {
+            canvas.write(line, row: end - lines.count + index, column: x, style: ScreenLine.Style(.accentHot, bold: true))
         }
     }
 }

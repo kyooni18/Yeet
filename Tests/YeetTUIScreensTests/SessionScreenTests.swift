@@ -21,7 +21,7 @@ import Testing
         }
         #expect(TranscriptEntry.entries(from: items) == [
             TranscriptEntry(.user, "Fix the bug"),
-            TranscriptEntry(.tool, "Read Foo.swift", icon: "\u{f013}", id: "tool:t", callID: "t"),
+            TranscriptEntry(.tool, "Read Foo.swift", icon: "◆", id: "tool:t", callID: "t"),
             TranscriptEntry(.assistant, "Done."),
         ])
     }
@@ -62,7 +62,7 @@ import Testing
         for character in "hiq" {
             #expect(screen.handle(.character(character), width: 40, height: 12) == .stay)
         }
-        #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 9).hasPrefix("  +  hiq"))
+        #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 9).hasPrefix(" ▌ › hiq"))
 
         screen.handle(.enter, width: 40, height: 12)
         #expect(screen.takeSubmitRequest() == "hiq")
@@ -271,10 +271,10 @@ import Testing
         #expect(canvas.text(row: 3).hasPrefix(String(repeating: " ", count: 86) + "Refresh it\u{a0}\u{a0}"))
         #expect(canvas.text(row: 6).hasPrefix("  Done."))
         let hint = canvas.text(row: 26)
-        #expect(hint.hasPrefix("     Composer · Esc transcript"))
+        #expect(hint.hasPrefix(" ▌   Composer · Esc transcript"))
         #expect(hint.trimmingCharacters(in: .whitespaces).hasSuffix("claude-sonnet-5-5 (auto)") && Array(hint)[95] == ")")
         #expect(!canvas.text(row: 23).contains("│"))
-        #expect(canvas.text(row: 25).hasPrefix("  +"))
+        #expect(canvas.text(row: 25).hasPrefix(" ▌ ›"))
         #expect(canvas.text(row: 25).trimmingCharacters(in: .whitespaces).hasSuffix("→"))
         #expect(canvas.text(row: 0).hasPrefix(" "))
     }
@@ -352,9 +352,9 @@ import Testing
 
     /// A tool call's glyph follows its kind: a shell tool draws the terminal, a read draws the file, and an MCP call draws the gear.
     @Test func toolRowsDrawTheGlyphOfTheirKind() {
-        #expect(TranscriptEntry.toolIcon(name: "functions.run_shell") == "\u{f120}")
-        #expect(TranscriptEntry.toolIcon(name: "read_file") == "\u{f15c}")
-        #expect(TranscriptEntry.toolIcon(name: "mcp_docs_search") == "\u{f013}")
+        #expect(TranscriptEntry.toolIcon(name: "functions.run_shell") == "$")
+        #expect(TranscriptEntry.toolIcon(name: "read_file") == "≣")
+        #expect(TranscriptEntry.toolIcon(name: "mcp_docs_search") == "◆")
     }
 
     /// A tool row shows its argument after its title: the command of a shell call, the shortened path of a read with the
@@ -373,10 +373,10 @@ import Testing
             return
         }
         #expect(TranscriptEntry.entries(from: items).map { "\($0.icon ?? "") \($0.text) · \($0.status ?? "") · \($0.expandable)" } == [
-            "\u{f120} Command · swift test · Failed · true",
-            "\u{f15c} Read file · YeetCore/Parser.swift · +1 file · Completed · true",
-            "\u{f013} MCP · tab stops · Completed · true",
-            "\u{f040} Edit files · YeetCore/Parser.swift +2 −1 · +1 file · Completed · true",
+            "$ Command · swift test · Failed · true",
+            "≣ Read file · YeetCore/Parser.swift · +1 file · Completed · true",
+            "◆ MCP · tab stops · Completed · true",
+            "~ Edit files · YeetCore/Parser.swift +2 −1 · +1 file · Completed · true",
         ])
     }
 
@@ -490,7 +490,7 @@ import Testing
     /// A narration group shows its text readably and folds its calls once they are settled.
     @Test func narrationGroupFoldsCallsAndStripsRawMarkdownFromItsHeader() {
         let tool = TranscriptEntry(
-            .tool, "Command · swift test", status: "Completed", icon: "\u{f120}", id: "tool:a", callID: "a")
+            .tool, "Command · swift test", status: "Completed", icon: "$", id: "tool:a", callID: "a")
         let narration = TranscriptItem.narration(
             id: "narration:2", text: "# Plan\n**Read** the parser.\n- Run tests", thinking: nil, tools: [tool])
         var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", items: [narration])
@@ -517,7 +517,7 @@ import Testing
     /// A narration group stays open while its calls run or wait for a decision, and folds when they settle.
     @Test func liveNarrationGroupOpensForRunningAndAwaitingApprovalCalls() {
         let running = TranscriptEntry(
-            .tool, "Command · swift test", status: "running", icon: "\u{f120}", id: "tool:a", callID: "a")
+            .tool, "Command · swift test", status: "running", icon: "$", id: "tool:a", callID: "a")
         func narration(_ tool: TranscriptEntry) -> TranscriptItem {
             .narration(id: "narration:2", text: "Run **tests**", thinking: nil, tools: [tool])
         }
@@ -529,7 +529,7 @@ import Testing
         #expect(rows().contains { $0.contains("swift test") })
 
         let completed = TranscriptEntry(
-            .tool, "Command · swift test", status: "Completed", icon: "\u{f120}", id: "tool:a", callID: "a")
+            .tool, "Command · swift test", status: "Completed", icon: "$", id: "tool:a", callID: "a")
         screen.setTranscript(items: [narration(completed)])
         #expect(rows().contains { $0.contains("Run tests · 1 call") })
         #expect(!rows().contains { $0.contains("swift test") })
@@ -549,13 +549,13 @@ import Testing
         let screen = SessionScreen(
             sessionID: "s", title: "Tools", model: "",
             entries: [
-                TranscriptEntry(.tool, "Command", status: "Failed", icon: "\u{f120}"),
-                TranscriptEntry(.tool, "MCP", status: "Completed", icon: "\u{f013}"),
+                TranscriptEntry(.tool, "Command", status: "Failed", icon: "$"),
+                TranscriptEntry(.tool, "MCP", status: "Completed", icon: "◆"),
                 TranscriptEntry(.assistant, "Done."),
             ])
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
-        #expect(canvas.text(row: 2).hasPrefix("  \u{f120} Command · Failed"))
-        #expect(canvas.text(row: 3).hasPrefix("  \u{f013} MCP · Completed"))
+        #expect(canvas.text(row: 2).hasPrefix("  $ Command · Failed"))
+        #expect(canvas.text(row: 3).hasPrefix("  ◆ MCP · Completed"))
         #expect(canvas.text(row: 4).trimmingCharacters(in: .whitespaces).isEmpty)
         #expect(canvas.text(row: 5).hasPrefix("  Done."))
     }
@@ -586,7 +586,7 @@ import Testing
 
         screen.handle(.character("k"), width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
-        #expect(canvas.text(row: 2).hasPrefix("  \u{f013} Read Parser.swift · Completed"))
+        #expect(canvas.text(row: 2).hasPrefix("  ◆ Read Parser.swift · Completed"))
         #expect(canvas.text(row: 27).contains("10 lines below · Ctrl+End latest"))
     }
 
@@ -596,7 +596,7 @@ import Testing
             sessionID: "s", title: "Tools", model: "",
             entries: [
                 TranscriptEntry(
-                    .tool, "Read file", status: "Completed", icon: "\u{f15c}", id: "tool:1",
+                    .tool, "Read file", status: "Completed", icon: "≣", id: "tool:1",
                     details: [ToolDetail(title: "Result", content: "Parser.swift")], duration: "12 ms"),
             ] + (1...20).map { TranscriptEntry(.assistant, "한국어 후속 설명 \($0)") })
         func rows(_ screen: SessionScreen) -> [String] {
@@ -612,7 +612,7 @@ import Testing
         let opened = rows(screen)
         #expect(opened.contains { $0.contains("Duration: 12 ms") })
         #expect(opened.contains { $0.contains("Result:") })
-        #expect(opened.contains { $0.contains("\u{f078}") })
+        #expect(opened.contains { $0.contains("▾") })
         screen.handle(.enter, width: 60, height: 20)
         #expect(!rows(screen).contains { $0.contains("Duration: 12 ms") })
         screen.handle(.enter, width: 60, height: 20)

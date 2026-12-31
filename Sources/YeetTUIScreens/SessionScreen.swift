@@ -286,7 +286,6 @@ public struct SessionScreen: Equatable, Sendable {
         var selectingWork = false
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
-            Self.drawContentGuides(into: &canvas, width: width, height: height, top: top, capacity: capacity, side: side)
         } else {
             let transcript = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth, now: now)
             let rows = transcript.rows
@@ -327,6 +326,8 @@ public struct SessionScreen: Equatable, Sendable {
                 into: &canvas, bottom: composerBottom, origin: side, width: width - side, anchor: anchor,
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer,
                 stoppable: isRunning && !runsElsewhere)
+            ComposerRow.drawSurface(into: &canvas, row: composerBottom + 1, textColumn: input.textColumn,
+                                    end: width, focused: focus == .composer)
             let hintEnd = drawHint(into: &canvas, row: composerBottom + 1, column: input.textColumn, arrow: width - 5,
                                    pickingMessage: copyTarget != nil, hasWork: hasWork, selectingWork: selectingWork, now: now)
             Self.drawModel(model, into: &canvas, row: composerBottom + 1, after: hintEnd, arrow: width - 5)
@@ -350,7 +351,7 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// Draws the line under the composer and returns the column after its text. While idle it names the area that takes
-    /// keys. While a run writes the session it names the run, with the spinner in the column of the composer's `+`.
+    /// keys. While a run writes the session it names the run, with the spinner in the column of the prompt marker.
     /// A narrow row shortens the wording, giving selected tool actions priority over the model label.
     private func drawHint(into canvas: inout ScreenCanvas, row: Int, column: Int, arrow: Int,
                           pickingMessage: Bool, hasWork: Bool, selectingWork: Bool, now: Date) -> Int {
@@ -394,7 +395,11 @@ public struct SessionScreen: Equatable, Sendable {
         }
         let modelRoom = model.isEmpty ? 0 : min(14, ScreenText.columns(of: model + " (auto)")) + 2
         let keepModel = typing || !selectingWork || waiting
-        let tail = tails.first { ScreenText.columns(of: state + $0) <= available - (keepModel ? modelRoom : 0) } ?? ""
+        // Keep the local stop key visible before reserving space for a model name.
+        let needsStop = typing && !runsElsewhere && !waiting
+        let minimum = ScreenText.columns(of: state) + (needsStop ? " · ^C stop".count : 0)
+        let reserve = keepModel && minimum + modelRoom <= available ? modelRoom : 0
+        let tail = tails.first { ScreenText.columns(of: state + $0) <= available - reserve } ?? ""
         // A run in another process is not ticked here, so its mark stands still.
         let mark = waiting ? "?" : runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
         let style = ScreenLine.Style(awaitingApproval ? .warning : .accent, bold: true)
@@ -722,45 +727,6 @@ public struct SessionScreen: Equatable, Sendable {
         let row = Self.transcriptTop + capacity / 3
         canvas.write(state.title, row: row, column: column, style: .bold, maxWidth: textWidth)
         canvas.write(state.detail, row: row + 2, column: column, style: .muted, maxWidth: textWidth)
-    }
-
-    /// The Rust content guides of an empty conversation: a frame of marks round the content column, on the Wide and UltraWide
-    /// shapes only, and only where the gutters on both sides are at least two columns. The corners are accent, the sides carry
-    /// dim rules and accent ticks, and a centre mark sits on the top and bottom edges.
-    static func drawContentGuides(into canvas: inout ScreenCanvas, width: Int, height: Int, top: Int, capacity: Int, side: Int) {
-        guard height >= 18, width >= 132, width * 100 / max(1, height * 2) >= 150 else { return }
-        let column = Self.contentColumn(width: width, height: height, side: side)
-        let left = column.x - 2
-        let right = column.x + column.width + 1
-        guard left > 0, right < width, left - side >= 2, width - right - 1 >= 2 else { return }
-        let bottom = top + capacity - 1
-        guard capacity > 0, bottom > top else { return }
-        let center = column.x + column.width / 2
-        let showCenter = center > left + 2 && center < right - 2
-
-        func paint(_ symbol: String, row: Int, column: Int, _ style: ScreenLine.Style) {
-            canvas.write(symbol, row: row, column: column, style: style)
-        }
-        paint("╭", row: top, column: left, ScreenLine.Style(.accent))
-        paint("─", row: top, column: left + 1, ScreenLine.Style(.borderDim))
-        paint("─", row: top, column: right - 1, ScreenLine.Style(.borderDim))
-        paint("╮", row: top, column: right, ScreenLine.Style(.accentHot))
-        if showCenter { paint("·", row: top, column: center, ScreenLine.Style(.muted)) }
-
-        let span = bottom - top
-        if span >= 10 {
-            let middle = top + span / 2
-            paint("╴", row: middle, column: left, ScreenLine.Style(.borderDim))
-            paint("╶", row: middle, column: right, ScreenLine.Style(.borderDim))
-            paint("·", row: top + span / 3, column: left, ScreenLine.Style(.accent))
-            paint("·", row: top + span * 2 / 3, column: right, ScreenLine.Style(.accentHot))
-        }
-
-        paint("╰", row: bottom, column: left, ScreenLine.Style(.accent))
-        paint("─", row: bottom, column: left + 1, ScreenLine.Style(.borderDim))
-        paint("─", row: bottom, column: right - 1, ScreenLine.Style(.borderDim))
-        paint("╯", row: bottom, column: right, ScreenLine.Style(.accent))
-        if showCenter { paint("◇", row: bottom, column: center, ScreenLine.Style(.border)) }
     }
 
     private mutating func handleTranscriptKey(_ key: ScreenKey, width: Int, height: Int) -> SessionAction {
@@ -1512,12 +1478,12 @@ public struct SessionScreen: Equatable, Sendable {
         }
     }
 
-    /// The Nerd Font gear that Rust draws for a tool call whose kind it does not map to an icon.
-    private static let toolIcon = "\u{f013}"
+    /// Fallback for a tool without a kind.
+    private static let toolIcon = "◆"
 
     /// The chevron a row with details shows while it is collapsed, and while it is expanded.
-    private static let chevron = "\u{f054}"
-    private static let expandedChevron = "\u{f078}"
+    private static let chevron = "▸"
+    private static let expandedChevron = "▾"
 
     /// The rows an expanded tool row adds, as the Rust view draws them: a blank row, the duration, then the body, all behind a
     /// two-column rail, and a blank row after. A rich body is drawn as its blocks; a read's raw sections sit behind a

@@ -69,7 +69,7 @@ public struct TranscriptEntry: Equatable, Sendable {
     public let text: String
     /// A tool call's status as the Rust view words it, such as "Completed" or "Failed". Nil for other entries.
     public let status: String?
-    /// The Nerd Font glyph of a tool call's kind, as the Rust view draws it. Nil for other entries.
+    /// The symbol for a tool call's kind. Nil for other entries.
     public let icon: String?
     /// A tool call's row key, `tool:<id>`, which the Rust view keys its expansion by. Nil for other entries.
     public let id: String?
@@ -117,14 +117,14 @@ public struct TranscriptEntry: Equatable, Sendable {
     static func toolIcon(name: String?) -> String {
         let bare = (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
         switch bare {
-        case "run_shell", "shell_job", "request_shell_permission", "Bash": return "\u{f120}"
-        case "apply_file_edits", "Edit", "Write", "NotebookEdit": return "\u{f040}"
-        case "read_file", "read_files", "view_image", "read_artifact", "outline", "read_document", "artifact_info", "Read": return "\u{f15c}"
-        case "search_workspace", "find_symbol", "search_artifact", "Grep", "Glob": return "\u{f002}"
-        case "list_files": return "\u{f07b}"
-        case "web_search", "web_read", "WebSearch", "WebFetch": return "\u{f0ac}"
-        case "computer_use", "computer_use_reset", "desktop_control": return "\u{f108}"
-        default: return "\u{f013}"
+        case "run_shell", "shell_job", "request_shell_permission", "Bash": return "$"
+        case "apply_file_edits", "Edit", "Write", "NotebookEdit": return "~"
+        case "read_file", "read_files", "view_image", "read_artifact", "outline", "read_document", "artifact_info", "Read": return "≣"
+        case "search_workspace", "find_symbol", "search_artifact", "Grep", "Glob": return "/"
+        case "list_files": return "≡"
+        case "web_search", "web_read", "WebSearch", "WebFetch": return "@"
+        case "computer_use", "computer_use_reset", "desktop_control": return "▣"
+        default: return "◆"
         }
     }
 

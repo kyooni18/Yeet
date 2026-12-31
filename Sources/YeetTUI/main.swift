@@ -1893,14 +1893,7 @@ private func row(_ row: Int, isInComposerOf height: Int) -> Bool {
 @MainActor func welcomeControl(at point: ScreenSelection.Point)
     -> (action: SessionScreen.PointerTarget.Action, columns: Range<Int>)? {
     let (cols, rows) = terminal.size
-    if point.row == rows - 3, point.column >= cols - 6, point.column < cols - 3 { return (.send, cols - 6..<cols - 3) }
-    guard let model = welcome.model, let shownCanvas, point.row < shownCanvas.height else { return nil }
-    let label = "Model: \(model)"
-    let line = shownCanvas.text(row: point.row)
-    guard let found = line.range(of: label) else { return nil }
-    let start = ScreenText.columns(of: String(line[..<found.lowerBound]))
-    let columns = start..<start + ScreenText.columns(of: label)
-    return columns.contains(point.column) ? (.model, columns) : nil
+    return welcome.control(row: point.row, column: point.column, width: cols, height: rows)
 }
 
 @MainActor func workbenchTabs() -> [YeetTUIScreens.WorkbenchTab] {
