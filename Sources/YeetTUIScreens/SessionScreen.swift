@@ -45,7 +45,6 @@ public struct SessionScreen: Equatable, Sendable {
     /// The rows at the foot that the transcript does not use: the task row or a blank row, a blank row, the composer's input,
     /// the focus hint (which also carries the model), and the status row.
     private static let footRows = 5
-    private static let nbsp = "\u{a0}"
 
     public let sessionID: String
     public let title: String
@@ -326,11 +325,24 @@ public struct SessionScreen: Equatable, Sendable {
                 into: &canvas, bottom: composerBottom, origin: side, width: width - side, anchor: anchor,
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer,
                 stoppable: isRunning && !runsElsewhere)
+            if composerTop > 1 && taskCount == 0 {
+                ComposerRow.drawSurface(into: &canvas, row: composerTop - 1, textColumn: input.textColumn,
+                                        end: width, focused: focus == .composer)
+            }
             ComposerRow.drawSurface(into: &canvas, row: composerBottom + 1, textColumn: input.textColumn,
                                     end: width, focused: focus == .composer)
-            let hintEnd = drawHint(into: &canvas, row: composerBottom + 1, column: input.textColumn, arrow: width - 5,
-                                   pickingMessage: copyTarget != nil, hasWork: hasWork, selectingWork: selectingWork, now: now)
-            Self.drawModel(model, into: &canvas, row: composerBottom + 1, after: hintEnd, arrow: width - 5)
+            let hint = composerHint(available: width - 4 - input.textColumn, pickingMessage: copyTarget != nil,
+                                    hasWork: hasWork, selectingWork: selectingWork, now: now)
+            let hintRow = composerBottom + 1
+            if let mark = hint.mark {
+                canvas.write(mark, row: hintRow, column: input.textColumn - 3, style: hint.style)
+            }
+            canvas.write(hint.state, row: hintRow, column: input.textColumn, style: hint.style,
+                         maxWidth: max(0, width - 4 - input.textColumn))
+            canvas.write(hint.tail, row: hintRow, column: input.textColumn + ScreenText.columns(of: hint.state), style: .muted)
+            if let label = modelLabel(after: hint, column: input.textColumn, width: width) {
+                canvas.write(label.text, row: hintRow, column: label.columns.lowerBound, style: .muted)
+            }
             if focus == .composer {
                 if let label = composer.searchLabel {
                     canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
@@ -350,24 +362,26 @@ public struct SessionScreen: Equatable, Sendable {
         return canvas
     }
 
-    /// Draws the line under the composer and returns the column after its text. While idle it names the area that takes
-    /// keys. While a run writes the session it names the run, with the spinner in the column of the prompt marker.
-    /// A narrow row shortens the wording, giving selected tool actions priority over the model label.
-    private func drawHint(into canvas: inout ScreenCanvas, row: Int, column: Int, arrow: Int,
-                          pickingMessage: Bool, hasWork: Bool, selectingWork: Bool, now: Date) -> Int {
+    private struct ComposerHint {
+        var mark: String?
+        var style: ScreenLine.Style = .muted
+        let state: String
+        var tail = ""
+    }
+
+    /// Drawing and mouse targeting use the same shortcut widths, even when the model drops out.
+    private func composerHint(available: Int, pickingMessage: Bool, hasWork: Bool, selectingWork: Bool, now: Date) -> ComposerHint {
         let typing = focus == .composer
-        let available = max(0, arrow + 1 - column)
         let toolKeys = "j/k move · Enter toggle · Esc clear"
         let compactToolKeys = "j/k · Enter · Esc"
         let transcriptWithTools = "Transcript · j/k tools · i/Tab type"
         guard isRunning else {
             let hint = if pickingMessage { "↑/↓ pick · Enter copy · Esc" }
-                else if typing { "Composer · Esc transcript" }
+                else if typing { available >= 60 ? "Enter send   / commands   Esc transcript" : "Enter send   Esc transcript" }
                 else if selectingWork { available >= ScreenText.columns(of: toolKeys) ? toolKeys : compactToolKeys }
                 else if hasWork && available >= ScreenText.columns(of: transcriptWithTools) { transcriptWithTools }
                 else { "Transcript · i/Tab to type" }
-            canvas.write(hint, row: row, column: column, style: .muted, maxWidth: available)
-            return column + ScreenText.columns(of: hint)
+            return ComposerHint(state: hint)
         }
         let awaitingApproval = !pendingPermissions.isEmpty
         let waiting = awaitingApproval || awaitingAnswer
@@ -403,11 +417,7 @@ public struct SessionScreen: Equatable, Sendable {
         // A run in another process is not ticked here, so its mark stands still.
         let mark = waiting ? "?" : runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
         let style = ScreenLine.Style(awaitingApproval ? .warning : .accent, bold: true)
-        canvas.write(mark, row: row, column: max(0, column - 3), style: style)
-        canvas.write(state, row: row, column: column, style: style, maxWidth: available)
-        let stateEnd = column + ScreenText.columns(of: state)
-        canvas.write(tail, row: row, column: stateEnd, style: .muted, maxWidth: max(0, arrow + 1 - stateEnd))
-        return stateEnd + ScreenText.columns(of: tail)
+        return ComposerHint(mark: mark, style: style, state: state, tail: tail)
     }
 
     /// Whether the Rust responsive shape calls this terminal portrait: its corrected aspect (columns to twice the rows, times
@@ -419,8 +429,7 @@ public struct SessionScreen: Equatable, Sendable {
         return aspect <= 95 || (width < 96 && height >= 28 && aspect <= 140) || (width < 72 && height >= 26)
     }
 
-    /// Where the transcript sits in a terminal of this size. Text wraps at the same width in both shapes. A portrait user
-    /// bubble runs to the right edge two columns further out, and the portrait rail starts one column further left.
+    /// The transcript and its scroll rail share these bounds with selection and pointer handling.
     struct TranscriptLayout {
         let portrait: Bool
         let top: Int
@@ -654,6 +663,10 @@ public struct SessionScreen: Equatable, Sendable {
     /// is selected, and up to four others, each with its age on the right. The list starts under the header's two rows.
     private func drawSidebar(into canvas: inout ScreenCanvas, side: Int, height: Int, now: Date) {
         let innerWidth = side - 2
+        for row in 1..<(height - 1) {
+            canvas.fill(row: row, column: 0, width: side, style: ScreenLine.Style(on: .surface))
+        }
+        canvas.write("  SESSIONS", row: 1, column: 1, style: .muted)
         canvas.write(" + New session", row: 2, column: 1, style: .bold, maxWidth: innerWidth)
 
         let currentDetail = updatedAt.map { RelativeAge.label(for: $0, now: now).replacingOccurrences(of: " ago", with: "") } ?? ""
@@ -903,8 +916,17 @@ public struct SessionScreen: Equatable, Sendable {
                 return target(isRunning && !runsElsewhere && composer.isEmpty ? .stop : .send, width - 6..<width - 3)
             }
             if row == composerBottom + 1, !model.isEmpty {
-                let columns = max(0, min(ScreenText.columns(of: model) + 7, (width - side) / 2))
-                if let hit = target(.model, width - 4 - columns..<width - 4) { return hit }
+                let input = ComposerRow.layout(origin: side, width: width - side,
+                                               anchor: Self.composerAnchor(width: width, height: height))
+                let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
+                let hint = composerHint(available: width - 4 - input.textColumn,
+                                        pickingMessage: messageCopy?.rows(in: transcript) != nil,
+                                        hasWork: !transcript.stops.isEmpty,
+                                        selectingWork: selectedWork.map { transcript.stops.indices.contains($0) } ?? false,
+                                        now: Date())
+                if let label = modelLabel(after: hint, column: input.textColumn, width: width) {
+                    return target(.model, label.columns)
+                }
             }
         }
         guard emptyState == nil else { return nil }
@@ -1456,7 +1478,7 @@ public struct SessionScreen: Equatable, Sendable {
         }
     }
 
-    /// The rows of one entry. A user message is a bubble shrink-wrapped to its longest line, at the right of the transcript.
+    /// The rows of one entry. A user message occupies a shaded strip above the reply.
     /// The assistant's text fills the width. A tool call is a Rust activity row: the tool icon at the transcript's left edge,
     /// its label, and its status after a dot. The other entries keep a leading marker.
     private static func entryRows(
@@ -1464,7 +1486,7 @@ public struct SessionScreen: Equatable, Sendable {
     ) -> [Row] {
         switch entry.kind {
         case .user:
-            return bubbleRows(entry.text, width: bubbleWidth ?? width)
+            return promptRows(entry.text, width: bubbleWidth ?? width)
         case .assistant:
             return Markdown.sessionRows(entry.text, width: max(1, width)).map { Row.styled($0) }
         case .tool:
@@ -1604,11 +1626,10 @@ public struct SessionScreen: Equatable, Sendable {
     static func isLive(_ status: String?) -> Bool { status == "running" || status == "Preparing" }
 
     /// The colour a status word is drawn in: live and waiting states in the accent and warning colours, outcomes in
-    /// success or error, and the rest muted.
+    /// error when attention is needed, and the rest muted.
     static func statusRole(_ status: String) -> ScreenLine.Style.Foreground {
         if isLive(status) { return .accent }
         if status.contains("Awaiting") || status == TranscriptEntry.unapprovedCommandStatus { return .warning }
-        if status == "Completed" { return .success }
         if isAttention(status) { return status.contains("Cancel") || status.contains("Interrupt") ? .muted : .error }
         return .muted
     }
@@ -1637,12 +1658,15 @@ public struct SessionScreen: Equatable, Sendable {
         title: String, status: String?, elapsed: String? = nil, expandable: Bool, expanded: Bool, width: Int, selected: Bool
     ) -> Row {
         let live = isLive(status)
-        let shown = status.map { live ? "\(spinnerFrames[0]) \($0)" + (elapsed.map { " \($0)" } ?? "") : $0 }
+        let shown = status.map { value in
+            if live { return "\(spinnerFrames[0]) \(value)" + (elapsed.map { " \($0)" } ?? "") }
+            return value == "Completed" ? "✓" : value
+        }
         let line = workRow(title: title, status: shown, expandable: expandable, expanded: expanded, width: width)
         guard let status, let shown, let range = line.range(of: " · " + shown, options: .backwards) else {
             return .text(line, selected ? .selected : .plain)
         }
-        let base: ScreenLine.Style = selected ? .selected : .plain
+        let base: ScreenLine.Style = selected ? .selected : (status == "Completed" ? .muted : .plain)
         var statusStyle = base
         statusStyle.foreground = statusRole(status)
         let spans = [
@@ -1943,15 +1967,13 @@ public struct SessionScreen: Equatable, Sendable {
         return drawnAction + drawnTarget + drawnSuffix
     }
 
-    /// Writes the model and its mode on the composer's hint row, ending at the arrow's column, in the room the hint leaves
-    /// after `hintEnd`. A name too long for that room is cut before its mode; with too little room the model is left out.
-    static func drawModel(_ model: String, into canvas: inout ScreenCanvas, row: Int, after hintEnd: Int, arrow: Int) {
-        guard !model.isEmpty else { return }
+    private func modelLabel(after hint: ComposerHint, column: Int, width: Int) -> (text: String, columns: Range<Int>)? {
+        let end = width - 4
+        let room = end - column - ScreenText.columns(of: hint.state + hint.tail) - 2
         let suffix = " (auto)"
-        let room = arrow + 1 - hintEnd - 2
-        guard room >= suffix.count + 5 else { return }
-        let label = fit(model, width: room - suffix.count) + suffix
-        canvas.write(label, row: row, column: arrow + 1 - ScreenText.columns(of: label), style: .muted, maxWidth: room)
+        guard !model.isEmpty, room >= suffix.count + 5 else { return nil }
+        let label = Self.fit(model, width: room - suffix.count) + suffix
+        return (label, end - ScreenText.columns(of: label)..<end)
     }
 
     /// A label cut to a width in columns as the Rust view cuts it: runs of whitespace become one space, and a label too
@@ -1971,30 +1993,18 @@ public struct SessionScreen: Equatable, Sendable {
         return result + "…"
     }
 
-    /// The rows of a user message bubble. The bubble is as wide as its longest line plus four columns, and no wider than 55
-    /// per cent of the width (80 when the transcript is narrow). From 90 columns it has a blank row above and below.
-    private static func bubbleRows(_ text: String, width: Int) -> [Row] {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let longest = lines.map(ScreenText.columns(of:)).max() ?? 0
-        let cap = width >= 90 ? width * 55 / 100 : max(width * 80 / 100, 6)
-        let bubble = min(max(longest + 4, 6), max(cap, 6))
-        let indent = max(0, width - bubble)
-        let padded = width >= 90
-        var rows: [Row] = padded ? [.blank(indent: indent, width: bubble)] : []
-        for line in lines {
-            if line.allSatisfy(\.isWhitespace) {
-                rows.append(.blank(indent: indent, width: bubble))
-                continue
-            }
-            for part in ScreenText.wrap(line, width: max(1, bubble - 2)) {
-                // The text row is filled to the bubble's width, or the default background shows through after the text.
-                let fill = max(0, bubble - 2 - ScreenText.columns(of: part))
-                rows.append(.bubble("  " + part + String(repeating: nbsp, count: fill), indent: indent))
+    /// Prompts share the reply's reading column. Keep decoration out of selectable text.
+    private static func promptRows(_ text: String, width: Int) -> [Row] {
+        let padded = width >= 64
+        var rows: [Row] = padded ? [.prompt("")] : []
+        for line in text.components(separatedBy: "\n") {
+            if line.isEmpty {
+                rows.append(.prompt(""))
+            } else {
+                rows += ScreenText.wrap(line, width: max(1, width - 2)).map(Row.prompt)
             }
         }
-        if padded {
-            rows.append(.blank(indent: indent, width: bubble))
-        }
+        if padded { rows.append(.prompt("")) }
         return rows
     }
 
@@ -2018,28 +2028,22 @@ public struct SessionScreen: Equatable, Sendable {
                 canvas.write(span.text, row: top, column: column, style: span.style, maxWidth: room)
                 column += ScreenText.columns(of: span.text)
             }
-        case .bubble(let text, let indent):
-            canvas.write(text, row: top, column: left + indent, style: Self.bubbleStyle, maxWidth: max(0, width - indent))
-        case .blank(let indent, let bubble):
-            canvas.write(
-                String(repeating: Self.nbsp, count: bubble), row: top, column: left + indent, style: Self.bubbleStyle,
-                maxWidth: width)
+        case .prompt(let text):
+            canvas.fill(row: top, column: left, width: width, style: ScreenLine.Style(on: .surface))
+            if left > 0 {
+                canvas.write("▌", row: top, column: left - 1, style: ScreenLine.Style(.accentHot, on: .surface))
+            }
+            canvas.write(text, row: top, column: left + 1, style: .bold, maxWidth: max(0, width - 2))
         }
     }
 
-    /// The Rust user bubble: the user colour on the user surface.
-    private static let bubbleStyle = ScreenLine.Style(.user, on: .user)
-
-    /// One row of the transcript: plain text from the left column, a row of a user bubble from its indent, or the shaded
-    /// blank row of a bubble, which is drawn as non-breaking spaces so the row keeps its colour.
     fileprivate enum Row: Equatable, Sendable {
         case text(String, ScreenLine.Style = .plain)
         /// A row of runs in their own styles, such as rendered Markdown.
         case styled([ScreenLine])
         /// Styled runs whose leading spinner placeholder takes the frame for the time the row is drawn.
         case animated([ScreenLine])
-        case bubble(String, indent: Int)
-        case blank(indent: Int, width: Int)
+        case prompt(String)
     }
 
     /// The rows the view shows: the first transcript row, how many rows fit, and the last first row. The view is scrolled

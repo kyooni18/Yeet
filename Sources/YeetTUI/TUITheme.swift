@@ -8,9 +8,14 @@ import YeetTUIScreens
 typealias TUITheme = Theme
 
 extension Theme {
-    /// Yeet's built-in palette is Tessera's default under its own name.
+    /// The default uses warm graphite and a persimmon accent. Keep explicit Tessera themes intact.
     private static func yeetBase(_ id: String) -> Base? {
-        builtinBases[id == "yeet" ? "tessera" : id]
+        guard id == "yeet" else { return builtinBases[id] }
+        var base = builtinBases["tessera"]!
+        base.background = RGB(21, 20, 19)
+        base.text = RGB(244, 240, 233)
+        base.accent = RGB(255, 133, 77)
+        return base
     }
 
     static let fallbackDark = Theme(id: "yeet", base: yeetBase("yeet")!)

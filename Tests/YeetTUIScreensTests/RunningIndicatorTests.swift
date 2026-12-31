@@ -125,7 +125,7 @@ import Testing
         let pending = rows()
         #expect(pending.contains { $0.contains("승인 명령") && $0.contains("Awaiting approval") })
         #expect(pending.contains { $0.contains("동시 명령") && $0.contains("running") })
-        #expect(pending.contains { $0.contains("이전 명령") && $0.contains("Completed") })
+        #expect(pending.contains { $0.contains("이전 명령") && $0.contains("✓") })
         #expect(pending[18].contains("Awaiting approval · ^C stop"))
         #expect(pending[18].contains("fake/m (auto)"))
 

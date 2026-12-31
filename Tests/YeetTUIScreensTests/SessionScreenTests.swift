@@ -57,7 +57,7 @@ import Testing
     @Test func sessionsOpenReadyToTypeAndKeepTheChosenFocusThroughReplies() {
         var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [TranscriptEntry(.user, "hi")])
         screen.setStreaming("partial")
-        #expect(visible(screen) == ["hi", "", "partial", "", ""])
+        #expect(visible(screen) == ["▌ hi", "", "partial", "", ""])
 
         for character in "hiq" {
             #expect(screen.handle(.character(character), width: 40, height: 12) == .stay)
@@ -72,7 +72,7 @@ import Testing
         screen.setStreaming(nil)
         #expect(screen.focus == .composer && screen.draft.isEmpty)
         #expect(screen.caret(width: 40, height: 12) != nil)
-        #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 10).contains("Composer · Esc transcript"))
+        #expect(screen.canvas(width: 40, height: 12, location: "").text(row: 10).contains("Enter send   Esc transcript"))
 
         screen.handle(.character("j"), width: 40, height: 12)
         screen.handle(.escape, width: 40, height: 12)
@@ -128,7 +128,7 @@ import Testing
     @Test func runningPromptReservesTheFirstReplyRowUntilTextOrWorkArrives() {
         let prompt = TranscriptEntry(.user, "안녕하세요")
         var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", entries: [prompt])
-        #expect(visible(screen) == ["안녕하세요", "", "", "", ""])
+        #expect(visible(screen) == ["▌ 안녕하세요", "", "", "", ""])
 
         screen.setRunning(true)
         let waiting = visible(screen)
@@ -257,21 +257,16 @@ import Testing
         #expect(edit(status: "completed", result: "Edited src/price.py").outputTail.isEmpty)
     }
 
-    /// A 100 by 28 session matches the Rust capture: the tab row, a user bubble shrink-wrapped to its text at the right with a
-    /// blank row above and below, the assistant's line at the left, the composer at row 25, and the model on the hint row under
-    /// it, ending at the arrow's column.
-    @Test func sessionMatchesTheRustLayoutAt100ByTwentyEight() {
+    @Test func promptsAndRepliesShareAReadingColumn() {
         let screen = SessionScreen(
             sessionID: "s", title: "Refresh the index", model: "claude-sonnet-5-5",
             entries: [TranscriptEntry(.user, "Refresh it"), TranscriptEntry(.assistant, "Done.")])
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
-        let nbsp = String(repeating: "\u{a0}", count: 14)
-        #expect(canvas.text(row: 2).hasPrefix(String(repeating: " ", count: 84) + nbsp))
-        // The text row is filled to the bubble's right edge, as the blank rows are.
-        #expect(canvas.text(row: 3).hasPrefix(String(repeating: " ", count: 86) + "Refresh it\u{a0}\u{a0}"))
+        #expect(canvas.text(row: 3).hasPrefix(" ▌ Refresh it"))
+        #expect(canvas[2, 90].style.background == .surface)
         #expect(canvas.text(row: 6).hasPrefix("  Done."))
         let hint = canvas.text(row: 26)
-        #expect(hint.hasPrefix(" ▌   Composer · Esc transcript"))
+        #expect(hint.hasPrefix(" ▌   Enter send   / commands   Esc transcript"))
         #expect(hint.trimmingCharacters(in: .whitespaces).hasSuffix("claude-sonnet-5-5 (auto)") && Array(hint)[95] == ")")
         #expect(!canvas.text(row: 23).contains("│"))
         #expect(canvas.text(row: 25).hasPrefix(" ▌ ›"))
@@ -289,7 +284,9 @@ import Testing
         // The composer's one row is 17 and its hint row 18 at this height.
         #expect(canvas.text(row: 17).contains("→"))
         let hint = canvas.text(row: 18)
-        #expect(hint.contains("Composer · Esc transcript"))
+        #expect(hint.contains("Enter send   Esc transcript"))
+        #expect(screen.pointerTarget(row: 18, column: 30, width: 60, height: 20) == nil)
+        #expect(screen.pointerTarget(row: 18, column: 55, width: 60, height: 20)?.action == .model)
         #expect(hint.trimmingCharacters(in: .whitespaces).hasSuffix("(auto)"))
     }
 
@@ -350,7 +347,7 @@ import Testing
         #expect(narrowCanvas.text(row: 19).contains("below · Ctrl+End latest"))
     }
 
-    /// A tool call's glyph follows its kind: a shell tool draws the terminal, a read draws the file, and an MCP call draws the gear.
+    /// Tool kinds remain distinct in a standard terminal font.
     @Test func toolRowsDrawTheGlyphOfTheirKind() {
         #expect(TranscriptEntry.toolIcon(name: "functions.run_shell") == "$")
         #expect(TranscriptEntry.toolIcon(name: "read_file") == "≣")
@@ -508,7 +505,7 @@ import Testing
         screen.handle(.escape, width: 100, height: 28)
         screen.handle(.character("k"), width: 100, height: 28)
         screen.handle(.enter, width: 100, height: 28)
-        #expect(rows().contains { $0.contains("swift test") && $0.contains("Completed") })
+        #expect(rows().contains { $0.contains("swift test") && $0.contains("✓") })
 
         screen.handle(.enter, width: 100, height: 28)
         #expect(!rows().contains { $0.contains("swift test") })
@@ -555,7 +552,7 @@ import Testing
             ])
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect(canvas.text(row: 2).hasPrefix("  $ Command · Failed"))
-        #expect(canvas.text(row: 3).hasPrefix("  ◆ MCP · Completed"))
+        #expect(canvas.text(row: 3).hasPrefix("  ◆ MCP · ✓"))
         #expect(canvas.text(row: 4).trimmingCharacters(in: .whitespaces).isEmpty)
         #expect(canvas.text(row: 5).hasPrefix("  Done."))
     }
@@ -586,7 +583,7 @@ import Testing
 
         screen.handle(.character("k"), width: 100, height: 28)
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
-        #expect(canvas.text(row: 2).hasPrefix("  ◆ Read Parser.swift · Completed"))
+        #expect(canvas.text(row: 2).hasPrefix("  ◆ Read Parser.swift · ✓"))
         #expect(canvas.text(row: 27).contains("10 lines below · Ctrl+End latest"))
     }
 

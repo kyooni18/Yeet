@@ -65,6 +65,8 @@ public struct CommandSuggestions: Equatable, Sendable {
     private var selected: Int?
     private var dismissed = false
 
+    func isShowing(_ draft: TextBuffer) -> Bool { !matches(draft).isEmpty }
+
     private func matches(_ draft: TextBuffer) -> [Command] {
         guard !dismissed, draft.text.hasPrefix("/"), !draft.text.contains(where: \.isWhitespace) else { return [] }
         // Commands that start with the typed text come first, then those that hold its letters in order (`/pm` finds

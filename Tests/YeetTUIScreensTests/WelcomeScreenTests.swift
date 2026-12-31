@@ -24,7 +24,7 @@ import Testing
         let canvas = welcome.canvas(width: 100, height: 28, now: Date(timeIntervalSince1970: 0), tabs: tabs)
         #expect((0..<28).contains { canvas.text(row: $0).contains("What are we building?") })
         #expect((0..<28).contains { canvas.text(row: $0).contains("No model set · /login, then /model") })
-        #expect(canvas.text(row: 0).contains("New conversation"))
+        #expect(canvas.text(row: 20).contains("Ctrl+P palette"))
         let row = welcome.caret(width: 100, height: 28)?.row ?? -1
         #expect(canvas.text(row: row).contains("→"))
         #expect(welcome.control(row: row, column: 85, width: 100, height: 28)?.action == .send)

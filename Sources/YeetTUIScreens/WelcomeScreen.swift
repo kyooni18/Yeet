@@ -89,27 +89,37 @@ public struct WelcomeScreen: Equatable, Sendable {
 
     public func canvas(width: Int, height: Int, now: Date = Date(), tabs: [WorkbenchTab]) -> ScreenCanvas {
         var canvas = ScreenCanvas(width: width, height: height)
-        WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs)
+        if tabs.count > 1 { WorkbenchChrome.drawTabs(into: &canvas, width: width, tabs: tabs) }
         let strip = Layout(width, height)
         let input = strip.input
         let bottom = strip.bottom
         let top = ComposerRow.drawComposer(
             into: &canvas, bottom: bottom, origin: strip.origin, width: strip.width,
             anchor: strip.anchor, composer: composer, placeholder: "What are we building?")
-        let hasPopup = composer.search != nil || composer.text.hasPrefix("/") || composer.mentions.isShowing(composer.buffer)
+        let hasPopup = composer.search != nil || composer.suggestions.isShowing(composer.buffer) || composer.mentions.isShowing(composer.buffer)
         if !hasPopup {
             drawWordmark(into: &canvas, above: top - 2, width: width)
         }
-        for row in [top - 1, bottom + 1] where row > 0 {
+        for row in [top - 1, bottom + 1, bottom + 2] where row > 0 && (row <= bottom + 1 || row < height - 2) {
             ComposerRow.drawSurface(into: &canvas, row: row, textColumn: input.textColumn,
                                     end: strip.origin + strip.width, focused: true)
         }
         canvas.write(modelLabel(room: input.room), row: bottom + 1, column: input.textColumn,
                      style: model == nil ? .plain : .muted, maxWidth: input.room)
-        if bottom + 2 < height - 1 {
-            let keys = input.room >= 37 && !composer.history.isEmpty ? "/ commands    ↑ history    Enter send"
-                : input.room >= 24 ? "/ commands    Enter send" : "Enter send"
-            canvas.write(keys, row: bottom + 2, column: input.textColumn, style: .muted, maxWidth: input.room)
+        if !hasPopup, bottom + 2 < height - 1 {
+            let shortcuts = composer.isEmpty
+                ? [("Ctrl+P", "palette"), ("/", "commands"), ("F1", "help")]
+                : [("Shift+Enter", "new line"), ("Enter", "send")]
+            let y = min(bottom + 4, height - 2)
+            var x = strip.origin + strip.width - 2
+            for (key, action) in shortcuts.reversed() {
+                let size = key.count + 1 + action.count
+                guard x - size >= strip.origin + 1 else { break }
+                x -= size
+                canvas.write(key, row: y, column: x, style: .bold)
+                canvas.write(action, row: y, column: x + key.count + 1, style: .muted)
+                x -= 3
+            }
         }
         if let label = composer.searchLabel {
             canvas.write(label, row: top - 1, column: input.textColumn, style: .muted, maxWidth: input.room)
@@ -129,15 +139,31 @@ public struct WelcomeScreen: Equatable, Sendable {
 
     private func drawWordmark(into canvas: inout ScreenCanvas, above end: Int, width: Int) {
         guard end > 1 else { return }
-        let lines = width >= 36 && end >= 6 ? [
-            "   ██   ██  ██████  ██████  ███████",
-            "   ▀█▄█▀   ██▄▄    ██▄▄      ██",
-            "   ██     ██      ██        ██",
-            "  ██     ██████  ██████    ██",
-        ] : ["YEET"]
-        let x = max(0, (width - ScreenText.columns(of: lines[0])) / 2)
-        for (index, line) in lines.enumerated() {
-            canvas.write(line, row: end - lines.count + index, column: x, style: ScreenLine.Style(.accentHot, bold: true))
+        let dart = [
+            "▀▀▄▄",
+            " ▀█████▄▄",
+            "   ▀████████▄▄",
+            "  ▄███▀▀▀",
+            "▄▀▀",
+        ]
+        let letters = [
+            "██   ██  ██████  ██████  ████████",
+            "▀██▄██▀  ██      ██         ██",
+            "  ███    █████   █████      ██",
+            "  ███    ██      ██         ██",
+            "  ███    ██████  ██████     ██",
+        ]
+        let full = end >= 7 && width >= 38
+        let mark = full && width >= 56
+        let label = full ? letters : ["YEET"]
+        let inset = mark ? 17 : 0
+        let x = max(0, (width - inset - ScreenText.columns(of: label[0])) / 2)
+        for (index, line) in label.enumerated() {
+            let row = end - label.count + index
+            if mark {
+                canvas.write(dart[index], row: row, column: x, style: ScreenLine.Style(.accentHot))
+            }
+            canvas.write(line, row: row, column: x + inset, style: mark ? .bold : ScreenLine.Style(.accentHot, bold: true))
         }
     }
 }

@@ -112,8 +112,7 @@ public struct TranscriptEntry: Equatable, Sendable {
                         callID: callID, isQuestion: isQuestion, outputTail: outputTail)
     }
 
-    /// The glyph for a tool name, as the Rust `icon_for_tool` picks it: a terminal for shell tools, a file for reads, and so
-    /// on. A name outside those kinds, including an MCP or skill call, has the default gear.
+    /// Single-cell tool symbols that do not require a patched font.
     static func toolIcon(name: String?) -> String {
         let bare = (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
         switch bare {

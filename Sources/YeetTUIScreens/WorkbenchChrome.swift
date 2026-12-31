@@ -69,7 +69,18 @@ public enum WorkbenchChrome {
     /// tab is dropped.
     public static func drawTabs(into canvas: inout ScreenCanvas, width: Int, tabs: [WorkbenchTab]) {
         guard width >= 4 else { return }
-        // The row sits on the code background, and the active tab on the surface, as the Rust tab bar draws them.
+        // A single session has room for its full title. Only open editors need a tab strip.
+        if tabs.count == 1, let session = tabs.first, session.kind == .session {
+            canvas.fill(row: 0, column: 0, width: width, style: ScreenLine.Style(on: .surface))
+            canvas.write(" ▰", row: 0, column: 0, style: ScreenLine.Style(.accentHot))
+            let hint = "Ctrl+P  Palette"
+            let room = width - (width >= 70 ? hint.count + 4 : 1)
+            canvas.write(ScreenText.fit(session.title, max(0, room - 4)), row: 0, column: 4, style: .bold)
+            if width >= 70 {
+                canvas.write(hint, row: 0, column: width - hint.count - 2, style: .muted)
+            }
+            return
+        }
         canvas.fill(row: 0, column: 0, width: width, style: ScreenLine.Style(on: .code))
         var end = 0
         for slot in tabSlots(width: width, tabs: tabs) {
@@ -90,7 +101,7 @@ public enum WorkbenchChrome {
 
     /// What a click on the tab row at `column` lands on: the index in `tabs` of the tab under it, and whether it is that tab's ×.
     public static func tabHit(column: Int, width: Int, tabs: [WorkbenchTab]) -> (index: Int, close: Bool)? {
-        guard width >= 4 else { return nil }
+        guard width >= 4, tabs.count > 1 else { return nil }
         for slot in tabSlots(width: width, tabs: tabs) where column >= slot.column && column < slot.column + slot.width {
             let close = tabs[slot.index].isClosable && column >= slot.column + slot.width - 2
             return (slot.index, close)
