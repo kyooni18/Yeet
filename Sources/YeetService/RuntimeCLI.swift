@@ -193,7 +193,12 @@ extension CLICommands {
         let started = Date()
         var answered: String?
         var failure: String?
+        var seen = Usage.zero
         while outcome.get() == nil {
+            if let events {
+                let usage = await harness.usage
+                if usage != seen { seen = usage; events.write(usage: Self.tokens(usage)) }
+            }
             if interrupt.signalNumber != nil {
                 runner.cancel()
                 break
@@ -252,13 +257,7 @@ extension CLICommands {
                 JSONMember("model", session.map { .string($0.model) } ?? .null),
                 JSONMember("reasoning", reasoningLevel.map { .string($0) } ?? .null),
                 JSONMember("sessionId", .string(sessionID)),
-                JSONMember("tokenUsage", .object([
-                    JSONMember("inputTokens", .integer(Int64(usage.inputTokens))),
-                    JSONMember("outputTokens", .integer(Int64(usage.outputTokens))),
-                    JSONMember("cachedInputTokens", .integer(Int64(usage.cachedInputTokens))),
-                    JSONMember("cacheWriteTokens", .integer(Int64(usage.cacheWriteTokens))),
-                    JSONMember("reasoningTokens", .integer(Int64(usage.reasoningTokens))),
-                ])),
+                JSONMember("tokenUsage", Self.tokens(usage)),
                 JSONMember("creditUsage", await harness.estimatedCostUSD.map { .double($0) } ?? .null),
                 JSONMember("error", error.map { .string($0) } ?? .null),
             ])
@@ -271,6 +270,16 @@ extension CLICommands {
             throw CLIError(error)
         }
         return lines
+    }
+
+    private static func tokens(_ usage: Usage) -> JSONValue {
+        .object([
+            JSONMember("inputTokens", .integer(Int64(usage.inputTokens))),
+            JSONMember("outputTokens", .integer(Int64(usage.outputTokens))),
+            JSONMember("cachedInputTokens", .integer(Int64(usage.cachedInputTokens))),
+            JSONMember("cacheWriteTokens", .integer(Int64(usage.cacheWriteTokens))),
+            JSONMember("reasoningTokens", .integer(Int64(usage.reasoningTokens))),
+        ])
     }
 
     private static func askPermission(subject: String, reason: String, interrupt: InterruptSignals) async -> Bool {

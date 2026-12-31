@@ -269,7 +269,10 @@ public actor Harness {
                                   "opencode-go": "OPENCODE_API_KEY"]
 
     private func key(_ id: String) -> String? {
-        keys[id] ?? Self.envKeys[id].flatMap { ProcessInfo.processInfo.environment[$0] }
+        let environment = ProcessInfo.processInfo.environment
+        // `YEET_<NAME>` is a key for this one process, ahead of the saved one.
+        return Self.envKeys[id].flatMap { environment["YEET_\($0)"].flatMap { $0.isEmpty ? nil : $0 } }
+            ?? keys[id] ?? Self.envKeys[id].flatMap { environment[$0] }
     }
 
     /// Whether a key for `provider` is saved or in its environment variable. The key itself is never returned.

@@ -7,6 +7,14 @@ import YeetCore
 struct AgentEvents {
     private var started: Set<String> = []
     private var ended: Set<String> = []
+    private var reported = JSONValue.null
+
+    /// The run's token totals so far, once each time they change. A run that is killed has no `result` line to say them.
+    mutating func read(usage: JSONValue) -> [JSONValue] {
+        guard usage != reported else { return [] }
+        reported = usage
+        return [.object([JSONMember("type", .string("usage")), JSONMember("tokenUsage", usage)])]
+    }
 
     mutating func read(_ conversation: [JSONValue]) -> [JSONValue] {
         conversation.flatMap { entry -> [JSONValue] in
@@ -49,10 +57,14 @@ final class AgentEventWriter: @unchecked Sendable {
     private var events = AgentEvents()
 
     func write(_ conversation: [JSONValue]) {
-        lock.withLock {
-            for event in events.read(conversation) {
-                CLICommands.writeStdout(String(decoding: event.compactData(), as: UTF8.self) + "\n")
-            }
-        }
+        lock.withLock { send(events.read(conversation)) }
+    }
+
+    func write(usage: JSONValue) {
+        lock.withLock { send(events.read(usage: usage)) }
+    }
+
+    private func send(_ list: [JSONValue]) {
+        for event in list { CLICommands.writeStdout(String(decoding: event.compactData(), as: UTF8.self) + "\n") }
     }
 }
