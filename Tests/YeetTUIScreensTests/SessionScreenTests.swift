@@ -487,6 +487,63 @@ import Testing
         #expect(tools.count == 1)
     }
 
+    /// A narration group shows its text readably and folds its calls once they are settled.
+    @Test func narrationGroupFoldsCallsAndStripsRawMarkdownFromItsHeader() {
+        let tool = TranscriptEntry(
+            .tool, "Command · swift test", status: "Completed", icon: "\u{f120}", id: "tool:a", callID: "a")
+        let narration = TranscriptItem.narration(
+            id: "narration:2", text: "# Plan\n**Read** the parser.\n- Run tests", thinking: nil, tools: [tool])
+        var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", items: [narration])
+        func rows() -> [String] {
+            let canvas = screen.canvas(width: 100, height: 28, location: "")
+            return (0..<28).map { canvas.text(row: $0) }
+        }
+        let collapsed = rows()
+        #expect(collapsed[2].contains("Plan · 1 call"))
+        #expect(collapsed[3].contains("Read the parser."))
+        #expect(collapsed[4].contains("• Run tests"))
+        #expect(!collapsed.contains { $0.contains("# Plan") || $0.contains("**") })
+        #expect(!collapsed.contains { $0.contains("swift test") })
+
+        screen.handle(.escape, width: 100, height: 28)
+        screen.handle(.character("k"), width: 100, height: 28)
+        screen.handle(.enter, width: 100, height: 28)
+        #expect(rows().contains { $0.contains("swift test") && $0.contains("Completed") })
+
+        screen.handle(.enter, width: 100, height: 28)
+        #expect(!rows().contains { $0.contains("swift test") })
+    }
+
+    /// A narration group stays open while its calls run or wait for a decision, and folds when they settle.
+    @Test func liveNarrationGroupOpensForRunningAndAwaitingApprovalCalls() {
+        let running = TranscriptEntry(
+            .tool, "Command · swift test", status: "running", icon: "\u{f120}", id: "tool:a", callID: "a")
+        func narration(_ tool: TranscriptEntry) -> TranscriptItem {
+            .narration(id: "narration:2", text: "Run **tests**", thinking: nil, tools: [tool])
+        }
+        var screen = SessionScreen(sessionID: "s", title: "Demo", model: "", items: [narration(running)])
+        func rows() -> [String] {
+            let canvas = screen.canvas(width: 100, height: 28, location: "")
+            return (0..<28).map { canvas.text(row: $0) }
+        }
+        #expect(rows().contains { $0.contains("swift test") })
+
+        let completed = TranscriptEntry(
+            .tool, "Command · swift test", status: "Completed", icon: "\u{f120}", id: "tool:a", callID: "a")
+        screen.setTranscript(items: [narration(completed)])
+        #expect(rows().contains { $0.contains("Run tests · 1 call") })
+        #expect(!rows().contains { $0.contains("swift test") })
+
+        screen.setTranscript(items: [narration(running)])
+        screen.setPendingPermissions([
+            PermissionRequest(id: "request", kind: "shell", target: "swift test", operation: "shell", reason: "test",
+                              callID: "a"),
+        ])
+        #expect(rows().contains { $0.contains("swift test") && $0.contains("Awaiting approval") })
+        screen.setPendingPermissions([])
+        #expect(rows().contains { $0.contains("swift test") && $0.contains("running") })
+    }
+
     /// A tool row is titled by its kind, as the Rust view titles it, and consecutive tool calls stack with no blank row between.
     @Test func consecutiveToolCallsStackUnderTheirKindTitles() {
         let screen = SessionScreen(

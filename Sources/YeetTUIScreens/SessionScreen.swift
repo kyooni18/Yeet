@@ -572,6 +572,26 @@ public struct SessionScreen: Equatable, Sendable {
         return counts
     }
 
+    /// One line of model narration as readable text: block markers are replaced and inline Markdown is stripped, so a
+    /// heading or bold phrase does not show its source syntax in a work row.
+    static func narrationLineText(_ line: String) -> String {
+        var text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        if text.hasPrefix(">") {
+            let rest = text.drop(while: { $0 == ">" }).trimmingCharacters(in: .whitespaces)
+            text = rest.isEmpty ? "▎" : "▎ " + rest
+        } else {
+            let hashes = text.prefix(while: { $0 == "#" }).count
+            if (1...6).contains(hashes), text.dropFirst(hashes).first == " " {
+                text = String(text.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)
+            } else if text.hasPrefix("- ") || text.hasPrefix("* ") || text.hasPrefix("+ ") {
+                let rest = text.dropFirst(2).trimmingCharacters(in: .whitespaces)
+                text = rest.isEmpty ? "•" : "• " + rest
+            }
+        }
+        return Markdown.inline(text).map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The status a narration header shows, as the Rust group labels it: approval first when a call awaits it, then each
     /// attention-worthy status of its calls once, joined with a dot. Nil when no call needs attention.
     static func narrationStatus(_ tools: [TranscriptEntry]) -> String? {
@@ -960,13 +980,14 @@ public struct SessionScreen: Equatable, Sendable {
         if transcript.stops[index].raw {
             rawRows[id] = !isRawExpanded(id)
         } else {
-            expandedRows[id] = !isExpanded(id)
+            expandedRows[id] = !transcript.stops[index].expanded
         }
     }
 
     /// Whether a tool row shows its details: its own choice when it has one, and otherwise the setting of `e`.
+    /// Narration groups resolve their own default in the transcript layout.
     private func isExpanded(_ id: String?) -> Bool {
-        id.flatMap { expandedRows[$0] } ?? (expandAll || id?.hasPrefix("narration:") == true)
+        id.flatMap { expandedRows[$0] } ?? expandAll
     }
 
     /// Whether a rich tool row shows its raw input and output. Only its own choice opens it; `e` does not.
@@ -1172,7 +1193,7 @@ public struct SessionScreen: Equatable, Sendable {
                                            selected: selectedWork == stops.count,
                                            expanded: isExpanded(entry.id) && entry.expandable))
             }
-            stops.append(Stop(row: rows.count, id: entry.id, raw: false))
+            stops.append(Stop(row: rows.count, id: entry.id, raw: false, expanded: isExpanded(entry.id)))
             if let raw = tool.raw {
                 stops.append(Stop(row: rows.count + raw, id: entry.id, raw: true))
             }
@@ -1216,7 +1237,7 @@ public struct SessionScreen: Equatable, Sendable {
                 }
                 let key = "reasoning:" + id
                 let open = isExpanded(key)
-                stops.append(Stop(row: rows.count, id: key, raw: false))
+                stops.append(Stop(row: rows.count, id: key, raw: false, expanded: open))
                 let selected = selectedWork == stops.count - 1
                 let header = Self.workRow(
                     title: "\u{2234} Thinking · " + (lines.first ?? ""), status: "\(lines.count) lines", expandable: true,
@@ -1227,15 +1248,22 @@ public struct SessionScreen: Equatable, Sendable {
                 }
             case .narration(let id, let text, let thinking, let calls):
                 let tools = calls.map(liveStatus)
-                // The header is the first line of the assistant text, drawn raw. Its other lines follow muted, and the
-                // calls sit behind its disclosure, railed.
+                // The header is the first line of the assistant text as readable inline Markdown, without its source
+                // markers. Its other lines follow muted, and the calls sit behind its disclosure, railed. A settled group
+                // starts collapsed; it stays open while a call is live or waits for approval or an answer.
                 let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .map { Self.narrationLineText(String($0)) }
                     .filter { !$0.isEmpty }
-                let first = lines.first ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let open = isExpanded(id)
-                stops.append(Stop(row: rows.count, id: id, raw: false))
-                let status = Self.narrationStatus(tools) ?? (tools.contains { Self.isLive($0.status) } ? "running" : nil)
+                let first = lines.first ?? Self.narrationLineText(text)
+                let awaitsDecision = tools.contains {
+                    $0.status == "Awaiting approval" || $0.status == Self.awaitingAnswerStatus
+                }
+                let live = tools.contains { Self.isLive($0.status) }
+                let open = expandedRows[id] ?? (expandAll || awaitsDecision || live)
+                stops.append(Stop(row: rows.count, id: id, raw: false, expanded: open))
+                let count = tools.count
+                let countLabel = count == 1 ? "1 call" : "\(count) calls"
+                let status = Self.narrationStatus(tools) ?? (live ? "running" : (open || count == 0 ? nil : countLabel))
                 rows.append(Self.statusRow(
                     title: first, status: status, expandable: true, expanded: open, width: width,
                     selected: selectedWork == stops.count - 1))
@@ -1277,7 +1305,7 @@ public struct SessionScreen: Equatable, Sendable {
             result.rows.replaceSubrange(slot.row..<slot.row + slot.head, with: head + preview)
             let added = head.count - slot.head + preview.count
             result.stops = result.stops.map {
-                $0.row > slot.row ? Stop(row: $0.row + added, id: $0.id, raw: $0.raw) : $0
+                $0.row > slot.row ? Stop(row: $0.row + added, id: $0.id, raw: $0.raw, expanded: $0.expanded) : $0
             }
             result.messages = result.messages.map {
                 $0.rows.lowerBound > slot.row
@@ -1340,6 +1368,15 @@ public struct SessionScreen: Equatable, Sendable {
         let row: Int
         let id: String?
         let raw: Bool
+        /// Whether the disclosure at this stop is open now, so toggling flips what the reader sees.
+        let expanded: Bool
+
+        init(row: Int, id: String?, raw: Bool, expanded: Bool = false) {
+            self.row = row
+            self.id = id
+            self.raw = raw
+            self.expanded = expanded
+        }
     }
 
     /// The rows of one entry. A user message is a bubble shrink-wrapped to its longest line, at the right of the transcript.
