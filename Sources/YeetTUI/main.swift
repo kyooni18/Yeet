@@ -187,6 +187,20 @@ var drafts: [String: Composer] = [:]
 /// The transcript last read for a session whose run another process drives.
 var followedConversation: [JSONValue]?
 var live = LiveRuns()
+var usageSummary: String?
+
+/// These are process totals, like /status. Never infer a context percentage from cumulative usage.
+@MainActor func updateUsageSummary() async {
+    let usage = await harness.usage
+    guard usage.requests > 0 else { usageSummary = nil; return }
+    usageSummary = "Total  ↑ \(usage.inputTokens)  ↓ \(usage.outputTokens) tokens"
+}
+
+@MainActor func resumeRecent(_ id: String) async {
+    guard let item = sessions.first(where: { $0.id == id }) else { return }
+    session = await openSession(id, title: item.title, model: item.model, storedMessageCount: item.messageCount,
+                                updatedAt: item.updatedAt)
+}
 /// The stop confirmation. It takes every key while it is open, and it sits above the prompts.
 var stopDialog: StopConfirmDialog?
 var diffs: [DiffScreen] = []
@@ -1438,6 +1452,7 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// that reload fails, the reply on screen stays, and a notice says so.
 @MainActor func finishRun(_ outcome: RunOutcome) async {
     await refreshSessions()
+    await updateUsageSummary()
     if notice == "Stopping run…" || notice == SessionRunnerError.busy.description {
         notice = nil
     }
@@ -1509,11 +1524,15 @@ var goalForNewSession: GoalDialog.Mode = .off
         canvas = files.canvas(width: cols, height: rows, now: Date(), tabs: tabs, location: location)
     } else if var shown = session {
         shown.notice = notice
+        shown.usageSummary = usageSummary
         canvas = shown.canvas(width: cols, height: rows, now: shownAt, location: location, diffTitles: diffs.map(\.title),
                               hasFiles: files != nil, transcriptSelection: transcriptSelection?.range)
         caret = shown.caret(width: cols, height: rows)
     } else {
         welcome.notice = notice
+        welcome.recent = sessions.prefix(3).map {
+            SidebarSession(id: $0.id, title: $0.title, updatedAt: $0.updatedAt, running: live.isLive($0.id))
+        }
         canvas = welcome.canvas(width: cols, height: rows, tabs: tabs)
         caret = welcome.caret(width: cols, height: rows)
     }
@@ -1844,6 +1863,7 @@ var repaintQueued = false
     }
     if place == .session, session == nil {
         switch welcomeControl(at: point)?.action {
+        case .openSession(let id): await resumeRecent(id)
         case .send: if !welcome.draft.isEmpty { _ = await handleKey(.code(13)) }
         case .model: await openModelPicker()
         default: return false
@@ -1851,14 +1871,13 @@ var repaintQueued = false
         return true
     }
     guard place == .session, var shown = session else { return false }
+    shown.notice = notice
     let target = shown.pointerTarget(row: point.row, column: point.column, width: cols, height: rows)
     switch target?.action {
     case .newSession:
         startNewConversation()
     case .openSession(let id):
-        guard let item = sessions.first(where: { $0.id == id }) else { return false }
-        session = await openSession(
-            id, title: item.title, model: item.model ?? "", storedMessageCount: item.messageCount, updatedAt: item.updatedAt)
+        await resumeRecent(id)
     case .send:
         shown.focusComposer()
         session = shown
@@ -1889,7 +1908,7 @@ private func row(_ row: Int, isInComposerOf height: Int) -> Bool {
     row >= height - 5 && row < height - 1
 }
 
-/// The welcome's two controls: the send arrow, and the model line under the question.
+/// The send arrow, recent sessions and footer model use the same positions for hover and click.
 @MainActor func welcomeControl(at point: ScreenSelection.Point)
     -> (action: SessionScreen.PointerTarget.Action, columns: Range<Int>)? {
     let (cols, rows) = terminal.size
@@ -1907,7 +1926,9 @@ private func row(_ row: Int, isInComposerOf height: Int) -> Bool {
     let (cols, rows) = terminal.size
     if point.row == 0 || previous?.row == 0 { return tabColumns(at: previous) != tabColumns(at: point) }
     if place == .session, session == nil {
-        return welcomeControl(at: point)?.columns != previous.flatMap { welcomeControl(at: $0)?.columns }
+        let current = welcomeControl(at: point)
+        let old = previous.flatMap { welcomeControl(at: $0) }
+        return current?.columns != old?.columns || (current != nil && point.row != previous?.row)
     }
     let target = place == .session && !dialogOpen()
         ? session?.pointerTarget(row: point.row, column: point.column, width: cols, height: rows) : nil
@@ -2363,7 +2384,9 @@ private func row(_ row: Int, isInComposerOf height: Int) -> Bool {
             }
             session = current
         } else {
-            welcome.handle(key, width: terminal.size.columns, height: terminal.size.rows)
+            if let id = welcome.handle(key, width: terminal.size.columns, height: terminal.size.rows) {
+                await resumeRecent(id)
+            }
             if let prompt = welcome.takeSubmitRequest() {
                 if prompt == "/new" {
                     startNewConversation()
@@ -2478,6 +2501,7 @@ loop: for await input in terminal.inputs {
         let second = Int(Date().timeIntervalSince1970)
         if second != lastTickSecond {
             lastTickSecond = second
+            if runner.isBusy { await updateUsageSummary() }
             _ = await followRunState()
             _ = expireNotice()
             // An open Tasks dialog follows the scheduler: states, last results and next runs change as tasks run.

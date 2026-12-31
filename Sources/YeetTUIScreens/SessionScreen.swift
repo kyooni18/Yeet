@@ -43,12 +43,13 @@ public struct SessionScreen: Equatable, Sendable {
     /// The first row of a portrait-shaped terminal's transcript, which the Rust view starts four rows below the tab row.
     private static let portraitTranscriptTop = 5
     /// The rows at the foot that the transcript does not use: the task row or a blank row, a blank row, the composer's input,
-    /// the focus hint (which also carries the model), and the status row.
+    /// the focus hint and the status row.
     private static let footRows = 5
 
     public let sessionID: String
     public let title: String
     public var model: String
+    public var usageSummary: String?
     /// The transcript as stored, in the order the view draws it. `setTranscript` replaces it when a run settles.
     public private(set) var items: [TranscriptItem]
     /// The stored entries in order. A narration counts as its text followed by its tool calls.
@@ -89,7 +90,7 @@ public struct SessionScreen: Equatable, Sendable {
     public var draft: TextBuffer { composer.buffer }
     /// The prompt the user asked to send. The caller takes it with `takeSubmitRequest`, which clears it.
     public private(set) var submitRequest: String?
-    /// A one-line message in the status row, such as why a send did not start. Nil shows the location and the clock.
+    /// A one-line message in the status row, such as why a send did not start. Nil shows the workspace and model.
     public var notice: String?
 
     /// The message count the session list stores for this session. With entries missing from a session that has messages,
@@ -250,7 +251,7 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     /// The session screen for a `width` by `height` terminal, as the Rust session view lays it out: the tab row, the
-    /// transcript under it, the composer at the foot with the model on the line under it, and the status row last.
+    /// transcript under it, the composer at the foot, then the workspace and model.
     public func canvas(
         width: Int, height: Int, now: Date = Date(), location: String, diffTitles: [String] = [], hasFiles: Bool = false,
         transcriptSelection: ScreenSelection? = nil
@@ -340,9 +341,6 @@ public struct SessionScreen: Equatable, Sendable {
             canvas.write(hint.state, row: hintRow, column: input.textColumn, style: hint.style,
                          maxWidth: max(0, width - 4 - input.textColumn))
             canvas.write(hint.tail, row: hintRow, column: input.textColumn + ScreenText.columns(of: hint.state), style: .muted)
-            if let label = modelLabel(after: hint, column: input.textColumn, width: width) {
-                canvas.write(label.text, row: hintRow, column: label.columns.lowerBound, style: .muted)
-            }
             if focus == .composer {
                 if let label = composer.searchLabel {
                     canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
@@ -353,11 +351,11 @@ public struct SessionScreen: Equatable, Sendable {
             }
         }
         if height >= 1 {
-            // Scrolled back, the status row counts the lines below the view; the location and the clock stay.
+            // Scrolled back, the status row counts the lines below the view; the workspace stays visible.
             let status = notice ?? (isRunning && copyTarget != nil ? "↑/↓ pick · Enter copy · Esc cancel" : nil)
             let linesBelow = status == nil && scrolled && view.maxTop > view.top ? view.maxTop - view.top : nil
             WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: status,
-                                       goal: isGoal, linesBelow: linesBelow)
+                                       goal: isGoal, linesBelow: linesBelow, hint: usageSummary, model: model)
         }
         return canvas
     }
@@ -369,7 +367,7 @@ public struct SessionScreen: Equatable, Sendable {
         var tail = ""
     }
 
-    /// Drawing and mouse targeting use the same shortcut widths, even when the model drops out.
+    /// Keep active controls beside the state they affect.
     private func composerHint(available: Int, pickingMessage: Bool, hasWork: Bool, selectingWork: Bool, now: Date) -> ComposerHint {
         let typing = focus == .composer
         let toolKeys = "j/k move · Enter toggle · Esc clear"
@@ -407,13 +405,7 @@ public struct SessionScreen: Equatable, Sendable {
             [" · Ctrl+C stop · Ctrl+D detach · i/Tab to type", " · ^C stop · ^D detach · i/Tab to type",
              " · ^C stop · i/Tab to type", " · i/Tab to type", ""]
         }
-        let modelRoom = model.isEmpty ? 0 : min(14, ScreenText.columns(of: model + " (auto)")) + 2
-        let keepModel = typing || !selectingWork || waiting
-        // Keep the local stop key visible before reserving space for a model name.
-        let needsStop = typing && !runsElsewhere && !waiting
-        let minimum = ScreenText.columns(of: state) + (needsStop ? " · ^C stop".count : 0)
-        let reserve = keepModel && minimum + modelRoom <= available ? modelRoom : 0
-        let tail = tails.first { ScreenText.columns(of: state + $0) <= available - reserve } ?? ""
+        let tail = tails.first { ScreenText.columns(of: state + $0) <= available } ?? ""
         // A run in another process is not ticked here, so its mark stands still.
         let mark = waiting ? "?" : runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
         let style = ScreenLine.Style(awaitingApproval ? .warning : .accent, bold: true)
@@ -915,19 +907,10 @@ public struct SessionScreen: Equatable, Sendable {
             if row == composerBottom, column >= width - 6, column < width - 3 {
                 return target(isRunning && !runsElsewhere && composer.isEmpty ? .stop : .send, width - 6..<width - 3)
             }
-            if row == composerBottom + 1, !model.isEmpty {
-                let input = ComposerRow.layout(origin: side, width: width - side,
-                                               anchor: Self.composerAnchor(width: width, height: height))
-                let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
-                let hint = composerHint(available: width - 4 - input.textColumn,
-                                        pickingMessage: messageCopy?.rows(in: transcript) != nil,
-                                        hasWork: !transcript.stops.isEmpty,
-                                        selectingWork: selectedWork.map { transcript.stops.indices.contains($0) } ?? false,
-                                        now: Date())
-                if let label = modelLabel(after: hint, column: input.textColumn, width: width) {
-                    return target(.model, label.columns)
-                }
-            }
+        }
+        if row == height - 1, notice == nil, scrollY == nil, !(isRunning && messageCopy != nil),
+           let label = WorkbenchChrome.statusModel(model, width: width) {
+            return target(.model, label.columns)
         }
         guard emptyState == nil else { return nil }
         let transcript = transcriptRows(width: placement.textWidth, bubbleWidth: placement.bubbleWidth)
@@ -1965,15 +1948,6 @@ public struct SessionScreen: Equatable, Sendable {
         // `fit` trims, so the separator's leading space is added outside it.
         let drawnTarget = target.isEmpty || remaining < 1 ? "" : " " + fit("· \(target)", width: remaining - 1)
         return drawnAction + drawnTarget + drawnSuffix
-    }
-
-    private func modelLabel(after hint: ComposerHint, column: Int, width: Int) -> (text: String, columns: Range<Int>)? {
-        let end = width - 4
-        let room = end - column - ScreenText.columns(of: hint.state + hint.tail) - 2
-        let suffix = " (auto)"
-        guard !model.isEmpty, room >= suffix.count + 5 else { return nil }
-        let label = Self.fit(model, width: room - suffix.count) + suffix
-        return (label, end - ScreenText.columns(of: label)..<end)
     }
 
     /// A label cut to a width in columns as the Rust view cuts it: runs of whitespace become one space, and a label too

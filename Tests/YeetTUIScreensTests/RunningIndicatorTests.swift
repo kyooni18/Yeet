@@ -52,8 +52,8 @@ import Testing
         #expect(running[27] == idle[27].replacingOccurrences(of: "→", with: "■"))
         #expect(running[29] == idle[29])
         // A narrow row shortens the keys and keeps the model.
-        #expect(rows(60, 20)[18].contains("Running · ^C stop · ^D detach"))
-        #expect(rows(60, 20)[18].contains("fake/m (auto)"))
+        #expect(rows(60, 20)[18].contains("Running · Ctrl+C stop · Ctrl+D detach"))
+        #expect(rows(60, 20)[19].contains("fake/m"))
 
         // This process has no key that ends another process's run.
         screen.setRunning(true, elsewhere: true)
@@ -126,8 +126,8 @@ import Testing
         #expect(pending.contains { $0.contains("승인 명령") && $0.contains("Awaiting approval") })
         #expect(pending.contains { $0.contains("동시 명령") && $0.contains("running") })
         #expect(pending.contains { $0.contains("이전 명령") && $0.contains("✓") })
-        #expect(pending[18].contains("Awaiting approval · ^C stop"))
-        #expect(pending[18].contains("fake/m (auto)"))
+        #expect(pending[18].contains("Awaiting approval · Ctrl+C stop"))
+        #expect(pending[19].contains("fake/m"))
 
         screen.setPendingPermissions([])
         let resumed = rows()

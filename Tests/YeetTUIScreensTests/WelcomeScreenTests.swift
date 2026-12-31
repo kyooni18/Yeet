@@ -1,4 +1,5 @@
 import Foundation
+import YeetCore
 import Testing
 @testable import YeetTUIScreens
 
@@ -24,15 +25,29 @@ import Testing
         let canvas = welcome.canvas(width: 100, height: 28, now: Date(timeIntervalSince1970: 0), tabs: tabs)
         #expect((0..<28).contains { canvas.text(row: $0).contains("What are we building?") })
         #expect((0..<28).contains { canvas.text(row: $0).contains("No model set · /login, then /model") })
-        #expect(canvas.text(row: 20).contains("Ctrl+P palette"))
+        #expect(canvas.text(row: 15).contains("Ctrl+P palette"))
         let row = welcome.caret(width: 100, height: 28)?.row ?? -1
         #expect(canvas.text(row: row).contains("→"))
-        #expect(welcome.control(row: row, column: 85, width: 100, height: 28)?.action == .send)
+        #expect(welcome.control(row: row, column: 83, width: 100, height: 28)?.action == .send)
 
         welcome.model = "fake/한국어"
         let configured = welcome.canvas(width: 60, height: 20, tabs: tabs)
-        #expect((0..<20).contains { configured.text(row: $0).contains("Model: fake/한국어") })
+        #expect((0..<20).contains { configured.text(row: $0).contains("fake/한국어") })
         #expect(!(0..<20).contains { configured.text(row: $0).contains("/login") })
+    }
+
+    @Test func resumeOnlyOpensAVisibleSessionAndTypingReturnsToTheDraft() {
+        var welcome = WelcomeScreen(location: "~/Code")
+        let date = SessionTimestamp(rfc3339: "2026-11-27T16:03:50Z")!
+        welcome.recent = [SidebarSession(id: "a", title: "Previous task", updatedAt: date)]
+        welcome.handle(.down)
+        #expect(welcome.handle(.enter) == "a")
+        welcome.handle(.down)
+        #expect(welcome.handle(.enter, height: 10) == nil)
+        welcome.handle(.down)
+        welcome.handle(.character("x"))
+        #expect(welcome.handle(.enter) == nil)
+        #expect(welcome.takeSubmitRequest() == "x")
     }
 
     @Test func slashSuggestionsCompleteAndSubmitFromTheComposer() {

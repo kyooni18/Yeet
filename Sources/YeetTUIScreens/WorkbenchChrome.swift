@@ -139,14 +139,22 @@ public enum WorkbenchChrome {
         running ? "\(runningMark) \(title)" : title
     }
 
-    /// Draws the status row: the notice when there is one, and otherwise the location on the left and the clock on the right.
-    /// The status row: the location, the clock, and, while the transcript is scrolled back, how many lines lie below with the key
-    /// to the latest. The count sits between the location and the clock, so the location stays and gives way first.
+    /// Keep the model's visible name and its pointer target identical after resizing.
+    static func statusModel(_ model: String?, width: Int) -> (text: String, columns: Range<Int>)? {
+        guard let model, !model.isEmpty, width >= 22 else { return nil }
+        let room = width / 2
+        let short = model.split(separator: "/").last.map(String.init) ?? model
+        let text = ScreenText.fit(ScreenText.columns(of: model) <= room ? model : short, room)
+        let end = width - 2
+        return (text, end - ScreenText.columns(of: text)..<end)
+    }
+
+    /// Notices and scroll recovery take priority over the normal workspace and model strip.
     public static func drawStatus(
         into canvas: inout ScreenCanvas, row: Int, width: Int, location: String, now: Date, notice: String? = nil,
-        goal: Bool = false, linesBelow: Int? = nil, hint: String? = nil
+        goal: Bool = false, linesBelow: Int? = nil, hint: String? = nil, model: String? = nil
     ) {
-        canvas.fill(row: row, column: 0, width: width, style: .plain)
+        canvas.fill(row: row, column: 0, width: width, style: ScreenLine.Style(on: .code))
         if let notice {
             // A notice is a toast: a dot in the colour of its tone, then the text.
             let lowered = notice.lowercased()
@@ -156,23 +164,34 @@ public enum WorkbenchChrome {
             canvas.write(ScreenText.fit(notice, max(0, width - 4)), row: row, column: 3, maxWidth: max(0, width - 4))
             return
         }
-        let left = (goal ? goalStatus + " · " : "") + location
-        let statusStyle: ScreenLine.Style = goal ? .bold : .muted
-        let trailing = [hint, width >= 100 ? clock(now) : nil].compactMap { $0 }.joined(separator: " ")
-        let trailingWidth = ScreenText.columns(of: trailing)
-        // Leave a column between the location and the hint or clock.
-        var pathEnd = width - trailingWidth - 2
+        var end = width - 2
         if let linesBelow {
-            let text = linesBelowText(linesBelow, room: pathEnd - 1)
-            let start = max(0, pathEnd - ScreenText.columns(of: text))
-            canvas.write(text, row: row, column: start, style: .bold, maxWidth: max(0, width - start))
-            pathEnd = start - 2
+            let text = linesBelowText(linesBelow, room: width - 4)
+            let start = max(0, end - ScreenText.columns(of: text))
+            canvas.write(text, row: row, column: start, style: ScreenLine.Style(.accentHot, bold: true))
+            end = start - 2
+        } else if let label = statusModel(model, width: width) {
+            canvas.write("◇", row: row, column: label.columns.lowerBound - 2, style: ScreenLine.Style(.accentHot))
+            canvas.write(label.text, row: row, column: label.columns.lowerBound, style: .bold)
+            end = label.columns.lowerBound - 4
         }
-        if pathEnd >= 0 {
-            canvas.write(" " + ScreenText.fit(left, max(0, pathEnd - 1)), row: row, column: 0, style: statusStyle)
+        if let hint, end - ScreenText.columns(of: hint) >= 18 {
+            end -= ScreenText.columns(of: hint)
+            canvas.write(hint, row: row, column: end, style: .muted)
+            end -= 3
         }
-        if !trailing.isEmpty {
-            canvas.write(trailing, row: row, column: max(0, width - trailingWidth - 1), style: .muted)
+        var x = 1
+        if goal {
+            canvas.write(goalStatus, row: row, column: x, style: ScreenLine.Style(.accentHot, bold: true), maxWidth: max(0, end - x))
+            x += ScreenText.columns(of: goalStatus) + 2
+        }
+        let room = max(0, end - x)
+        let folder = location.split(separator: "/").last.map(String.init) ?? location
+        let path = ScreenText.columns(of: location) <= room ? location : ScreenText.fit(folder, room)
+        canvas.write(path, row: row, column: x, style: .muted)
+        if path.hasSuffix(folder) {
+            let start = x + ScreenText.columns(of: path) - ScreenText.columns(of: folder)
+            canvas.write(folder, row: row, column: start, style: ScreenLine.Style(.accentHot, bold: true))
         }
     }
 
@@ -195,13 +214,5 @@ public enum WorkbenchChrome {
         if path == home { return "~" }
         if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
         return path
-    }
-
-    /// The clock on the status row, in the local time zone, as `Sat 28 Nov  03:08`.
-    public static func clock(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE dd MMM  HH:mm"
-        return formatter.string(from: date)
     }
 }

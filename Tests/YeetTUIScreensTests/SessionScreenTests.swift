@@ -267,16 +267,16 @@ import Testing
         #expect(canvas.text(row: 6).hasPrefix("  Done."))
         let hint = canvas.text(row: 26)
         #expect(hint.hasPrefix(" ▌   Enter send   / commands   Esc transcript"))
-        #expect(hint.trimmingCharacters(in: .whitespaces).hasSuffix("claude-sonnet-5-5 (auto)") && Array(hint)[95] == ")")
+        #expect(canvas.text(row: 27).contains("claude-sonnet-5-5"))
         #expect(!canvas.text(row: 23).contains("│"))
         #expect(canvas.text(row: 25).hasPrefix(" ▌ ›"))
         #expect(canvas.text(row: 25).trimmingCharacters(in: .whitespaces).hasSuffix("→"))
         #expect(canvas.text(row: 0).hasPrefix(" "))
     }
 
-    /// The model stays on screen during a conversation in a 60 by 20 terminal, on the hint row the composer already has, and a
+    /// The model stays on screen during a conversation in a 60 by 20 terminal, on the workspace strip, and a
     /// Korean name too long for the row is cut.
-    @Test func modelShowsOnTheHintRowInANarrowTerminal() {
+    @Test func modelStaysClickableOnTheStatusRowInANarrowTerminal() {
         let screen = SessionScreen(
             sessionID: "s", title: "Narrow", model: "fake/한국어-모델-이름이-아주-깁니다",
             entries: [TranscriptEntry(.user, "hi"), TranscriptEntry(.assistant, "안녕하세요")])
@@ -286,8 +286,8 @@ import Testing
         let hint = canvas.text(row: 18)
         #expect(hint.contains("Enter send   Esc transcript"))
         #expect(screen.pointerTarget(row: 18, column: 30, width: 60, height: 20) == nil)
-        #expect(screen.pointerTarget(row: 18, column: 55, width: 60, height: 20)?.action == .model)
-        #expect(hint.trimmingCharacters(in: .whitespaces).hasSuffix("(auto)"))
+        #expect(screen.pointerTarget(row: 19, column: 55, width: 60, height: 20)?.action == .model)
+        #expect(canvas.text(row: 19).contains("한국어"))
     }
 
     /// A transcript longer than the view shows a scrollbar past the text: a `│` track, and the `┃` thumb at the newest end.
