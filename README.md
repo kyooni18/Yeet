@@ -95,7 +95,7 @@ yeet install computer-use
 yeet install status
 ```
 
-`yeet install web` enables Yeet's native Exa web search on supported platforms without installing Python, npm packages, or a search server. It uses the remote Exa MCP service over HTTPS; `yeet search test` checks connectivity. Advanced users can still configure other providers, including SearXNG for language, category, time and pagination filters.
+`yeet install web` enables Yeet's native Exa web search on supported platforms without installing Python, npm packages, or a search server. It uses the remote Exa MCP service over HTTPS; `yeet search test` checks connectivity. Exa's keyless endpoint is rate limited per IP address; if searches report that limit, set `EXA_API_KEY` to a [free Exa key](https://dashboard.exa.ai/mcp-key) and restart Yeet. Advanced users can still configure other providers, including SearXNG for language, category, time and pagination filters.
 
 The built-in `computer_use` tool uses [Open Computer Use](https://github.com/iFurySt/open-computer-use), installed by `yeet install computer-use`. This requires npm and installs the pinned upstream package in `<Yeet state>/computer-use`, independently of Codex. `YEET_CONFIG_DIR` controls the state directory; `YEET_NPM` overrides npm. No source checkout or separate MCP registration is required. Use `yeet install status` to check it and `yeet uninstall computer-use` to remove it. Restart active Yeet sessions after installing or removing the runtime. macOS requires 14+ with Accessibility and Screen Recording permissions; Linux and Windows need a logged-in graphical session.
 

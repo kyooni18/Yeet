@@ -19,7 +19,8 @@ public enum HarnessSetup {
         await harness.useDocumentTools(Workspace(root: workspace))
         // Web search and read run in-process (Exa by default, or SearXNG if configured in project settings).
         let projectSettings = try? ProjectSettingsStore(workspaceRoot: workspace).load()
-        let searxng = projectSettings?.web.searxngURL.flatMap { URL(string: $0) }.map { SearXNGSearch(baseURL: $0) }
+        let searxng = (projectSettings?.web.searxngURL ?? ProcessInfo.processInfo.environment["YEET_SEARXNG_URL"])
+            .flatMap { URL(string: $0) }.map { SearXNGSearch(baseURL: $0) }
         let webBackend: any WebSearchBackend
         switch projectSettings?.web.backend {
         case .searxng: webBackend = searxng ?? ExaSearch()

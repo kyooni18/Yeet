@@ -25,6 +25,12 @@ import Testing
         #expect(parsed.first?.snippet == "The Swift language")
     }
 
+    @Test func exaRateLimitIsReported() {
+        let result: [String: Any] = ["_meta": ["ai.exa/rateLimited": true],
+                                     "content": [["type": "text", "text": "You've hit Exa's free MCP rate limit."]]]
+        #expect { try ExaSearch.text(of: result) } throws: { "\($0)".contains("EXA_API_KEY") }
+    }
+
     @Test func webReadPolicyRefusesNonPublicHosts() {
         for bad in ["file:///etc/passwd", "http://localhost:8080/", "http://127.0.0.1/", "http://10.1.2.3/",
                     "http://192.168.0.1/", "http://169.254.169.254/latest", "http://[::1]/",

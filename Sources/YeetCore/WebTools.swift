@@ -43,6 +43,12 @@ public struct WebSearchRequest: Sendable, Hashable {
 
 public protocol WebSearchBackend: Sendable {
     func search(_ query: String, _ request: WebSearchRequest) async throws -> [WebHit]
+    /// Whether `timeRange`, `language` and `page` are honored.
+    var supportsFilters: Bool { get }
+}
+
+extension WebSearchBackend {
+    public var supportsFilters: Bool { true }
 }
 
 public struct WebError: Error, CustomStringConvertible {
@@ -50,12 +56,19 @@ public struct WebError: Error, CustomStringConvertible {
     public init(_ description: String) { self.description = description }
 }
 
-/// Exa through its public MCP endpoint, the same `web_search_exa` call Yeet makes. No API key.
+/// Exa through its public MCP endpoint, the same `web_search_exa` call Yeet makes. No API key is needed, but the
+/// keyless endpoint is rate limited per IP address; set `EXA_API_KEY` to use your own limit.
 public struct ExaSearch: WebSearchBackend {
     public static let endpoint = URL(string: "https://mcp.exa.ai/mcp")!
     let session: URLSession
+    let apiKey: String?
+    public var supportsFilters: Bool { false }
 
-    public init(session: URLSession = .shared) { self.session = session }
+    public init(session: URLSession = .shared, apiKey: String? = ProcessInfo.processInfo.environment["EXA_API_KEY"]) {
+        self.session = session
+        let trimmed = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.apiKey = trimmed?.isEmpty == false ? trimmed : nil
+    }
 
     public func search(_ query: String, _ request: WebSearchRequest) async throws -> [WebHit] {
         if request.timeRange != nil || request.language != nil || request.page != nil {
@@ -67,6 +80,7 @@ public struct ExaSearch: WebSearchBackend {
         http.setValue("application/json", forHTTPHeaderField: "Content-Type")
         http.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         http.setValue("2025-03-26", forHTTPHeaderField: "MCP-Protocol-Version")
+        if let apiKey { http.setValue(apiKey, forHTTPHeaderField: "x-api-key") }
         let rpc: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                   "params": ["name": "web_search_exa",
                                              "arguments": ["query": query, "numResults": request.maxResults]]]
@@ -86,12 +100,23 @@ public struct ExaSearch: WebSearchBackend {
         }
         if let error = object["error"] { throw WebError("Exa search failed: \(error)") }
         guard let result = object["result"] as? [String: Any] else { throw WebError("Exa response has no result") }
-        if result["isError"] as? Bool == true { throw WebError("Exa search failed") }
+        return Self.parse(text: try Self.text(of: result), maxResults: request.maxResults)
+    }
+
+    /// The text of a tool result. A rate limit or other failure arrives as HTTP 200 with the reason in that text.
+    static func text(of result: [String: Any]) throws -> String {
         let text = ((result["content"] as? [[String: Any]]) ?? [])
             .filter { $0["type"] as? String == "text" }
             .compactMap { $0["text"] as? String }
             .joined(separator: "\n---\n")
-        return Self.parse(text: text, maxResults: request.maxResults)
+        if (result["_meta"] as? [String: Any])?["ai.exa/rateLimited"] as? Bool == true {
+            throw WebError("Exa's free rate limit was reached. Wait and retry, set the EXA_API_KEY environment variable "
+                + "(https://dashboard.exa.ai/mcp-key) and restart Yeet, or configure a SearXNG URL.")
+        }
+        if result["isError"] as? Bool == true {
+            throw WebError("Exa search failed" + (text.isEmpty ? "" : ": " + WebText.clean(text, limit: 300)))
+        }
+        return text
     }
 
     /// Exa returns blocks separated by `---`, each with `Title:`, `URL:`, `Published Date:` and highlight text.
@@ -180,6 +205,7 @@ public struct SearXNGSearch: WebSearchBackend {
 public struct ChainedSearch: WebSearchBackend {
     public let backends: [any WebSearchBackend]
     public init(_ backends: [any WebSearchBackend]) { self.backends = backends }
+    public var supportsFilters: Bool { backends.contains { $0.supportsFilters } }
 
     public func search(_ query: String, _ request: WebSearchRequest) async throws -> [WebHit] {
         var failures: [String] = []
@@ -254,10 +280,15 @@ public actor WebTools {
         queries = queries.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !queries.isEmpty else { throw WebError("web_search needs `query` or `queries`") }
         guard queries.count <= 4 else { throw WebError("web_search accepts at most 4 queries per call") }
-        let request = WebSearchRequest(maxResults: min(max(a["maxResults"]?.int ?? 5, 1), 8),
+        var request = WebSearchRequest(maxResults: min(max(a["maxResults"]?.int ?? 5, 1), 8),
                                        timeRange: a["timeRange"]?.string, language: a["language"]?.string,
                                        page: a["page"]?.int)
         var sections: [String] = []
+        // Models pass these often; without a backend that honors them, search anyway and say so.
+        if !backend.supportsFilters, request.timeRange != nil || request.language != nil || request.page != nil {
+            request = WebSearchRequest(maxResults: request.maxResults)
+            sections.append("(timeRange, language and page were ignored: they need SearXNG.)")
+        }
         for query in queries {
             let hits = try await backend.search(query, request)
             seen.formUnion(hits.map(\.url))
