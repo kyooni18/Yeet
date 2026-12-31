@@ -104,8 +104,12 @@ enum ConversationTools {
     private static func summary(_ tool: ConversationToolCall, _ args: Value?, _ files: [EditFile]) -> String? {
         let fallback = { field(args, ["purpose"]) ?? nonempty(tool.detail) }
         switch tool.name {
-        case "run_shell":
+        case "run_shell", "Bash":
             return field(args, ["command"]) ?? nonempty(tool.detail)
+        case "Read", "Edit", "Write", "NotebookEdit":
+            return field(args, ["file_path", "notebook_path"]).map(compactPath) ?? fallback()
+        case "Grep", "Glob":
+            return field(args, ["pattern"]) ?? fallback()
         case "apply_file_edits":
             if let file = files.first {
                 let text = ([compactPath(file.path)] + [delta(file)].compactMap { $0 }).joined(separator: " ")

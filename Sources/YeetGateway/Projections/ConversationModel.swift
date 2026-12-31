@@ -251,6 +251,19 @@ private let conversationToolSpecs: [String: (ConversationToolKind, String)] = [
     "read_files": (.read, "Read file"),
     "list_files": (.listing, "File list"),
     "desktop_control": (.screen, "Screen control"),
+    // Claude Code's tools (`claude-code/…` runs).
+    "Bash": (.shell, "Command"),
+    "Read": (.read, "Read file"),
+    "Edit": (.edit, "Edit file"),
+    "Write": (.edit, "Write file"),
+    "NotebookEdit": (.edit, "Edit file"),
+    "Grep": (.search, "Code search"),
+    "Glob": (.search, "File search"),
+    "WebSearch": (.web, "Web search"),
+    "WebFetch": (.web, "Web page"),
+    "AskUserQuestion": (.question, "Question"),
+    "Agent": (.worker, "Agent"),
+    "Task": (.worker, "Agent"),
 ]
 
 /// `tool_presentation`: kind and title for any tool name. A provider namespace (`functions.read_file`) does not change

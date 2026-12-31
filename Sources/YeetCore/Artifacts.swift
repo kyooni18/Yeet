@@ -7,7 +7,7 @@ public final class ArtifactStore: @unchecked Sendable {
     @TaskLocal static var current: ArtifactStore?
 
     let root: URL
-    private let temporary: Bool
+    let temporary: Bool
 
     public init() {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("yeet-artifacts-" + UUID().uuidString.lowercased(), isDirectory: true)

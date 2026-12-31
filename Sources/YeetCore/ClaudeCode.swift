@@ -1,13 +1,16 @@
-//! Claude Code as a run backend (prototype): turns the `claude -p --output-format stream-json` event stream into the
-//! `Harness.Event`s every Yeet frontend already consumes through `SessionRunner`. Claude Code runs its own agent loop and
-//! tools, so it replaces `Harness.run` for a run rather than acting as a `GenericAI.Provider` (a provider answers one model
-//! call, and the harness would then execute the returned tool calls a second time). See docs/claude-code-backend/PLAN.md.
+//! Turns the `claude -p --output-format stream-json` event stream into the `Harness.Event`s every Yeet frontend already
+//! consumes. `ClaudeCodeBackend.swift` runs the process.
 import Foundation
 import GenericAI
 
 public struct ClaudeCodeError: Error, CustomStringConvertible {
     public let description: String
-    init(_ description: String) { self.description = description }
+    /// `--resume` named a session this machine does not have.
+    var sessionMissing = false
+    init(_ description: String, sessionMissing: Bool = false) {
+        self.description = description
+        self.sessionMissing = sessionMissing
+    }
 }
 
 /// Maps stream-json lines to `Harness.Event`s, one line at a time.
@@ -25,11 +28,15 @@ public struct ClaudeCodeEventMapper {
 
     private var partial = false
     private var turn = 0
+    private var lastMessageID: String?
     private var messages: [Message] = []
     private var open: (id: String, parts: [Part])?
     private var toolNames: [String: String] = [:]
 
     public init() {}
+
+    /// Closes the message being collected, so its calls show while Claude Code waits for an answer about one.
+    mutating func flush() -> [Harness.Event] { close() }
 
     /// The events for one stdout line. Lines that are not JSON, and event types Yeet has no use for, map to nothing.
     /// Throws when the `result` line reports a failed run.
@@ -55,6 +62,8 @@ public struct ClaudeCodeEventMapper {
     }
 
     private mutating func streamDelta(_ event: JSON?) -> [Harness.Event] {
+        // The reply is complete here, before its tools finish.
+        if event?["type"]?.string == "message_stop" { return close() }
         guard event?["type"]?.string == "content_block_delta", let delta = event?["delta"] else { return [] }
         switch delta["type"]?.string {
         case "text_delta":
@@ -101,7 +110,12 @@ public struct ClaudeCodeEventMapper {
         open = nil
         turn += 1
         let message = Message(.assistant, parts: current.parts)
-        messages.append(message)
+        if let last = messages.last, last.role == .assistant, lastMessageID == current.id {
+            messages[messages.count - 1].parts += current.parts
+        } else {
+            messages.append(message)
+        }
+        lastMessageID = current.id
         let finish: FinishReason = message.toolCalls.isEmpty ? .stop : .toolCalls
         return [.turn(turn, ChatResponse(message: message, finishReason: finish, model: model, id: current.id))]
             + message.toolCalls.map { .toolCall($0) }
@@ -134,8 +148,9 @@ public struct ClaudeCodeEventMapper {
     private mutating func result(_ event: JSON) throws -> [Harness.Event] {
         let out = close()
         if event["is_error"]?.bool == true || event["subtype"]?.string != "success" {
-            let reason = event["result"]?.string ?? event["subtype"]?.string ?? "unknown error"
-            throw ClaudeCodeError("Claude Code run failed: \(reason)")
+            let errors = (event["errors"]?.array ?? []).compactMap(\.string).joined(separator: "; ")
+            let reason = event["result"]?.string ?? (errors.isEmpty ? event["subtype"]?.string ?? "unknown error" : errors)
+            throw ClaudeCodeError("Claude Code run failed: \(reason)", sessionMissing: reason.contains("No conversation found"))
         }
         let finish: FinishReason = switch event["stop_reason"]?.string {
         case "max_tokens": .length
@@ -156,70 +171,5 @@ public struct ClaudeCodeEventMapper {
                      cachedInputTokens: read, cacheWriteTokens: write,
                      reasoningTokens: u?["output_tokens_details"]?["thinking_tokens"]?.int ?? 0,
                      requests: u?["iterations"]?.array?.count ?? 1)
-    }
-}
-
-/// Runs one prompt through the `claude` CLI and streams the mapped events. A prototype: one prompt per process, written on
-/// stdin as a stream-json user message; `resume` continues a Claude Code session. Cancelling the stream ends the process.
-public enum ClaudeCodeRunner {
-    /// The arguments for one headless run. `--verbose` is required by `--output-format stream-json` with `-p`.
-    public static func arguments(model: String?, resume: String?, permissionMode: String?) -> [String] {
-        var args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose",
-                    "--include-partial-messages"]
-        if let model, !model.isEmpty { args += ["--model", model] }
-        if let resume { args += ["--resume", resume] }
-        if let permissionMode { args += ["--permission-mode", permissionMode] }
-        return args
-    }
-
-    /// The stdin line that sends `prompt` as a user turn.
-    static func userLine(_ prompt: String) -> String {
-        JSON.object(["type": "user", "message": .object(["role": "user", "content": .string(prompt)])]).jsonString + "\n"
-    }
-
-    public static func run(_ prompt: String, model: String? = nil, resume: String? = nil, permissionMode: String? = nil,
-                           workingDirectory: URL? = nil) -> AsyncThrowingStream<Harness.Event, Error> {
-        AsyncThrowingStream { continuation in
-            let process = HostCommand.process("claude", arguments(model: model, resume: resume, permissionMode: permissionMode))
-            if let workingDirectory { process.currentDirectoryURL = workingDirectory }
-            let stdin = Pipe(), stdout = Pipe()
-            process.standardInput = stdin
-            process.standardOutput = stdout
-            process.standardError = FileHandle.nullDevice
-            let task = Task {
-                do {
-                    try process.run()
-                    stdin.fileHandleForWriting.write(Data(userLine(prompt).utf8))
-                    try stdin.fileHandleForWriting.close()
-                    var mapper = ClaudeCodeEventMapper()
-                    var finished = false
-                    func handle(_ line: String) throws {
-                        for event in try mapper.map(line: line) {
-                            if case .finished = event { finished = true }
-                            continuation.yield(event)
-                        }
-                    }
-                    #if canImport(Darwin)
-                    for try await line in stdout.fileHandleForReading.bytes.lines { try handle(line) }
-                    #else
-                    // Elsewhere the output is read whole, then replayed line by line (no live streaming).
-                    let data = stdout.fileHandleForReading.readDataToEndOfFile()
-                    for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) { try handle(String(line)) }
-                    #endif
-                    process.waitUntilExit()
-                    if !finished {
-                        throw ClaudeCodeError("claude exited with status \(process.terminationStatus) before a result")
-                    }
-                    continuation.finish()
-                } catch {
-                    if process.isRunning { process.terminate() }
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in
-                task.cancel()
-                if process.isRunning { process.terminate() }
-            }
-        }
     }
 }

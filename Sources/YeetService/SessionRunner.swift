@@ -234,6 +234,7 @@ public actor SessionRunner {
         let claim = try await store.claimRun(sessionID, retrying: false)
         defer { claim.release() }
         var session = try await store.load(sessionID)
+        if ClaudeCode.model(from: session.model) != nil { return "Claude Code compacts its own context." }
         guard let checkpoint = try await harness.compactionCheckpoint(session.messages, model: session.model) else {
             return "Nothing to compact yet."
         }
@@ -570,22 +571,22 @@ public actor SessionRunner {
     /// The activity title while a tool runs, as Rust's tool labels read.
     static func toolLabels(_ name: String) -> (active: String, done: String) {
         switch name {
-        case "read_file", "read_files": ("Reading file", "Read file")
+        case "read_file", "read_files", "Read": ("Reading file", "Read file")
         case "view_image": ("Viewing image", "Viewed image")
-        case "run_shell": ("Running command", "Ran command")
+        case "run_shell", "Bash": ("Running command", "Ran command")
         case "shell_job": ("Checking command", "Checked command")
-        case "apply_file_edits": ("Editing files", "Edited files")
-        case "search_workspace": ("Searching workspace", "Searched workspace")
+        case "apply_file_edits", "Edit", "Write": ("Editing files", "Edited files")
+        case "search_workspace", "Grep", "Glob": ("Searching workspace", "Searched workspace")
         case "outline", "find_symbol": ("Reading symbols", "Read symbols")
-        case "web_search": ("Searching the web", "Searched the web")
-        case "web_read": ("Reading page", "Read page")
+        case "web_search", "WebSearch": ("Searching the web", "Searched the web")
+        case "web_read", "WebFetch": ("Reading page", "Read page")
         default: ("Running \(name)", "Ran \(name)")
         }
     }
 
     /// The one-line subject of a tool call: its path, command or query.
     static func toolDetail(_ arguments: JSON) -> String? {
-        for key in ["path", "command", "query", "url", "executable"] {
+        for key in ["path", "file_path", "command", "pattern", "query", "url", "description", "executable"] {
             if let value = arguments[key]?.string, !value.isEmpty { return value }
         }
         return nil

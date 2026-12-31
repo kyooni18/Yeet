@@ -37,7 +37,7 @@ public struct ProviderConfiguration: Equatable, Sendable {
 
     /// Ids of the built-in providers. A custom endpoint cannot take one of them.
     static let reservedIDs: Set<String> = [
-        "openai", "codex-cli", "grok-cli", "anthropic", "antigravity", "gemini", "gemini-web", "mistral", "claude", "claude-api",
+        "openai", "codex-cli", "grok-cli", "anthropic", "antigravity", "gemini", "gemini-web", "mistral", "claude", "claude-api", "claude-code",
         "openrouter", "opencode", "opencode-go", "exaone",
     ]
 

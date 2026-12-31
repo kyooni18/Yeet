@@ -268,6 +268,7 @@ extension Harness {
         workspace.environment = workspace.environment ?? environment
         let jobs = ShellJobs(workspace: workspace)
         shellJobs = jobs
+        builtinRoot = workspace.root
         let built = BuiltinTools.all(workspace, jobs: jobs)
         let names = Set(built.map(\.name))
         tools = tools.filter { !names.contains($0.name) } + built

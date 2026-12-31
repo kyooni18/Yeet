@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Add the `claude-code` backend: pick a `claude-code/` model to run a turn through the `claude` CLI, with Yeet's approval and question dialogs and the session resumed across turns.
 - Add the `grok-cli` provider: sign in with a Grok subscription using `yeet auth login grok-cli` or the TUI's Authentication dialog, then use `grok-cli/` models. Yeet keeps its own sign-in, separate from Grok Build's.
 
 ## [0.3.0] - 2026-12-30

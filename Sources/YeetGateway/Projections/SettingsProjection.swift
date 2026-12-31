@@ -10,7 +10,7 @@ public func providerDisplayName(_ provider: String) -> String {
     case "codex", "codex-cli": return "OpenAI Codex"
     case "grok-cli": return "Grok Build"
     case "anthropic": return "Claude API"
-    case "claude": return "Claude Code"
+    case "claude", "claude-code": return "Claude Code"
     case "google", "gemini": return "Gemini API"
     case "gemini-web": return "Gemini Web"
     case "antigravity": return "Google Antigravity"

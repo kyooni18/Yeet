@@ -117,12 +117,12 @@ public struct TranscriptEntry: Equatable, Sendable {
     static func toolIcon(name: String?) -> String {
         let bare = (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
         switch bare {
-        case "run_shell", "shell_job", "request_shell_permission": return "\u{f120}"
-        case "apply_file_edits": return "\u{f040}"
-        case "read_file", "read_files", "view_image", "read_artifact", "outline", "read_document", "artifact_info": return "\u{f15c}"
-        case "search_workspace", "find_symbol", "search_artifact": return "\u{f002}"
+        case "run_shell", "shell_job", "request_shell_permission", "Bash": return "\u{f120}"
+        case "apply_file_edits", "Edit", "Write", "NotebookEdit": return "\u{f040}"
+        case "read_file", "read_files", "view_image", "read_artifact", "outline", "read_document", "artifact_info", "Read": return "\u{f15c}"
+        case "search_workspace", "find_symbol", "search_artifact", "Grep", "Glob": return "\u{f002}"
         case "list_files": return "\u{f07b}"
-        case "web_search", "web_read": return "\u{f0ac}"
+        case "web_search", "web_read", "WebSearch", "WebFetch": return "\u{f0ac}"
         case "computer_use", "computer_use_reset", "desktop_control": return "\u{f108}"
         default: return "\u{f013}"
         }
@@ -133,8 +133,16 @@ public struct TranscriptEntry: Equatable, Sendable {
     static func toolTitle(name: String?, label: String?) -> String {
         let bare = (name ?? "").trimmingCharacters(in: .whitespaces).split(separator: ".").last.map(String.init) ?? ""
         switch bare {
-        case "read_file", "read_files": return "Read file"
-        case "search_workspace": return "Code search"
+        case "read_file", "read_files", "Read": return "Read file"
+        case "Edit", "NotebookEdit": return "Edit file"
+        case "Write": return "Write file"
+        case "Glob": return "File search"
+        case "Bash": return "Command"
+        case "WebSearch": return "Web search"
+        case "WebFetch": return "Web page"
+        case "AskUserQuestion": return "Question"
+        case "Agent", "Task": return "Agent"
+        case "search_workspace", "Grep": return "Code search"
         case "apply_file_edits": return "Edit files"
         case "run_shell", "shell_job": return "Command"
         case "read_artifact": return "Read output"
@@ -273,6 +281,12 @@ public struct TranscriptEntry: Equatable, Sendable {
             guard let first = files.first else { return fallback() }
             let text = [compactPath(first.path), delta(first)].compactMap { $0 }.joined(separator: " ")
             return files.count > 1 ? "\(text) · \(extraFiles(files.count - 1))" : text
+        case "Bash":
+            return field(["command"]) ?? nonEmptyDetail
+        case "Read", "Edit", "Write", "NotebookEdit":
+            return field(["file_path", "notebook_path"]).map(compactPath) ?? fallback()
+        case "Grep", "Glob":
+            return field(["pattern"]) ?? fallback()
         case "read_file", "read_files", "read_artifact", "read_document":
             let paths = readPaths(arguments)
             guard let first = paths.first else { return fallback() }

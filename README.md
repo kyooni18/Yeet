@@ -145,6 +145,15 @@ x.ai, then pick a `grok-cli/` model. Yeet keeps its own sign-in and does not rea
 the separately billed `api.x.ai`. It requires a Grok CLI version, which Yeet declares; if it answers HTTP 426, set
 `YEET_GROK_CLIENT_VERSION` to a current one. xAI does not document this endpoint for other clients and may change or block it.
 
+### Claude Code
+
+With [Claude Code](https://claude.com/claude-code) installed and signed in (`claude auth login`), pick `claude-code/opus`,
+`claude-code/sonnet`, `claude-code/haiku` or `claude-code/fable`. The turn runs in the `claude` CLI, with its own tools,
+MCP servers and `CLAUDE.md`, billed to whatever `claude` is signed in with (`ANTHROPIC_API_KEY`, if set, takes precedence
+there). Yeet shows the work, asks for its approvals under the workspace's sandbox policy, and resumes the session on the
+next turn. Yeet's own tools and Seatbelt sandbox do not apply. See
+[docs/claude-code-backend](docs/claude-code-backend/PLAN.md).
+
 ### Mistral Vibe
 
 Sign in from Provider settings or run `yeet auth login mistral` to open Mistral's browser sign-in and provision a Vibe key. Alternatively set `MISTRAL_API_KEY`, or save a key with `printf '%s' "$MISTRAL_API_KEY" | yeet auth set-key mistral`. Select an available `mistral/` model. Yeet calls Mistral's hosted API directly and runs its own tools; it does not run the Vibe CLI or import its keyring. The monthly Vibe allowance and plan are shown when the account and key permit access to Mistral's billing API (organization usage permission may be required). Model access and billing depend on the account.

@@ -134,6 +134,8 @@ public actor Harness {
     public internal(set) var shellJobs: ShellJobs?
     /// Fallback for runs without a session artifact store. Configured alongside the artifact tools.
     var artifactStore: ArtifactStore?
+    /// The workspace of the built-in tools, where a Claude Code run starts.
+    var builtinRoot: URL?
     /// Activated skills, shared by the skill capability tools and `$skill` prompts (set by `useSkillCapabilities`).
     var skillActivations: SkillActivations?
     /// Asks the user about outside-workspace paths and restricted commands from the built-in tools; the interface answers `pending`.
@@ -293,6 +295,9 @@ public actor Harness {
         case GrokCLI.providerID:
             guard let p = GrokCLI.provider(session: session) else { throw HarnessError.missingKey("grok-cli (run `yeet auth login grok-cli`)") }
             return (p, name)
+        case ClaudeCode.providerID:
+            guard ClaudeCode.isInstalled else { throw HarnessError.missingKey("claude-code (install Claude Code, then `claude auth login`)") }
+            return (ClaudeCodeProvider(), name)
         case "openrouter":
             guard let k = key(id) else { throw HarnessError.missingKey(id) }
             return (HTTPProvider(name: id, baseURL: try url("https://openrouter.ai/api/v1"),
@@ -327,7 +332,7 @@ public actor Harness {
         case "openrouter":
             guard let k = key(id) else { throw HarnessError.missingKey(id) }
             return EmbeddingEndpoint(baseURL: "https://openrouter.ai/api/v1", headers: ["authorization": "Bearer \(k)"], format: .openai)
-        case "anthropic", "claude-api", "claude", "codex-cli", "codex", GrokCLI.providerID:
+        case "anthropic", "claude-api", "claude", "codex-cli", "codex", GrokCLI.providerID, ClaudeCode.providerID:
             throw MemoryError.invalid("Provider \(id) does not support embeddings")
         default:
             guard let c = settings.providers[id] else { throw HarnessError.unknownProvider(id) }
@@ -348,7 +353,7 @@ public actor Harness {
     /// Lists models from providers that can be resolved with the current configuration. A provider that
     /// does not support listing, or fails to respond, does not prevent the other catalogs from loading.
     public func discoverModels() async -> [ModelCatalogItem] {
-        let ids = Set(["openai", "codex-cli", GrokCLI.providerID, "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
+        let ids = Set(["openai", "codex-cli", GrokCLI.providerID, ClaudeCode.providerID, "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
             .subtracting(Self.pickerHiddenProviders)
         return await withTaskGroup(of: [ModelCatalogItem].self, returning: [ModelCatalogItem].self) { group in
             for id in ids {
@@ -403,12 +408,41 @@ public actor Harness {
                     toolChoice: ToolChoice? = nil, reasoning: String? = nil,
                     cacheKey: String? = nil, artifacts: ArtifactStore? = nil) -> AsyncThrowingStream<Event, Error> {
         let runArtifacts = artifactStore.map { artifacts ?? $0 }
+        // Claude Code runs its own loop and tools, so `tools`, `toolChoice` and `cacheKey` do not apply to it.
+        if let id = model ?? settings.defaultModel, ClaudeCode.model(from: id) != nil, injected[ClaudeCode.providerID] == nil {
+            return runClaudeCode(input, model: id, system: system, reasoning: reasoning, artifacts: artifacts)
+        }
         return AsyncThrowingStream { continuation in
             let task = Task { [self] in
                 do {
                     let result = try await ArtifactStore.$current.withValue(runArtifacts) {
                         try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation)
                     }
+                    continuation.yield(.finished(result))
+                    continuation.finish()
+                }
+                catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func runClaudeCode(_ input: [Message], model: String, system: String?, reasoning: String?,
+                               artifacts: ArtifactStore?) -> AsyncThrowingStream<Event, Error> {
+        let root = builtinRoot ?? settings.workspaceRoot ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let level = (reasoning ?? settings.reasoning)?.lowercased()
+        let run = ClaudeCodeRun(
+            history: input.filter { $0.role != .system }, model: ClaudeCode.model(from: model) ?? "sonnet",
+            system: system ?? settings.systemPrompt, effort: level.flatMap { ReasoningPolicy.levels.contains($0) ? $0 : nil },
+            workingDirectory: environment.workingDirectory ?? root, contextRoots: environment.contextRoots,
+            policy: (try? SandboxPolicyStore(workspaceRoot: root).load()) ?? SandboxPolicy(),
+            permissions: permissions, questions: questions,
+            linkFile: artifacts.flatMap { $0.temporary ? nil : $0 }.map { $0.root.deletingLastPathComponent().appendingPathComponent("claude-code.json") })
+        return AsyncThrowingStream { continuation in
+            let task = Task { [self] in
+                do {
+                    let result = try await run.execute { continuation.yield($0) }
+                    await record(result.usage, model)
                     continuation.yield(.finished(result))
                     continuation.finish()
                 }
@@ -450,6 +484,8 @@ public actor Harness {
     /// Whether `messages` have reached the point where a turn should compact them first: the proactive rollover
     /// threshold for `model`'s context, or `compactAtTokens` when that is lower.
     public func needsCompaction(_ messages: [Message], model: String) -> Bool {
+        // Claude Code compacts its own context.
+        if ClaudeCode.model(from: model) != nil { return false }
         let s = settings
         let estimated = UInt64(Compaction.estimate(messages))
         let rollover = ContextBudget.rollover(capacity: s.contextWindows[model], policy: s.context)
@@ -467,6 +503,7 @@ public actor Harness {
     public func compact(_ messages: [Message], model: String? = nil) async throws -> (messages: [Message], before: Int, after: Int, summary: String)? {
         let s = settings
         guard let target = s.compactModel ?? model ?? s.defaultModel else { throw HarnessError.noModel }
+        if let model, ClaudeCode.model(from: model) != nil { return nil }
         // Roll over even when the whole transcript fits keepRecentTokens: the rollover budget
         // (not keepRecentTokens) fired, and passing the whole oversized window to the model
         // ends the run with context-full instead of keeping it runnable. Keep at least the
