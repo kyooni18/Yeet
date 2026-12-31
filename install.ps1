@@ -67,6 +67,24 @@ function Install-WebUI([string]$Dir) {
     Write-Host "Installed the Web UI to $Dest"
 }
 
+function Install-SearXNG([string]$Dir) {
+    if (-not (Test-Path (Join-Path $Dir "yeet_search.py") -PathType Leaf)) { return }
+    $Share = Join-Path $Prefix "share\yeet"
+    $Dest = Join-Path $Share "searxng"
+    if (Test-Path $Dest) { Remove-Item -Recurse -Force $Dest }
+    New-Item -ItemType Directory -Force $Share | Out-Null
+    Copy-Item -Recurse -Force $Dir $Dest
+    Write-Host "Installed SearXNG to $Dest"
+}
+
+# A source build makes the SearXNG folder itself; Yeet still works (Exa only) if that is not possible.
+function Build-SearXNG {
+    $Python = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $Python) { Write-Warning "python not found; skipping the bundled SearXNG."; return }
+    & $Python.Source -I (Join-Path $Root "Scripts\searxng\bundle.py") (Join-Path $Prefix "share\yeet\searxng")
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not build the bundled SearXNG; web search will use Exa only." }
+}
+
 function Update-UserPath {
     if ($env:YEET_NO_PATH_UPDATE -eq "1") { return }
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -92,6 +110,7 @@ if ($Build) {
         }
         Install-WebUI (Join-Path $Root "web\dist")
     }
+    Build-SearXNG
     Update-UserPath
     Write-Host "Done. Run: yeet --help"
     return
@@ -137,6 +156,7 @@ try {
     $Dir = Join-Path $Temp $Base
     Install-Bin (Join-Path $Dir "bin\yeet.exe")
     Install-WebUI (Join-Path $Dir "share\yeet\webui")
+    Install-SearXNG (Join-Path $Dir "share\yeet\searxng")
 } finally {
     if (Test-Path $Temp) { Remove-Item -Recurse -Force $Temp -ErrorAction SilentlyContinue }
 }

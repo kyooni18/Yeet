@@ -17,16 +17,12 @@ public enum HarnessSetup {
         await harness.useMemoryTools(directory: configDirectory.appendingPathComponent("memory", isDirectory: true), workspaceRoot: workspace)
         // The document and data tools read local files and keep full output in artifacts the artifact tools read back.
         await harness.useDocumentTools(Workspace(root: workspace))
-        // Web search and read run in-process (Exa by default, or SearXNG if configured in project settings).
+        // Web search and read need no API key: Exa, then the bundled SearXNG engines, then a configured SearXNG server.
         let projectSettings = try? ProjectSettingsStore(workspaceRoot: workspace).load()
-        let searxng = (projectSettings?.web.searxngURL ?? ProcessInfo.processInfo.environment["YEET_SEARXNG_URL"])
-            .flatMap { URL(string: $0) }.map { SearXNGSearch(baseURL: $0) }
-        let webBackend: any WebSearchBackend
-        switch projectSettings?.web.backend {
-        case .searxng: webBackend = searxng ?? ExaSearch()
-        case .agentReach: webBackend = ExaSearch()
-        default: webBackend = searxng.map { ChainedSearch([ExaSearch(), $0]) } ?? ExaSearch()
-        }
+        let searxngURL = (projectSettings?.web.searxngURL ?? ProcessInfo.processInfo.environment["YEET_SEARXNG_URL"])
+            .flatMap { URL(string: $0) }
+        let webBackend = WebSearchSetup.backend(projectSettings?.web.backend, searxngURL: searxngURL,
+                                                bundled: BundledSearXNG.locate())
         await harness.useWebTools(webBackend)
         // Skills are found and activated through find_capabilities and activate_capability (after the built-ins).
         await harness.useSkillCapabilities(

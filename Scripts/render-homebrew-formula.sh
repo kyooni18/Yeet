@@ -85,6 +85,7 @@ class Yeet < Formula
   def install
     bin.install "bin/yeet"
     (share/"yeet").install "share/yeet/webui" if File.directory?("share/yeet/webui")
+    (share/"yeet").install "share/yeet/searxng" if File.directory?("share/yeet/searxng")
   end
 
   test do

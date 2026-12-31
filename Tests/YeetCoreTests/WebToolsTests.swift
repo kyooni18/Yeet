@@ -31,6 +31,12 @@ import Testing
         #expect { try ExaSearch.text(of: result) } throws: { "\($0)".contains("EXA_API_KEY") }
     }
 
+    @Test func blockedEnginesAreAFailureNotAnEmptyWeb() throws {
+        let blocked = #"{"results":[],"unresponsive":["brave: searx.exceptions.SearxEngineCaptchaException"]}"#
+        #expect { try BundledSearXNG.parse(Data(blocked.utf8), maxResults: 5) } throws: { "\($0)".contains("brave") }
+        #expect(try BundledSearXNG.parse(Data(#"{"results":[],"unresponsive":[]}"#.utf8), maxResults: 5).isEmpty)
+    }
+
     @Test func webReadPolicyRefusesNonPublicHosts() {
         for bad in ["file:///etc/passwd", "http://localhost:8080/", "http://127.0.0.1/", "http://10.1.2.3/",
                     "http://192.168.0.1/", "http://169.254.169.254/latest", "http://[::1]/",

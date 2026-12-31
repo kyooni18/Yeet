@@ -52,6 +52,22 @@ install_webui() {
   echo "Installed the Web UI to $PREFIX/share/yeet/webui"
 }
 
+install_searxng() {
+  # $1 = path to a built SearXNG folder (contains yeet_search.py)
+  [ -f "$1/yeet_search.py" ] || return 0
+  rm -rf "$PREFIX/share/yeet/searxng"
+  mkdir -p "$PREFIX/share/yeet"
+  cp -R "$1" "$PREFIX/share/yeet/searxng"
+  echo "Installed SearXNG to $PREFIX/share/yeet/searxng"
+}
+
+# A source build makes the SearXNG folder itself; Yeet still works (Exa only) if that is not possible.
+build_searxng() {
+  command -v python3 >/dev/null 2>&1 || { echo "python3 not found; skipping the bundled SearXNG." >&2; return 0; }
+  python3 -I "$ROOT/Scripts/searxng/bundle.py" "$PREFIX/share/yeet/searxng" ||
+    echo "Could not build the bundled SearXNG; web search will use Exa only." >&2
+}
+
 if [ "$MODE" = build ]; then
   [ -n "$ROOT" ] && [ -f "$ROOT/Package.swift" ] || die "--build must run from a Yeet source checkout"
   command -v swift >/dev/null 2>&1 || die "swift is required for --build"
@@ -64,6 +80,7 @@ if [ "$MODE" = build ]; then
     fi
     install_webui "$ROOT/web/dist"
   fi
+  build_searxng
   exit 0
 fi
 
@@ -120,6 +137,7 @@ dir="$tmp/yeet-$ver-$triple"
 
 install_bin "$dir/bin/yeet"
 install_webui "$dir/share/yeet/webui"
+install_searxng "$dir/share/yeet/searxng"
 
 case ":$PATH:" in
   *":$PREFIX/bin:"*) ;;

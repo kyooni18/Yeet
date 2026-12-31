@@ -42,6 +42,7 @@ if [ "$REMOTE" = 1 ]; then
   mkdir -p "$STAGE/share/yeet"
   cp -R web/dist "$STAGE/share/yeet/webui"
 fi
+case "${YEET_WITHOUT_SEARXNG:-}" in ""|0) python3 -I Scripts/searxng/bundle.py "$STAGE/share/yeet/searxng" ;; esac
 cp README.md CHANGELOG.md LICENSE.txt "$STAGE/"
 
 ACTUAL=$("$STAGE/bin/yeet" --version)

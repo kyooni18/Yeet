@@ -42,6 +42,22 @@ public enum WebSearchSetup {
     static let agentReachURL = "https://github.com/Panniantong/agent-reach/archive/main.zip"
     static let exaMCPURL = "https://mcp.exa.ai/mcp"
 
+    /// The search order for one backend setting. The bundled engines and a configured server are SearXNG; Exa is first
+    /// unless SearXNG was asked for.
+    public static func backend(_ setting: ServiceBackend?, searxngURL: URL?,
+                               bundled: BundledSearXNG?) -> any WebSearchBackend {
+        var searxng: [any WebSearchBackend] = []
+        if let bundled { searxng.append(bundled) }
+        if let searxngURL { searxng.append(SearXNGSearch(baseURL: searxngURL)) }
+        let order: [any WebSearchBackend]
+        switch setting {
+        case .searxng: order = searxng.isEmpty ? [ExaSearch()] : searxng.reversed()
+        case .agentReach: order = [ExaSearch()]
+        default: order = [ExaSearch()] + searxng
+        }
+        return order.count == 1 ? order[0] : ChainedSearch(order)
+    }
+
     // MARK: status
 
     public static func status(settings: WebBackendSettings, configDirectory: URL) async -> JSONValue {
@@ -64,6 +80,7 @@ public enum WebSearchSetup {
             } catch { failure = describe(error) }
             mcp = health(installed: nil, connectivity: failure == nil ? "connected" : "unavailable", error: failure)
         }
+        let bundled = BundledSearXNG.locate() != nil
         let selected: String? = switch settings.backend {
         case .mcp: "mcp"
         case .builtin where nativeInstalled: "exa"
@@ -72,7 +89,7 @@ public enum WebSearchSetup {
         case .searxng: "searxng"
         default: running || searxInstalled ? "searxng" : nil
         }
-        let fallback: Bool? = settings.backend != .builtin ? false : (running || searxInstalled ? nil : false)
+        let fallback: Bool? = settings.backend != .builtin ? false : (bundled ? true : running ? nil : false)
         return .object([
             JSONMember("backend", .string(settings.backend.serialName)),
             JSONMember("server", .string(settings.server)),
@@ -84,8 +101,10 @@ public enum WebSearchSetup {
                                             error: agentInstalled ? nil : "Install Agent-Reach or configure another search provider.")),
             JSONMember("searxng", health(
                 installed: searxInstalled, connectivity: running ? "connected" : "unavailable",
-                error: running ? nil : searxInstalled ? "SearXNG is installed but not running; it will start on demand."
+                error: running ? nil : searxInstalled ? "SearXNG is installed but not running."
                     : "No SearXNG instance responded; install it or configure an endpoint.")),
+            JSONMember("bundledSearxng", health(installed: bundled, connectivity: "unknown",
+                                                error: bundled ? nil : "This build has no bundled SearXNG folder.")),
             JSONMember("searxngUrl", .string(url)),
             JSONMember("mcp", mcp),
             JSONMember("path", .string(paths.root.path)),
@@ -152,12 +171,12 @@ public enum WebSearchSetup {
         let searxURL = URL(string: settings.searxngURL
             ?? ProcessInfo.processInfo.environment["YEET_SEARXNG_URL"] ?? defaultSearxngURL)
         var attempts: [(String, any WebSearchBackend)] = []
+        let bundled = BundledSearXNG.locate().map { ("bundled searxng", $0 as any WebSearchBackend) }
+        let server = searxURL.map { ("searxng", SearXNGSearch(baseURL: $0) as any WebSearchBackend) }
         switch settings.backend {
-        case .searxng: if let searxURL { attempts = [("searxng", SearXNGSearch(baseURL: searxURL))] }
+        case .searxng: attempts = [server, bundled].compactMap { $0 }
         case .agentReach: attempts = [("exa", ExaSearch())]
-        default:
-            attempts = [("exa", ExaSearch())]
-            if let searxURL { attempts.append(("searxng", SearXNGSearch(baseURL: searxURL))) }
+        default: attempts = [("exa", ExaSearch())] + [bundled, server].compactMap { $0 }
         }
         var failures: [String] = []
         for (name, backend) in attempts {

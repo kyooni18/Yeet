@@ -69,6 +69,10 @@ try {
         New-Item -ItemType Directory -Force (Join-Path $Stage "share\yeet") | Out-Null
         Copy-Item -Recurse web\dist (Join-Path $Stage "share\yeet\webui")
     }
+    if (-not $env:YEET_WITHOUT_SEARXNG -or $env:YEET_WITHOUT_SEARXNG -eq "0") {
+        python -I Scripts\searxng\bundle.py (Join-Path $Stage "share\yeet\searxng")
+        if ($LASTEXITCODE -ne 0) { throw "SearXNG bundle failed." }
+    }
     Copy-Item README.md, CHANGELOG.md, LICENSE.txt, install.ps1 $Stage
 
     $Staged = Join-Path $Bin "yeet.exe"
