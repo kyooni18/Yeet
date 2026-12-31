@@ -33,6 +33,24 @@ public struct GoalRun: Sendable, Codable, Equatable {
 
     /// Marks the job paused, as when the judge needs the user or the run stops.
     public mutating func pause() { job.status = .paused }
+
+    /// Marks the job as recovering from a retryable model failure, keeping the failure as its reason.
+    public mutating func markRecovering(_ reason: String) {
+        job.status = .recovering
+        job.reason = reason
+    }
+
+    /// Pauses the job with `reason`; it stays enabled and resumes on the next prompt.
+    public mutating func pause(_ reason: String) {
+        job.status = .paused
+        job.reason = reason
+    }
+
+    /// Marks the job cancelled by the user, keeping `reason`.
+    public mutating func cancel(_ reason: String) {
+        job.status = .cancelled
+        job.reason = reason
+    }
 }
 
 /// What the host does after a Goal checkpoint.

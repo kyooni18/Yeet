@@ -45,6 +45,10 @@ public actor Harness {
         public var modelAttemptTimeoutSeconds: TimeInterval = 900
         /// Timeout when a model stream delivers no event (Rust `MODEL_STREAM_IDLE_TIMEOUT` = 300s).
         public var modelStreamIdleTimeoutSeconds: TimeInterval = 300
+        /// Retries of a failed or idle model stream within one run (Rust `API_RETRY_LIMIT` = 5). 0 turns retrying off.
+        public var modelStreamRetryLimit: Int = ModelRecovery.defaultRetryLimit
+        /// Seconds before a stream is tried again (Rust `API_RETRY_DELAY` = 60 s).
+        public var modelStreamRetryDelaySeconds: TimeInterval = ModelRecovery.defaultRetryDelay
         /// Working directory passed to hooks (defaults to current directory when nil).
         public var workspaceRoot: URL?
         public init() {}
@@ -74,6 +78,8 @@ public actor Harness {
         case compacted(beforeTokens: Int, afterTokens: Int)
         /// The streamed text of a reply was not kept; the run reissues the turn or fails.
         case discardText
+        /// A retryable model stream failure is being retried after `delay` seconds.
+        case retrying(attempt: Int, limit: Int, delay: TimeInterval, error: String)
         /// The reply of the last `.turn` was cut off. When `continuing`, the next turn goes on from its text;
         /// otherwise the run ends with it.
         case cutOff(CutOff, continuing: Bool)
@@ -415,10 +421,13 @@ public actor Harness {
 
     /// Runs the agent loop: model call → execute tool calls (concurrently) → repeat until the model
     /// answers without tools, or the consuming task is cancelled. There is no turn limit, as in Yeet.
+    /// `retryLimit` overrides `settings.modelStreamRetryLimit` for this run; `retryGate` is polled during retry waits
+    /// and ends the wait early when it returns false, as Rust `wait_for_goal` does while Goal mode is turned off.
     public func run(_ input: [Message], model: String? = nil, system: String? = nil, tools extra: [Tool] = [],
                     toolChoice: ToolChoice? = nil, reasoning: String? = nil,
                     cacheKey: String? = nil, artifacts: ArtifactStore? = nil,
-                    context: ContextWindowArchive? = nil) -> AsyncThrowingStream<Event, Error> {
+                    context: ContextWindowArchive? = nil,
+                    retryLimit: Int? = nil, retryGate: (@Sendable () async -> Bool)? = nil) -> AsyncThrowingStream<Event, Error> {
         let runArtifacts = artifactStore.map { artifacts ?? $0 }
         let runContext = context ?? ContextWindowArchive.current ?? defaultContextArchive
         // Claude Code runs its own loop and tools, so `tools`, `toolChoice` and `cacheKey` do not apply to it.
@@ -430,7 +439,8 @@ public actor Harness {
                 do {
                     let result = try await ArtifactStore.$current.withValue(runArtifacts) {
                         try await ContextWindowArchive.$current.withValue(runContext) {
-                            try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation, archive: runContext)
+                            try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation,
+                                           archive: runContext, retryLimit: retryLimit, retryGate: retryGate)
                         }
                     }
                     continuation.yield(.finished(result))
@@ -634,7 +644,8 @@ public actor Harness {
 
     private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
                       _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation,
-                      archive: ContextWindowArchive) async throws -> Result {
+                      archive: ContextWindowArchive, retryLimit: Int?,
+                      retryGate: (@Sendable () async -> Bool)?) async throws -> Result {
         let s = settings
         guard let modelId = model ?? s.defaultModel else { throw HarnessError.noModel }
         let hookCwd = s.workspaceRoot?.path ?? FileManager.default.currentDirectoryPath
@@ -735,12 +746,23 @@ public actor Harness {
                 req.extra["prompt_cache_key"] = .string(Self.cacheKeyHash(model: name, family: key))
             }
             var response: ChatResponse?
-            for try await e in provider.stream(req) {
-                switch e {
-                case .text(let t): out.yield(.text(t))
-                case .reasoning(let t): out.yield(.reasoning(t))
-                case .toolCall: break // Publish only calls accepted for execution below.
-                case .done(let r): response = r
+            let limit = max(0, retryLimit ?? s.modelStreamRetryLimit)
+            let retryDelay = max(0, s.modelStreamRetryDelaySeconds)
+            var retries = 0
+            while response == nil {
+                let attempt = StreamAttemptState()
+                do {
+                    response = try await consumeModelStream(provider, req, idleTimeout: s.modelStreamIdleTimeoutSeconds,
+                                                            out: out, attempt: attempt)
+                } catch {
+                    if Task.isCancelled { throw CancellationError() }
+                    guard ModelRecovery.isRetryable(error), retries < limit else { throw error }
+                    if attempt.emittedText { out.yield(.discardText) }
+                    retries += 1
+                    out.yield(.retrying(attempt: retries, limit: limit, delay: retryDelay,
+                                        error: String(describing: error)))
+                    let keepGoing = try await ModelRecovery.wait(delay: retryDelay, gate: retryGate)
+                    if !keepGoing { throw error }
                 }
             }
             guard var r = response else { throw GenericAIError.noResponse }

@@ -285,6 +285,9 @@ public actor SessionRunner {
         var inputHistory: [Message] = []
         var logFailure: String?
         let contextArchive = (try? store.contextArchive(for: session.id)) ?? ContextWindowArchive(root: nil)
+        let sid = session.id
+        let sessionStore = store
+        var goal: GoalRun? = nil
         do {
             try Task.checkCancellation()
             // A conversation over its budget is compacted before the turn, and the checkpoint is saved with the session,
@@ -311,7 +314,6 @@ public actor SessionRunner {
             // Goal mode (Rust `goal_mode`): each finished reply is a checkpoint. A strict judge reads the run's tool
             // observations; until it accepts, the run goes on with its feedback, and two blocked verdicts pause it.
             // The job resumes across runs: a new prompt to a live goal amends it instead of starting over.
-            var goal: GoalRun? = nil
             if (try? await store.goalMode(session.id)) == true {
                 let prompt = session.messages(excludingEntry: activityID).last(where: { $0.role == .user })?.text ?? ""
                 goal = GoalRun.start(previous: await store.goalJob(session.id), input: prompt)
@@ -330,8 +332,17 @@ public actor SessionRunner {
                 lastHistory = nil
                 running = input
                 // The run's tasks inherit the conversation id, which `opencode-go` sends with each request.
+                let gate: (@Sendable () async -> Bool)?
+                if goal == nil {
+                    gate = nil
+                } else {
+                    let goalStore = sessionStore
+                    let goalSession = sid
+                    gate = { (try? await goalStore.goalMode(goalSession)) == true }
+                }
                 let events = await OpenCodeGo.$conversation.withValue("yeet-\(session.id)") {
-                    await harness.run(input, model: session.model, artifacts: artifacts, context: contextArchive)
+                    await harness.run(input, model: session.model, artifacts: artifacts, context: contextArchive,
+                                      retryLimit: infinite ? Int.max : nil, retryGate: gate)
                 }
                 for try await event in events {
                     // A cancelled stream can end without throwing, so the flag is checked at every event.
@@ -352,6 +363,22 @@ public actor SessionRunner {
                         onUpdate(.discardText)
                         if !prefix.isEmpty { onUpdate(.text(prefix)) }
                         await logEvent("agent-text-discarded", session.id, token.id, [], failure: &logFailure)
+                    case .retrying(let attempt, let limit, let delay, let error):
+                        if var current = goal {
+                            current.markRecovering(error)
+                            goal = current
+                            try? await store.saveGoalJob(session.id, current)
+                        }
+                        let seconds = String(format: "%.1fs", delay)
+                        let limitText = limit == Int.max ? "" : " of \(limit)"
+                        setActivity("retrying", "API · retrying", "Retry \(attempt)\(limitText) · retry in \(seconds) · \(error)")
+                        onUpdate(.transcript(session.conversation))
+                        await persist(session)
+                        await logEvent("agent-goal-retry", session.id, token.id, [
+                            JSONMember("attempt", .integer(Int64(attempt))),
+                            JSONMember("delayMs", .integer(Int64(delay * 1_000))),
+                            JSONMember("error", .string(error)),
+                        ], failure: &logFailure)
                     case .toolCall(let call):
                         if !roundText.isEmpty {
                             session.conversation.append(Self.assistantEntry(roundText, id: roundID))
@@ -454,8 +481,11 @@ public actor SessionRunner {
                     if case .done = step { try? await store.setGoalMode(session.id, enabled: false) }
                     break epochs
                 }
-                try await Task.sleep(for: .seconds(1))
-                let stillOn = (try? await store.goalMode(session.id)) == true
+                let goalStore = sessionStore
+                let goalSession = sid
+                let stillOn = try await ModelRecovery.wait(delay: 1, gate: {
+                    (try? await goalStore.goalMode(goalSession)) == true
+                })
                 if token.isCancelled || !stillOn { break epochs }
                 var history = result.messages
                 // A stalled goal starts over from a compacted window (Rust requests a rollover on recovery).
@@ -465,7 +495,25 @@ public actor SessionRunner {
                 input = history + [.user(instruction)]
             }
         } catch {
-            if !token.isCancelled { failure = String(describing: error) }
+            let message = String(describing: error)
+            if token.isCancelled {
+                if var current = goal {
+                    current.cancel("cancelled")
+                    goal = current
+                    try? await store.saveGoalJob(session.id, current)
+                }
+            } else {
+                failure = message
+                if var current = goal {
+                    if ModelRecovery.isRetryable(error) {
+                        current.pause("API recovery exhausted; resume after resolving: \(message)")
+                    } else {
+                        current.pause(message)
+                    }
+                    goal = current
+                    try? await store.saveGoalJob(session.id, current)
+                }
+            }
         }
 
         for activity in toolCalls.values {
