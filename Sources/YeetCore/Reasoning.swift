@@ -18,7 +18,8 @@ public enum ReasoningPolicy {
         if ["openrouter", "opencode", "opencode-go"].contains(provider), let slash = routed.firstIndex(of: "/") {
             routed = String(routed[routed.index(after: slash)...])
         }
-        if provider == "exaone" || provider == ClaudeCode.providerID { return extended }
+        // Go's catalog lists each model's efforts, and the provider fits the chosen one to them.
+        if ["exaone", ClaudeCode.providerID, OpenCodeGo.providerID].contains(provider) { return extended }
         if provider == GrokCLI.providerID { return GrokCLI.takesXHigh(routed) ? standard + ["xhigh"] : standard }
         if routed.lowercased().hasPrefix("gpt-") {
             let numeric = routed.dropFirst(4).prefix { $0.isNumber || $0 == "." }

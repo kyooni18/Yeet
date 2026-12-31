@@ -422,7 +422,7 @@ enum BuiltinCapabilities {
 }
 
 /// Provider credentials as Rust `AuthProviderItem`: whether an API key is set in the environment. `codex-cli` and
-/// `grok-cli` are signed in with `yeet auth login`.
+/// `grok-cli` are signed in with `yeet auth login`, and `opencode-go` can be.
 enum AuthStatus {
     static func providers() -> [JSON] {
         let environment = ProcessInfo.processInfo.environment
@@ -430,10 +430,14 @@ enum AuthStatus {
             ["provider": .string(provider), "authenticated": .bool(ok), "method": .string(ok ? "oauth" : "none"),
              "error": .null, "expires_at": .null, "usage": .null]
         }
+        let go = OpenCodeGo.isSignedIn
         return signIns + [("anthropic", "ANTHROPIC_API_KEY"), ("openai", "OPENAI_API_KEY"), ("gemini", "GEMINI_API_KEY"),
-                ("openrouter", "OPENROUTER_API_KEY")].map { provider, variable in
+                ("openrouter", "OPENROUTER_API_KEY"),
+                ("opencode-go", "OPENCODE_API_KEY")].map { provider, variable in
             let set = !(environment[variable] ?? "").isEmpty
-            return ["provider": .string(provider), "authenticated": .bool(set), "method": .string(set ? "api_key" : "none"),
+            let account = provider == OpenCodeGo.providerID && go
+            return ["provider": .string(provider), "authenticated": .bool(set || account),
+                    "method": .string(account ? "oauth" : set ? "api_key" : "none"),
                     "error": .null, "expires_at": .null, "usage": .null]
         }
     }

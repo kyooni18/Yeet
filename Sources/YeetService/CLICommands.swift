@@ -41,9 +41,10 @@ public struct CLICommands {
 
     /// The providers `yeet auth status` lists, in Rust's order with `grok-cli` after `codex-cli`.
     static let authProviders = ["openai", "codex-cli", "grok-cli", "anthropic", "claude", "claude-api", "gemini", "gemini-web",
-                                "openrouter", "mistral", "antigravity"]
+                                "openrouter", "opencode-go", "mistral", "antigravity"]
     static let authEnvKeys = ["openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "claude-api": "ANTHROPIC_API_KEY",
-                              "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "mistral": "MISTRAL_API_KEY"]
+                              "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "mistral": "MISTRAL_API_KEY",
+                              "opencode-go": "OPENCODE_API_KEY"]
 
     private var credentialsURL: URL { config.directory.appendingPathComponent("credentials.json") }
 
@@ -145,6 +146,13 @@ public struct CLICommands {
             let p = raw == "openai" ? CodexCLI.providerID : canonical(raw)
             switch p {
             case CodexCLI.providerID: break
+            case OpenCodeGo.providerID:
+                try await OpenCodeGoLogin.login(directory: OpenCodeGo.directory, openBrowser: !noBrowser) { [noBrowser] prompt in
+                    let text = "Approve the OpenCode sign-in in \(noBrowser ? "a browser on any device" : "your browser"):\n\n"
+                        + "\(prompt.url.absoluteString)\n\nCode: \(prompt.code)\n\nLeave this login running until it completes.\n"
+                    FileHandle.standardError.write(Data(text.utf8))
+                }
+                return ["\(raw): authenticated via browser"]
             case GrokCLI.providerID:
                 try await GrokLogin.login(directory: GrokCLI.directory, openBrowser: !noBrowser) { [noBrowser] prompt in
                     let text = "Approve the Grok sign-in in \(noBrowser ? "a browser on any device" : "your browser"):\n\n"
@@ -191,6 +199,9 @@ public struct CLICommands {
             return ["\(raw): authenticated via browser"]
         case "logout":
             guard let raw = rest.first else { throw CLIError("Usage: yeet auth logout provider") }
+            if Self.canonicalProvider(raw) == OpenCodeGo.providerID {
+                await OpenCodeGoLogin.revoke(directory: config.directory)
+            }
             try logout(raw)
             return ["\(raw): logged out"]
         case let other:

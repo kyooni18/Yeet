@@ -257,7 +257,8 @@ public actor Harness {
     // MARK: Provider routing
 
     private static let envKeys = ["openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "claude-api": "ANTHROPIC_API_KEY",
-                                  "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY"]
+                                  "gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY",
+                                  "opencode-go": "OPENCODE_API_KEY"]
 
     private func key(_ id: String) -> String? {
         keys[id] ?? Self.envKeys[id].flatMap { ProcessInfo.processInfo.environment[$0] }
@@ -294,6 +295,12 @@ public actor Harness {
             return (p, name)
         case GrokCLI.providerID:
             guard let p = GrokCLI.provider(session: session) else { throw HarnessError.missingKey("grok-cli (run `yeet auth login grok-cli`)") }
+            return (p, name)
+        case OpenCodeGo.providerID:
+            // A key saved for `opencode` is the same Console key, as in the TypeScript runtime.
+            guard let p = OpenCodeGo.provider(apiKey: key(id) ?? keys["opencode"], session: session) else {
+                throw HarnessError.missingKey("opencode-go (run `yeet auth login opencode-go`)")
+            }
             return (p, name)
         case ClaudeCode.providerID:
             guard ClaudeCode.isInstalled else { throw HarnessError.missingKey("claude-code (install Claude Code, then `claude auth login`)") }
@@ -332,7 +339,8 @@ public actor Harness {
         case "openrouter":
             guard let k = key(id) else { throw HarnessError.missingKey(id) }
             return EmbeddingEndpoint(baseURL: "https://openrouter.ai/api/v1", headers: ["authorization": "Bearer \(k)"], format: .openai)
-        case "anthropic", "claude-api", "claude", "codex-cli", "codex", GrokCLI.providerID, ClaudeCode.providerID:
+        case "anthropic", "claude-api", "claude", "codex-cli", "codex", GrokCLI.providerID, ClaudeCode.providerID,
+             OpenCodeGo.providerID:
             throw MemoryError.invalid("Provider \(id) does not support embeddings")
         default:
             guard let c = settings.providers[id] else { throw HarnessError.unknownProvider(id) }
@@ -353,7 +361,8 @@ public actor Harness {
     /// Lists models from providers that can be resolved with the current configuration. A provider that
     /// does not support listing, or fails to respond, does not prevent the other catalogs from loading.
     public func discoverModels() async -> [ModelCatalogItem] {
-        let ids = Set(["openai", "codex-cli", GrokCLI.providerID, ClaudeCode.providerID, "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
+        let ids = Set(["openai", "codex-cli", GrokCLI.providerID, ClaudeCode.providerID, OpenCodeGo.providerID,
+                       "claude-api", "gemini", "openrouter"] + settings.providers.keys + injected.keys)
             .subtracting(Self.pickerHiddenProviders)
         return await withTaskGroup(of: [ModelCatalogItem].self, returning: [ModelCatalogItem].self) { group in
             for id in ids {

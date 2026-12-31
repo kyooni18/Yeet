@@ -762,6 +762,7 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
         } catch { authDialog?.fail("Could not save the key: \(error)") }
     case .logout(let provider):
         do {
+            if provider == OpenCodeGo.providerID { await OpenCodeGoLogin.revoke(directory: OpenCodeGo.directory) }
             try cli.logout(provider)
             await harness.setAPIKey(nil, for: provider)
             try? await harness.reload()
@@ -798,6 +799,28 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
             authLogin = Task { @MainActor in
                 do {
                     try await GrokLogin.login(directory: GrokCLI.directory, openBrowser: !headless) { prompt in
+                        Task { @MainActor in
+                            authDialog?.fail(headless ? "Open on any device: \(prompt.url.absoluteString) (code \(prompt.code))"
+                                                      : "Finish signing in in your browser… (code \(prompt.code))")
+                            authDialog?.working = true
+                            redraw()
+                        }
+                    }
+                    authDialog?.reload(authRows(), notice: "\(provider): authenticated via browser")
+                    notice = "\(provider): authenticated via browser"
+                } catch {
+                    authDialog?.fail("Sign-in failed: \(error)")
+                }
+                authLogin = nil
+                redraw()
+            }
+        case OpenCodeGo.providerID:
+            let env = ProcessInfo.processInfo.environment
+            let headless = env["SSH_CONNECTION"] != nil || env["SSH_TTY"] != nil
+            authLogin?.cancel()
+            authLogin = Task { @MainActor in
+                do {
+                    try await OpenCodeGoLogin.login(directory: OpenCodeGo.directory, openBrowser: !headless) { prompt in
                         Task { @MainActor in
                             authDialog?.fail(headless ? "Open on any device: \(prompt.url.absoluteString) (code \(prompt.code))"
                                                       : "Finish signing in in your browser… (code \(prompt.code))")

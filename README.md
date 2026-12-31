@@ -137,6 +137,13 @@ manually—no browser is launched on the server. See
 [headless login](docs/PLATFORM_SUPPORT.md#headless--ssh-login) for details and
 provider limitations.
 
+### OpenCode Go
+
+`yeet auth login opencode-go` signs in with an OpenCode account: approve the shown code at opencode.ai, then pick an
+`opencode-go/` model. The sign-in belongs to the workspace chosen there. A Console API key works too, with
+`yeet auth set-key opencode-go` or `OPENCODE_API_KEY`. The approval page names the OpenCode CLI, whose public client
+Yeet uses. Each model speaks the protocol Go's catalog lists for it.
+
 ### Grok subscription
 
 `yeet auth login grok-cli` (alias `grok`) signs in with a SuperGrok or X Premium account: approve the shown code at

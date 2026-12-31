@@ -325,7 +325,10 @@ public actor SessionRunner {
                 var finished: Harness.Result?
                 lastHistory = nil
                 running = input
-                let events = await harness.run(input, model: session.model, artifacts: artifacts)
+                // The run's tasks inherit the conversation id, which `opencode-go` sends with each request.
+                let events = await OpenCodeGo.$conversation.withValue("yeet-\(session.id)") {
+                    await harness.run(input, model: session.model, artifacts: artifacts)
+                }
                 for try await event in events {
                     // A cancelled stream can end without throwing, so the flag is checked at every event.
                     if token.isCancelled { break }

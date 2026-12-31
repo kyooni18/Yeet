@@ -6,6 +6,7 @@
 - An Exa rate limit is now reported as one, and `EXA_API_KEY` is used when set.
 - Add the `claude-code` backend: pick a `claude-code/` model to run a turn through the `claude` CLI, with Yeet's approval and question dialogs and the session resumed across turns.
 - Add the `grok-cli` provider: sign in with a Grok subscription using `yeet auth login grok-cli` or the TUI's Authentication dialog, then use `grok-cli/` models. Yeet keeps its own sign-in, separate from Grok Build's.
+- Add the `opencode-go` provider: sign in with an OpenCode account using `yeet auth login opencode-go` or the TUI's Authentication dialog, or use a Console API key, then pick an `opencode-go/` model.
 
 ## [0.3.0] - 2026-12-30
 
