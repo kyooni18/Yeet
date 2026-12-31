@@ -134,6 +134,8 @@ public actor Harness {
     public internal(set) var shellJobs: ShellJobs?
     /// Fallback for runs without a session artifact store. Configured alongside the artifact tools.
     var artifactStore: ArtifactStore?
+    /// Fallback context archive for runs without a saved session.
+    let defaultContextArchive = ContextWindowArchive(root: nil)
     /// The workspace of the built-in tools, where a Claude Code run starts.
     var builtinRoot: URL?
     /// Activated skills, shared by the skill capability tools and `$skill` prompts (set by `useSkillCapabilities`).
@@ -415,8 +417,10 @@ public actor Harness {
     /// answers without tools, or the consuming task is cancelled. There is no turn limit, as in Yeet.
     public func run(_ input: [Message], model: String? = nil, system: String? = nil, tools extra: [Tool] = [],
                     toolChoice: ToolChoice? = nil, reasoning: String? = nil,
-                    cacheKey: String? = nil, artifacts: ArtifactStore? = nil) -> AsyncThrowingStream<Event, Error> {
+                    cacheKey: String? = nil, artifacts: ArtifactStore? = nil,
+                    context: ContextWindowArchive? = nil) -> AsyncThrowingStream<Event, Error> {
         let runArtifacts = artifactStore.map { artifacts ?? $0 }
+        let runContext = context ?? ContextWindowArchive.current ?? defaultContextArchive
         // Claude Code runs its own loop and tools, so `tools`, `toolChoice` and `cacheKey` do not apply to it.
         if let id = model ?? settings.defaultModel, ClaudeCode.model(from: id) != nil, injected[ClaudeCode.providerID] == nil {
             return runClaudeCode(input, model: id, system: system, reasoning: reasoning, artifacts: artifacts)
@@ -425,7 +429,9 @@ public actor Harness {
             let task = Task { [self] in
                 do {
                     let result = try await ArtifactStore.$current.withValue(runArtifacts) {
-                        try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation)
+                        try await ContextWindowArchive.$current.withValue(runContext) {
+                            try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation, archive: runContext)
+                        }
                     }
                     continuation.yield(.finished(result))
                     continuation.finish()
@@ -503,13 +509,15 @@ public actor Harness {
     }
 
     /// Summarizes the messages before the kept tail, for a host to save as a checkpoint. Nil when nothing can be compacted.
-    public func compactionCheckpoint(_ messages: [Message], model: String? = nil) async throws -> CompactionCheckpoint? {
-        guard let c = try await compact(messages, model: model) else { return nil }
+    public func compactionCheckpoint(_ messages: [Message], model: String? = nil,
+                                     archive: ContextWindowArchive? = nil) async throws -> CompactionCheckpoint? {
+        guard let c = try await compact(messages, model: model, archive: archive) else { return nil }
         return CompactionCheckpoint(summary: c.summary, keptMessages: c.messages.count - 1, beforeTokens: c.before, afterTokens: c.after)
     }
 
     /// Summarizes everything before the kept tail. Returns nil when there is nothing safe to compact.
-    public func compact(_ messages: [Message], model: String? = nil) async throws -> (messages: [Message], before: Int, after: Int, summary: String)? {
+    public func compact(_ messages: [Message], model: String? = nil,
+                        archive: ContextWindowArchive? = nil) async throws -> (messages: [Message], before: Int, after: Int, summary: String)? {
         let s = settings
         guard let target = s.compactModel ?? model ?? s.defaultModel else { throw HarnessError.noModel }
         if let model, ClaudeCode.model(from: model) != nil { return nil }
@@ -535,6 +543,8 @@ public actor Harness {
         record(r.usage, target)
         guard !r.text.isEmpty else { return nil }
         let out = [Message.user(Compaction.header + r.text)] + Array(messages[k...])
+        let context = archive ?? ContextWindowArchive.current ?? defaultContextArchive
+        try context.rollover(history: messages, next: out)
         return (out, Compaction.estimate(messages), Compaction.estimate(out), r.text)
     }
 
@@ -623,7 +633,8 @@ public actor Harness {
     static let pauseContinuationLimit = 5
 
     private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
-                      _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation) async throws -> Result {
+                      _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation,
+                      archive: ContextWindowArchive) async throws -> Result {
         let s = settings
         guard let modelId = model ?? s.defaultModel else { throw HarnessError.noModel }
         let hookCwd = s.workspaceRoot?.path ?? FileManager.default.currentDirectoryPath
@@ -637,6 +648,7 @@ public actor Harness {
             return ProjectCapabilities.toolEnabled(tool.name, disabled: disabled)
         }
         var built = Toolbox(tools.filter(enabled)); built.add(extra.filter(enabled))
+        built.add(ContextTools.all(archive: archive, capacity: s.contextWindows[modelId], policy: s.context))
         let box = built
         var promptSections = AgentInstructions.sections(config: directory, workspace: s.workspaceRoot,
                                                         cwd: environment.workingDirectory?.path ?? hookCwd,
@@ -703,7 +715,7 @@ public actor Harness {
                                                              estimatedContextTokens: UInt64(estimated),
                                                              rolloverBudget: rolloverBudget) != nil
             if rolloverDue || (s.compactAtTokens.map { estimated > $0 } ?? false) {
-                if let c = try await compact(messages, model: modelId) {
+                if let c = try await compact(messages, model: modelId, archive: archive) {
                     out.yield(.compacted(beforeTokens: c.before, afterTokens: c.after))
                     messages = c.messages; lastInput = 0
                     budget.recordRollover()
@@ -711,6 +723,7 @@ public actor Harness {
                     budget.observeRequest(bytes: requestBytes)
                 }
             }
+            archive.syncActive(messages)
             var wire = messages
             if let p = prepare { wire = await p(wire) }
             if let note = pendingNote { wire.append(note); pendingNote = nil }
@@ -768,7 +781,7 @@ public actor Harness {
                     interruptions += 1
                     note = "Your previous response was interrupted before it was finished."
                 case .contextFull where contextCompactions < 1:
-                    if let c = try await compact(messages, model: modelId) {
+                    if let c = try await compact(messages, model: modelId, archive: archive) {
                         contextCompactions += 1
                         out.yield(.compacted(beforeTokens: c.before, afterTokens: c.after))
                         messages = c.messages; lastInput = 0
@@ -902,6 +915,11 @@ public actor Harness {
             let visible = artifacts.map { ToolRoundOutput.bound(textOnly, store: $0) } ?? textOnly
             messages.append(.tool(visible))
             if !images.isEmpty { messages.append(Message(.user, parts: images)) }
+            if archive.consumeRolloverRequest(), let c = try await compact(messages, model: modelId, archive: archive) {
+                out.yield(.compacted(beforeTokens: c.before, afterTokens: c.after))
+                messages = c.messages; lastInput = 0
+                budget.recordRollover()
+            }
             if let context = await runHooks(.postToolRound, cwd: hookCwd) { pendingNote = .user(context) }
         }
     }

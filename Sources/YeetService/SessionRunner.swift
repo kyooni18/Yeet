@@ -235,7 +235,9 @@ public actor SessionRunner {
         defer { claim.release() }
         var session = try await store.load(sessionID)
         if ClaudeCode.model(from: session.model) != nil { return "Claude Code compacts its own context." }
-        guard let checkpoint = try await harness.compactionCheckpoint(session.messages, model: session.model) else {
+        let contextArchive = try store.contextArchive(for: session.id)
+        guard let checkpoint = try await harness.compactionCheckpoint(session.messages, model: session.model,
+                                                                     archive: contextArchive) else {
             return "Nothing to compact yet."
         }
         session.conversation.append(Self.compactionEntry(checkpoint))
@@ -282,6 +284,7 @@ public actor SessionRunner {
         var lastHistory: [Message]?
         var inputHistory: [Message] = []
         var logFailure: String?
+        let contextArchive = (try? store.contextArchive(for: session.id)) ?? ContextWindowArchive(root: nil)
         do {
             try Task.checkCancellation()
             // A conversation over its budget is compacted before the turn, and the checkpoint is saved with the session,
@@ -289,7 +292,8 @@ public actor SessionRunner {
             let model = session.model
             if await harness.needsCompaction(session.messages(excludingEntry: activityID), model: model) {
                 do {
-                    if let checkpoint = try await harness.compactionCheckpoint(session.messages(excludingEntry: activityID), model: model) {
+                    if let checkpoint = try await harness.compactionCheckpoint(
+                        session.messages(excludingEntry: activityID), model: model, archive: contextArchive) {
                         session.conversation.append(Self.compactionEntry(checkpoint))
                         onUpdate(.transcript(session.conversation))
                         await logEvent("agent-compacted", session.id, token.id, [
@@ -327,7 +331,7 @@ public actor SessionRunner {
                 running = input
                 // The run's tasks inherit the conversation id, which `opencode-go` sends with each request.
                 let events = await OpenCodeGo.$conversation.withValue("yeet-\(session.id)") {
-                    await harness.run(input, model: session.model, artifacts: artifacts)
+                    await harness.run(input, model: session.model, artifacts: artifacts, context: contextArchive)
                 }
                 for try await event in events {
                     // A cancelled stream can end without throwing, so the flag is checked at every event.
@@ -455,7 +459,7 @@ public actor SessionRunner {
                 if token.isCancelled || !stillOn { break epochs }
                 var history = result.messages
                 // A stalled goal starts over from a compacted window (Rust requests a rollover on recovery).
-                if recover, let compacted = try? await harness.compact(history, model: session.model) {
+                if recover, let compacted = try? await harness.compact(history, model: session.model, archive: contextArchive) {
                     history = compacted.messages
                 }
                 input = history + [.user(instruction)]
@@ -497,6 +501,7 @@ public actor SessionRunner {
         } else if !inputHistory.isEmpty {
             session.modelHistory = ModelHistory.encode(inputHistory + (reply.isEmpty ? [] : [.assistant(reply)]))
         }
+        contextArchive.updatePersistedActive(ModelHistory.decode(session.modelHistory))
         // The activity entry ends the run's entries, as in Rust, with how the run ended.
         if token.isCancelled { setActivity("interrupted", "Interrupted") }
         else if let failure { setActivity("failed", "Failed", failure) }
