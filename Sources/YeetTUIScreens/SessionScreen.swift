@@ -827,7 +827,7 @@ public struct SessionScreen: Equatable, Sendable {
         guard row >= placement.top, row < placement.top + view.viewport,
               column >= placement.left - 2, column < placement.left + placement.textWidth else { return false }
         let line = view.top + row - placement.top
-        guard let index = transcript.stops.firstIndex(where: { $0.row == line }) else { return false }
+        guard let index = transcript.stops.firstIndex(where: { $0.rows.contains(line) }) else { return false }
         if messageCopy != nil { scrollY = view.top }
         messageCopy = nil
         selectedWork = index
@@ -900,7 +900,7 @@ public struct SessionScreen: Equatable, Sendable {
             }
             return PointerTarget(action: .trail(prompt: prompt?.text), row: row, columns: rail..<rail + 1)
         }
-        guard transcript.stops.contains(where: { $0.row == view.top + slot }) else { return nil }
+        guard transcript.stops.contains(where: { $0.rows.contains(view.top + slot) }) else { return nil }
         return target(.disclosure, max(0, placement.left - 2)..<placement.left + placement.textWidth)
     }
 
@@ -1312,13 +1312,13 @@ public struct SessionScreen: Equatable, Sendable {
                 }
                 let live = tools.contains { Self.isLive($0.status) }
                 let open = expandedRows[id] ?? (expandAll || awaitsDecision || live)
-                stops.append(Stop(row: rows.count, id: id, raw: false, expanded: open))
                 let count = tools.count
                 let countLabel = count == 1 ? "1 call" : "\(count) calls"
                 let status = Self.narrationStatus(tools) ?? (live ? "running" : (open || count == 0 ? nil : countLabel))
-                rows.append(Self.statusRow(
-                    title: first, status: status, expandable: true, expanded: open, width: width,
-                    selected: selectedWork == stops.count - 1))
+                let header = Self.narrationHeader(
+                    first, status: status, expanded: open, width: width, selected: selectedWork == stops.count)
+                stops.append(Stop(row: rows.count, height: header.count, id: id, raw: false, expanded: open))
+                rows += header
                 for extra in lines.dropFirst() {
                     rows += Self.prefixedWrap(extra, width: max(1, width - 2)).map { Row.text("  " + $0, .muted) }
                 }
@@ -1358,7 +1358,7 @@ public struct SessionScreen: Equatable, Sendable {
             result.rows.replaceSubrange(slot.row..<slot.row + slot.head, with: head + preview)
             let added = head.count - slot.head + preview.count
             result.stops = result.stops.map {
-                $0.row > slot.row ? Stop(row: $0.row + added, id: $0.id, raw: $0.raw, expanded: $0.expanded) : $0
+                $0.row > slot.row ? Stop(row: $0.row + added, height: $0.height, id: $0.id, raw: $0.raw, expanded: $0.expanded) : $0
             }
             result.messages = result.messages.map {
                 $0.rows.lowerBound > slot.row
@@ -1424,14 +1424,20 @@ public struct SessionScreen: Equatable, Sendable {
     }
 
     private struct Stop: Equatable {
+        /// The stop's first row.
         let row: Int
+        /// How many rows answer a click: more than one for narration that wraps.
+        let height: Int
         let id: String?
         let raw: Bool
         /// Whether the disclosure at this stop is open now, so toggling flips what the reader sees.
         let expanded: Bool
 
-        init(row: Int, id: String?, raw: Bool, expanded: Bool = false) {
+        var rows: Range<Int> { row..<row + height }
+
+        init(row: Int, height: Int = 1, id: String?, raw: Bool, expanded: Bool = false) {
             self.row = row
+            self.height = height
             self.id = id
             self.raw = raw
             self.expanded = expanded
@@ -1612,16 +1618,42 @@ public struct SessionScreen: Equatable, Sendable {
         return !value.isEmpty && value != "0"
     }()
 
+    /// A status as a work row writes it: a live one behind a spinner with its elapsed time, and a completed one as a tick.
+    private static func shownStatus(_ status: String, elapsed: String? = nil) -> String {
+        if isLive(status) { return "\(spinnerFrames[0]) \(status)" + (elapsed.map { " \($0)" } ?? "") }
+        return status == "Completed" ? "✓" : status
+    }
+
+    /// The header of a narration group. It is the agent's own message, so it wraps and is never cut; the status and the
+    /// chevron follow its last words, or take a row of their own where the screen is too narrow to share one.
+    private static func narrationHeader(
+        _ text: String, status: String?, expanded: Bool, width: Int, selected: Bool
+    ) -> [Row] {
+        let suffix = ScreenText.columns(
+            of: workRow(title: "", status: status.map { shownStatus($0) }, expandable: true, expanded: expanded, width: width))
+        var lines = prefixedWrap(text, width: max(1, width))
+        let last = lines.removeLast()
+        let room = width - suffix
+        if ScreenText.columns(of: last) <= room {
+            lines.append(last)
+        } else if room >= width / 2 {
+            lines += prefixedWrap(last, width: max(1, room))
+        } else {
+            lines += [last, ""]
+        }
+        let title = lines.removeLast()
+        return lines.map { Row.text($0, selected ? .selected : .plain) } + [
+            statusRow(title: title, status: status, expandable: true, expanded: expanded, width: width, selected: selected),
+        ]
+    }
+
     /// A work row with its status coloured. A live status reads behind a spinner, drawn as `.animated` so the cached row
     /// takes the frame for the moment it is drawn. A selected row keeps the selection style throughout.
     private static func statusRow(
         title: String, status: String?, elapsed: String? = nil, expandable: Bool, expanded: Bool, width: Int, selected: Bool
     ) -> Row {
         let live = isLive(status)
-        let shown = status.map { value in
-            if live { return "\(spinnerFrames[0]) \(value)" + (elapsed.map { " \($0)" } ?? "") }
-            return value == "Completed" ? "✓" : value
-        }
+        let shown = status.map { shownStatus($0, elapsed: elapsed) }
         let line = workRow(title: title, status: shown, expandable: expandable, expanded: expanded, width: width)
         guard let status, let shown, let range = line.range(of: " · " + shown, options: .backwards) else {
             return .text(line, selected ? .selected : .plain)

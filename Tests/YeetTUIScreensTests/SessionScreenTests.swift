@@ -511,6 +511,36 @@ import Testing
         #expect(!rows().contains { $0.contains("swift test") })
     }
 
+    /// Narration is the agent's message, so a long first line wraps in full instead of being cut to fit its status, and
+    /// each of its rows opens the group.
+    @Test(arguments: [44, 60, 100, 101, 102, 103, 104, 105, 106, 107, 108])
+    func longNarrationHeaderWrapsInsteadOfBeingCut(width: Int) throws {
+        let message = "You’re right. My change fixed a wake-up race, but those two startup threads were already lost "
+            + "before it ran, so the window is still black."
+        let tool = TranscriptEntry(
+            .tool, "Command · swift test", status: "Failed (exit 1)", icon: "$", id: "tool:a", callID: "a")
+        var screen = SessionScreen(
+            sessionID: "s", title: "Demo", model: "",
+            items: [.narration(id: "narration:2", text: message, thinking: nil, tools: [tool])])
+        func rows() -> [String] {
+            let canvas = screen.canvas(width: width, height: 28, location: "")
+            return (0..<28).map { canvas.text(row: $0) }
+        }
+        let drawn = rows()
+        let first = try #require(drawn.firstIndex { $0.contains("You’re right.") })
+        let last = try #require(drawn.firstIndex { $0.contains("· Failed ▸") })
+        #expect(last > first)
+        let words = drawn[first...last].joined(separator: " ").split(separator: " ").joined(separator: " ")
+        #expect(words.contains(message + " · Failed ▸"))
+
+        for row in first...last {
+            #expect(screen.pointerTarget(row: row, column: 6, width: width, height: 28)?.action == .disclosure)
+        }
+        let clicked = screen.click(row: first, column: 6, width: width, height: 28)
+        #expect(clicked)
+        #expect(rows().contains { $0.contains("swift test") })
+    }
+
     /// A narration group stays open while its calls run or wait for a decision, and folds when they settle.
     @Test func liveNarrationGroupOpensForRunningAndAwaitingApprovalCalls() {
         let running = TranscriptEntry(

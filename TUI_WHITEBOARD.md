@@ -8,8 +8,9 @@ When a provider emits mid-work narration or progress updates before tool calls,
 that narration text serves as the collapsed dropdown row with its own toggle,
 expanding to reveal the tool call list inside (and auto-expanding when a tool
 requires approval). The header shows its first line as readable inline Markdown
-with block and emphasis markers stripped, its other lines follow muted and
-readable, and a settled collapsed row names its call count. A narration group
+with block and emphasis markers stripped, wrapped in full and never cut with an
+ellipsis (the status and chevron follow its last words), its other lines follow
+muted and readable, and a settled collapsed row names its call count. A narration group
 starts collapsed once its calls settle and stays open while one of its calls
 runs or waits for approval or an answer. Detail bodies use a quiet inset rail and vertical breathing
 room; routine rows stay compact. Navigation and pointer hit rows follow visible
