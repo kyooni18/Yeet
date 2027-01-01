@@ -63,6 +63,11 @@ public actor SessionRunner {
     private let store: SessionStore
     private let workspace: URL
     private let runs: RunManager
+    private var liveUsage: (id: String, snapshot: SessionUsage)?
+
+    public func usage(for sessionID: String) -> SessionUsage? {
+        liveUsage?.id == sessionID ? liveUsage?.snapshot : nil
+    }
 
     public init(harness: Harness, store: SessionStore, workspace: URL, runs: RunManager = RunManager()) {
         self.harness = harness
@@ -423,6 +428,11 @@ public actor SessionRunner {
                             JSONMember("callId", .string(result.callID)), JSONMember("succeeded", .bool(!result.isError)),
                         ], failure: &logFailure)
                     case .turn(let number, let response):
+                        let usage = response.usage
+                        session.recordTurnUsage(usage)
+                        // The last request's input represents the active prompt, never the sum of all requests.
+                        let context = usage.inputTokens > 0 ? usage.inputTokens : liveUsage?.snapshot.context
+                        liveUsage = (sid, session.usageSnapshot(context: context))
                         prefix = carried
                         carried = ""
                         roundText = prefix + response.message.text
@@ -430,6 +440,7 @@ public actor SessionRunner {
                         await logEvent("agent-model-turn", session.id, token.id, [JSONMember("turn", .integer(Int64(number)))],
                                        failure: &logFailure)
                     case .compacted(let before, let after):
+                        liveUsage = (sid, session.usageSnapshot(context: after))
                         await logEvent("agent-compacted", session.id, token.id, [
                             JSONMember("beforeTokens", .integer(Int64(before))), JSONMember("afterTokens", .integer(Int64(after))),
                         ], failure: &logFailure)
@@ -583,6 +594,7 @@ public actor SessionRunner {
             status = .failed(String(describing: error))
         }
         // The session is saved and this run no longer writes it, so another run may claim it.
+        liveUsage = nil
         claim.release()
         runs.release(token)
         onUpdate(.settled(RunOutcome(sessionID: session.id, status: status, cutOff: cutNotice)))
