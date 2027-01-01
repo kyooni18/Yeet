@@ -1530,7 +1530,7 @@ var goalForNewSession: GoalDialog.Mode = .off
         caret = shown.caret(width: cols, height: rows)
     } else {
         welcome.notice = notice
-        welcome.recent = sessions.prefix(3).map {
+        welcome.recent = sessions.prefix(6).map {
             SidebarSession(id: $0.id, title: $0.title, updatedAt: $0.updatedAt, running: live.isLive($0.id))
         }
         canvas = welcome.canvas(width: cols, height: rows, tabs: tabs)

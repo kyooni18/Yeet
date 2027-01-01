@@ -285,7 +285,7 @@ public struct SessionScreen: Equatable, Sendable {
         var hasWork = false
         var selectingWork = false
         if let empty = emptyState {
-            drawEmptyState(empty, into: &canvas, width: width, capacity: capacity)
+            drawEmptyState(empty, into: &canvas, origin: side, width: width - side, capacity: capacity)
         } else {
             let transcript = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth, now: now)
             let rows = transcript.rows
@@ -375,10 +375,13 @@ public struct SessionScreen: Equatable, Sendable {
         let transcriptWithTools = "Transcript · j/k tools · i/Tab type"
         guard isRunning else {
             let hint = if pickingMessage { "↑/↓ pick · Enter copy · Esc" }
-                else if typing { available >= 60 ? "Enter send   / commands   Esc transcript" : "Enter send   Esc transcript" }
+                else if typing && !composer.isEmpty && available >= 45 { "Enter send   Shift+Enter line   Esc transcript" }
+                else if typing && available >= 60 { "Enter send   / commands   Esc transcript" }
+                else if typing && available >= 27 { "Enter send   Esc transcript" }
+                else if typing { "Enter send   Esc" }
                 else if selectingWork { available >= ScreenText.columns(of: toolKeys) ? toolKeys : compactToolKeys }
                 else if hasWork && available >= ScreenText.columns(of: transcriptWithTools) { transcriptWithTools }
-                else { "Transcript · i/Tab to type" }
+                else { available >= 26 ? "Transcript · i/Tab to type" : "i/Tab to type" }
             return ComposerHint(state: hint)
         }
         let awaitingApproval = !pendingPermissions.isEmpty
@@ -658,12 +661,13 @@ public struct SessionScreen: Equatable, Sendable {
         for row in 1..<(height - 1) {
             canvas.fill(row: row, column: 0, width: side, style: ScreenLine.Style(on: .surface))
         }
-        canvas.write("  SESSIONS", row: 1, column: 1, style: .muted)
+        canvas.write("  Sessions", row: 1, column: 1, style: .bold)
+        canvas.write("Alt+S", row: 1, column: side - 7, style: .muted)
         canvas.write(" + New session", row: 2, column: 1, style: .bold, maxWidth: innerWidth)
 
         let currentDetail = updatedAt.map { RelativeAge.label(for: $0, now: now).replacingOccurrences(of: " ago", with: "") } ?? ""
         var rows: [(prefix: String, label: String, detail: String, current: Bool)] = [
-            (" ○ ", tabTitle, currentDetail, true),
+            (" ▸ ", tabTitle, currentDetail, true),
         ]
         for other in sidebar.prefix(4) {
             let age = RelativeAge.label(for: other.updatedAt, now: now).replacingOccurrences(of: " ago", with: "")
@@ -724,14 +728,20 @@ public struct SessionScreen: Equatable, Sendable {
 
     /// Draws the empty state's title and detail in the transcript area: the title a third of the way down, the detail two
     /// rows under it, both centred in the width less the margins and at most 72 columns wide, as Rust centres them.
-    private func drawEmptyState(_ state: (title: String, detail: String), into canvas: inout ScreenCanvas, width: Int,
+    private func drawEmptyState(_ state: (title: String, detail: String), into canvas: inout ScreenCanvas, origin: Int, width: Int,
                                 capacity: Int) {
         let areaWidth = max(0, width - 2)
         let textWidth = min(max(0, areaWidth - 4), 72)
-        let column = 1 + (areaWidth - textWidth) / 2
+        let column = origin + 1 + (areaWidth - textWidth) / 2
         let row = Self.transcriptTop + capacity / 3
         canvas.write(state.title, row: row, column: column, style: .bold, maxWidth: textWidth)
-        canvas.write(state.detail, row: row + 2, column: column, style: .muted, maxWidth: textWidth)
+        guard textWidth > 0 else { return }
+        let detail = ScreenText.wrap(state.detail, width: textWidth)
+        let end = Self.transcriptTop + capacity
+        let start = row + (row + 2 + detail.count <= end ? 2 : 1)
+        for (offset, line) in detail.prefix(max(0, end - start)).enumerated() {
+            canvas.write(line, row: start + offset, column: column, style: .muted, maxWidth: textWidth)
+        }
     }
 
     private mutating func handleTranscriptKey(_ key: ScreenKey, width: Int, height: Int) -> SessionAction {
@@ -1161,6 +1171,8 @@ public struct SessionScreen: Equatable, Sendable {
     /// The rows of the live reply. The text up to its last paragraph break outside a code fence is laid out once and kept;
     /// the paragraph after it, the one still growing, is laid out on each call.
     private func streamingRows(_ text: String, width: Int) -> [Row] {
+        // Spinner ticks, scrolling and keystrokes often redraw the same partial paragraph.
+        if let live = rowCache.live, live.width == width, live.text == text { return live.rows }
         let split = Self.stableSplit(text)
         let prefix = String(text[..<split])
         let tail = String(text[split...])
@@ -1175,7 +1187,9 @@ public struct SessionScreen: Equatable, Sendable {
         }
         let rest = tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? [] : Self.entryRows(TranscriptEntry(.assistant, tail), width: width)
-        return head + (head.isEmpty || rest.isEmpty ? [] : [.text("")]) + rest
+        let rows = head + (head.isEmpty || rest.isEmpty ? [] : [.text("")]) + rest
+        rowCache.live = (text, width, rows)
+        return rows
     }
 
     /// Whether a row draws nothing but spaces.
@@ -1236,6 +1250,7 @@ public struct SessionScreen: Equatable, Sendable {
         var key: Key?
         var value: TranscriptLayoutRows?
         /// The laid-out settled part of the live reply, for the width it was laid out at.
+        var live: (text: String, width: Int, rows: [Row])?
         var stream: (prefix: String, width: Int, rows: [Row])?
     }
 

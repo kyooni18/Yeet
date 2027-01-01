@@ -71,7 +71,7 @@ public struct WelcomeScreen: Equatable, Sendable {
         init(_ columns: Int, _ rows: Int) {
             width = min(columns, 76)
             origin = (columns - width) / 2
-            bottom = min(rows - 3, max(8, (rows - 2) / 2))
+            bottom = max(0, min(rows - 3, max(6, (rows - 2) / 2)))
         }
     }
 
@@ -88,9 +88,9 @@ public struct WelcomeScreen: Equatable, Sendable {
     }
 
     private func visibleRecent(width: Int, height: Int) -> ArraySlice<SidebarSession> {
-        guard composer.isEmpty, composer.search == nil, width >= 36 else { return [] }
+        guard composer.isEmpty, composer.search == nil, width >= 26 else { return [] }
         let room = max(0, height - Layout(width, height).bottom - 7)
-        return recent.prefix(min(3, room))
+        return recent.prefix(min(6, room))
     }
 
     public func control(row: Int, column: Int, width: Int, height: Int)
@@ -129,10 +129,10 @@ public struct WelcomeScreen: Equatable, Sendable {
         let x = strip.origin + 1
         let end = strip.origin + strip.width - 2
         if bottom + 2 < height - 1 && !popup {
-            let keys = editing ? (composer.isEmpty ? "Ctrl+P palette   / commands" : "Shift+Enter new line   Enter send")
+            let keys = editing ? (composer.isEmpty ? "Ctrl+P palette   / commands   @ files" : "Shift+Enter new line   Enter send")
                 : "↑↓ move   Enter open   Esc back"
             let short = editing ? (composer.isEmpty ? "/ commands" : "Enter send") : "Enter open"
-            let hint = keys.count <= end - x ? keys : short
+            let hint = ScreenText.columns(of: keys) <= end - x ? keys : short
             canvas.write(hint, row: bottom + 2, column: max(x, end - hint.count), style: .muted)
         }
         if model == nil {
@@ -141,6 +141,8 @@ public struct WelcomeScreen: Equatable, Sendable {
         }
         if !visible.isEmpty {
             canvas.write("Recent", row: bottom + 4, column: x, style: .bold)
+            let rule = String(repeating: "─", count: max(0, end - x - (editing ? 18 : 8)))
+            canvas.write(rule, row: bottom + 4, column: x + 8, style: ScreenLine.Style(.borderDim))
             let hint = editing ? "↓ resume" : ""
             canvas.write(hint, row: bottom + 4, column: end - hint.count, style: .muted)
             for (index, item) in visible.enumerated() {
@@ -149,9 +151,10 @@ public struct WelcomeScreen: Equatable, Sendable {
                 let age = item.running ? "running" : RelativeAge.label(for: item.updatedAt, now: now)
                 let right = end - ScreenText.columns(of: age)
                 if active { canvas.fill(row: row, column: x, width: end - x, style: .selected) }
-                canvas.write(active ? "›" : "·", row: row, column: x, style: ScreenLine.Style(.accentHot))
+                let mark = active ? " ›" : item.running ? " ●" : "0\(index + 1)"
+                canvas.write(mark, row: row, column: x, style: active || item.running ? ScreenLine.Style(.accentHot, bold: true) : .muted)
                 let title = item.title.isEmpty ? "New conversation" : item.title
-                canvas.write(ScreenText.fit(title, right - x - 4), row: row, column: x + 2, style: active ? .bold : .plain)
+                canvas.write(ScreenText.fit(title, max(1, right - x - 5)), row: row, column: x + 4, style: active ? .bold : .plain)
                 canvas.write(age, row: row, column: right, style: item.running ? ScreenLine.Style(.accentHot) : .muted)
             }
         }
@@ -173,19 +176,21 @@ public struct WelcomeScreen: Equatable, Sendable {
 
     private func drawWordmark(into canvas: inout ScreenCanvas, above end: Int, width: Int) {
         guard end > 1 else { return }
+        // The sloped Y starts on the same line as the draft and recent titles.
         let letters = [
-            "                         ██   ",
-            " ██   ██  ▄████▄  ▄████▄ █████",
-            " ██   ██  ██▄▄██  ██▄▄██ ██   ",
-            " ▀▀▀▀▀██  ▀█▄▄▄   ▀█▄▄▄  ▀█▄▄ ",
-            " ▄▄▄▄▄█▀                      ",
+            "    ██  ██ ██████ ██████ ███████",
+            "   ██  ██ ██     ██       ██",
+            "   ▀███▀ █████  █████    ██",
+            "   ██   ██     ██       ██",
+            "  ██   ██████ ██████   ██",
         ]
-        let label = end >= 6 && width >= 34 ? letters : ["yeet"]
-        let x = max(0, (width - ScreenText.columns(of: label[0])) / 2)
-        for (index, line) in label.enumerated() {
-            let row = end - label.count + index
-            let tail = label.count > 1 && index == label.count - 1
-            canvas.write(line, row: row, column: x, style: tail ? ScreenLine.Style(.accentHot) : .bold)
+        let x = Layout(width, canvas.height).origin + 1
+        guard width >= 35, end >= 6 else {
+            canvas.write("YEET", row: end - 1, column: x, style: ScreenLine.Style(.accentHot, bold: true))
+            return
+        }
+        for (index, line) in letters.enumerated() {
+            canvas.write(line, row: end - letters.count + index, column: x, style: ScreenLine.Style(.accentHot))
         }
     }
 }
