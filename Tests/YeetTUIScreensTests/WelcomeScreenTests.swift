@@ -50,6 +50,18 @@ import Testing
         #expect(welcome.takeSubmitRequest() == "x")
     }
 
+    @Test func compactRecentListKeepsKeyboardAndPointerInSync() {
+        var welcome = WelcomeScreen(location: "~/Code")
+        let date = SessionTimestamp(rfc3339: "2026-11-27T16:03:50Z")!
+        welcome.recent = (1...6).map { SidebarSession(id: String($0), title: "프로젝트 기록 \($0)", updatedAt: date) }
+        welcome.handle(.down, width: 32, height: 24)
+        welcome.handle(.end, width: 32, height: 24)
+        let canvas = welcome.canvas(width: 32, height: 24, tabs: [])
+        let row = (0..<24).first { canvas.text(row: $0).contains("›") && canvas.text(row: $0).contains("프로") }
+        #expect(welcome.control(row: row ?? -1, column: 5, width: 32, height: 24)?.action == .openSession("6"))
+        #expect(welcome.handle(.enter, width: 32, height: 24) == "6")
+    }
+
     @Test func slashSuggestionsCompleteAndSubmitFromTheComposer() {
         var welcome = WelcomeScreen(location: "")
         for character in "/mod" { welcome.handle(.character(character)) }

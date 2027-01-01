@@ -263,7 +263,7 @@ import Testing
             entries: [TranscriptEntry(.user, "Refresh it"), TranscriptEntry(.assistant, "Done.")])
         let canvas = screen.canvas(width: 100, height: 28, location: "", diffTitles: [])
         #expect(canvas.text(row: 3).hasPrefix(" ▌ Refresh it"))
-        #expect(canvas[2, 90].style.background == .surface)
+        #expect(canvas[2, 90].style.background == .user)
         #expect(canvas.text(row: 6).hasPrefix("  Done."))
         let hint = canvas.text(row: 26)
         #expect(hint.hasPrefix(" ▌   Enter send   / commands   Esc transcript"))

@@ -54,10 +54,12 @@ public struct CommandPalette: Equatable, Sendable {
     public var matches: [Entry] {
         let needle = query.lowercased()
         guard !needle.isEmpty else { return entries }
-        let ranked = entries.enumerated()
-            .compactMap { index, entry in Self.score(needle, entry.title.lowercased()).map { (entry, $0, index) } }
-            .sorted { ($0.1, $0.2) < ($1.1, $1.2) }
-            .map(\.0)
+        // Four ranks, each in input order. Avoid sorting the entire session list on each key.
+        var ranks = Array(repeating: [Entry](), count: 4)
+        for entry in entries {
+            if let rank = Self.score(needle, entry.title.lowercased()) { ranks[rank].append(entry) }
+        }
+        let ranked = ranks.flatMap { $0 }
         // Files come after the rest: a workspace has many, and a command or session named the same is the likelier pick.
         let found = searchesFiles ? WorkspaceFiles.shared.matches(needle, limit: 20) : []
         let fileEntries = found.map { Entry(title: $0, detail: "file", target: .file($0)) }
@@ -95,14 +97,17 @@ public struct CommandPalette: Equatable, Sendable {
     }
 
     public mutating func handle(_ key: ScreenKey) -> Outcome {
-        let count = matches.count
         switch key {
         case .escape:
             return .close
-        case .up:
+        case .up, .wheelUp:
+            let count = matches.count
             selected = count == 0 ? 0 : (selected - 1 + count) % count
-        case .down, .tab:
+        case .down, .tab, .wheelDown:
+            let count = matches.count
             selected = count == 0 ? 0 : (selected + 1) % count
+        case .home: selected = 0
+        case .end: selected = max(0, matches.count - 1)
         case .enter:
             let found = matches
             return found.indices.contains(selected) ? .pick(found[selected].target) : .keep
@@ -142,8 +147,12 @@ public struct CommandPalette: Equatable, Sendable {
         let found = matches
         let inner = full.width - 4
         // Reserved for the neediest match, not the selected one, so moving the selection does not resize the box.
-        let needed = found.reduce(0) { max($0, Self.detail(of: $1, width: inner).count) }
-        let detailRows = max(0, min(needed, full.height - 10))
+        let limit = min(Self.maxDetailRows, max(0, full.height - 10))
+        var detailRows = 0
+        for entry in found {
+            if detailRows == limit { break }
+            detailRows = max(detailRows, min(limit, Self.detail(of: entry, width: inner).count))
+        }
         let fitted = box(rows: max(found.count, 1) + detailRows + 5)
         let y = min(full.y, height - fitted.height)
         return Layout(box: SessionsDialog.Box(x: fitted.x, y: y, width: fitted.width, height: fitted.height), found: found,
@@ -153,7 +162,7 @@ public struct CommandPalette: Equatable, Sendable {
     private static let maxDetailRows = 3
 
     private static func titleWidth(of entry: Entry, width: Int) -> Int {
-        min(ScreenText.columns(of: entry.title), max(10, width * 3 / 5))
+        min(width, ScreenText.columns(of: entry.title), max(10, width * 3 / 5))
     }
 
     /// The full text of an entry whose row cuts its title or detail; nothing for one that fits.
@@ -174,47 +183,70 @@ public struct CommandPalette: Equatable, Sendable {
 
     /// The end of a query wider than its field, so what is being typed stays in sight.
     private func queryTail(width: Int) -> String {
-        var tail = Substring(query)
-        while ScreenText.columns(of: String(tail)) > max(width, 0) { tail = tail.dropFirst() }
-        return String(tail)
+        var start = query.endIndex
+        var remaining = width
+        while start > query.startIndex {
+            let previous = query.index(before: start)
+            remaining -= ScreenText.columns(of: query[previous])
+            if remaining < 0 { break }
+            start = previous
+        }
+        return String(query[start...])
     }
 
     private func queryWidth(box: SessionsDialog.Box, position: String) -> Int {
         box.width - 4 - 2 - (position.isEmpty ? 0 : ScreenText.columns(of: position) + 2)
     }
 
-    private func position(of found: [Entry]) -> String {
-        found.isEmpty ? "" : "\(min(selected, found.count - 1) + 1)/\(found.count)"
+    private func position(of found: [Entry], box: SessionsDialog.Box) -> String {
+        guard !found.isEmpty else { return "" }
+        let label = "\(min(selected, found.count - 1) + 1)/\(found.count)"
+        return queryWidth(box: box, position: label) >= 6 ? label : ""
     }
 
     /// Where the terminal cursor goes, so an input method composes Korean in the query line.
     public func caret(width: Int, height: Int) -> Caret? {
         guard let layout = layout(width: width, height: height) else { return nil }
+        return caret(in: layout)
+    }
+
+    private func caret(in layout: Layout) -> Caret {
         let box = layout.box
-        let typed = queryTail(width: queryWidth(box: box, position: position(of: layout.found)) - 1)
+        let typed = queryTail(width: queryWidth(box: box, position: position(of: layout.found, box: box)) - 1)
         return Caret(row: box.y + 1, column: box.x + 4 + ScreenText.columns(of: typed))
     }
 
-    public func draw(into canvas: inout ScreenCanvas) {
-        guard let layout = layout(width: canvas.width, height: canvas.height) else { return }
+    /// Return the cursor from the same search and layout used to paint the results.
+    @discardableResult
+    public func draw(into canvas: inout ScreenCanvas) -> Caret? {
+        guard let layout = layout(width: canvas.width, height: canvas.height) else { return nil }
         let box = layout.box, found = layout.found
         let top = box.y, bottom = box.y + box.height - 1
         for row in top...bottom { canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface) }
+        let action: String
+        switch found.isEmpty ? nil : found[min(selected, found.count - 1)].target {
+        case .run: action = "Enter run"
+        case .session: action = "Enter open"
+        case .model: action = "Enter select"
+        case .file, .compose: action = "Enter insert"
+        case nil: action = "Ctrl+U clear"
+        }
         SessionsDialog.drawFrame(into: &canvas, box: box, heading: " Commands ",
-                                 hint: SessionsDialog.hint(["↑/↓ choose", "Enter run"], close: "Esc close", width: box.width - 3))
+                                 hint: SessionsDialog.hint(found.isEmpty ? [action] : ["↑/↓ choose", action], close: "Esc close", width: box.width - 3))
         let x = box.x + 2, width = box.width - 4
-        let position = position(of: found)
+        let position = position(of: found, box: box)
         let field = queryWidth(box: box, position: position)
         canvas.write("› ", row: top + 1, column: x, style: ScreenLine.Style(.accent, bold: true))
         if query.isEmpty {
-            canvas.write(ScreenText.fit("Search commands, sessions, models, files", field), row: top + 1, column: x + 2,
+            let prompt = searchesFiles ? "Search commands, sessions, models, files" : "Search commands, sessions, models"
+            canvas.write(field >= prompt.count ? prompt : "Search", row: top + 1, column: x + 2,
                          style: .muted, maxWidth: field)
         } else {
             canvas.write(queryTail(width: field - 1), row: top + 1, column: x + 2, style: .plain, maxWidth: field)
         }
         if found.isEmpty {
             canvas.write("No matches", row: top + 3, column: x, style: .muted, maxWidth: width)
-            return
+            return caret(in: layout)
         }
         canvas.write(position, row: top + 1, column: x + width - ScreenText.columns(of: position), style: .muted,
                      maxWidth: ScreenText.columns(of: position))
@@ -238,13 +270,15 @@ public struct CommandPalette: Equatable, Sendable {
             let row = top + 3 + offset
             let isSelected = first + offset == current
             let style: ScreenLine.Style = isSelected ? .selected : .plain
-            if isSelected { canvas.fill(row: row, column: x, width: width, style: .selected) }
+            if isSelected {
+                canvas.fill(row: row, column: x, width: width, style: .selected)
+                canvas.write("›", row: row, column: x - 1, style: ScreenLine.Style(.accentHot, bold: true))
+            }
             let titleWidth = Self.titleWidth(of: entry, width: width)
             canvas.write(ScreenText.fit(entry.title, titleWidth), row: row, column: x, style: style, maxWidth: titleWidth)
             let detailX = x + titleWidth + 2
             if detailX < x + width {
-                var detail = isSelected ? ScreenLine.Style.selected : ScreenLine.Style.muted
-                detail.foreground = .muted
+                let detail: ScreenLine.Style = isSelected ? .selected : .muted
                 canvas.write(ScreenText.fit(entry.detail, x + width - detailX), row: row, column: detailX, style: detail,
                              maxWidth: x + width - detailX)
             }
@@ -252,5 +286,6 @@ public struct CommandPalette: Equatable, Sendable {
         for (offset, line) in spelled.enumerated() {
             canvas.write(line, row: edgeRow + 1 + offset, column: x, style: .plain, maxWidth: width)
         }
+        return caret(in: layout)
     }
 }

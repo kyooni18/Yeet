@@ -1550,7 +1550,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     goalDialog?.draw(into: &canvas)
     tasksDialog?.draw(into: &canvas)
     sectionDialog?.draw(into: &canvas)
-    palette?.draw(into: &canvas)
+    let paletteCaret = palette?.draw(into: &canvas)
     // The permission prompt is drawn last: a tool waits on it, so it stays on top of the other dialogs.
     permissionPrompt?.draw(into: &canvas)
     let questionCaret = questionPrompt?.draw(into: &canvas)
@@ -1565,8 +1565,8 @@ var goalForNewSession: GoalDialog.Mode = .off
     if let models, reasoning == nil, sectionDialog == nil, permissionPrompt == nil, questionPrompt == nil {
         caret = models.caret(width: cols, height: rows)
     }
-    if let palette, permissionPrompt == nil, questionPrompt == nil, stopDialog == nil {
-        caret = palette.caret(width: cols, height: rows)
+    if palette != nil, permissionPrompt == nil, questionPrompt == nil, stopDialog == nil {
+        caret = paletteCaret
     }
     if let questionCaret, permissionPrompt == nil, stopDialog == nil {
         caret = questionCaret

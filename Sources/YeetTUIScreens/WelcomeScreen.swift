@@ -32,6 +32,8 @@ public struct WelcomeScreen: Equatable, Sendable {
         let visible = visibleRecent(width: width, height: height)
         if let index = visible.firstIndex(where: { $0.id == selectedID }) {
             switch key {
+            case .home: selectedID = visible.first?.id; return nil
+            case .end: selectedID = visible.last?.id; return nil
             case .enter: selectedID = nil; return visible[index].id
             case .up: selectedID = index == 0 ? nil : visible[index - 1].id; return nil
             case .down: selectedID = visible[min(index + 1, visible.count - 1)].id; return nil
@@ -119,7 +121,7 @@ public struct WelcomeScreen: Equatable, Sendable {
         let editing = !visible.contains { $0.id == selectedID }
         let top = ComposerRow.drawComposer(
             into: &canvas, bottom: bottom, origin: strip.origin, width: strip.width,
-            anchor: strip.anchor, composer: composer, placeholder: "What are we building?", focused: editing)
+            anchor: strip.anchor, composer: composer, placeholder: input.room >= 21 ? "What are we building?" : "Ask Yeet…", focused: editing)
         let popup = composer.search != nil || composer.suggestions.isShowing(composer.buffer) || composer.mentions.isShowing(composer.buffer)
         if !popup { drawWordmark(into: &canvas, above: top - 2, width: width) }
         for row in [top - 1, bottom + 1] where row > 0 {
@@ -136,7 +138,8 @@ public struct WelcomeScreen: Equatable, Sendable {
             canvas.write(hint, row: bottom + 2, column: max(x, end - hint.count), style: .muted)
         }
         if model == nil {
-            let hint = input.room >= 34 ? "No model set · /login, then /model" : "/login, then /model"
+            let hint = input.room >= 34 ? "No model set · /login, then /model"
+                : input.room >= 19 ? "/login, then /model" : "/login"
             canvas.write(hint, row: bottom + 1, column: input.textColumn, style: .muted, maxWidth: input.room)
         }
         if !visible.isEmpty {
@@ -148,13 +151,13 @@ public struct WelcomeScreen: Equatable, Sendable {
             for (index, item) in visible.enumerated() {
                 let row = bottom + 5 + index
                 let active = selectedID == item.id
-                let age = item.running ? "running" : RelativeAge.label(for: item.updatedAt, now: now)
+                let age = item.running ? "running" : RelativeAge.label(for: item.updatedAt, now: now, compact: strip.width < 54)
                 let right = end - ScreenText.columns(of: age)
                 if active { canvas.fill(row: row, column: x, width: end - x, style: .selected) }
                 let mark = active ? " ›" : item.running ? " ●" : "0\(index + 1)"
                 canvas.write(mark, row: row, column: x, style: active || item.running ? ScreenLine.Style(.accentHot, bold: true) : .muted)
                 let title = item.title.isEmpty ? "New conversation" : item.title
-                canvas.write(ScreenText.fit(title, max(1, right - x - 5)), row: row, column: x + 4, style: active ? .bold : .plain)
+                canvas.write(ScreenText.fit(title, max(1, right - x - 6)), row: row, column: x + 4, style: active ? .bold : .plain)
                 canvas.write(age, row: row, column: right, style: item.running ? ScreenLine.Style(.accentHot) : .muted)
             }
         }
@@ -185,6 +188,12 @@ public struct WelcomeScreen: Equatable, Sendable {
             "  ██   ██████ ██████   ██",
         ]
         let x = Layout(width, canvas.height).origin + 1
+        if (width < 35 || end < 6), width >= 22, end >= 4 {
+            for (i, line) in ["█ █ █▀▀ █▀▀ ▀█▀", "▀█▀ █▀▀ █▀▀  █ ", " █  █▄▄ █▄▄  █ "].enumerated() {
+                canvas.write(line, row: end - 3 + i, column: x, style: ScreenLine.Style(.accentHot))
+            }
+            return
+        }
         guard width >= 35, end >= 6 else {
             canvas.write("YEET", row: end - 1, column: x, style: ScreenLine.Style(.accentHot, bold: true))
             return

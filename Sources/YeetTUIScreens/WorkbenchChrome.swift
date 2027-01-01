@@ -72,10 +72,10 @@ public enum WorkbenchChrome {
         // A single session has room for its full title. Only open editors need a tab strip.
         if tabs.count == 1, let session = tabs.first, session.kind == .session {
             canvas.fill(row: 0, column: 0, width: width, style: ScreenLine.Style(on: .surface))
-            canvas.write(" ▰", row: 0, column: 0, style: ScreenLine.Style(.accentHot))
+            canvas.write(" YEET", row: 0, column: 0, style: ScreenLine.Style(.accentHot, bold: true))
             let hint = "Ctrl+P  Palette"
             let room = width - (width >= 70 ? hint.count + 4 : 1)
-            canvas.write(ScreenText.fit(session.title, max(0, room - 4)), row: 0, column: 4, style: .bold)
+            canvas.write(ScreenText.fit(session.title, max(0, room - 7)), row: 0, column: 7, style: .bold)
             if width >= 70 {
                 canvas.write(hint, row: 0, column: width - hint.count - 2, style: .muted)
             }

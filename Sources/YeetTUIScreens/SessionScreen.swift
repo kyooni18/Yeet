@@ -140,6 +140,10 @@ public struct SessionScreen: Equatable, Sendable {
     /// Shows the reply a live run has streamed so far, or nil once the run is no longer live. The scroll position stays.
     public mutating func setStreaming(_ text: String?) {
         streamingText = text
+        if text == nil {
+            rowCache.live = nil
+            rowCache.stream = nil
+        }
     }
 
     /// Shows what the running tool calls report: how long each has run, and the last lines it printed. By call id.
@@ -665,12 +669,12 @@ public struct SessionScreen: Equatable, Sendable {
         canvas.write("Alt+S", row: 1, column: side - 7, style: .muted)
         canvas.write(" + New session", row: 2, column: 1, style: .bold, maxWidth: innerWidth)
 
-        let currentDetail = updatedAt.map { RelativeAge.label(for: $0, now: now).replacingOccurrences(of: " ago", with: "") } ?? ""
+        let currentDetail = updatedAt.map { RelativeAge.label(for: $0, now: now, compact: true) } ?? ""
         var rows: [(prefix: String, label: String, detail: String, current: Bool)] = [
             (" ▸ ", tabTitle, currentDetail, true),
         ]
         for other in sidebar.prefix(4) {
-            let age = RelativeAge.label(for: other.updatedAt, now: now).replacingOccurrences(of: " ago", with: "")
+            let age = RelativeAge.label(for: other.updatedAt, now: now, compact: true)
             rows.append((other.running ? " \(WorkbenchChrome.runningMark) " : " · ", other.title.isEmpty ? "New conversation" : other.title, age, false))
         }
         let visible = max(0, height - 6)
@@ -698,16 +702,15 @@ public struct SessionScreen: Equatable, Sendable {
     private func drawTitleRow(into canvas: inout ScreenCanvas, width: Int, now: Date) {
         let clock: String
         if let updatedAt {
-            clock = RelativeAge.label(for: updatedAt, now: now).replacingOccurrences(of: " ago", with: "")
+            clock = RelativeAge.label(for: updatedAt, now: now, compact: true)
         } else {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "HH:mm"
-            clock = formatter.string(from: now)
+            clock = now.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB")))
         }
         let clockWidth = ScreenText.columns(of: clock)
-        canvas.fill(row: 0, column: 0, width: width, style: .plain)
-        canvas.write(" " + ScreenText.fit(tabTitle, max(0, width - clockWidth - 3)), row: 0, column: 0,
+        canvas.fill(row: 0, column: 0, width: width, style: ScreenLine.Style(on: .surface))
+        let mark = isRunning ? " ● " : " ▰ "
+        canvas.write(mark, row: 0, column: 0, style: ScreenLine.Style(.accentHot))
+        canvas.write(ScreenText.fit(tabTitle, max(0, width - clockWidth - 5)), row: 0, column: 3,
                      style: .bold, maxWidth: width)
         canvas.write(clock, row: 0, column: max(0, width - clockWidth - 1), style: .muted)
     }
@@ -2018,9 +2021,9 @@ public struct SessionScreen: Equatable, Sendable {
                 column += ScreenText.columns(of: span.text)
             }
         case .prompt(let text):
-            canvas.fill(row: top, column: left, width: width, style: ScreenLine.Style(on: .surface))
+            canvas.fill(row: top, column: left, width: width, style: ScreenLine.Style(on: .user))
             if left > 0 {
-                canvas.write("▌", row: top, column: left - 1, style: ScreenLine.Style(.accentHot, on: .surface))
+                canvas.write("▌", row: top, column: left - 1, style: ScreenLine.Style(.accentHot, on: .user))
             }
             canvas.write(text, row: top, column: left + 1, style: .bold, maxWidth: max(0, width - 2))
         }
