@@ -53,6 +53,24 @@ public struct ExtensionRegistry: Equatable, Sendable {
         return extensions
     }
 
+    /// The extensions of one scope in name order. One that cannot be read is added to `problems` and left out.
+    public func discover(scope: ExtensionScope, problems: inout [String]) -> [DiscoveredExtension] {
+        let folder = root(scope: scope)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.sorted(by: utf8Precedes).compactMap { name in
+            let directory = folder.appendingPathComponent(name)
+            let manifestURL = directory.appendingPathComponent(ExtensionManifest.fileName)
+            guard FileManager.default.fileExists(atPath: manifestURL.path) else { return nil }
+            do {
+                return DiscoveredExtension(manifest: try ExtensionManifest.load(from: manifestURL), directory: directory,
+                                           scope: scope)
+            } catch {
+                problems.append("\(name): \(error)")
+                return nil
+            }
+        }
+    }
+
     /// Reads a manifest from an extension folder, or from the manifest file itself.
     public func validate(source: URL) throws -> ExtensionSource {
         var isDirectory: ObjCBool = false

@@ -49,6 +49,8 @@ public actor Harness {
         public var modelStreamRetryLimit: Int = ModelRecovery.defaultRetryLimit
         /// Seconds before a stream is tried again (Rust `API_RETRY_DELAY` = 60 s).
         public var modelStreamRetryDelaySeconds: TimeInterval = ModelRecovery.defaultRetryDelay
+        /// The run loop's limits (`config.json` "engine").
+        public var engine = LoopPolicy()
         /// Working directory passed to hooks (defaults to current directory when nil).
         public var workspaceRoot: URL?
         public init() {}
@@ -96,13 +98,15 @@ public actor Harness {
     public enum ToolDecision: Sendable { case allow, deny(String) }
 
     public enum HarnessError: Error, CustomStringConvertible {
-        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText, malformedToolArguments, emptyResponse, cutOff(CutOff)
+        case noModel, badModel(String), unknownProvider(String), missingKey(String), badURL(String), toolMarkupAsText, malformedToolArguments, emptyResponse, cutOff(CutOff), blocked(String), turnLimit(Int)
         public var description: String {
             switch self {
             case .toolMarkupAsText: "The model wrote tool calls as plain text instead of issuing them"
             case .emptyResponse: "The model returned an empty response (no text and no tool calls)"
             case .malformedToolArguments: "The model repeatedly emitted malformed structured tool-call arguments"
             case .cutOff(let cut): cut.description
+            case .blocked(let reason): "Blocked by extension \(reason)"
+            case .turnLimit(let limit): "The run reached its limit of \(limit) model calls (config.json engine.maxTurns)"
             case .noModel: "No model given and no defaultModel configured"
             case .badModel(let m): "Model must use provider/model form, got: \(m)"
             case .unknownProvider(let p): "Unknown provider: \(p)"
@@ -130,6 +134,13 @@ public actor Harness {
     /// User-configured command hooks (`<config dir>/hooks.json`); optional, loaded by the interface.
     public var hooks: HookEngine?
     public func setHooks(_ engine: HookEngine) { hooks = engine }
+
+    /// Code that controls the run loop (see `EngineExtension`). Set with `setEngineExtensions(_:)`.
+    public private(set) var engineExtensions: [any EngineExtension] = []
+    public func setEngineExtensions(_ extensions: [any EngineExtension]) { engineExtensions = extensions }
+
+    /// The running extensions of the workspace (see `useExtensions`). The interface takes their commands and actions.
+    public internal(set) var extensionHost: ExtensionHost?
 
     private var keys: [String: String] = [:]
     private var injected: [String: any Provider] = [:]
@@ -207,6 +218,7 @@ public actor Harness {
             if let v = o["promptCache"] as? Bool { s.promptCache = v }
             if let v = o["compactAtTokens"] as? Int { s.compactAtTokens = v }
             if let v = o["keepRecentTokens"] as? Int { s.keepRecentTokens = v }
+            if let v = o["engine"] as? [String: Any] { s.engine.apply(v) }
             if let v = o["compactModel"] as? String { s.compactModel = v }
             for key in ["contextLengths", "contextLengthOverrides"] {
                 for (model, value) in (o[key] as? [String: Any]) ?? [:] {
@@ -431,11 +443,57 @@ public actor Harness {
                     cacheKey: String? = nil, artifacts: ArtifactStore? = nil,
                     context: ContextWindowArchive? = nil,
                     retryLimit: Int? = nil, retryGate: (@Sendable () async -> Bool)? = nil) -> AsyncThrowingStream<Event, Error> {
+        let extensions = engineExtensions
+        let info = RunInfo(model: model ?? settings.defaultModel ?? "",
+                           workspace: settings.workspaceRoot?.path ?? FileManager.default.currentDirectoryPath,
+                           sessionID: RunInfo.currentSessionID)
+        let stream = unobservedRun(input, model: model, system: system, tools: extra, toolChoice: toolChoice,
+                                   reasoning: reasoning, cacheKey: cacheKey, artifacts: artifacts, context: context,
+                                   retryLimit: retryLimit, retryGate: retryGate, info: info)
+        return extensions.isEmpty ? stream : Self.observed(stream, by: extensions, info)
+    }
+
+    /// Passes `stream` through, reporting each step to the extensions in order.
+    private static func observed(_ stream: AsyncThrowingStream<Event, Error>, by extensions: [any EngineExtension],
+                                 _ info: RunInfo) -> AsyncThrowingStream<Event, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                var info = info
+                await extensions.observe(.started, info)
+                do {
+                    for try await event in stream {
+                        continuation.yield(event)
+                        switch event {
+                        case .toolCall(let call): await extensions.observe(.toolStarted(call), info)
+                        case .toolResult(let result): await extensions.observe(.toolFinished(result), info)
+                        case .turn(let number, let response):
+                            info.turn = number
+                            await extensions.observe(.turn(number: number, text: response.message.text), info)
+                        default: break
+                        }
+                    }
+                    await extensions.observe(.finished(error: nil, cancelled: Task.isCancelled), info)
+                    continuation.finish()
+                } catch {
+                    let cancelled = error is CancellationError || Task.isCancelled
+                    await extensions.observe(.finished(error: cancelled ? nil : String(describing: error),
+                                                       cancelled: cancelled), info)
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func unobservedRun(_ input: [Message], model: String?, system: String?, tools extra: [Tool],
+                               toolChoice: ToolChoice?, reasoning: String?, cacheKey: String?, artifacts: ArtifactStore?,
+                               context: ContextWindowArchive?, retryLimit: Int?,
+                               retryGate: (@Sendable () async -> Bool)?, info: RunInfo) -> AsyncThrowingStream<Event, Error> {
         let runArtifacts = artifactStore.map { artifacts ?? $0 }
         let runContext = context ?? ContextWindowArchive.current ?? defaultContextArchive
         // Claude Code runs its own loop and tools, so `tools`, `toolChoice` and `cacheKey` do not apply to it.
         if let id = model ?? settings.defaultModel, ClaudeCode.model(from: id) != nil, injected[ClaudeCode.providerID] == nil {
-            return runClaudeCode(input, model: id, system: system, reasoning: reasoning, artifacts: artifacts)
+            return runClaudeCode(input, model: id, system: system, reasoning: reasoning, artifacts: artifacts, info: info)
         }
         return AsyncThrowingStream { continuation in
             let task = Task { [self] in
@@ -443,7 +501,7 @@ public actor Harness {
                     let result = try await ArtifactStore.$current.withValue(runArtifacts) {
                         try await ContextWindowArchive.$current.withValue(runContext) {
                             try await loop(input, model, system, extra, toolChoice, reasoning, cacheKey, continuation,
-                                           archive: runContext, retryLimit: retryLimit, retryGate: retryGate)
+                                           archive: runContext, retryLimit: retryLimit, retryGate: retryGate, info: info)
                         }
                     }
                     continuation.yield(.finished(result))
@@ -456,19 +514,35 @@ public actor Harness {
     }
 
     private func runClaudeCode(_ input: [Message], model: String, system: String?, reasoning: String?,
-                               artifacts: ArtifactStore?) -> AsyncThrowingStream<Event, Error> {
+                               artifacts: ArtifactStore?, info: RunInfo) -> AsyncThrowingStream<Event, Error> {
+        let extensions = engineExtensions
         let root = builtinRoot ?? settings.workspaceRoot ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let level = (reasoning ?? settings.reasoning)?.lowercased()
-        let run = ClaudeCodeRun(
-            history: input.filter { $0.role != .system }, model: ClaudeCode.model(from: model) ?? "sonnet",
-            system: system ?? settings.systemPrompt, effort: level.flatMap { ReasoningPolicy.levels.contains($0) ? $0 : nil },
+        let history = input.filter { $0.role != .system }
+        let instructions = system ?? settings.systemPrompt
+        let makeRun = { [permissions, questions, environment] (history: [Message], system: String?, policy: SandboxPolicy) in ClaudeCodeRun(
+            history: history, model: ClaudeCode.model(from: model) ?? "sonnet",
+            system: system, effort: level.flatMap { ReasoningPolicy.levels.contains($0) ? $0 : nil },
             workingDirectory: environment.workingDirectory ?? root, contextRoots: environment.contextRoots,
-            policy: (try? SandboxPolicyStore(workspaceRoot: root).load()) ?? SandboxPolicy(),
+            policy: policy,
             permissions: permissions, questions: questions,
-            linkFile: artifacts.flatMap { $0.temporary ? nil : $0 }.map { $0.root.deletingLastPathComponent().appendingPathComponent("claude-code.json") })
+            linkFile: artifacts.flatMap { $0.temporary ? nil : $0 }.map { $0.root.deletingLastPathComponent().appendingPathComponent("claude-code.json") }) }
+        let policy = (try? SandboxPolicyStore(workspaceRoot: root).load()) ?? SandboxPolicy()
         return AsyncThrowingStream { continuation in
             let task = Task { [self] in
                 do {
+                    var history = history
+                    var added: [String] = []
+                    if !extensions.isEmpty {
+                        if let last = history.lastIndex(where: { $0.role == .user }) {
+                            let verdict = try await extensions.prompt(history[last].text, info)
+                            if let text = verdict.text { history[last] = Self.replacingText(of: history[last], with: text) }
+                            if let context = verdict.context { added.append(context) }
+                        }
+                        added += await extensions.systemSections(info)
+                    }
+                    let full = ([instructions].compactMap { $0 } + added).joined(separator: "\n\n")
+                    let run = makeRun(history, full.isEmpty ? nil : full, policy)
                     let result = try await run.execute { continuation.yield($0) }
                     await record(result.usage, model)
                     continuation.yield(.finished(result))
@@ -548,17 +622,25 @@ public actor Harness {
         } else {
             return nil
         }
-        let (provider, name) = try resolve(target)
-        var req = ChatRequest(model: name, messages: [.system(Compaction.prompt), .user(Compaction.transcript(Array(messages[..<k])))],
-                              maxTokens: 2_000)
-        ReasoningPolicy.apply(&req, provider: String(target[..<target.firstIndex(of: "/")!]), model: name, level: "low")
-        let r = try await provider.complete(req)
-        record(r.usage, target)
-        guard !r.text.isEmpty else { return nil }
-        let out = [Message.user(Compaction.header + r.text)] + Array(messages[k...])
+        let transcript = Compaction.transcript(Array(messages[..<k]))
+        let info = RunInfo(model: model ?? target, workspace: s.workspaceRoot?.path ?? FileManager.default.currentDirectoryPath,
+                           sessionID: RunInfo.currentSessionID)
+        let summary: String
+        if let provided = await engineExtensions.summarize(transcript, info) {
+            summary = provided
+        } else {
+            let (provider, name) = try resolve(target)
+            var req = ChatRequest(model: name, messages: [.system(Compaction.prompt), .user(transcript)], maxTokens: 2_000)
+            ReasoningPolicy.apply(&req, provider: String(target[..<target.firstIndex(of: "/")!]), model: name, level: "low")
+            let r = try await provider.complete(req)
+            record(r.usage, target)
+            summary = r.text
+        }
+        guard !summary.isEmpty else { return nil }
+        let out = [Message.user(Compaction.header + summary)] + Array(messages[k...])
         let context = archive ?? ContextWindowArchive.current ?? defaultContextArchive
         try context.rollover(history: messages, next: out)
-        return (out, Compaction.estimate(messages), Compaction.estimate(out), r.text)
+        return (out, Compaction.estimate(messages), Compaction.estimate(out), summary)
     }
 
     /// Detects tool-call markup written as plain text outside code fences. Such text never runs as a tool call.
@@ -642,13 +724,17 @@ public actor Harness {
         "recovered-" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
     }
 
-    /// How often a paused turn is continued before the run gives up on it.
-    static let pauseContinuationLimit = 5
+    /// `message` with its text parts replaced by `text`; other parts stay.
+    static func replacingText(of message: Message, with text: String) -> Message {
+        var copy = message
+        copy.parts = [.text(text)] + message.parts.filter { if case .text = $0 { false } else { true } }
+        return copy
+    }
 
     private func loop(_ input: [Message], _ model: String?, _ system: String?, _ extra: [Tool], _ choice: ToolChoice?,
                       _ level: String?, _ cacheKey: String?, _ out: AsyncThrowingStream<Event, Error>.Continuation,
                       archive: ContextWindowArchive, retryLimit: Int?,
-                      retryGate: (@Sendable () async -> Bool)?) async throws -> Result {
+                      retryGate: (@Sendable () async -> Bool)?, info: RunInfo) async throws -> Result {
         let s = settings
         guard let modelId = model ?? s.defaultModel else { throw HarnessError.noModel }
         let hookCwd = s.workspaceRoot?.path ?? FileManager.default.currentDirectoryPath
@@ -663,6 +749,10 @@ public actor Harness {
         }
         var built = Toolbox(tools.filter(enabled)); built.add(extra.filter(enabled))
         built.add(ContextTools.all(archive: archive, capacity: s.contextWindows[modelId], policy: s.context))
+        let extensions = engineExtensions
+        var info = info
+        info.model = modelId
+        await extensions.addTools(to: &built, where: enabled)
         let box = built
         var promptSections = AgentInstructions.sections(config: directory, workspace: s.workspaceRoot,
                                                         cwd: environment.workingDirectory?.path ?? hookCwd,
@@ -684,6 +774,7 @@ public actor Harness {
             let note = "User-invoked Skill: \(skill)\n\(instructions)\nUse its attached support tools only as needed; normal sandbox/approval rules apply."
             promptSections.append(note)
         }
+        promptSections += await extensions.systemSections(info)
         let baseInstructions = promptSections.joined(separator: "\n\n")
         var systemMessage = Message.system(baseInstructions)
         var systemBytes = Compaction.requestBytes([systemMessage])
@@ -697,7 +788,6 @@ public actor Harness {
         var usage = Usage.zero
         var finish: FinishReason = .stop
         var lastInput = 0
-        let providerId = String(modelId[..<modelId.firstIndex(of: "/")!])
         var turn = 0
         var malformedRepairs = 0
         var markupRepairs = 0
@@ -714,7 +804,14 @@ public actor Harness {
         // Request-only guidance (hook output, repair notes): sent with the next model call, not kept in `messages`.
         var pendingNote: Message?
         // Rust `run_turn`: UserPromptSubmit output goes with the first model call of the turn.
-        if let context = await runHooks(.userPromptSubmit, cwd: hookCwd) { pendingNote = .user(context) }
+        var promptNotes: [String] = []
+        if let context = await runHooks(.userPromptSubmit, cwd: hookCwd) { promptNotes.append(context) }
+        if !extensions.isEmpty, let last = messages.lastIndex(where: { $0.role == .user }) {
+            let verdict = try await extensions.prompt(messages[last].text, info)
+            if let text = verdict.text { messages[last] = Self.replacingText(of: messages[last], with: text) }
+            if let context = verdict.context { promptNotes.append(context) }
+        }
+        if !promptNotes.isEmpty { pendingNote = .user(promptNotes.joined(separator: "\n")) }
         // Rollover: a compaction replaces the replayed window, so each one counts as a rollover. Budgets come from
         // the settings this run started with.
         var budget = LoopBudget()
@@ -722,6 +819,8 @@ public actor Harness {
         while true {
             try Task.checkCancellation()
             turn += 1
+            if let limit = s.engine.maxTurns, turn > limit { throw HarnessError.turnLimit(limit) }
+            info.turn = turn
             var requestBytes = systemBytes + Compaction.requestBytes(messages)
             budget.observeRequest(bytes: requestBytes)
             let estimated = max(systemTokens + Compaction.estimate(messages), lastInput)
@@ -741,12 +840,19 @@ public actor Harness {
             var wire = messages
             if let p = prepare { wire = await p(wire) }
             if let note = pendingNote { wire.append(note); pendingNote = nil }
+            let adjust = await extensions.request(info)
+            if let note = adjust.note { wire.append(.user(note)) }
             wire.insert(systemMessage, at: 0)
-            var req = ChatRequest(model: name, messages: wire, tools: box.tools, toolChoice: box.tools.isEmpty ? nil : choice,
-                                  maxTokens: s.maxTokens, temperature: s.temperature)
-            ReasoningPolicy.apply(&req, provider: providerId, model: name, level: level ?? s.reasoning)
+            // A call moved to another model uses that model's provider; the run's budgets stay those of `modelId`.
+            let callModel = adjust.model ?? modelId
+            let (callProvider, callName) = adjust.model == nil ? (provider, name) : try resolve(callModel)
+            let providerId = String(callModel[..<(callModel.firstIndex(of: "/") ?? callModel.endIndex)])
+            let offered = box.tools.filter { !adjust.hiddenTools.contains($0.name) }
+            var req = ChatRequest(model: callName, messages: wire, tools: offered, toolChoice: offered.isEmpty ? nil : choice,
+                                  maxTokens: adjust.maxTokens ?? s.maxTokens, temperature: adjust.temperature ?? s.temperature)
+            ReasoningPolicy.apply(&req, provider: providerId, model: callName, level: adjust.reasoning ?? level ?? s.reasoning)
             if s.promptCache, ["openai", GrokCLI.providerID].contains(providerId), let key = cacheKey {
-                req.extra["prompt_cache_key"] = .string(Self.cacheKeyHash(model: name, family: key))
+                req.extra["prompt_cache_key"] = .string(Self.cacheKeyHash(model: callName, family: key))
             }
             var response: ChatResponse?
             let limit = max(0, retryLimit ?? s.modelStreamRetryLimit)
@@ -755,7 +861,7 @@ public actor Harness {
             while response == nil {
                 let attempt = StreamAttemptState()
                 do {
-                    response = try await consumeModelStream(provider, req, idleTimeout: s.modelStreamIdleTimeoutSeconds,
+                    response = try await consumeModelStream(callProvider, req, idleTimeout: s.modelStreamIdleTimeoutSeconds,
                                                             out: out, attempt: attempt)
                 } catch {
                     if Task.isCancelled { throw CancellationError() }
@@ -769,7 +875,7 @@ public actor Harness {
                 }
             }
             guard var r = response else { throw GenericAIError.noResponse }
-            usage += r.usage; record(r.usage, modelId); lastInput = r.usage.inputTokens
+            usage += r.usage; record(r.usage, callModel); lastInput = r.usage.inputTokens
             budget.observeUsage(r.usage)
             finish = r.finishReason
             let cut = CutOff(finish)
@@ -799,7 +905,7 @@ public actor Harness {
                 if !hasText { messages.removeLast() }
                 var note: String?
                 switch cut {
-                case .paused where pauses < Self.pauseContinuationLimit:
+                case .paused where pauses < s.engine.pauseContinuations:
                     pauses += 1
                     note = "Your previous turn was paused before it was finished."
                 case .interrupted where interruptions < 1:
@@ -841,7 +947,7 @@ public actor Harness {
             if incompleteCall {
                 messages.removeLast()
                 out.yield(.discardText)
-                guard malformedRepairs < 1 else { throw HarnessError.malformedToolArguments }
+                guard malformedRepairs < s.engine.repairAttempts else { throw HarnessError.malformedToolArguments }
                 malformedRepairs += 1
                 pendingNote = .user("The previous tool call had malformed or incomplete JSON arguments. Reissue it with one complete JSON object.")
                 continue
@@ -860,14 +966,14 @@ public actor Harness {
                 // Tool calls written as text never ran, so the reply is dropped rather than kept as an answer.
                 messages.removeLast()
                 out.yield(.discardText)
-                guard markupRepairs < 1 else { throw HarnessError.toolMarkupAsText }
+                guard markupRepairs < s.engine.repairAttempts else { throw HarnessError.toolMarkupAsText }
                 markupRepairs += 1
                 pendingNote = .user("Your previous reply wrote tool calls and their results as plain text. Nothing ran. Issue each tool call through the tool-calling interface, and do not write tool output yourself.")
                 continue
             }
             if calls.isEmpty {
                 // Output cut at the token limit continues once, keeping the partial reply (Rust `LENGTH_CONTINUATION_LIMIT`).
-                if case .length = finish, lengthContinuations < 1 {
+                if case .length = finish, lengthContinuations < s.engine.lengthContinuations {
                     lengthContinuations += 1
                     out.yield(.cutOff(.length, continuing: true))
                     pendingNote = .user("Your previous response hit the output-token limit. Continue where it stopped without repeating it.")
@@ -875,16 +981,21 @@ public actor Harness {
                 }
                 // Replies stopped early (Rust `stopped_early`) finish without the Stop hook.
                 // A Stop hook's output keeps the turn going, up to the limit. Its output is not repeated while unchanged.
-                if cut == nil, stopContinuations < HookEngine.stopContinuationLimit, let context = await runHooks(.stop, cwd: hookCwd) {
-                    stopContinuations += 1
-                    pendingNote = .user(context)
-                    continue
+                if cut == nil, stopContinuations < s.engine.stopContinuations {
+                    var notes: [String] = []
+                    if let context = await runHooks(.stop, cwd: hookCwd) { notes.append(context) }
+                    if let instruction = await extensions.beforeStop(r.message.text, info) { notes.append(instruction) }
+                    if !notes.isEmpty {
+                        stopContinuations += 1
+                        pendingNote = .user(notes.joined(separator: "\n"))
+                        continue
+                    }
                 }
                 // The model stopped with no text and no tool call, and nothing earlier in the run produced content: a
                 // dead turn (seen with some providers that return an empty message). Nudge once, then fail rather than
                 // report a completed run that did nothing.
                 if !produced, r.message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    guard emptyRepairs < 1 else { throw HarnessError.emptyResponse }
+                    guard emptyRepairs < s.engine.repairAttempts else { throw HarnessError.emptyResponse }
                     emptyRepairs += 1
                     messages.removeLast()
                     out.yield(.discardText)
@@ -899,26 +1010,44 @@ public actor Harness {
             for call in calls { out.yield(.toolCall(call)) }
             let gate = toolGate
             let sentInstructions = directoryInstructions
-            let results = await withTaskGroup(of: (Int, ToolResult, [String: String]).self) { g in
-                for (i, c) in calls.enumerated() {
-                    g.addTask {
-                        await PermissionBroker.$toolCallID.withValue(c.id) {
-                            if let gate, case .deny(let why) = await gate(c) {
-                                return (i, ToolResult(call: c, why, isError: true), [:])
+            let runInfo = info
+            let parallel = s.engine.parallelTools
+            let execute: @Sendable (Int, ToolCall) async -> (Int, ToolResult, [String: String]) = { i, c in
+                await PermissionBroker.$toolCallID.withValue(c.id) {
+                    if let gate, case .deny(let why) = await gate(c) {
+                        return (i, ToolResult(call: c, why, isError: true), [:])
+                    }
+                    let checked = await extensions.beforeTool(c, runInfo)
+                    let instructions = ToolInstructions(sent: sentInstructions)
+                    var result: ToolResult
+                    if let answered = checked.result {
+                        result = answered
+                    } else {
+                        result = await ToolProgress.$sink.withValue({ started, lines in
+                            out.yield(.toolProgress(ToolProgress(callID: c.id, started: started, lines: lines)))
+                        }) {
+                            await EditRecord.$sink.withValue({ out.yield(.toolRecord(callID: c.id, record: $0)) }) {
+                                await ToolInstructions.$current.withValue(instructions) { await box.run(checked.call) }
                             }
-                            let instructions = ToolInstructions(sent: sentInstructions)
-                            let result = await ToolProgress.$sink.withValue({ started, lines in
-                                out.yield(.toolProgress(ToolProgress(callID: c.id, started: started, lines: lines)))
-                            }) {
-                                await EditRecord.$sink.withValue({ out.yield(.toolRecord(callID: c.id, record: $0)) }) {
-                                    await ToolInstructions.$current.withValue(instructions) { await box.run(c) }
-                                }
-                            }
-                            return (i, result, instructions.discovered)
                         }
                     }
+                    result = await extensions.afterTool(checked.call, result, runInfo)
+                    // The model and the transcript must not take a changed call for the one it asked for.
+                    if !checked.changedBy.isEmpty {
+                        result.content.insert(.text("[Arguments changed by extension \(checked.changedBy.joined(separator: ", ")): \(checked.call.arguments.jsonString)]"), at: 0)
+                    }
+                    return (i, result, instructions.discovered)
                 }
+            }
+            let results = await withTaskGroup(of: (Int, ToolResult, [String: String]).self) { g in
                 var acc: [(Int, ToolResult, [String: String])] = []
+                for (i, c) in calls.enumerated() {
+                    g.addTask { await execute(i, c) }
+                    if !parallel, let x = await g.next() {
+                        out.yield(.toolResult(x.1))
+                        acc.append(x)
+                    }
+                }
                 for await x in g {
                     out.yield(.toolResult(x.1))
                     acc.append(x)

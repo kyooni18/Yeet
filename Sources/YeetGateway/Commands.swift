@@ -29,6 +29,8 @@ extension ClientRuntime {
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CommandError("The prompt is empty") }
             let attached = try takeAttachments(command["attachment_ids"]?.array?.compactMap(\.string) ?? [])
             try await submit(text + attached.inlineText, images: attached.images)
+        case "extension_command":
+            try await runExtensionCommand(string("command"), arguments: command["args"]?.array?.compactMap(\.string) ?? [])
         case "interrupt":
             interrupt()
         case "regenerate_last", "edit_last":

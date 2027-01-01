@@ -59,6 +59,11 @@ let store = SessionStore(configDirectory: configDirectory)
 let harness = await HarnessSetup.make(configDirectory: configDirectory, workspace: workspace, interactive: true)
 let runner = SessionRunner(harness: harness, store: store, workspace: workspace)
 let mailbox = RunMailbox()
+let extensionHost = await harness.extensionHost
+let extensionMailbox = ExtensionMailbox()
+CommandSuggestions.register((extensionHost?.commands ?? []).map { ($0.name, $0.description) })
+/// Prompts extensions asked to send, waiting for the run slot.
+var extensionPrompts: [String] = []
 // Scheduled tasks run while the TUI is open (Rust runs them in its background daemon). Only one process owns the scheduler.
 let scheduler = TaskScheduler(configDirectory: configDirectory)
 var sessions: [SessionSummary] = []
@@ -1250,7 +1255,15 @@ func resetCountdown(_ iso: String) -> String? {
         diffs.append(DiffScreen.open(workspace: shownWorkspace, selecting: argument.isEmpty ? nil : argument))
         place = .diff(diffs.count - 1)
     default:
-        return false
+        guard let extensionHost, let first = parts.first, first.hasPrefix("/"),
+              extensionHost.commands.contains(where: { "/" + $0.name == first }) else { return false }
+        // On its own task, so a slow extension does not freeze the keys.
+        let arguments = argument.split(whereSeparator: \.isWhitespace).map(String.init)
+        Task {
+            if case .some(.some(let text)) = await extensionHost.runCommand(String(first.dropFirst()), arguments: arguments) {
+                extensionMailbox.post(.notice(text, from: first))
+            }
+        }
     }
     notice = nil
     return true
@@ -1428,6 +1441,42 @@ var goalForNewSession: GoalDialog.Mode = .off
     }
     current.setStreaming("")
     current.setRunning(true)
+}
+
+/// Does what extensions asked for, and sends a waiting prompt once no run holds the slot. Returns whether the screen changed.
+@MainActor func applyExtensionActions() async -> Bool {
+    var changed = false
+    for action in extensionMailbox.drain() {
+        switch action {
+        case .notice(let text, _): notice = text
+        case .submit(let text, _): if extensionPrompts.count < 20 { extensionPrompts.append(text) }
+        case .cancel:
+            extensionPrompts = []
+            if runner.isBusy { stopRun() }
+        }
+        changed = true
+    }
+    guard !runner.isBusy, !extensionPrompts.isEmpty else { return changed }
+    let prompt = extensionPrompts.removeFirst()
+    guard let started = await startRun(prompt, in: session?.sessionID) else { return true }
+    await refreshSessions()
+    // The draft being typed is the user's, so it is left alone.
+    if var current = session, current.sessionID == started {
+        if let stored = try? await store.load(started) {
+            current.setTranscript(items: TranscriptItem.items(from: stored.conversation),
+                                  turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
+        }
+        current.setStreaming("")
+        current.setRunning(true)
+        session = current
+    } else {
+        session = await openSession(
+            started, title: prompt, model: "",
+            storedMessageCount: sessions.first { $0.id == started }?.messageCount ?? 0,
+            updatedAt: sessions.first { $0.id == started }?.updatedAt)
+        place = .session
+    }
+    return true
 }
 
 /// Applies one update of the run with `serial`. The update lands in the shown session only when that session is the run's own, so
@@ -2461,6 +2510,8 @@ private func row(_ row: Int, isInComposerOf height: Int) -> Bool {
 mailbox.onPost = { [terminal] in terminal.wake() }
 harness.permissions.setChangeHandler { [terminal] in terminal.wake() }
 diffMailbox.onPost = { [terminal] in terminal.wake() }
+extensionMailbox.onPost = { [terminal] in terminal.wake() }
+extensionHost?.setActionHandler { extensionMailbox.post($0) }
 
 /// Starts the git reads the diff tabs asked for while they handled a key or took a result.
 @MainActor func startDiffLoads() {
@@ -2491,6 +2542,7 @@ loop: for await input in terminal.inputs {
             for index in diffs.indices where diffs[index].receive(result) { changed = true }
         }
         changed = syncPrompts() || changed
+        changed = await applyExtensionActions() || changed
         _ = scrollTranscriptDrag()
         // The stop confirmation has nothing to confirm once its reply has ended.
         if stopDialog != nil && !runner.isBusy {

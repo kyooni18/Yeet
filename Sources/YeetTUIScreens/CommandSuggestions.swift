@@ -11,7 +11,17 @@ public struct CommandSuggestions: Equatable, Sendable {
         }
     }
 
-    private static let commands = [
+    /// The commands of the running extensions, set once by the host before the screens are shown. A built-in command of
+    /// the same name wins.
+    @MainActor public static func register(_ added: [(name: String, description: String)]) {
+        extensionCommands = added.map { Command("/" + $0.name, $0.description) }
+            .filter { command in !builtinCommands.contains { $0.name == command.name } }
+    }
+
+    nonisolated(unsafe) private static var extensionCommands: [Command] = []
+    private static var commands: [Command] { builtinCommands + extensionCommands }
+
+    private static let builtinCommands = [
         Command("/model [provider/model]", "Choose or set the active model"),
         Command("/new", "Start a new conversation"),
         Command("/sessions", "open the session picker"),

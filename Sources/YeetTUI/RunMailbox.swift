@@ -1,4 +1,5 @@
 import Foundation
+import YeetCore
 import YeetService
 import YeetTUIScreens
 
@@ -55,5 +56,28 @@ final class DiffMailbox: @unchecked Sendable {
         let results = pending
         pending = []
         return results
+    }
+}
+
+/// Carries what extensions ask for, and what their commands answer, to the key loop.
+final class ExtensionMailbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: [ExtensionAction] = []
+    /// Called once per batch of posts, from the posting thread, so the loop can wake and drain them.
+    nonisolated(unsafe) var onPost: (@Sendable () -> Void)?
+
+    func post(_ action: ExtensionAction) {
+        lock.lock()
+        defer { lock.unlock() }
+        pending.append(action)
+        if pending.count == 1 { onPost?() }
+    }
+
+    func drain() -> [ExtensionAction] {
+        lock.lock()
+        defer { lock.unlock() }
+        let actions = pending
+        pending = []
+        return actions
     }
 }

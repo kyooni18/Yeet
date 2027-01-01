@@ -35,6 +35,10 @@ public enum HarnessSetup {
             await harness.useUserQuestions()
             harness.questions.isAnswerable = true
         }
+        // Extensions may replace the tools above, so they join last.
+        if let host = await ExtensionHost.start(configDirectory: configDirectory, workspace: workspace) {
+            await harness.useExtensions(host)
+        }
         // The harness creates the workspace's project settings when it starts, as the Rust service does.
         try? ProjectSettingsStore(workspaceRoot: workspace).ensure()
         return harness

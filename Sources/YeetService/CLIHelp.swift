@@ -42,6 +42,10 @@ Usage:
   yeet extension validate PATH
   yeet extension install PATH [--project] [--force]
   yeet extension remove ID [--project]
+  yeet extension info|enable|disable ID
+  yeet extension trust|untrust ID
+  yeet extension config ID [KEY [VALUE|--unset]]
+  yeet extension run COMMAND [ARGS]
   yeet skill list
   yeet skill show name
   yeet skill read name path

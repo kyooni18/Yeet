@@ -18,6 +18,28 @@ public struct ExtensionEntry: Equatable, Sendable {
     public var env: [String: String]
 }
 
+/// One thing a version 2 extension may do to Yeet.
+public enum ExtensionPermission: String, Equatable, Sendable, CaseIterable {
+    /// Rewrite or refuse prompts.
+    case prompt
+    /// Add to the system instructions.
+    case context
+    /// Change a model call: model, reasoning, limits, offered tools.
+    case request
+    /// Offer new tools to the model.
+    case tools
+    /// Refuse or change tool calls and their results.
+    case interceptTools = "tools.intercept"
+    /// Replace built-in tools, or answer their calls.
+    case overrideTools = "tools.override"
+    /// Keep a run going after the model stops.
+    case `continue`
+    /// Write compaction summaries.
+    case compaction
+    /// Submit prompts and cancel runs.
+    case session
+}
+
 /// One command an extension declares in its manifest.
 public struct ExtensionCommand: Equatable, Sendable {
     public var name: String
@@ -27,7 +49,8 @@ public struct ExtensionCommand: Equatable, Sendable {
 /// The `extension.json` file of an extension, read with the same defaults and checks as `src/extensions.rs`.
 /// A value type: a manifest is data, so copies share nothing and need no locking.
 public struct ExtensionManifest: Equatable, Sendable {
-    public static let supportedSchemaVersion: UInt32 = 1
+    /// 1 observes runs and answers commands. 2 can also control them, within its `permissions`.
+    public static let supportedSchemaVersion: UInt32 = 2
     public static let fileName = "extension.json"
 
     public var schemaVersion: UInt32
@@ -40,6 +63,14 @@ public struct ExtensionManifest: Equatable, Sendable {
     public var events: [String]
     public var commands: [ExtensionCommand]
     public var entry: ExtensionEntry
+    /// What a version 2 extension may do. A hook or action outside these is ignored.
+    public var permissions: [ExtensionPermission] = []
+    /// Default settings, which the user's own (`yeet extension config`) override.
+    public var settings: JSONValue = .object([])
+    /// A required extension that fails refuses the prompt or the tool call it was asked about, instead of being skipped.
+    public var required = false
+    public var timeoutSeconds = 10
+    public var toolTimeoutSeconds = 600
 
     /// The platform name manifests compare against, as `current_platform` reports it.
     public static let currentPlatform: String = {
@@ -82,7 +113,7 @@ public struct ExtensionManifest: Equatable, Sendable {
         let json = try JSONValue(parsing: data)
         guard case .object = json else { throw ExtensionError("expected a JSON object") }
         let entryValue = try requiredObject(json, "entry")
-        return ExtensionManifest(
+        var manifest = ExtensionManifest(
             schemaVersion: try schemaVersionField(json),
             id: try requiredString(json, "id"),
             name: try requiredString(json, "name"),
@@ -103,13 +134,24 @@ public struct ExtensionManifest: Equatable, Sendable {
                 env: try optionalStringMap(entryValue, "env") ?? [:]
             )
         )
+        manifest.permissions = try (optionalStringArray(json, "permissions") ?? []).map { name in
+            guard let permission = ExtensionPermission(rawValue: name) else {
+                throw ExtensionError("unknown extension permission: \(name)")
+            }
+            return permission
+        }
+        if json["settings"] != nil { manifest.settings = try requiredObject(json, "settings") }
+        manifest.required = try optionalBool(json, "required") ?? false
+        manifest.timeoutSeconds = try optionalSeconds(json, "timeoutSeconds") ?? manifest.timeoutSeconds
+        manifest.toolTimeoutSeconds = try optionalSeconds(json, "toolTimeoutSeconds") ?? manifest.toolTimeoutSeconds
+        return manifest
     }
 
     /// The checks `ExtensionManifest::validate` makes, in the same order.
     public func validate() throws {
-        guard schemaVersion == Self.supportedSchemaVersion else {
+        guard (1...Self.supportedSchemaVersion).contains(schemaVersion) else {
             throw ExtensionError(
-                "unsupported extension schemaVersion \(schemaVersion) (expected \(Self.supportedSchemaVersion))"
+                "unsupported extension schemaVersion \(schemaVersion) (expected 1...\(Self.supportedSchemaVersion))"
             )
         }
         try Self.validateID(id)
@@ -159,7 +201,7 @@ public struct ExtensionManifest: Equatable, Sendable {
 }
 
 private func schemaVersionField(_ object: JSONValue) throws -> UInt32 {
-    guard let value = object["schemaVersion"] else { return ExtensionManifest.supportedSchemaVersion }
+    guard let value = object["schemaVersion"] else { return 1 }
     switch value {
     case .integer(let number) where number >= 0 && number <= Int64(UInt32.max):
         return UInt32(number)
@@ -167,6 +209,15 @@ private func schemaVersionField(_ object: JSONValue) throws -> UInt32 {
         return UInt32(number)
     default:
         throw ExtensionError("invalid type: `schemaVersion` must be an unsigned 32-bit integer")
+    }
+}
+
+private func optionalSeconds(_ object: JSONValue, _ key: String) throws -> Int? {
+    guard let value = object[key] else { return nil }
+    switch value {
+    case .integer(let number) where (1...86_400).contains(number): return Int(number)
+    case .unsignedInteger(let number) where (1...86_400).contains(number): return Int(number)
+    default: throw ExtensionError("invalid type: `\(key)` must be a number of seconds from 1 to 86400")
     }
 }
 

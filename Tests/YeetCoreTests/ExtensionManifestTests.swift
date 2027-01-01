@@ -21,7 +21,7 @@ import Testing
         #expect(defaults.supportsCurrentPlatform)
 
         let rejected = [
-            text(schema: 2),
+            text(schema: 3),
             text(id: "bad id"),
             text(extra: #","commands":[{"name":"Run"},{"name":"run"}]"#),
             #"{"schemaVersion":1,"id":"hello","name":"Hello","version":"1.0.0"}"#,

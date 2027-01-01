@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "id": "guard",
+  "name": "Guard",
+  "version": "1.0.0",
+  "description": "Refuses shell commands you list, tells the model the rules, and adds /guard.",
+  "autoStart": true,
+  "required": true,
+  "permissions": ["tools.intercept", "context"],
+  "settings": { "block": ["git push", "rm -rf"] },
+  "commands": [{ "name": "guard", "description": "Show what Guard refuses" }],
+  "entry": { "command": "python3", "args": ["-I", "guard.py"] }
+}

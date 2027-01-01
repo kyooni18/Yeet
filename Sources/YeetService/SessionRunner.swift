@@ -341,8 +341,10 @@ public actor SessionRunner {
                     gate = { (try? await goalStore.goalMode(goalSession)) == true }
                 }
                 let events = await OpenCodeGo.$conversation.withValue("yeet-\(session.id)") {
-                    await harness.run(input, model: session.model, artifacts: artifacts, context: contextArchive,
-                                      retryLimit: infinite ? Int.max : nil, retryGate: gate)
+                    await RunInfo.$currentSessionID.withValue(sid) {
+                        await harness.run(input, model: session.model, artifacts: artifacts, context: contextArchive,
+                                          retryLimit: infinite ? Int.max : nil, retryGate: gate)
+                    }
                 }
                 for try await event in events {
                     // A cancelled stream can end without throwing, so the flag is checked at every event.

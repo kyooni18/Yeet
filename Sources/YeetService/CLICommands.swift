@@ -287,7 +287,9 @@ public struct CLICommands {
             return try provider(rest)
         case "skill", "skills": return try skill(rest)
         case "extension", "extensions":
-            return try ExtensionCLI(config: config, workspace: workspace).run(rest)
+            let extensions = ExtensionCLI(config: config, workspace: workspace)
+            if rest.first == "run" { return try await extensions.runCommand(Array(rest.dropFirst())) }
+            return try extensions.run(rest)
         case "cache":
             return try await cache(rest)
         case "memory", "memories":

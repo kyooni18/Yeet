@@ -52,6 +52,10 @@ public actor ClientRuntime {
         var initial = BridgeStateBuilder.initial(configDirectory: configDirectory, workspace: workspace)
         Self.limit(&initial, to: access)
         state = initial
+        let extensions = await harness.extensionHost
+        state["extension_commands"] = .array((extensions?.commands ?? []).map {
+            ["extensionId": .string($0.extensionID), "command": .string("/" + $0.name), "description": .string($0.description)]
+        })
         application = ApplicationSession(state: state, workspace: workspace)
         let (stream, continuation) = AsyncStream<RunUpdate>.makeStream()
         updates = continuation
@@ -70,6 +74,33 @@ public actor ClientRuntime {
         permissions.setChangeHandler { [weak self] in Task { await self?.syncPrompts() } }
         harness.questions.setChangeHandler { [weak self] in Task { await self?.syncPrompts() } }
         await refreshSessions(publish: false)
+        if let extensions {
+            // One stream, so what extensions ask for happens in the order they asked.
+            let (actions, sink) = AsyncStream<ExtensionAction>.makeStream()
+            extensions.setActionHandler { sink.yield($0) }
+            Task { [weak self] in
+                for await action in actions { await self?.perform(action) }
+            }
+        }
+    }
+
+    // MARK: Extensions
+
+    private func perform(_ action: ExtensionAction) async {
+        switch action {
+        case .notice(let text, _): note(text)
+        case .cancel: interrupt()
+        case .submit(let text, let id):
+            do { try await submit(text) } catch { note("Extension \(id) could not submit a prompt: \(error)") }
+        }
+    }
+
+    func runExtensionCommand(_ command: String, arguments: [String]) async throws {
+        let name = String(command.drop { $0 == "/" })
+        guard let ran = await harness.extensionHost?.runCommand(name, arguments: arguments) else {
+            throw CommandError("No extension has the command /\(name)")
+        }
+        if let notice = ran { note(notice) }
     }
 
     // MARK: Connections

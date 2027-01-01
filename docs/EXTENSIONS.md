@@ -1,99 +1,169 @@
 # Yeet extensions
 
-Yeet extensions are out-of-process add-ons discovered from either the user configuration directory or the current project. They are deliberately separate from Yeet skills and MCP servers: an extension is a companion process that observes Yeet lifecycle/state events and can provide UI or other sidecar behavior without being placed in the model's tool surface.
+An extension is a program that runs beside Yeet and talks to it over stdin and stdout, one JSON object per line. It can
+watch runs, add commands and tools, and, with the permissions it declares, change how a run executes.
 
-## Locations
+`Extensions/Guard` is a small working example.
 
-Global extensions live under the Yeet config directory at `extensions/<id>/extension.json`. Project extensions live under `<workspace>/.yeet/extensions/<id>/extension.json`. If both scopes contain the same extension ID, the project extension wins.
+## Install and manage
 
-Use `yeet extension path` to print the global extension directory and `yeet extension list` to show the effective extension set for the current workspace.
+Global extensions live in `<config dir>/extensions/<id>/`, project extensions in `<workspace>/.yeet/extensions/<id>/`.
+Each folder holds an `extension.json`.
+
+```sh
+yeet extension install PATH [--project] [--force]
+yeet extension list
+yeet extension info ID
+yeet extension validate PATH
+yeet extension enable|disable ID
+yeet extension trust|untrust ID
+yeet extension config ID [KEY [VALUE|--unset]]
+yeet extension run COMMAND [ARGS]
+yeet extension remove ID [--project]
+yeet extension path
+```
+
+A change takes effect when Yeet next starts (for Yeet Remote, for the next client runtime).
+
+## Trust
+
+A global extension runs because you put it there. A **project** extension comes with a repository, so it runs only after
+`yeet extension trust ID`. Trust covers the folder's contents as they were: any changed file ends it. Files the
+extension reaches outside its folder (an absolute `entry.command`, a `${workspace}` argument) are not covered, so read
+the `runs:` line that `trust` prints.
+
+A trusted project extension replaces a global one of the same id. An untrusted or disabled one does not, so a
+repository cannot switch off your own extension. Trust, disabled ids and settings are stored in
+`<config dir>/extension-state.json`, which a repository cannot write.
+
+An extension is an ordinary program with your user's rights. The sandbox and the permission prompts cover the model's
+tool calls, not what an extension does itself. Permissions limit what it can ask *Yeet* to do.
 
 ## Manifest
 
-The v1 manifest is JSON:
-
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "example",
-  "name": "Example extension",
+  "name": "Example",
   "version": "1.0.0",
-  "description": "Example sidecar",
+  "description": "What it does",
   "autoStart": true,
-  "platforms": ["macos"],
-  "events": ["state"],
-  "commands": [
-    { "name": "example", "description": "Open the example extension" }
-  ],
-  "entry": {
-    "command": "./bin/example",
-    "args": [],
-    "env": {}
-  }
+  "platforms": ["macos", "linux"],
+  "permissions": ["tools.intercept", "context"],
+  "settings": { "block": ["git push"] },
+  "required": false,
+  "timeoutSeconds": 10,
+  "toolTimeoutSeconds": 600,
+  "commands": [{ "name": "example", "description": "Do the thing" }],
+  "entry": { "command": "python3", "args": ["-I", "main.py"], "env": {} }
 }
 ```
 
-`entry.command` is resolved relative to the extension directory when it contains a path. Bare executable names use `PATH`. `${HOME}` and `${workspace}` are expanded in command, args, and environment values.
+- `entry.command` with a `/` is relative to the extension folder; a bare name is found on `PATH`. The working directory
+  is the extension folder. `${HOME}` and `${workspace}` expand in the command, arguments and environment values.
+- `autoStart: true` is needed to take part in runs. Without it the extension starts only when one of its commands is used.
+- `settings` are defaults. `yeet extension config` overrides them, and the result arrives with `initialize`.
+- `required: true` fails closed: if the extension does not start, exits or times out, the prompts and tool calls it was
+  permitted to check are refused. Otherwise a failure is reported and skipped.
 
-## Protocol
+| Permission | Allows |
+| --- | --- |
+| `prompt` | rewrite or refuse the user's prompt, add text to the first model call |
+| `context` | add sections to the system instructions |
+| `request` | change one model call: model, reasoning, temperature, output limit, offered tools, extra note |
+| `tools` | offer new tools to the model |
+| `tools.intercept` | refuse or rewrite tool calls, replace their results |
+| `tools.override` | replace a built-in tool, or answer a call instead of running it |
+| `continue` | keep a run going after the model stops |
+| `compaction` | write the summary when a conversation is compacted |
+| `session` | submit prompts and cancel runs |
 
-Auto-start extensions are owned by the workspace background daemon, not individual session runtimes. This keeps one extension process attached while Yeet creates, switches, or retires multiple live sessions. The daemon launches each extension with stdin piped and stdout detached. Yeet sets `YEET_EXTENSION_PROTOCOL=yeet.extension.v1`, `YEET_EXTENSION_ID`, `YEET_EXTENSION_DIR`, and `YEET_WORKSPACE`.
+## Protocol `yeet.extension.v2`
 
-Events are newline-delimited JSON objects on stdin. The first record is `hello`; subsequent subscribed events use the same envelope:
+Yeet sends requests with an `id`; answer each with `{"id": N, "result": {...}}` or
+`{"id": N, "error": {"message": "..."}}`. An empty result changes nothing. Messages without an `id` need no answer.
+stderr is discarded. The environment holds `YEET_EXTENSION_PROTOCOL`, `YEET_EXTENSION_ID`, `YEET_EXTENSION_DIR` and
+`YEET_WORKSPACE`.
+
+The first request is `initialize` (`protocol`, `workspace`, `settings`, `permissions`). Its result says what to send:
 
 ```json
 {
-  "protocol": "yeet.extension.v1",
-  "sequence": 2,
-  "timestamp": "2026-09-14T00:00:00Z",
-  "event": "state",
-  "workspace": "/path/to/project",
-  "payload": {
-    "isStreaming": true,
-    "model": "provider/model",
-    "reasoningLevel": "medium",
-    "sessionId": "...",
-    "runId": "...",
-    "pendingPermission": null,
-    "errorMessage": null,
-    "activity": {
-      "phase": "tool",
-      "title": "Using computer",
-      "detail": "computer_use"
-    },
-    "activeTool": "computer_use"
-  }
+  "hooks": ["prompt", "beforeTool", "event"],
+  "tools": [{ "name": "deploy", "description": "Deploy the site", "parameters": { "type": "object" }, "replaces": false }]
 }
 ```
 
-State events are deduplicated on the stable extension projection, so token-level model deltas do not flood sidecar processes.
+A hook or tool without its permission is ignored with a notice. Every hook request carries
+`run: {model, workspace, sessionId, turn}`.
 
-Extensions can declare slash commands in `commands`. Command names omit the leading slash in the manifest. Yeet advertises them to frontends for autocomplete; when invoked, the owning extension receives a `command` event on stdin:
+| Method | Params | Result | Permission |
+| --- | --- | --- | --- |
+| `prompt` | `text` | `text`, `block` (reason), `context` | `prompt` |
+| `system` | | `sections` (strings) | `context` |
+| `request` | | `model`, `reasoning`, `temperature`, `maxTokens`, `hiddenTools`, `note` | `request` |
+| `beforeTool` | `call {id,name,arguments}` | `deny` (reason), `arguments`, or `result {content,isError}` | `tools.intercept`; `result` needs `tools.override` |
+| `tool` | `call` | `content`, `isError` | `tools` or `tools.override` |
+| `afterTool` | `call`, `result {content,isError}` | `content`, `isError` | `tools.intercept` |
+| `stop` | `reply` | `continue` (the next instruction) | `continue` |
+| `compact` | `transcript` | `summary` | `compaction` |
+| `command` | `name`, `args` | `notice`, `submit` (needs `session`) | none |
+
+The `event` hook delivers notifications with `method: "event"` and `params.type` of `runStarted`, `toolStarted`,
+`toolFinished`, `turn` or `runFinished`. `cancelRequest` (`params.id`) says an answer is no longer wanted.
+
+An extension may send these at any time:
+
+```json
+{"method": "notify", "params": {"text": "Tests passed"}}
+{"method": "submit", "params": {"text": "Now fix the lint errors"}}
+{"method": "cancel"}
+```
+
+`submit` waits for the current run to end. `submit` and `cancel` need `session`.
+
+Several extensions apply in id order. Each sees what earlier ones changed, and the first refusal wins. Rewritten tool
+arguments still go through the tool's own sandbox and permission checks, and the result says that they were rewritten.
+
+## Where each part works
+
+| Host | Runs | Commands | `submit` / `cancel` |
+| --- | --- | --- | --- |
+| TUI | yes | yes | yes |
+| `yeet remote`, `yeet gateway` | yes | yes | yes |
+| `yeet agent`, scheduled tasks | yes | `yeet extension run` | no |
+| `yeet run` | no | no | no |
+
+Each host process, and each Remote client runtime, starts its own copy of an extension. With a `claude-code/` model,
+Claude Code runs its own loop, so only `prompt` (rewrite, refuse, context), `system` and `event` apply.
+
+## Loop limits
+
+The run loop's own limits need no extension. Set them in `config.json`:
 
 ```json
 {
-  "protocol": "yeet.extension.v1",
-  "event": "command",
-  "payload": {
-    "name": "example",
-    "args": ["menu"]
+  "engine": {
+    "maxTurns": 40,
+    "parallelTools": false,
+    "lengthContinuations": 1,
+    "pauseContinuations": 5,
+    "repairAttempts": 1,
+    "stopContinuations": 3
   }
 }
 ```
 
-Built-in Yeet commands take precedence over extension commands with the same name.
+`maxTurns` is unset by default. The other values shown, except `parallelTools` (default `true`), are the defaults.
 
-## CLI
+## Version 1
 
-```sh
-yeet extension list
-yeet extension path
-yeet extension validate /path/to/extension
-yeet extension install /path/to/extension
-yeet extension install /path/to/extension --project
-yeet extension install /path/to/extension --force
-yeet extension remove extension-id
-yeet extension remove extension-id --project
-```
+A `schemaVersion: 1` extension only watches. It receives envelopes (`protocol: "yeet.extension.v1"`, `sequence`,
+`timestamp`, `event`, `workspace`, `payload`): `hello`, then `state` when the run's phase changes if `events` includes
+`"state"`, and `command` when one of its commands is used. Its output is not read.
 
-The v1 host is intentionally observation-first. It provides process lifecycle and state events, while model tools remain owned by Yeet's existing tool/MCP/capability layers.
+## Writing one in Swift
+
+A Swift host can skip the process: conform to `EngineExtension` (see `Sources/YeetCore/EngineExtension.swift`) and pass
+it to `Harness.setEngineExtensions`.

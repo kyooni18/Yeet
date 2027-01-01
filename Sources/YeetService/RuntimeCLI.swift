@@ -174,6 +174,15 @@ extension CLICommands {
         let harness = await HarnessSetup.make(configDirectory: config.directory, workspace: workspace, interactive: false)
         if let model { await harness.update { $0.defaultModel = model } }
         if let reasoning { await harness.update { $0.reasoning = reasoning } }
+        // A headless run shows what extensions say; it takes one prompt, so it does not take theirs.
+        await harness.extensionHost?.setActionHandler { action in
+            let text: String? = switch action {
+            case .notice(let text, _): text
+            case .submit(_, let id): "Extension \(id): submit is not available in a headless run."
+            case .cancel: nil
+            }
+            if let text { FileHandle.standardError.write(Data("\(text)\n".utf8)) }
+        }
         // Permission requests are answered here from the terminal; a benchmark run refuses them at once.
         harness.permissions.isAnswerable = !benchmark
         let store = SessionStore(configDirectory: config.directory)

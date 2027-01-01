@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Extensions now run, and version 2 extensions can control the run: rewrite or refuse prompts, add instructions, change each model call, offer or replace tools, refuse or rewrite tool calls, keep a run going, write compaction summaries, and submit prompts. Each needs a declared permission, and project extensions need `yeet extension trust`. See `docs/EXTENSIONS.md`.
+- `config.json` takes an `engine` object for the run loop's limits: `maxTurns`, `parallelTools`, and the continuation and retry counts.
 - Web search falls back to bundled SearXNG engines, run once per search with no server or API key, when Exa fails or a search needs language, time or page filters. Release archives are about 55 MB larger for it.
 - An Exa rate limit is now reported as one, and `EXA_API_KEY` is used when set.
 - Add the `claude-code` backend: pick a `claude-code/` model to run a turn through the `claude` CLI, with Yeet's approval and question dialogs and the session resumed across turns.
