@@ -32,8 +32,7 @@ import Testing
         #expect(body.style.background == .background)
     }
 
-    /// A session with a run in flight is marked on its tab, and the line under its composer says the run is going and which
-    /// keys end it. No row moves, and the status row keeps the location.
+    /// A session with a run in flight is marked on its tab, and the line under its composer says the run is going without shortcut hints. No row moves, and the status row keeps the location.
     @Test func aRunningSessionSaysSoUnderItsComposer() {
         var screen = SessionScreen(sessionID: "a", title: "Refactor", model: "fake/m", entries: [])
         func rows(_ width: Int, _ height: Int) -> [String] {
@@ -48,15 +47,15 @@ import Testing
         let running = rows(120, 30)
         #expect(running[0].contains("\(WorkbenchChrome.runningMark) Refactor"))
         #expect(running[28].contains("Running"))
-        #expect(running[28].contains("Ctrl+C stop   Ctrl+D detach   Esc transcript"))
+        #expect(running[28].trimmingCharacters(in: .whitespaces).hasSuffix("Running"))
         // The empty composer's send arrow turns into a stop control.
         #expect(running[27].contains("■ Stop"))
         for column in 109..<117 {
             #expect(screen.pointerTarget(row: 27, column: column, width: 120, height: 30)?.action == .stop)
         }
         #expect(running[29] == idle[29])
-        // A narrow row shortens the keys and keeps the model.
-        #expect(rows(60, 20)[18].contains("Ctrl+C stop   Ctrl+D detach"))
+        // A narrow row keeps the state and model.
+        #expect(rows(60, 20)[18].contains("Running"))
         #expect(rows(60, 20)[19].contains("fake/m"))
 
         // This process has no key that ends another process's run.
@@ -101,12 +100,12 @@ import Testing
         let waiting = rows(100, 40)
         #expect(waiting.contains { $0.contains("Question") && $0.contains("waiting for answer · Esc skips") })
         #expect(!waiting.contains { $0.contains("Question") && $0.contains("running") })
-        #expect(waiting[38].contains("Waiting for your answer") && waiting[38].contains("Esc skips"))
+        #expect(waiting[38].contains("Waiting for your answer"))
         #expect(!waiting[38].contains("Running"))
         #expect(rows(60, 20)[18].contains("Waiting for your answer"))
 
         screen.setAwaitingAnswer(false)
-        #expect(rows(100, 40)[38].contains("Running") && rows(100, 40)[38].contains("Ctrl+C stop"))
+        #expect(rows(100, 40)[38].contains("Running"))
     }
 
     @Test func approvalWaitMarksOnlyTheMatchingLiveCall() {
@@ -130,7 +129,7 @@ import Testing
         #expect(pending.contains { $0.contains("승인 명령") && $0.contains("Awaiting approval") })
         #expect(pending.contains { $0.contains("동시 명령") && $0.contains("running") })
         #expect(pending.contains { $0.contains("이전 명령") && $0.contains("✓") })
-        #expect(pending[18].contains("Awaiting approval") && pending[18].contains("Ctrl+C stop"))
+        #expect(pending[18].contains("Awaiting approval"))
         #expect(pending[19].contains("fake/m"))
 
         screen.setPendingPermissions([])

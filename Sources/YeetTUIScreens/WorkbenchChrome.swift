@@ -73,12 +73,7 @@ public enum WorkbenchChrome {
         if tabs.count == 1, let session = tabs.first, session.kind == .session {
             canvas.fill(row: 0, column: 0, width: width, style: ScreenLine.Style(on: .surface))
             canvas.write(" YEET", row: 0, column: 0, style: ScreenLine.Style(.accentHot, bold: true))
-            let hint = "Ctrl+P  Palette"
-            let room = width - (width >= 70 ? hint.count + 4 : 1)
-            canvas.write(ScreenText.fit(session.title, max(0, room - 7)), row: 0, column: 7, style: .bold)
-            if width >= 70 {
-                canvas.write(hint, row: 0, column: width - hint.count - 2, style: .muted)
-            }
+            canvas.write(ScreenText.fit(session.title, max(0, width - 8)), row: 0, column: 7, style: .bold)
             return
         }
         canvas.fill(row: 0, column: 0, width: width, style: ScreenLine.Style(on: .code))

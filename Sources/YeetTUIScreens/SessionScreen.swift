@@ -286,7 +286,6 @@ public struct SessionScreen: Equatable, Sendable {
         let taskCount = taskRowCount(portrait: portrait)
         var view = Window(top: 0, viewport: capacity, maxTop: 0)
         var copyTarget: Range<Int>?
-        var hasWork = false
         var selectingWork = false
         if let empty = emptyState {
             drawEmptyState(empty, into: &canvas, origin: side, width: width - side, capacity: capacity)
@@ -294,7 +293,6 @@ public struct SessionScreen: Equatable, Sendable {
             let transcript = transcriptRows(width: transcriptWidth, bubbleWidth: placement.bubbleWidth, now: now)
             let rows = transcript.rows
             copyTarget = messageCopy?.rows(in: transcript)
-            hasWork = !transcript.stops.isEmpty
             selectingWork = selectedWork.map { transcript.stops.indices.contains($0) } ?? false
             view = window(total: rows.count, capacity: capacity, taskRows: taskCount, revealing: copyTarget)
             for (index, row) in rows[view.top..<min(rows.count, view.top + view.viewport)].enumerated() {
@@ -330,26 +328,19 @@ public struct SessionScreen: Equatable, Sendable {
                 into: &canvas, bottom: composerBottom, origin: side, width: width - side, anchor: anchor,
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer,
                 stoppable: isRunning && !runsElsewhere, visibleRows: placement.composerExtra + 1)
-            // The input owns the raised surface. Keep state and shortcuts on the terminal ground.
-            let hint = composerHint(available: width - 4 - input.textColumn, pickingMessage: copyTarget != nil,
-                                    hasWork: hasWork, selectingWork: selectingWork, now: now)
-            let hintRow = composerBottom + 1
-            if let mark = hint.mark {
-                canvas.write(mark, row: hintRow, column: input.textColumn - 2, style: hint.style)
-            }
-            canvas.write(hint.state, row: hintRow, column: input.textColumn, style: hint.style,
-                         maxWidth: max(0, width - 4 - input.textColumn))
-            if !hint.shortcuts.isEmpty {
-                // Keep the action keys in a fixed column as the run state changes.
-                let keys = hint.shortcuts.joined(separator: "   ")
-                var column = width - 4 - ScreenText.columns(of: keys)
-                for (index, group) in hint.shortcuts.enumerated() {
-                    if index > 0 { column += 3 }
-                    let key = String(group.prefix { $0 != " " })
-                    canvas.write(group, row: hintRow, column: column, style: .muted)
-                    canvas.write(key, row: hintRow, column: column, style: .bold)
-                    column += ScreenText.columns(of: group)
-                }
+            let statusRow = composerBottom + 1
+            if isRunning {
+                let approval = !pendingPermissions.isEmpty
+                let state = if approval { "Awaiting approval" }
+                    else if awaitingAnswer { "Waiting for your answer" }
+                    else { runsElsewhere ? "Running elsewhere" : "Running" }
+                let mark = approval || awaitingAnswer ? "?" : runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
+                let style = ScreenLine.Style(approval ? .warning : .accentHot, bold: true)
+                canvas.write(mark, row: statusRow, column: input.textColumn - 2, style: style)
+                canvas.write(state, row: statusRow, column: input.textColumn, style: style)
+            } else if copyTarget != nil || focus != .composer {
+                let state = copyTarget != nil ? "Copy message" : selectingWork ? "Tool selected" : "Transcript"
+                canvas.write(state, row: statusRow, column: input.textColumn, style: .muted)
             }
             if focus == .composer {
                 if let label = composer.searchLabel {
@@ -362,68 +353,12 @@ public struct SessionScreen: Equatable, Sendable {
         }
         if height >= 1 {
             // Scrolled back, the status row counts the lines below the view; the workspace stays visible.
-            let status = notice ?? (isRunning && copyTarget != nil ? "↑/↓ pick · Enter copy · Esc cancel" : nil)
+            let status = notice ?? (isRunning && copyTarget != nil ? "Copy message" : nil)
             let linesBelow = status == nil && scrolled && view.maxTop > view.top ? view.maxTop - view.top : nil
             WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: status,
                                        goal: isGoal, linesBelow: linesBelow, hint: usageSummary, model: model)
         }
         return canvas
-    }
-
-    private struct ComposerHint {
-        var mark: String?
-        var style: ScreenLine.Style = .muted
-        let state: String
-        var shortcuts: [String] = []
-    }
-
-    /// Keep active controls beside the state they affect.
-    private func composerHint(available: Int, pickingMessage: Bool, hasWork: Bool, selectingWork: Bool, now: Date) -> ComposerHint {
-        let typing = focus == .composer
-        let toolKeys = "j/k move · Enter toggle · Esc clear"
-        let compactToolKeys = "j/k · Enter · Esc"
-        let transcriptWithTools = "Transcript · j/k tools · i/Tab type"
-        guard isRunning else {
-            let hint = if pickingMessage { "↑/↓ pick · Enter copy · Esc" }
-                else if typing && !composer.isEmpty && available >= 45 { "Enter send   Shift+Enter line   Esc transcript" }
-                else if typing && available >= 60 { "Enter send   / commands   Esc transcript" }
-                else if typing && available >= 27 { "Enter send   Esc transcript" }
-                else if typing { "Enter send   Esc" }
-                else if selectingWork { available >= ScreenText.columns(of: toolKeys) ? toolKeys : compactToolKeys }
-                else if hasWork && available >= ScreenText.columns(of: transcriptWithTools) { transcriptWithTools }
-                else { available >= 26 ? "Transcript · i/Tab to type" : "i/Tab to type" }
-            return ComposerHint(state: hint)
-        }
-        let awaitingApproval = !pendingPermissions.isEmpty
-        let waiting = awaitingApproval || awaitingAnswer
-        let state = if awaitingApproval { "Awaiting approval" }
-            else if awaitingAnswer { "Waiting for your answer" }
-            else { runsElsewhere ? "Running elsewhere" : "Running" }
-        // Choose whole shortcut groups so a resize never leaves half a key on the screen.
-        let stop = "Ctrl+C stop", detach = "Ctrl+D detach", resume = "i/Tab to type"
-        let choices: [[String]]
-        if awaitingAnswer && !awaitingApproval {
-            choices = [["Esc skips"]]
-        } else if awaitingApproval {
-            choices = runsElsewhere ? [] : [[stop, detach], ["^C stop", "^D detach"], [stop], ["^C stop"]]
-        } else if !typing && selectingWork {
-            let full = ["j/k move", "Enter toggle", "Esc clear"]
-            let compact = ["j/k", "Enter", "Esc"]
-            choices = runsElsewhere ? [full, compact] : [full + [stop], full, compact + ["^C stop"], compact]
-        } else if runsElsewhere {
-            choices = [[typing ? "Esc transcript" : resume]]
-        } else if typing {
-            choices = [[stop, detach, "Esc transcript"], [stop, detach], ["^C stop", "^D detach"], [stop], ["^C stop"]]
-        } else {
-            choices = [[stop, detach, resume], ["^C stop", "^D detach", resume], ["^C stop", resume], [resume]]
-        }
-        let shortcuts = choices.first {
-            ScreenText.columns(of: state + "   " + $0.joined(separator: "   ")) <= available
-        } ?? []
-        // A run in another process is not ticked here, so its mark stands still.
-        let mark = waiting ? "?" : runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
-        let style = ScreenLine.Style(awaitingApproval ? .warning : .accentHot, bold: true)
-        return ComposerHint(mark: mark, style: style, state: state, shortcuts: shortcuts)
     }
 
     /// Whether the Rust responsive shape calls this terminal portrait: its corrected aspect (columns to twice the rows, times
@@ -674,7 +609,6 @@ public struct SessionScreen: Equatable, Sendable {
             canvas.fill(row: row, column: 0, width: side, style: ScreenLine.Style(on: .surface))
         }
         canvas.write("  Sessions", row: 1, column: 1, style: .bold)
-        canvas.write("Alt+S", row: 1, column: side - 7, style: .muted)
         canvas.write(" + New session", row: 2, column: 1, style: .bold, maxWidth: innerWidth)
 
         let currentDetail = updatedAt.map { RelativeAge.label(for: $0, now: now, compact: true) } ?? ""

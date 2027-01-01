@@ -91,7 +91,7 @@ public struct WelcomeScreen: Equatable, Sendable {
 
     private func visibleRecent(width: Int, height: Int) -> ArraySlice<SidebarSession> {
         guard composer.isEmpty, composer.search == nil, width >= 26 else { return [] }
-        let room = max(0, height - Layout(width, height).bottom - 7)
+        let room = max(0, height - Layout(width, height).bottom - 6)
         return recent.prefix(min(6, room))
     }
 
@@ -103,7 +103,7 @@ public struct WelcomeScreen: Equatable, Sendable {
         if row == strip.bottom, send.contains(column) { return (.send, send) }
         if row == height - 1, notice == nil, let label = WorkbenchChrome.statusModel(model, width: width),
            label.columns.contains(column) { return (.model, label.columns) }
-        let index = row - strip.bottom - 5
+        let index = row - strip.bottom - 4
         let columns = strip.origin + 1..<max(strip.origin + 1, end - 2)
         if visibleRecent(width: width, height: height).indices.contains(index), columns.contains(column) {
             return (.openSession(recent[index].id), columns)
@@ -130,26 +130,17 @@ public struct WelcomeScreen: Equatable, Sendable {
         }
         let x = strip.origin + 1
         let end = strip.origin + strip.width - 2
-        if bottom + 2 < height - 1 && !popup {
-            let keys = editing ? (composer.isEmpty ? "Ctrl+P palette   / commands   @ files" : "Shift+Enter new line   Enter send")
-                : "↑↓ move   Enter open   Esc back"
-            let short = editing ? (composer.isEmpty ? "/ commands" : "Enter send") : "Enter open"
-            let hint = ScreenText.columns(of: keys) <= end - x ? keys : short
-            canvas.write(hint, row: bottom + 2, column: max(x, end - hint.count), style: .muted)
-        }
         if model == nil {
             let hint = input.room >= 34 ? "No model set · /login, then /model"
                 : input.room >= 19 ? "/login, then /model" : "/login"
             canvas.write(hint, row: bottom + 1, column: input.textColumn, style: .muted, maxWidth: input.room)
         }
         if !visible.isEmpty {
-            canvas.write("Recent", row: bottom + 4, column: x, style: .bold)
-            let rule = String(repeating: "─", count: max(0, end - x - (editing ? 18 : 8)))
-            canvas.write(rule, row: bottom + 4, column: x + 8, style: ScreenLine.Style(.borderDim))
-            let hint = editing ? "↓ resume" : ""
-            canvas.write(hint, row: bottom + 4, column: end - hint.count, style: .muted)
+            canvas.write("Recent", row: bottom + 3, column: x, style: .bold)
+            let rule = String(repeating: "─", count: max(0, end - x - 8))
+            canvas.write(rule, row: bottom + 3, column: x + 8, style: ScreenLine.Style(.borderDim))
             for (index, item) in visible.enumerated() {
-                let row = bottom + 5 + index
+                let row = bottom + 4 + index
                 let active = selectedID == item.id
                 let age = item.running ? "running" : RelativeAge.label(for: item.updatedAt, now: now, compact: strip.width < 54)
                 let right = end - ScreenText.columns(of: age)
