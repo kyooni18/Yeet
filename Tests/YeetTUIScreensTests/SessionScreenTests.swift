@@ -266,7 +266,7 @@ import Testing
         #expect(canvas[2, 90].style.background == .user)
         #expect(canvas.text(row: 6).hasPrefix("  Done."))
         let hint = canvas.text(row: 26)
-        #expect(hint.hasPrefix(" ▌   Enter send   / commands   Esc transcript"))
+        #expect(hint.hasPrefix("     Enter send   / commands   Esc transcript"))
         #expect(canvas.text(row: 27).contains("claude-sonnet-5-5"))
         #expect(!canvas.text(row: 23).contains("│"))
         #expect(canvas.text(row: 25).hasPrefix(" ▌ ›"))

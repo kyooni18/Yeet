@@ -329,22 +329,28 @@ public struct SessionScreen: Equatable, Sendable {
             let composerTop = ComposerRow.drawComposer(
                 into: &canvas, bottom: composerBottom, origin: side, width: width - side, anchor: anchor,
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer,
-                stoppable: isRunning && !runsElsewhere)
-            if composerTop > 1 && taskCount == 0 {
-                ComposerRow.drawSurface(into: &canvas, row: composerTop - 1, textColumn: input.textColumn,
-                                        end: width, focused: focus == .composer)
-            }
-            ComposerRow.drawSurface(into: &canvas, row: composerBottom + 1, textColumn: input.textColumn,
-                                    end: width, focused: focus == .composer)
+                stoppable: isRunning && !runsElsewhere, visibleRows: placement.composerExtra + 1)
+            // The input owns the raised surface. Keep state and shortcuts on the terminal ground.
             let hint = composerHint(available: width - 4 - input.textColumn, pickingMessage: copyTarget != nil,
                                     hasWork: hasWork, selectingWork: selectingWork, now: now)
             let hintRow = composerBottom + 1
             if let mark = hint.mark {
-                canvas.write(mark, row: hintRow, column: input.textColumn - 3, style: hint.style)
+                canvas.write(mark, row: hintRow, column: input.textColumn - 2, style: hint.style)
             }
             canvas.write(hint.state, row: hintRow, column: input.textColumn, style: hint.style,
                          maxWidth: max(0, width - 4 - input.textColumn))
-            canvas.write(hint.tail, row: hintRow, column: input.textColumn + ScreenText.columns(of: hint.state), style: .muted)
+            if !hint.shortcuts.isEmpty {
+                // Keep the action keys in a fixed column as the run state changes.
+                let keys = hint.shortcuts.joined(separator: "   ")
+                var column = width - 4 - ScreenText.columns(of: keys)
+                for (index, group) in hint.shortcuts.enumerated() {
+                    if index > 0 { column += 3 }
+                    let key = String(group.prefix { $0 != " " })
+                    canvas.write(group, row: hintRow, column: column, style: .muted)
+                    canvas.write(key, row: hintRow, column: column, style: .bold)
+                    column += ScreenText.columns(of: group)
+                }
+            }
             if focus == .composer {
                 if let label = composer.searchLabel {
                     canvas.fill(row: composerTop - 1, column: input.textColumn, width: input.room, style: .plain)
@@ -368,7 +374,7 @@ public struct SessionScreen: Equatable, Sendable {
         var mark: String?
         var style: ScreenLine.Style = .muted
         let state: String
-        var tail = ""
+        var shortcuts: [String] = []
     }
 
     /// Keep active controls beside the state they affect.
@@ -393,30 +399,31 @@ public struct SessionScreen: Equatable, Sendable {
         let state = if awaitingApproval { "Awaiting approval" }
             else if awaitingAnswer { "Waiting for your answer" }
             else { runsElsewhere ? "Running elsewhere" : "Running" }
-        // Keep the active keys beside the run state. Outside tool selection, the way back to the draft outlasts detaching.
-        let tails: [String] = if awaitingApproval {
-            [" · Ctrl+C stop · Ctrl+D detach", " · ^C stop · ^D detach", " · ^C stop", ""]
-        } else if awaitingAnswer {
-            [" · Esc skips", ""]
+        // Choose whole shortcut groups so a resize never leaves half a key on the screen.
+        let stop = "Ctrl+C stop", detach = "Ctrl+D detach", resume = "i/Tab to type"
+        let choices: [[String]]
+        if awaitingAnswer && !awaitingApproval {
+            choices = [["Esc skips"]]
+        } else if awaitingApproval {
+            choices = runsElsewhere ? [] : [[stop, detach], ["^C stop", "^D detach"], [stop], ["^C stop"]]
         } else if !typing && selectingWork {
-            runsElsewhere
-                ? [" · " + toolKeys, " · " + compactToolKeys, ""]
-                : [" · " + toolKeys + " · ^C stop", " · " + toolKeys, " · " + compactToolKeys + " · ^C stop",
-                   " · " + compactToolKeys, ""]
+            let full = ["j/k move", "Enter toggle", "Esc clear"]
+            let compact = ["j/k", "Enter", "Esc"]
+            choices = runsElsewhere ? [full, compact] : [full + [stop], full, compact + ["^C stop"], compact]
         } else if runsElsewhere {
-            typing ? [" · Esc transcript", ""] : [" · i/Tab to type", ""]
+            choices = [[typing ? "Esc transcript" : resume]]
         } else if typing {
-            [" · Ctrl+C stop · Ctrl+D detach · Esc transcript", " · Ctrl+C stop · Ctrl+D detach", " · ^C stop · ^D detach",
-             " · ^C stop", ""]
+            choices = [[stop, detach, "Esc transcript"], [stop, detach], ["^C stop", "^D detach"], [stop], ["^C stop"]]
         } else {
-            [" · Ctrl+C stop · Ctrl+D detach · i/Tab to type", " · ^C stop · ^D detach · i/Tab to type",
-             " · ^C stop · i/Tab to type", " · i/Tab to type", ""]
+            choices = [[stop, detach, resume], ["^C stop", "^D detach", resume], ["^C stop", resume], [resume]]
         }
-        let tail = tails.first { ScreenText.columns(of: state + $0) <= available } ?? ""
+        let shortcuts = choices.first {
+            ScreenText.columns(of: state + "   " + $0.joined(separator: "   ")) <= available
+        } ?? []
         // A run in another process is not ticked here, so its mark stands still.
         let mark = waiting ? "?" : runsElsewhere ? WorkbenchChrome.runningMark : String(Self.spinnerFrame(now))
-        let style = ScreenLine.Style(awaitingApproval ? .warning : .accent, bold: true)
-        return ComposerHint(mark: mark, style: style, state: state, tail: tail)
+        let style = ScreenLine.Style(awaitingApproval ? .warning : .accentHot, bold: true)
+        return ComposerHint(mark: mark, style: style, state: state, shortcuts: shortcuts)
     }
 
     /// Whether the Rust responsive shape calls this terminal portrait: its corrected aspect (columns to twice the rows, times
@@ -648,7 +655,8 @@ public struct SessionScreen: Equatable, Sendable {
         let side = Self.sidebarWidth(width: width, height: height)
         let row = height - 3 - (Self.isPortrait(width: width, height: height) ? 1 : 0)
         return ComposerRow.composerCaret(bottom: row, origin: side, width: width - side,
-                                         anchor: Self.composerAnchor(width: width, height: height), composer: composer)
+                                         anchor: Self.composerAnchor(width: width, height: height), composer: composer,
+                                         visibleRows: transcriptLayout(width: width, height: height).composerExtra + 1)
     }
 
     /// The session's name on its tab, or "New conversation" for a session without one.
@@ -917,8 +925,13 @@ public struct SessionScreen: Equatable, Sendable {
         let portrait = placement.portrait
         if height >= 3 {
             let composerBottom = height - 3 - (portrait ? 1 : 0)
-            if row == composerBottom, column >= width - 6, column < width - 3 {
-                return target(isRunning && !runsElsewhere && composer.isEmpty ? .stop : .send, width - 6..<width - 3)
+            if row == composerBottom {
+                if isRunning && !runsElsewhere && composer.isEmpty {
+                    let anchor = Self.composerAnchor(width: width, height: height)
+                    let input = ComposerRow.layout(origin: side, width: width - side, anchor: anchor)
+                    return target(.stop, ComposerRow.stopControl(end: width, textColumn: input.textColumn).columns)
+                }
+                return target(.send, width - 6..<width - 3)
             }
         }
         if row == height - 1, notice == nil, scrollY == nil, !(isRunning && messageCopy != nil),

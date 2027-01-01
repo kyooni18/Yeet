@@ -62,17 +62,24 @@ enum ComposerRow {
         canvas.write(focused ? "▌" : "│", row: row, column: edge, style: focused ? ScreenLine.Style(.accentHot) : .muted)
     }
 
+    /// The stop label only occupies space while the field is empty. Keep its entire painted area clickable.
+    static func stopControl(end: Int, textColumn: Int) -> (label: String, columns: Range<Int>) {
+        let label = end - textColumn >= 20 ? " ■ Stop " : " ■ "
+        let right = end - 3
+        return (label, right - label.count..<right)
+    }
+
     /// Draws `composer` with its last row on `bottom`, growing upward: the marker on its first row, the arrow on its last,
     /// and the text wrapped at the layout's room. Returns the first row it took.
     @discardableResult
     static func drawComposer(
         into canvas: inout ScreenCanvas, bottom: Int, origin: Int = 0, width: Int, anchor: Int, composer: Composer,
-        placeholder: String?, focused: Bool = true, stoppable: Bool = false
+        placeholder: String?, focused: Bool = true, stoppable: Bool = false, visibleRows: Int? = nil
     ) -> Int {
         let layout = layout(origin: origin, width: width, anchor: anchor)
         let markerColumn = layout.textColumn - marker.count
         let room = max(1, layout.room)
-        let rows = min(max(1, bottom), composer.rows(room: room))
+        let rows = min(max(1, bottom), visibleRows ?? composer.rows(room: room))
         let top = bottom - rows + 1
         for row in top...bottom where layout.room > 0 {
             drawSurface(into: &canvas, row: row, textColumn: layout.textColumn, end: origin + width, focused: focused)
@@ -80,7 +87,10 @@ enum ComposerRow {
         let markerStyle = focused ? ScreenLine.Style(.accentHot, bold: true) : .muted
         canvas.write(" › ", row: top, column: markerColumn, style: markerStyle, maxWidth: max(0, layout.room + marker.count))
         if composer.isEmpty, composer.search == nil {
-            canvas.write(placeholder ?? "", row: top, column: layout.textColumn, style: .muted, maxWidth: layout.room)
+            let stop = stopControl(end: origin + width, textColumn: layout.textColumn)
+            let room = stoppable ? max(0, stop.columns.lowerBound - layout.textColumn - 1) : layout.room
+            let prompt = focused && stoppable && room >= 18 ? "Draft a follow-up…" : placeholder ?? ""
+            canvas.write(ScreenText.fit(prompt, room), row: top, column: layout.textColumn, style: .muted, maxWidth: room)
         } else {
             let view = composer.view(room: room, rows: rows)
             for (index, line) in view.lines.enumerated() {
@@ -100,7 +110,9 @@ enum ComposerRow {
             }
         }
         if stoppable, composer.isEmpty {
-            canvas.write("■", row: bottom, column: origin + width - 5, style: ScreenLine.Style(.warning, bold: true))
+            let stop = stopControl(end: origin + width, textColumn: layout.textColumn)
+            canvas.write(stop.label, row: bottom, column: stop.columns.lowerBound,
+                         style: ScreenLine.Style(.text, on: .selected, bold: true))
         } else {
             canvas.write("→", row: bottom, column: origin + width - 5,
                          style: composer.isEmpty || !focused ? .muted : ScreenLine.Style(.accentHot, bold: true))
@@ -109,10 +121,10 @@ enum ComposerRow {
     }
 
     /// Where the caret goes in a composer drawn by `drawComposer` with the same arguments.
-    static func composerCaret(bottom: Int, origin: Int = 0, width: Int, anchor: Int, composer: Composer) -> Caret {
+    static func composerCaret(bottom: Int, origin: Int = 0, width: Int, anchor: Int, composer: Composer, visibleRows: Int? = nil) -> Caret {
         let layout = layout(origin: origin, width: width, anchor: anchor)
         let room = max(1, layout.room)
-        let rows = min(max(1, bottom), composer.rows(room: room))
+        let rows = min(max(1, bottom), visibleRows ?? composer.rows(room: room))
         let view = composer.view(room: room, rows: rows)
         return Caret(row: bottom - rows + 1 + view.caretRow,
                      column: min(layout.textColumn + view.caretColumn, max(0, origin + width - 1)))
