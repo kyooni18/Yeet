@@ -1,4 +1,5 @@
 import Foundation
+import YeetCore
 
 /// The composer form drawn at the foot of the welcome and of a session: a marker, the draft scrolled so the caret stays in view,
 /// and an arrow at the right edge. The keys that edit the draft are the same on both, and each view decides what Esc does.
@@ -149,5 +150,69 @@ enum ComposerRow {
             start -= 1
         }
         return (start, room)
+    }
+}
+
+extension ComposerRow {
+    /// Reserve context first. Counts are session totals, while the meter represents just the active window.
+    static func drawUsage(_ usage: SessionUsage, limit: UInt64?, into canvas: inout ScreenCanvas,
+                          row: Int, start: Int, end: Int) {
+        let room = end - start
+        guard room > 0 else { return }
+        func compact(_ value: Int) -> String {
+            guard value >= 1_000 else { return String(value) }
+            let divisor = value >= 1_000_000 ? 1_000_000 : 1_000
+            let tenth = value % divisor / (divisor / 10)
+            return String(value / divisor) + (tenth == 0 ? "" : ".\(tenth)") + (divisor == 1_000 ? "k" : "M")
+        }
+        let used = "~" + compact(usage.context)
+        var contexts = ["Context " + used, "Ctx " + used]
+        var bar = ""
+        var fill = ""
+        if let limit, limit > 0 {
+            let fraction = Double(max(0, usage.context)) / Double(limit)
+            let percent = fraction > 0 && fraction < 0.01 ? "<1%" : "\(Int(min(999, fraction * 100)))%"
+            let filled = Int((min(1, fraction) * 8).rounded())
+            fill = String(repeating: "━", count: filled)
+            bar = fill + String(repeating: "─", count: 8 - filled)
+            let full = "Context \(used)/\(compact(Int(clamping: limit)))  \(percent)"
+            contexts = [full + " " + bar, full, "Context ~" + percent, "Ctx ~" + percent]
+        }
+        let input = compact(usage.input), output = compact(usage.output)
+        let short = "\(input) in  \(output) out"
+        let tokens = "Tokens  " + short
+        var counts: [String] = []
+        var compactCache: String?
+        if usage.cacheRead > 0 || usage.cacheWrite > 0 {
+            let write = compact(usage.cacheWrite), read = compact(usage.cacheRead)
+            counts.append(tokens + "   Cache  ↑\(write) write  ↓\(read) read")
+            let cache = short + "   Cache ↑\(write) ↓\(read)"
+            counts.append(cache)
+            compactCache = cache
+        }
+        if usage.input > 0 || usage.output > 0 {
+            counts += [tokens, short]
+        }
+        // Drop the decorative meter before losing the cache breakdown at intermediate widths.
+        if let compactCache, !bar.isEmpty,
+           compactCache.count + 3 + contexts[0].count > room,
+           compactCache.count + 3 + contexts[1].count <= room {
+            contexts.removeFirst()
+        }
+        // Fit whole labels. Prefer both metrics, then fall back to just the context.
+        let paired = contexts.first { context in
+            guard let shortest = counts.last else { return false }
+            return shortest.count + 3 + context.count <= room
+        }
+        guard let context = paired ?? contexts.first(where: { $0.count <= room }) else { return }
+        let x = end - context.count
+        if let count = counts.first(where: { $0.count + 3 <= x - start }) {
+            canvas.write(count, row: row, column: x - 3 - count.count, style: .muted)
+        }
+        canvas.write(context, row: row, column: x, style: .muted)
+        if !bar.isEmpty, context.hasSuffix(bar) {
+            canvas.write(bar, row: row, column: end - bar.count, style: ScreenLine.Style(.border))
+            canvas.write(fill, row: row, column: end - bar.count, style: ScreenLine.Style(.accentHot))
+        }
     }
 }

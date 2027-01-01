@@ -49,7 +49,8 @@ public struct SessionScreen: Equatable, Sendable {
     public let sessionID: String
     public let title: String
     public var model: String
-    public var usageSummary: String?
+    public var usage: SessionUsage?
+    public var contextLimit: UInt64?
     /// The transcript as stored, in the order the view draws it. `setTranscript` replaces it when a run settles.
     public private(set) var items: [TranscriptItem]
     /// The stored entries in order. A narration counts as its text followed by its tool calls.
@@ -329,6 +330,11 @@ public struct SessionScreen: Equatable, Sendable {
                 composer: composer, placeholder: focus == .composer ? ComposerRow.placeholder : nil, focused: focus == .composer,
                 stoppable: isRunning && !runsElsewhere, visibleRows: placement.composerExtra + 1)
             let statusRow = composerBottom + 1
+            var metricsStart = input.textColumn
+            if usage != nil {
+                ComposerRow.drawSurface(into: &canvas, row: statusRow, textColumn: input.textColumn,
+                                        end: width, focused: focus == .composer)
+            }
             if isRunning {
                 let approval = !pendingPermissions.isEmpty
                 let state = if approval { "Awaiting approval" }
@@ -338,9 +344,15 @@ public struct SessionScreen: Equatable, Sendable {
                 let style = ScreenLine.Style(approval ? .warning : .accentHot, bold: true)
                 canvas.write(mark, row: statusRow, column: input.textColumn - 2, style: style)
                 canvas.write(state, row: statusRow, column: input.textColumn, style: style)
+                metricsStart += ScreenText.columns(of: state) + 2
             } else if copyTarget != nil || focus != .composer {
                 let state = copyTarget != nil ? "Copy message" : selectingWork ? "Tool selected" : "Transcript"
                 canvas.write(state, row: statusRow, column: input.textColumn, style: .muted)
+                metricsStart += ScreenText.columns(of: state) + 2
+            }
+            if let usage {
+                ComposerRow.drawUsage(usage, limit: contextLimit, into: &canvas, row: statusRow,
+                                      start: metricsStart, end: width - 4)
             }
             if focus == .composer {
                 if let label = composer.searchLabel {
@@ -356,7 +368,7 @@ public struct SessionScreen: Equatable, Sendable {
             let status = notice ?? (isRunning && copyTarget != nil ? "Copy message" : nil)
             let linesBelow = status == nil && scrolled && view.maxTop > view.top ? view.maxTop - view.top : nil
             WorkbenchChrome.drawStatus(into: &canvas, row: height - 1, width: width, location: location, now: now, notice: status,
-                                       goal: isGoal, linesBelow: linesBelow, hint: usageSummary, model: model)
+                                       goal: isGoal, linesBelow: linesBelow, model: model)
         }
         return canvas
     }

@@ -40,7 +40,7 @@ private struct UsingTool: Provider {
                 .text("Checking"), .toolCall(ToolCall(id: "call", name: "echo", arguments: ["text": "hello"])),
             ])
             continuation.yield(.done(ChatResponse(message: message, finishReason: finished ? .stop : .toolCalls,
-                                                    usage: Usage(inputTokens: 100, outputTokens: 15, cachedInputTokens: 40))))
+                                                    usage: Usage(inputTokens: 100, outputTokens: 15, cachedInputTokens: 40, cacheWriteTokens: 5))))
             continuation.finish()
         }
     }
@@ -156,7 +156,7 @@ private func settle(_ runner: SessionRunner, _ prompt: String, in sessionID: Str
         #expect(calls.map { $0["status"] } == [.string("running"), .string("completed")])
         let saved = try await store.load(id)
         let usage = saved.usageSnapshot()
-        #expect(usage.input == 200 && usage.output == 30 && usage.cached == 80)
+        #expect(usage.input == 200 && usage.output == 30 && usage.cacheRead == 80 && usage.cacheWrite == 10)
         #expect(usage.context == Compaction.estimate(saved.messages))
         #expect(saved.conversation.compactMap(storedText) == ["Try it", "Checking", "Done"])
         #expect(saved.conversation.compactMap { $0["kind"]?["toolCall"] } == Array(calls.suffix(1)))

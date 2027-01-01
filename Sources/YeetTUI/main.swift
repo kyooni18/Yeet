@@ -192,13 +192,10 @@ var drafts: [String: Composer] = [:]
 /// The transcript last read for a session whose run another process drives.
 var followedConversation: [JSONValue]?
 var live = LiveRuns()
-var usageSummary: String?
-
-/// These are process totals, like /status. Never infer a context percentage from cumulative usage.
-@MainActor func updateUsageSummary() async {
-    let usage = await harness.usage
-    guard usage.requests > 0 else { usageSummary = nil; return }
-    usageSummary = "Total  ↑ \(usage.inputTokens)  ↓ \(usage.outputTokens) tokens"
+/// Read the replay estimate only when loading history. Repaints use the snapshot held by the screen.
+@MainActor func loadUsage(_ stored: StoredSession, into screen: inout SessionScreen) async {
+    screen.usage = await runner.usage(for: stored.id) ?? stored.usageSnapshot()
+    screen.contextLimit = await harness.settings.contextWindows[screen.model]
 }
 
 @MainActor func resumeRecent(_ id: String) async {
@@ -403,6 +400,7 @@ var terminalFocused = true
             items: TranscriptItem.items(from: conversation),
             turnPhase: TranscriptItem.turnPhase(from: conversation), streamingText: streaming,
             storedMessageCount: storedMessageCount, updatedAt: updatedAt, sidebar: sidebar)
+        await loadUsage(stored, into: &screen)
         screen.setProgress(live.progress(for: id))
     } catch {
         screen = SessionScreen(
@@ -431,6 +429,7 @@ var terminalFocused = true
     if !live.isLive(shown.sessionID), let stored = try? await store.load(shown.sessionID) {
         if foreign, running == shown.isRunning, stored.conversation == followedConversation { return false }
         followedConversation = stored.conversation
+        await loadUsage(stored, into: &shown)
         shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
                             turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
         shown.setStreaming(nil)
@@ -760,6 +759,7 @@ func modelPickerItems(_ catalog: [ModelCatalogItem], current: String?) -> [Model
         changed.model = id
         try await store.save(changed)
         session?.model = id
+        session?.contextLimit = await harness.settings.contextWindows[id]
     }
     return "Model set to \(id)."
 }
@@ -1235,6 +1235,7 @@ func resetCountdown(_ iso: String) -> String? {
         do { notice = try await runner.compact(id) }
         catch { notice = String(describing: error) }
         if var shown = session, let stored = try? await store.load(id) {
+            await loadUsage(stored, into: &shown)
             shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
                                 turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
             session = shown
@@ -1432,10 +1433,15 @@ var goalForNewSession: GoalDialog.Mode = .off
     current.remember(prompt)
     current.clearDraft()
     if handled {
-        current.model = session?.model ?? current.model
+        if let updated = session, updated.sessionID == current.sessionID {
+            current.model = updated.model
+            current.usage = updated.usage
+            current.contextLimit = updated.contextLimit
+        }
         return
     }
     if let stored = try? await store.load(current.sessionID) {
+        await loadUsage(stored, into: &current)
         current.setTranscript(items: TranscriptItem.items(from: stored.conversation),
                               turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
     }
@@ -1463,6 +1469,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     // The draft being typed is the user's, so it is left alone.
     if var current = session, current.sessionID == started {
         if let stored = try? await store.load(started) {
+            await loadUsage(stored, into: &current)
             current.setTranscript(items: TranscriptItem.items(from: stored.conversation),
                                   turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
         }
@@ -1501,7 +1508,6 @@ var goalForNewSession: GoalDialog.Mode = .off
 /// that reload fails, the reply on screen stays, and a notice says so.
 @MainActor func finishRun(_ outcome: RunOutcome) async {
     await refreshSessions()
-    await updateUsageSummary()
     if notice == "Stopping run…" || notice == SessionRunnerError.busy.description {
         notice = nil
     }
@@ -1517,6 +1523,7 @@ var goalForNewSession: GoalDialog.Mode = .off
     shown.setRunning(false)
     shown.setProgress([:])
     if let stored = try? await store.load(outcome.sessionID) {
+        await loadUsage(stored, into: &shown)
         shown.setTranscript(items: TranscriptItem.items(from: stored.conversation),
                             turnPhase: TranscriptItem.turnPhase(from: stored.conversation))
         shown.setStreaming(nil)
@@ -1573,7 +1580,6 @@ var goalForNewSession: GoalDialog.Mode = .off
         canvas = files.canvas(width: cols, height: rows, now: Date(), tabs: tabs, location: location)
     } else if var shown = session {
         shown.notice = notice
-        shown.usageSummary = usageSummary
         canvas = shown.canvas(width: cols, height: rows, now: shownAt, location: location, diffTitles: diffs.map(\.title),
                               hasFiles: files != nil, transcriptSelection: transcriptSelection?.range)
         caret = shown.caret(width: cols, height: rows)
@@ -2553,7 +2559,9 @@ loop: for await input in terminal.inputs {
         let second = Int(Date().timeIntervalSince1970)
         if second != lastTickSecond {
             lastTickSecond = second
-            if runner.isBusy { await updateUsageSummary() }
+            if runner.isBusy, let id = session?.sessionID, let usage = await runner.usage(for: id) {
+                session?.usage = usage
+            }
             _ = await followRunState()
             _ = expireNotice()
             // An open Tasks dialog follows the scheduler: states, last results and next runs change as tasks run.

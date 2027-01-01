@@ -8,6 +8,23 @@ import Testing
         canvas.spans(row: row).map(\.text).joined()
     }
 
+    @Test func usageKeepsSessionTotalsSeparateFromContext() {
+        var screen = SessionScreen(sessionID: "a", title: "Review", model: "mock/m", entries: [])
+        screen.setRunning(true)
+        screen.usage = SessionUsage(input: 250_000, output: 8_000, cacheRead: 10_000, cacheWrite: 2_000, context: 32_000)
+        screen.contextLimit = 128_000
+        func status(_ width: Int) -> String {
+            screen.canvas(width: width, height: 16, location: "").text(row: 14)
+        }
+        let wide = status(110)
+        #expect(wide.contains("250k in") && wide.contains("8k out"))
+        #expect(wide.contains("↑2k write") && wide.contains("↓10k read"))
+        #expect(wide.contains("32k/128k") && wide.contains("25%"))
+        #expect(status(32).contains("Running") && status(32).contains("25%"))
+        screen.contextLimit = nil
+        #expect(!status(110).contains("%") && status(110).contains("~32k"))
+    }
+
     @Test func stopConfirmationAnswersYesAndNo() {
         let dialog = StopConfirmDialog()
         #expect(dialog.handle(.character("y")) == .stop)

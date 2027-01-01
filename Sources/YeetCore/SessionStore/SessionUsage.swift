@@ -4,13 +4,15 @@ import GenericAI
 public struct SessionUsage: Equatable, Sendable {
     public var input: Int
     public var output: Int
-    public var cached: Int
+    public var cacheRead: Int
+    public var cacheWrite: Int
     public var context: Int
 
-    public init(input: Int, output: Int, cached: Int, context: Int) {
+    public init(input: Int, output: Int, cacheRead: Int, cacheWrite: Int, context: Int) {
         self.input = input
         self.output = output
-        self.cached = cached
+        self.cacheRead = cacheRead
+        self.cacheWrite = cacheWrite
         self.context = context
     }
 }
@@ -26,7 +28,8 @@ extension StoredSession {
 
     public func usageSnapshot(context: Int? = nil) -> SessionUsage {
         SessionUsage(input: tokenCount("inputTokens"), output: tokenCount("outputTokens"),
-                     cached: tokenCount("cachedInputTokens"), context: context ?? Compaction.estimate(messages))
+                     cacheRead: tokenCount("cachedInputTokens"), cacheWrite: tokenCount("cacheWriteTokens"),
+                     context: context ?? Compaction.estimate(messages))
     }
 
     /// Record each completed model turn once, including intermediate tool calls. Preserve other metadata.
