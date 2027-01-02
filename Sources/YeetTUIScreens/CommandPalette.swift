@@ -87,7 +87,8 @@ public struct CommandPalette: Equatable, Sendable {
         guard let layout = layout(width: width, height: height), !layout.found.isEmpty,
               column >= layout.box.x + 2, column < layout.box.x + layout.box.width - 2 else { return false }
         let current = min(selected, layout.found.count - 1)
-        let spelled = Self.detail(of: layout.found[current], width: layout.box.width - 4).prefix(layout.detailRows).count
+        let spelled = Self.detail(of: layout.found[current], width: layout.box.width - 4,
+                                  column: layout.titleColumn).prefix(layout.detailRows).count
         let visible = layout.listRows + layout.detailRows - spelled
         let offset = row - layout.box.y - 3
         let index = Self.firstShown(current: current, count: layout.found.count, listRows: layout.listRows, visible: visible) + offset
@@ -134,40 +135,47 @@ public struct CommandPalette: Equatable, Sendable {
         /// List rows, and the rows below them that spell out a selected entry the row had to cut.
         let listRows: Int
         let detailRows: Int
+        /// The one column every entry's detail starts at, so descriptions line up down the list.
+        let titleColumn: Int
     }
 
     /// The box is as tall as what matches, so typing does not leave it mostly empty. Its top stays where the unfiltered
     /// palette's is, so the line being typed on does not move.
     private func layout(width: Int, height: Int) -> Layout? {
         func box(rows: Int) -> SessionsDialog.Box {
-            SessionsDialog.Box.modal(width: width, height: height, percentX: 70, percentY: 80, rows: rows)
+            SessionsDialog.Box.modal(width: width, height: height, percentX: 84, percentY: 80, rows: rows)
         }
         let full = box(rows: entries.count + 5 + Self.maxDetailRows)
         guard full.width >= 12, full.height >= 6 else { return nil }
         let found = matches
         let inner = full.width - 4
+        let column = Self.titleColumn(of: found, width: inner)
         // Reserved for the neediest match, not the selected one, so moving the selection does not resize the box.
         let limit = min(Self.maxDetailRows, max(0, full.height - 10))
         var detailRows = 0
         for entry in found {
             if detailRows == limit { break }
-            detailRows = max(detailRows, min(limit, Self.detail(of: entry, width: inner).count))
+            detailRows = max(detailRows, min(limit, Self.detail(of: entry, width: inner, column: column).count))
         }
         let fitted = box(rows: max(found.count, 1) + detailRows + 5)
         let y = min(full.y, height - fitted.height)
         return Layout(box: SessionsDialog.Box(x: fitted.x, y: y, width: fitted.width, height: fitted.height), found: found,
-                      listRows: max(1, fitted.height - 5 - detailRows), detailRows: detailRows)
+                      listRows: max(1, fitted.height - 5 - detailRows), detailRows: detailRows, titleColumn: column)
     }
 
     private static let maxDetailRows = 3
 
-    private static func titleWidth(of entry: Entry, width: Int) -> Int {
-        min(width, ScreenText.columns(of: entry.title), max(10, width * 3 / 5))
+    /// The shared title column: the longest title in the list, capped so the detail keeps most of the row. A single
+    /// column for every entry keeps details aligned while the selection moves (DATA-01).
+    private static func titleColumn(of found: [Entry], width: Int) -> Int {
+        let longest = found.map { ScreenText.columns(of: $0.title) }.max() ?? 0
+        let cap = max(10, width * 3 / 5)
+        return min(width, max(10, min(longest, cap)))
     }
 
     /// The full text of an entry whose row cuts its title or detail; nothing for one that fits.
-    private static func detail(of entry: Entry, width: Int) -> [String] {
-        let title = titleWidth(of: entry, width: width)
+    private static func detail(of entry: Entry, width: Int, column: Int) -> [String] {
+        let title = min(width, column)
         let cutTitle = ScreenText.columns(of: entry.title) > title
         let cutDetail = title + 2 + ScreenText.columns(of: entry.detail) > width
         guard cutTitle || cutDetail else { return [] }
@@ -253,7 +261,7 @@ public struct CommandPalette: Equatable, Sendable {
         let current = min(selected, found.count - 1)
         // The spelled-out entry takes rows only while it has something to say; the list has them otherwise. Scrolling is
         // worked out from the shortest list, so the highlight does not jump as those rows come and go.
-        let spelled = Array(Self.detail(of: found[current], width: width).prefix(layout.detailRows))
+        let spelled = Array(Self.detail(of: found[current], width: width, column: layout.titleColumn).prefix(layout.detailRows))
         let visible = layout.listRows + layout.detailRows - spelled.count
         let first = Self.firstShown(current: current, count: found.count, listRows: layout.listRows, visible: visible)
         if first > 0 { canvas.write("↑ \(first) more", row: top + 2, column: x, style: .muted, maxWidth: width) }
@@ -274,7 +282,7 @@ public struct CommandPalette: Equatable, Sendable {
                 canvas.fill(row: row, column: x, width: width, style: .selected)
                 canvas.write("›", row: row, column: x - 1, style: ScreenLine.Style(.accentHot, bold: true))
             }
-            let titleWidth = Self.titleWidth(of: entry, width: width)
+            let titleWidth = layout.titleColumn
             canvas.write(ScreenText.fit(entry.title, titleWidth), row: row, column: x, style: style, maxWidth: titleWidth)
             let detailX = x + titleWidth + 2
             if detailX < x + width {

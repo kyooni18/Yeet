@@ -391,7 +391,7 @@ public struct SessionsDialog: Equatable, Sendable {
         let current = item.id == currentSessionID
         return [
             Piece(text: selected ? "▸ " : "  ", style: .plain),
-            Piece(text: (current ? "\u{f111}" : "\u{f10c}") + " ", style: current ? .bold : .muted),
+            Piece(text: (current ? "●" : "○") + " ", style: current ? .bold : .muted),
             Piece(text: title, style: .bold),
             Piece(text: titleBadges(item, rowWidth: rowWidth), style: .bold),
         ]
@@ -413,7 +413,7 @@ public struct SessionsDialog: Equatable, Sendable {
         let style: ScreenLine.Style = item.workspaceCurrent ? .bold : .muted
         return [
             Piece(text: "  ", style: .plain),
-            Piece(text: "\u{f07b} ", style: style),
+            Piece(text: "└ ", style: style),
             Piece(text: workspace, style: style),
             Piece(
                 text: ScreenText.fit(metadata, max(0, detailBudget - ScreenText.columns(of: workspace))),

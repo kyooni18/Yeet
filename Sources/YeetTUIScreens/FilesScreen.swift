@@ -363,7 +363,7 @@ public struct FilesScreen: Equatable, Sendable {
     }
 
     static func folderIcon(open: Bool) -> String {
-        open ? "\u{f07c}" : "\u{f07b}"
+        open ? "▾" : "▸"
     }
 
     static func fileKind(_ entry: Entry) -> String {

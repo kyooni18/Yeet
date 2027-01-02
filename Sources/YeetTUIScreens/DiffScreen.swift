@@ -667,9 +667,8 @@ public struct DiffScreen: Equatable, Sendable {
                 let shared = previous.count >= directory.count && Array(previous.prefix(directory.count)) == directory
                 if !shared {
                     if !rows.isEmpty && depth == 0 { rows.append(RailRow(prefix: "", name: "", index: nil)) }
-                    let prefix = " " + String(repeating: "  ", count: depth) + Self.expandedChevron
-                        + " " + Self.closedFolder + " "
-                    rows.append(RailRow(prefix: prefix, name: folder, index: nil))
+                    let prefix = " " + String(repeating: "  ", count: depth) + Self.expandedChevron + " "
+                    rows.append(RailRow(prefix: prefix, name: folder + "/", index: nil))
                 }
             }
             let name = parts.last ?? path
@@ -680,27 +679,11 @@ public struct DiffScreen: Equatable, Sendable {
         return rows
     }
 
-    /// The rail's folder rows show an expanded chevron and a closed folder, as the Rust rail does.
-    private static let expandedChevron = "\u{f078}"
-    private static let closedFolder = "\u{f07b}"
+    /// The rail's folder rows show an expanded chevron, as the Rust rail does.
+    private static let expandedChevron = "▾"
 
-    /// The Nerd Font glyph for a file, by its extension. The table is the Rust `icons::file` table.
-    static func fileIcon(_ name: String) -> String {
-        guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return "\u{f15b}" }
-        switch name[name.index(after: dot)...].lowercased() {
-        case "rs": return "\u{e7a8}"
-        case "py": return "\u{e73c}"
-        case "js", "jsx": return "\u{e74e}"
-        case "ts", "tsx": return "\u{e628}"
-        case "c", "h", "cpp": return "\u{e61e}"
-        case "go", "swift", "java", "rb", "sh": return "\u{f121}"
-        case "md", "txt", "rst": return "\u{e73e}"
-        case "json", "toml", "yaml", "yml", "ini", "cfg": return "\u{e615}"
-        case "png", "jpg", "jpeg", "gif", "svg", "webp": return "\u{f1c5}"
-        case "lock": return "\u{f023}"
-        default: return "\u{f15b}"
-        }
-    }
+    /// A plain bullet for a file, so the rail reads the same in any terminal instead of needing a patched font.
+    static func fileIcon(_ name: String) -> String { "·" }
 
     // MARK: - Chrome
 

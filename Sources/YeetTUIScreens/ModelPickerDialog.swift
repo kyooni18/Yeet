@@ -78,6 +78,21 @@ public struct ModelPickerDialog: Equatable, Sendable {
         return .keep
     }
 
+    /// A context window as compact text: 200K tokens, not 200000 tokens.
+    static func contextLabel(_ length: UInt64?) -> String {
+        guard let length else { return "unknown context" }
+        let compact: String
+        if length >= 1_000_000 {
+            let value = (Double(length) / 100_000).rounded() / 10
+            compact = (value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)) + "M"
+        } else if length >= 1_000 {
+            compact = "\(length / 1_000)K"
+        } else {
+            compact = "\(length)"
+        }
+        return compact + " tokens"
+    }
+
     private static let searchLabel = "Search: "
 
     /// The box is as tall as all the models need (counted before the search, so it does not move while typing), within the
@@ -121,18 +136,35 @@ public struct ModelPickerDialog: Equatable, Sendable {
         }
         let capacity = max(0, bottom - 1 - row)
         let start = max(0, selected - capacity + 1)
-        for index in start..<max(start, min(visible.count, start + capacity)) {
-            let item = visible[index]
-            let isSelected = index == selected
+        let shown = Array(visible[start..<max(start, min(visible.count, start + capacity))])
+        // One name column and a right-aligned context column keep the list scannable (DATA-01).
+        let nameWidth = min(
+            shown.map { ScreenText.columns(of: $0.id) }.max() ?? 0, max(8, contentWidth * 2 / 5))
+        let hasCurrent = shown.contains { $0.id == current }
+        for (offset, item) in shown.enumerated() {
+            let isSelected = start + offset == selected
             if isSelected {
                 canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
             }
-            let context = item.contextLength.map { "\($0) tokens" } ?? "unknown context"
-            let marker = item.id == current ? "current  " : ""
-            let line = (isSelected ? "▸ " : "  ") + item.id + "  " + marker + context
-            canvas.write(
-                ScreenText.fit(line, contentWidth), row: row, column: contentX,
-                style: isSelected ? .selected : .plain, maxWidth: contentWidth)
+            let style: ScreenLine.Style = isSelected ? .selected : .plain
+            let mutedStyle: ScreenLine.Style = isSelected ? .selected : .muted
+            let context = Self.contextLabel(item.contextLength)
+            let stateX = contentX + 2 + nameWidth + 1
+            let contextX = contentX + contentWidth - ScreenText.columns(of: context)
+            let fixedEnd = contentX + 2 + nameWidth + (hasCurrent ? 8 : 0)
+            canvas.write(isSelected ? "▸ " : "  ", row: row, column: contentX, style: style)
+            canvas.write(ScreenText.fit(item.id, nameWidth), row: row, column: contentX + 2, style: style, maxWidth: nameWidth)
+            if hasCurrent {
+                canvas.write(item.id == current ? "current" : "", row: row, column: stateX, style: mutedStyle, maxWidth: 7)
+            }
+            if contextX >= fixedEnd + 1 {
+                canvas.write(context, row: row, column: contextX, style: mutedStyle,
+                             maxWidth: contentX + contentWidth - contextX)
+            } else {
+                // Too narrow for a right column: the context follows the name with one space, cut to fit.
+                canvas.write(context, row: row, column: fixedEnd, style: mutedStyle,
+                             maxWidth: max(0, contentX + contentWidth - fixedEnd))
+            }
             row += 1
         }
 

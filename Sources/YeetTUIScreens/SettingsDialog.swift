@@ -119,27 +119,27 @@ public struct SettingsDialog: Equatable, Sendable {
             ]),
         ]
         var model: [Control] = [
-            Control(id: "model", icon: "\u{f0e7}", label: "Model", value: snapshot.model ?? "not selected",
+            Control(id: "model", icon: "◇", label: "Model", value: snapshot.model ?? "not selected",
                     detail: "Persistent default", kind: .navigation, enabled: true),
-            Control(id: "reasoning", icon: "\u{f0eb}", label: "Reasoning", value: snapshot.reasoning ?? "auto",
+            Control(id: "reasoning", icon: "∴", label: "Reasoning", value: snapshot.reasoning ?? "auto",
                     detail: "Persistent default", kind: .navigation, enabled: true),
         ]
         if snapshot.model != nil {
-            model.append(Control(id: "context_length", icon: "\u{f15c}", label: "Context window",
+            model.append(Control(id: "context_length", icon: "▤", label: "Context window",
                                  value: snapshot.contextLengthOverride.map(String.init) ?? "auto",
                                  detail: "Current-model override; auto uses the model default", kind: .editor, enabled: true))
         }
         sections.append(Section(label: "Model", controls: model))
         sections.append(Section(label: "Advanced", controls: [
-            Control(id: "permissions", icon: "\u{f023}", label: "Sandbox & permissions", value: "open",
+            Control(id: "permissions", icon: "⚙", label: "Sandbox & permissions", value: "open",
                     detail: "Open detailed controls", kind: .navigation, enabled: true),
-            Control(id: "memories", icon: "\u{f02d}", label: "Manage memories", value: "open",
+            Control(id: "memories", icon: "◈", label: "Manage memories", value: "open",
                     detail: "Open detailed controls", kind: .navigation, enabled: true),
-            Control(id: "auth", icon: "\u{f084}", label: "Authentication", value: "open",
+            Control(id: "auth", icon: "●", label: "Authentication", value: "open",
                     detail: "Open detailed controls", kind: .navigation, enabled: true),
-            Control(id: "providers", icon: "\u{f0ac}", label: "Custom providers", value: "open",
+            Control(id: "providers", icon: "≡", label: "Custom providers", value: "open",
                     detail: "Open detailed controls", kind: .navigation, enabled: true),
-            Control(id: "capabilities", icon: "\u{f0e7}", label: "Manage capabilities", value: "open",
+            Control(id: "capabilities", icon: "±", label: "Manage capabilities", value: "open",
                     detail: "Open detailed controls", kind: .navigation, enabled: true),
         ]))
         return sections
@@ -400,7 +400,8 @@ public struct SettingsDialog: Equatable, Sendable {
     private func rowsForDrawing() -> [Row] {
         var rows: [Row] = []
         for section in sections {
-            rows.append(Row(pieces: [Piece(text: section.label, style: Style.muted)], detail: nil, selected: false))
+            // Section labels are quiet uppercase rules, as the read-only section windows and the Files inspector draw them.
+            rows.append(Row(pieces: [Piece(text: section.label.uppercased(), style: Style.muted)], detail: nil, selected: false))
             for control in section.controls {
                 let selected = control.id == selectedID
                 let shownValue = editor?.id == control.id ? (editor?.text ?? "") + "▏" : control.value
