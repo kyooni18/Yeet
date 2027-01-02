@@ -309,6 +309,8 @@ var selecting = false
 /// Where the pointer last was, and what it is over on the session screen.
 var pointerAt: ScreenSelection.Point?
 var pointerTarget: SessionScreen.PointerTarget?
+/// The dialog row the pointer is on, lit with the hover surface so a click target reads before the click.
+var dialogPointer: DialogPointerTarget?
 /// A left drag that began on the trail, which scrubs the transcript and selects nothing.
 var scrubbing = false
 /// The right-click menu, with the actions available at the point where it opened.
@@ -1886,26 +1888,124 @@ var repaintQueued = false
     }
 }
 
-/// A plain click: the tab row switches to the tab under it or closes it at its ×, a listed entry of the palette or the
-/// session picker is chosen, and on the session tab the control under the pointer acts.
+/// A click inside an open dialog: selects the row under the pointer, and for menu-like choices activates it through the key
+/// path so a click and Enter cannot differ. Returns whether a dialog took the click; a click outside the topmost dialog is
+/// swallowed so it cannot reach a dialog behind it or the tab underneath.
+@MainActor func clickDialog(row: Int, column: Int, width: Int, height: Int) async -> Bool {
+    if stopDialog != nil { return false }
+    if let prompt = permissionPrompt {
+        guard let decision = prompt.click(row: row, column: column, width: width, height: height) else { return false }
+        harness.permissions.resolve(prompt.request.id, decision)
+        _ = syncPrompts()
+        return true
+    }
+    if let question = questionPrompt {
+        guard let index = question.click(row: row, column: column, width: width, height: height),
+              question.question.options.indices.contains(index) else { return false }
+        harness.questions.resolve(question.question.id, question.question.options[index])
+        _ = syncPrompts()
+        return true
+    }
+    if var dialog = palette {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        palette = dialog
+        _ = await handleKey(.code(13))
+        return true
+    }
+    if var dialog = manager {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        manager = dialog
+        return true
+    }
+    if sectionDialog != nil || keysDialog != nil || tasksDialog != nil { return false }
+    if var dialog = memories {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        memories = dialog
+        return true
+    }
+    if var dialog = models {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        models = dialog
+        _ = await handleKey(.code(13))
+        return true
+    }
+    if var dialog = goalDialog {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        goalDialog = dialog
+        _ = await handleKey(.code(13))
+        return true
+    }
+    if var dialog = authDialog {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        authDialog = dialog
+        return true
+    }
+    if var dialog = reasoning {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        reasoning = dialog
+        _ = await handleKey(.code(13))
+        return true
+    }
+    if var dialog = capabilities {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        capabilities = dialog
+        _ = await handleKey(.code(13))
+        return true
+    }
+    if var dialog = permissions {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        permissions = dialog
+        _ = await handleKey(.code(13))
+        return true
+    }
+    if var dialog = settings {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        settings = dialog
+        _ = await handleKey(.code(13))
+        return true
+    }
+    if var dialog = picker {
+        guard dialog.click(row: row, column: column, width: width, height: height) else { return false }
+        picker = dialog
+        _ = await handleKey(.code(13))
+        return true
+    }
+    return false
+}
+
+/// The dialog row under the pointer, in the same top-to-bottom order the keys use, so hover always names the dialog that
+/// would take a click. Nil while the pointer is off a selectable row or over a dialog that takes no clicks.
+@MainActor func dialogHoverTarget(row: Int, column: Int, width: Int, height: Int) -> DialogPointerTarget? {
+    func target(_ columns: Range<Int>?) -> DialogPointerTarget? {
+        columns.map { DialogPointerTarget(row: row, columns: $0) }
+    }
+    if stopDialog != nil { return nil }
+    if let prompt = permissionPrompt {
+        return target(prompt.hoverColumns(row: row, column: column, width: width, height: height))
+    }
+    if let question = questionPrompt {
+        return target(question.hoverColumns(row: row, column: column, width: width, height: height))
+    }
+    if let dialog = palette { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if let dialog = manager { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if sectionDialog != nil || keysDialog != nil || tasksDialog != nil { return nil }
+    if let dialog = memories { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if let dialog = models { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if let dialog = goalDialog { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if let dialog = authDialog { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if let dialog = reasoning { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if let dialog = capabilities { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if let dialog = permissions { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if let dialog = settings { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    if let dialog = picker { return target(dialog.hoverColumns(row: row, column: column, width: width, height: height)) }
+    return nil
+}
+
+/// A plain click: an open dialog takes it first, then the tab row switches to the tab under it or closes it at its ×, a listed
+/// entry of the palette, the picker or a dialog is chosen, and on the session tab the control under the pointer acts.
 @MainActor func click(at point: ScreenSelection.Point) async -> Bool {
     let (cols, rows) = terminal.size
-    // A prompt that waits on an answer is drawn over the lists, so they take no clicks under it.
-    if permissionPrompt == nil, questionPrompt == nil, stopDialog == nil {
-        // The key path carries out the choice, so a click and Enter cannot differ.
-        if var dialog = palette {
-            guard dialog.click(row: point.row, column: point.column, width: cols, height: rows) else { return false }
-            palette = dialog
-            _ = await handleKey(.code(13))
-            return true
-        }
-        if var dialog = picker, manager == nil, sectionDialog == nil {
-            guard dialog.click(row: point.row, column: point.column, width: cols, height: rows) else { return false }
-            picker = dialog
-            _ = await handleKey(.code(13))
-            return true
-        }
-    }
+    if await clickDialog(row: point.row, column: point.column, width: cols, height: rows) { return true }
     guard !dialogOpen() else { return false }
     if point.row == 0, cols >= 70 {
         let tabs = workbenchTabs()
@@ -1979,6 +2079,10 @@ private func row(_ row: Int, isInComposerOf height: Int) -> Bool {
     let previous = pointerAt
     pointerAt = point
     let (cols, rows) = terminal.size
+    // An open dialog lights the row under the pointer with its own hover surface.
+    if dialogOpen() {
+        return dialogHoverTarget(row: point.row, column: point.column, width: cols, height: rows) != dialogPointer
+    }
     if point.row == 0 || previous?.row == 0 { return tabColumns(at: previous) != tabColumns(at: point) }
     if place == .session, session == nil {
         let current = welcomeControl(at: point)

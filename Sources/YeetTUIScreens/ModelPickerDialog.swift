@@ -111,6 +111,35 @@ public struct ModelPickerDialog: Equatable, Sendable {
         return Caret(row: box.y + 1, column: box.x + 2 + Self.searchLabel.count + searchField(width: box.width - 4).caret)
     }
 
+    /// The index of the model under a screen cell, if the pointer is on a listed row.
+    private func item(atRow row: Int, column: Int, width: Int, height: Int) -> Int? {
+        let box = box(width: width, height: height)
+        guard box.width >= 6, box.height >= 6,
+              column >= box.x + 2, column < box.x + box.width - 2 else { return nil }
+        let visible = matches
+        let top = box.y + 2
+        let capacity = max(0, box.y + box.height - 2 - top)
+        let start = max(0, selected - capacity + 1)
+        guard capacity > 0, row >= top, row < top + capacity else { return nil }
+        let index = start + row - top
+        guard index >= 0, index < min(visible.count, start + capacity) else { return nil }
+        return index
+    }
+
+    /// A click on a listed model selects it, for the caller to choose as Enter does.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let index = item(atRow: row, column: column, width: width, height: height) else { return false }
+        selected = index
+        return true
+    }
+
+    /// The cells of the model row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        guard item(atRow: row, column: column, width: width, height: height) != nil else { return nil }
+        let box = box(width: width, height: height)
+        return (box.x + 2)..<(box.x + box.width - 2)
+    }
+
     /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.
     public func draw(into canvas: inout ScreenCanvas) {
         let box = box(width: canvas.width, height: canvas.height)

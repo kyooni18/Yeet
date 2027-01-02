@@ -71,10 +71,10 @@ public struct FilesScreen: Equatable, Sendable {
     /// Moves the cursor, opens a folder, or goes to the parent folder, as the arrow keys and Enter do in the Rust view.
     public mutating func handle(_ key: ScreenKey) {
         switch key {
-        case .up:
-            cursor = max(cursor - 1, 0)
-        case .down:
-            cursor = min(cursor + 1, max(entries.count - 1, 0))
+        case .up, .wheelUp:
+            cursor = max(cursor - (key == .wheelUp ? 3 : 1), 0)
+        case .down, .wheelDown:
+            cursor = min(cursor + (key == .wheelDown ? 3 : 1), max(entries.count - 1, 0))
         case .home:
             cursor = 0
         case .end:

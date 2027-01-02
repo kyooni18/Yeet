@@ -67,8 +67,8 @@ public struct AuthDialog: Equatable, Sendable {
         // the field is open (above) the same jamo is typed into it.
         switch KeyboardLayout.command(key) {
         case .escape: return .close
-        case .up: selected = max(selected - 1, 0)
-        case .down: selected = min(selected + 1, max(rows.count - 1, 0))
+        case .up, .wheelUp: selected = max(selected - 1, 0)
+        case .down, .wheelDown: selected = min(selected + 1, max(rows.count - 1, 0))
         case .character("r"): return working ? .keep : .refresh
         case .enter, .character("l"):
             if !working, let current { working = true; notice = "Signing in to \(current)…"; return .login(current) }
@@ -79,6 +79,41 @@ public struct AuthDialog: Equatable, Sendable {
         default: break
         }
         return .keep
+    }
+
+    /// The screen cells of the provider row under the pointer.
+    private func hit(row: Int, column: Int, width: Int, height: Int) -> (index: Int, columns: Range<Int>)? {
+        guard keyProvider == nil, !rows.isEmpty else { return nil }
+        let widthBox = SessionsDialog.Box.modal(
+            width: width, height: height, percentX: 90, percentY: 80, minimumWidth: 60)
+        let contentWidth = max(widthBox.width - 4, 1)
+        let message = notice.map { ScreenText.wrap($0, width: contentWidth) } ?? []
+        let footerRows = max(message.count, 1)
+        let box = SessionsDialog.Box.modal(
+            width: width, height: height, percentX: 90, percentY: 80,
+            rows: max(rows.count, 1) + footerRows + 2, minimumWidth: 60)
+        guard box.width >= 6, box.height >= 6 else { return nil }
+        let x = box.x + 2
+        guard column >= x, column < x + contentWidth else { return nil }
+        let top = box.y
+        let footerTop = box.y + box.height - 1 - footerRows
+        let visible = max(footerTop - top - 1, 1)
+        let first = max(0, selected - visible + 1)
+        let index = first + row - (top + 1)
+        guard row > top, row < footerTop, index >= 0, index < rows.count, index - first < visible else { return nil }
+        return (index, x..<(x + contentWidth))
+    }
+
+    /// A click on a listed provider selects it.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let hit = hit(row: row, column: column, width: width, height: height) else { return false }
+        selected = hit.index
+        return true
+    }
+
+    /// The cells of the provider row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        hit(row: row, column: column, width: width, height: height)?.columns
     }
 
     public func draw(into canvas: inout ScreenCanvas) {

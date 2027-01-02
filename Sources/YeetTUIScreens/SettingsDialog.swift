@@ -180,9 +180,9 @@ public struct SettingsDialog: Equatable, Sendable {
         switch KeyboardLayout.command(key) {
         case .escape:
             return .close
-        case .up, .character("k"):
+        case .up, .character("k"), .wheelUp:
             moveSelection(to: max(index - 1, 0))
-        case .down, .character("j"):
+        case .down, .character("j"), .wheelDown:
             moveSelection(to: min(index + 1, list.count - 1))
         case .enter, .character(" "):
             guard index < list.count else { return .keep }
@@ -383,11 +383,13 @@ public struct SettingsDialog: Equatable, Sendable {
         }
     }
 
-    /// One drawn row: its pieces, its detail (drawn only when it fits), and whether the highlight is on it.
+    /// One drawn row: its pieces, its detail (drawn only when it fits), the control it selects (nil for a section heading),
+    /// and whether the highlight is on it.
     private struct Row {
         let pieces: [Piece]
         let detail: Piece?
         let selected: Bool
+        let control: String?
     }
 
     /// A styled run of text in a row.
@@ -401,7 +403,8 @@ public struct SettingsDialog: Equatable, Sendable {
         var rows: [Row] = []
         for section in sections {
             // Section labels are quiet uppercase rules, as the read-only section windows and the Files inspector draw them.
-            rows.append(Row(pieces: [Piece(text: section.label.uppercased(), style: Style.muted)], detail: nil, selected: false))
+            rows.append(Row(pieces: [Piece(text: section.label.uppercased(), style: Style.muted)], detail: nil,
+                            selected: false, control: nil))
             for control in section.controls {
                 let selected = control.id == selectedID
                 let shownValue = editor?.id == control.id ? (editor?.text ?? "") + "▏" : control.value
@@ -416,10 +419,50 @@ public struct SettingsDialog: Equatable, Sendable {
                         Piece(text: shownValue, style: valueStyle),
                     ],
                     detail: Piece(text: " · " + control.detail, style: Style.muted),
-                    selected: selected))
+                    selected: selected, control: control.id))
             }
         }
         return rows
+    }
+
+    /// The screen cells of the control row under the pointer: its control index and the cells it fills. Nil while an edit
+    /// is open, over a section heading, or outside the list.
+    private func hit(row: Int, column: Int, width: Int, height: Int) -> (index: Int, columns: Range<Int>)? {
+        guard editor == nil else { return nil }
+        let all = controls
+        let capped = SessionsDialog.Box.modal(width: width, height: height, percentX: 84, percentY: 72)
+        let contentWidth = capped.width - 4
+        let longestDetail = all.map { ScreenText.columns(of: $0.detail) }.max() ?? 0
+        let statusRows = longestDetail > contentWidth ? 2 : 1
+        let rows = rowsForDrawing()
+        let box = SessionsDialog.Box.modal(
+            width: width, height: height, percentX: 84, percentY: 72, rows: rows.count + statusRows + 2)
+        guard box.width >= 6, box.height >= 6 else { return nil }
+        let contentX = box.x + 2
+        let contentRight = contentX + contentWidth
+        guard column >= contentX, column < contentRight else { return nil }
+        let listTop = box.y + 1
+        let listBottom = box.y + box.height - 2 - statusRows
+        let listHeight = listBottom - listTop + 1
+        let selectedRow = rows.firstIndex { $0.selected } ?? 0
+        var offset = 0
+        while offset < selectedRow, selectedRow - offset + 1 > listHeight { offset += 1 }
+        let drawn = row - listTop + offset
+        guard row >= listTop, row <= listBottom, rows.indices.contains(drawn),
+              let id = rows[drawn].control, let index = all.firstIndex(where: { $0.id == id }) else { return nil }
+        return (index, contentX..<contentRight)
+    }
+
+    /// A click on a control row selects it, for the caller to activate as Enter does.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let hit = hit(row: row, column: column, width: width, height: height) else { return false }
+        moveSelection(to: hit.index)
+        return true
+    }
+
+    /// The cells of the control row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        hit(row: row, column: column, width: width, height: height)?.columns
     }
 
     private typealias Style = ScreenLine.Style

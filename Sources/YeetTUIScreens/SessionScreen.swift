@@ -931,6 +931,11 @@ public struct SessionScreen: Equatable, Sendable {
         focus = .composer
     }
 
+    /// Moves the keys to the transcript, as Esc from the composer does, so clicking the conversation selects it for reading.
+    public mutating func focusTranscript() {
+        focus = .transcript
+    }
+
     /// The source text of the message drawn at screen `row`: a user prompt as typed, or a reply's original Markdown.
     public func message(atRow row: Int, width: Int, height: Int) -> String? {
         guard emptyState == nil else { return nil }

@@ -85,8 +85,8 @@ public struct TasksDialog: Equatable, Sendable {
         // same jamo is typed instead (see `handle`).
         switch KeyboardLayout.command(key) {
         case .character("q"): return .close
-        case .down, .character("j"): selected = min(selected + 1, max(tasks.count - 1, 0))
-        case .up, .character("k"): selected = max(selected - 1, 0)
+        case .down, .character("j"), .wheelDown: selected = min(selected + 1, max(tasks.count - 1, 0))
+        case .up, .character("k"), .wheelUp: selected = max(selected - 1, 0)
         case .home, .character("g"): selected = 0
         case .end, .character("G"): selected = max(tasks.count - 1, 0)
         case .character("r"): return .refresh

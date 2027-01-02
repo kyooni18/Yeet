@@ -82,9 +82,9 @@ public struct CapabilitiesDialog: Equatable, Sendable {
         switch KeyboardLayout.command(key) {
         case .escape:
             return .close
-        case .up, .character("k"):
+        case .up, .character("k"), .wheelUp:
             selected = max(selected - 1, 0)
-        case .down, .character("j"):
+        case .down, .character("j"), .wheelDown:
             selected = min(selected + 1, items.count - 1)
         case .enter, .character(" "):
             let item = items[selected]
@@ -98,12 +98,26 @@ public struct CapabilitiesDialog: Equatable, Sendable {
         return .keep
     }
 
-    /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.
-    public func draw(into canvas: inout ScreenCanvas) {
-        let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 84, percentY: 80)
+    /// The box and rows the draw and the pointer hit-test share, so both always agree.
+    private struct Drawn {
+        let box: SessionsDialog.Box
+        let lines: [String]
+        let contentX: Int
+        let contentWidth: Int
+        let row: Int
+        let listEnd: Int
+        let first: Int
+        let detailTop: Int
+        let shownDetail: Int
+        let statusTop: Int
+        let status: [String]
+        let detailRows: Int
+    }
+
+    private func drawnLayout(width: Int, height: Int) -> Drawn? {
+        let widthBox = SessionsDialog.Box.modal(width: width, height: height, percentX: 84, percentY: 80)
         let contentWidth = max(widthBox.width - 4, 1)
         let lines = items.enumerated().map { index, item in Self.line(item, selected: index == selected) }
-
         // A detail that its row cuts is repeated in full under the list for the highlighted row. The room is reserved for
         // the longest one, so the box does not change height as the highlight moves.
         let cut = lines.contains { ScreenText.columns(of: $0) > contentWidth }
@@ -116,23 +130,17 @@ public struct CapabilitiesDialog: Equatable, Sendable {
         let status = ScreenText.wrap(notice ?? footers[isSkill ? 1 : 0], width: contentWidth)
         let statusRows = max(status.count, (skills.isEmpty ? [footers[0]] : footers)
             .map { ScreenText.wrap($0, width: contentWidth).count }.max() ?? 1)
-
         // A blank row sets the repeated detail apart from the list.
         let gap = detailRows > 0 ? 1 : 0
-
         // The frame, the heading, one row per item, then the detail and the status.
         let box = SessionsDialog.Box.modal(
-            width: canvas.width, height: canvas.height, percentX: 84, percentY: 80,
+            width: width, height: height, percentX: 84, percentY: 80,
             rows: items.count + gap + detailRows + statusRows + 3)
-        guard box.width >= 6, box.height >= 6 else { return }
+        guard box.width >= 6, box.height >= 6 else { return nil }
         let top = box.y
         let bottom = box.y + box.height - 1
-        for row in top...bottom {
-            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
-        }
-
         let contentX = box.x + 2
-        var row = top + 2
+        let row = top + 2
         let statusTop = max(bottom - statusRows, row + 1)
         // When the list does not fit, it takes the rows the highlighted detail leaves unused; on a short window it keeps
         // at least five rows and the repeated detail gives way.
@@ -143,6 +151,46 @@ public struct CapabilitiesDialog: Equatable, Sendable {
         let detailTop = statusTop - (detailRows > 0 ? shownDetail : 0)
         let listEnd = max(detailTop - (room >= 7 ? gap : 0), row + 1)
         let visible = listEnd - row
+        let first = max(0, selected - visible + 1)
+        return Drawn(box: box, lines: lines, contentX: contentX, contentWidth: contentWidth, row: row, listEnd: listEnd,
+                     first: first, detailTop: detailTop, shownDetail: shownDetail, statusTop: statusTop, status: status,
+                     detailRows: detailRows)
+    }
+
+    /// The screen cells of the capability row under the pointer.
+    private func hit(row: Int, column: Int, width: Int, height: Int) -> (index: Int, columns: Range<Int>)? {
+        guard let layout = drawnLayout(width: width, height: height) else { return nil }
+        guard column >= layout.contentX, column < layout.contentX + layout.contentWidth else { return nil }
+        let index = layout.first + row - layout.row
+        guard row >= layout.row, row < layout.listEnd, items.indices.contains(index) else { return nil }
+        return (index, layout.contentX..<(layout.contentX + layout.contentWidth))
+    }
+
+    /// A click on a capability row selects it, for the caller to toggle as Enter does.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let hit = hit(row: row, column: column, width: width, height: height) else { return false }
+        selected = hit.index
+        return true
+    }
+
+    /// The cells of the capability row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        hit(row: row, column: column, width: width, height: height)?.columns
+    }
+
+    /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.
+    public func draw(into canvas: inout ScreenCanvas) {
+        guard let layout = drawnLayout(width: canvas.width, height: canvas.height) else { return }
+        let box = layout.box
+        let top = box.y
+        let bottom = box.y + box.height - 1
+        let contentX = layout.contentX
+        let contentWidth = layout.contentWidth
+        for row in top...bottom {
+            canvas.fill(row: row, column: box.x, width: box.width, style: SessionsDialog.modalSurface)
+        }
+
+        let visible = layout.listEnd - layout.row
         let position = items.count > visible ? "\(selected + 1) of \(items.count) " : ""
         SessionsDialog.drawFrame(
             into: &canvas, box: box, heading: " Capabilities \(position)",
@@ -151,8 +199,8 @@ public struct CapabilitiesDialog: Equatable, Sendable {
             "Built-in capabilities and skills for this project", row: top + 1, column: contentX, width: contentWidth,
             style: ScreenLine.Style(.accent, bold: true), into: &canvas)
         // Scrolls so the highlighted row stays visible when the skills overflow the frame.
-        let first = max(0, selected - visible + 1)
-        for (index, line) in lines.enumerated() where index >= first && row < listEnd {
+        var row = layout.row
+        for (index, line) in layout.lines.enumerated() where index >= layout.first && row < layout.listEnd {
             let isSelected = index == selected
             if isSelected {
                 canvas.fill(row: row, column: contentX, width: contentWidth, style: .selected)
@@ -162,16 +210,16 @@ public struct CapabilitiesDialog: Equatable, Sendable {
             row += 1
         }
 
-        if detailRows > 0, items.indices.contains(selected) {
-            for (offset, text) in Self.detail(items[selected].detail, width: contentWidth, limit: shownDetail).enumerated()
-            where detailTop + offset > listEnd - 1 && detailTop + offset < statusTop {
+        if layout.detailRows > 0, items.indices.contains(selected) {
+            for (offset, text) in Self.detail(items[selected].detail, width: contentWidth, limit: layout.shownDetail).enumerated()
+            where layout.detailTop + offset > layout.listEnd - 1 && layout.detailTop + offset < layout.statusTop {
                 Self.write(
-                    text, row: detailTop + offset, column: contentX, width: contentWidth, style: .plain, into: &canvas)
+                    text, row: layout.detailTop + offset, column: contentX, width: contentWidth, style: .plain, into: &canvas)
             }
         }
-        for (offset, text) in status.enumerated() where statusTop + offset < bottom {
+        for (offset, text) in layout.status.enumerated() where layout.statusTop + offset < bottom {
             Self.write(
-                text, row: statusTop + offset, column: contentX, width: contentWidth,
+                text, row: layout.statusTop + offset, column: contentX, width: contentWidth,
                 style: notice == nil ? .muted : .bold, into: &canvas)
         }
     }

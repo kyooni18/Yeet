@@ -80,9 +80,9 @@ public struct SessionManagerDialog: Equatable, Sendable {
         switch KeyboardLayout.command(key) {
         case .escape, .character("q"):
             return .close
-        case .up, .character("k"):
+        case .up, .character("k"), .wheelUp:
             selected = max(selected - 1, 0)
-        case .down, .character("j"):
+        case .down, .character("j"), .wheelDown:
             selected = min(selected + 1, 2)
         case .character("r"):
             selected = 0
@@ -126,6 +126,51 @@ public struct SessionManagerDialog: Equatable, Sendable {
             error = stage == .delete ? "Type delete to confirm, or Esc to cancel." : "Enter a non-empty value."
             return .keep
         }
+    }
+
+    /// The screen row of each action on the first screen, with the box it is drawn in.
+    private func actionRows(width: Int, height: Int) -> (box: SessionsDialog.Box, rows: [(row: Int, index: Int)])? {
+        guard stage == .actions else { return nil }
+        let all = lines
+        let widthBox = SessionsDialog.Box.modal(width: width, height: height, percentX: 88, percentY: 72)
+        let measureWidth = max(widthBox.width - 4, 1)
+        let physical = all.reduce(0) { $0 + Self.wrap($1.0, width: measureWidth).count }
+        let box = SessionsDialog.Box.modal(
+            width: width, height: height, percentX: 88, percentY: 72, rows: physical + 2)
+        guard box.width >= 6, box.height >= 6 else { return nil }
+        let contentWidth = box.width - 4
+        let bottom = box.y + box.height - 1
+        var row = box.y + 1
+        var result: [(row: Int, index: Int)] = []
+        for (lineIndex, (line, _)) in all.enumerated() {
+            for _ in Self.wrap(line, width: contentWidth) where row < bottom {
+                if (2...4).contains(lineIndex) { result.append((row: row, index: lineIndex - 2)) }
+                row += 1
+            }
+        }
+        return (box, result)
+    }
+
+    /// The screen cells of the action row under the pointer, on the first screen only.
+    private func hit(row: Int, column: Int, width: Int, height: Int) -> (index: Int, columns: Range<Int>)? {
+        guard let layout = actionRows(width: width, height: height) else { return nil }
+        let contentX = layout.box.x + 2
+        let contentWidth = layout.box.width - 4
+        guard column >= contentX, column < contentX + contentWidth,
+              let action = layout.rows.first(where: { $0.row == row }) else { return nil }
+        return (action.index, contentX..<(contentX + contentWidth))
+    }
+
+    /// A click on an action selects it, for the caller to continue as Enter does.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let hit = hit(row: row, column: column, width: width, height: height) else { return false }
+        selected = hit.index
+        return true
+    }
+
+    /// The cells of the action row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        hit(row: row, column: column, width: width, height: height)?.columns
     }
 
     /// Paints the manager over `canvas`. Its rectangle is cleared first, as the Rust backdrop clears it, and the picker shows

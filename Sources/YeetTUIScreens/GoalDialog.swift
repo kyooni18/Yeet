@@ -40,9 +40,9 @@ public struct GoalDialog: Equatable, Sendable {
         switch KeyboardLayout.command(key) {
         case .escape:
             return .close
-        case .up, .character("k"):
+        case .up, .character("k"), .wheelUp:
             selected = max(selected - 1, 0)
-        case .down, .character("j"):
+        case .down, .character("j"), .wheelDown:
             selected = min(selected + 1, Mode.allCases.count - 1)
         case .enter, .character(" "):
             return .apply(Mode.allCases[selected])
@@ -52,29 +52,72 @@ public struct GoalDialog: Equatable, Sendable {
         return .keep
     }
 
-    public func draw(into canvas: inout ScreenCanvas) {
-        let widthBox = SessionsDialog.Box.modal(width: canvas.width, height: canvas.height, percentX: 64, percentY: 80)
+    /// One drawn line of the Goal dialog: its text and style, whether it belongs to the highlighted mode, and which mode
+    /// it names (nil for the intro and notice lines).
+    private struct Line {
+        let text: String
+        let style: ScreenLine.Style
+        let selected: Bool
+        let mode: Int?
+    }
+
+    private func drawnLines(width: Int, height: Int) -> (lines: [Line], contentWidth: Int) {
+        let widthBox = SessionsDialog.Box.modal(width: width, height: height, percentX: 64, percentY: 80)
         let contentWidth = max(widthBox.width - 4, 1)
         let intro = ScreenText.wrap(
             "Runs until a strict judge accepts concrete evidence from tool results.", width: contentWidth)
-        var lines: [(text: String, style: ScreenLine.Style, selected: Bool)] = [
-            ("Goal  " + current.label, ScreenLine.Style(.accent, bold: true), false)
+        var lines: [Line] = [
+            Line(text: "Goal  " + current.label, style: ScreenLine.Style(.accent, bold: true), selected: false, mode: nil)
         ]
-        lines += intro.map { ($0, ScreenLine.Style.muted, false) }
-        lines.append(("", .plain, false))
+        lines += intro.map { Line(text: $0, style: .muted, selected: false, mode: nil) }
+        lines.append(Line(text: "", style: .plain, selected: false, mode: nil))
         for (index, mode) in Mode.allCases.enumerated() {
             let isSelected = index == selected
             let marker = isSelected ? "▸ " : "  "
             let state = mode == current ? "● " : "  "
             let style: ScreenLine.Style = isSelected ? .selected : .plain
-            lines.append((marker + state + mode.label, style, isSelected))
+            lines.append(Line(text: marker + state + mode.label, style: style, selected: isSelected, mode: index))
             for part in ScreenText.wrap(mode.detail, width: max(contentWidth - 4, 1)) {
-                lines.append(("    " + part, style, isSelected))
+                lines.append(Line(text: "    " + part, style: style, selected: isSelected, mode: index))
             }
         }
         if let notice {
-            lines += ScreenText.wrap(notice, width: contentWidth).map { ($0, ScreenLine.Style.bold, false) }
+            lines += ScreenText.wrap(notice, width: contentWidth)
+                .map { Line(text: $0, style: ScreenLine.Style.bold, selected: false, mode: nil) }
         }
+        return (lines, contentWidth)
+    }
+
+    /// The screen cells of the mode row under the pointer.
+    private func hit(row: Int, column: Int, width: Int, height: Int) -> (index: Int, columns: Range<Int>)? {
+        let drawn = drawnLines(width: width, height: height)
+        let box = SessionsDialog.Box.modal(
+            width: width, height: height, percentX: 64, percentY: 80, rows: drawn.lines.count + 2)
+        guard box.width >= 6, box.height >= 6 else { return nil }
+        let contentX = box.x + 2
+        let contentWidth = box.width - 4
+        guard column >= contentX, column < contentX + contentWidth else { return nil }
+        let offset = row - (box.y + 1)
+        guard offset >= 0, offset < drawn.lines.count, row < box.y + box.height - 1,
+              let mode = drawn.lines[offset].mode else { return nil }
+        return (mode, contentX..<(contentX + contentWidth))
+    }
+
+    /// A click on a mode selects it, for the caller to apply as Enter does.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let hit = hit(row: row, column: column, width: width, height: height) else { return false }
+        selected = hit.index
+        return true
+    }
+
+    /// The cells of the mode row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        hit(row: row, column: column, width: width, height: height)?.columns
+    }
+
+    public func draw(into canvas: inout ScreenCanvas) {
+        let drawn = drawnLines(width: canvas.width, height: canvas.height)
+        let lines = drawn.lines
         let box = SessionsDialog.Box.modal(
             width: canvas.width, height: canvas.height, percentX: 64, percentY: 80, rows: lines.count + 2)
         guard box.width >= 6, box.height >= 6 else { return }

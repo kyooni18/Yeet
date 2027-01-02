@@ -59,7 +59,22 @@ latest). Command palette and Sessions entries open on click.
 The trail is the transcript's scrollbar drawn as a map of the conversation: a `●`
 marks each prompt. Hovering a mark shows that prompt's first line, clicking it
 goes there, and dragging the trail scrubs. It appears only when the transcript
-overflows. Other dialogs are still keys and wheel only.
+overflows.
+
+Dialogs are mouse-ready too. While one is open, the row under the pointer lights
+with a quiet raised surface, distinct from the keyboard selection; clicking a
+list row selects it (`Settings`, `Model`, `Memories`, `Permissions`,
+`Capabilities`, `Reasoning`, `Goal`, `Authentication`, the session manager and
+`Sessions` all share the same hit geometry with hover), and menu-like entries
+(`Commands`, `Sessions`, `Model`, `Permissions`, `Capabilities`, `Reasoning`,
+`Goal`, `Settings`) then activate through the key path so a click and Enter
+cannot differ. The question prompt's options and the permission prompt's answer
+hint on the frame take clicks as their keys do. A click outside the topmost
+dialog is swallowed, never reaching a dialog behind it or the tab underneath.
+Clicking the conversation itself moves keys to the transcript, as Esc does.
+
+The wheel moves every list dialog like ↑/↓ and scrolls the Files and Diff panes
+like the arrow keys, in addition to the transcript.
 
 # TUI response selection and context menu
 
@@ -226,6 +241,14 @@ screen, synchronized output, cell diffs, truecolor downsampled to 256 or 16
 colours, kitty keyboard protocol with modifyOtherKeys as the fallback, SGR
 mouse, bracketed paste and focus events. The terminal is restored on exit,
 signals and Ctrl+Z. `YEET_TUI_BACKEND=pdcurses` keeps the old renderer for now.
+
+All icons are ordinary Unicode symbols from the screen's shared vocabulary
+(`● ○ ◆ ◇ ▸ ▾ ▤ ◈ ≡ ± ◐ ⚙`), not Nerd Font private-use glyphs, so the interface
+renders the same in any monospace font. Lists that carry labels and details
+(Commands, Model) align their detail column once per list rather than per row,
+and the Model picker right-aligns its compact context window (`200K tokens`,
+`1M tokens`); section headings in Settings use the same quiet uppercase rule as
+the read-only windows and the Files inspector.
 
 Keys and run updates are applied in queue order. They request a shared repaint
 behind events already waiting, so a burst of typing does not draw every

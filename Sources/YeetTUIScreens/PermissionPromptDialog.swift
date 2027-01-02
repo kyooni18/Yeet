@@ -45,6 +45,53 @@ public struct PermissionPromptDialog: Equatable, Sendable {
         offset = min(max(target, 0), layout.body.count - layout.room)
     }
 
+    /// The answer hint on the frame's bottom edge, split into its clickable actions. `width` and `height` are the screen's.
+    private func answerHints(width: Int, height: Int) -> [(decision: PermissionDecision, columns: Range<Int>)]? {
+        guard let layout = layout(width: width, height: height) else { return nil }
+        let box = layout.box
+        let hints = [" y allow once · a allow for this session · n deny ", " y once · a session · n deny ", " y/a/n "]
+        guard let raw = hints.first(where: { ScreenText.columns(of: $0) <= box.width - 2 }) else { return nil }
+        let hint = ScreenText.fit(raw, max(box.width - 3, 0))
+        let trimmed = hint.trimmingCharacters(in: .whitespaces)
+        let pieces = trimmed.contains("·")
+            ? trimmed.split(separator: "·").map { $0.trimmingCharacters(in: .whitespaces) }
+            : trimmed.components(separatedBy: "/").map { $0.trimmingCharacters(in: .whitespaces) }
+        var result: [(decision: PermissionDecision, columns: Range<Int>)] = []
+        var search = hint.startIndex
+        for piece in pieces {
+            guard let first = piece.first, let decision = Self.decision(first),
+                  let range = hint.range(of: piece, range: search..<hint.endIndex) else { continue }
+            let lower = box.x + 1 + ScreenText.columns(of: String(hint[..<range.lowerBound]))
+            let upper = box.x + 1 + ScreenText.columns(of: String(hint[..<range.upperBound]))
+            result.append((decision, lower..<upper))
+            search = range.upperBound
+        }
+        return result
+    }
+
+    private static func decision(_ first: Character) -> PermissionDecision? {
+        switch first {
+        case "y", "Y": return .once
+        case "a", "A": return .session
+        case "n", "N": return .deny
+        default: return nil
+        }
+    }
+
+    /// A click on the frame's answer hint returns that answer, as its key does; nil elsewhere.
+    public func click(row: Int, column: Int, width: Int, height: Int) -> PermissionDecision? {
+        guard let layout = layout(width: width, height: height), row == layout.box.y + layout.box.height - 1,
+              let hints = answerHints(width: width, height: height) else { return nil }
+        return hints.first { $0.columns.contains(column) }?.decision
+    }
+
+    /// The cells of the answer hint under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        guard let layout = layout(width: width, height: height), row == layout.box.y + layout.box.height - 1,
+              let hints = answerHints(width: width, height: height) else { return nil }
+        return hints.first { $0.columns.contains(column) }?.columns
+    }
+
     /// Paints the prompt over `canvas`, clearing its cells first so the screen behind shows only outside the frame.
     public func draw(into canvas: inout ScreenCanvas) {
         guard let layout = layout(width: canvas.width, height: canvas.height) else { return }

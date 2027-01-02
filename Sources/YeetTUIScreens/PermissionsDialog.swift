@@ -62,9 +62,9 @@ public struct PermissionsDialog: Equatable, Sendable {
         switch KeyboardLayout.command(key) {
         case .escape:
             return .close
-        case .up, .character("k"):
+        case .up, .character("k"), .wheelUp:
             selected = Self.rows[max(index - 1, 0)].preset
-        case .down, .character("j"):
+        case .down, .character("j"), .wheelDown:
             selected = Self.rows[min(index + 1, Self.rows.count - 1)].preset
         case .enter, .character(" "):
             notice = nil
@@ -135,6 +135,41 @@ public struct PermissionsDialog: Equatable, Sendable {
                 text, row: statusTop + offset, column: contentX, width: contentWidth,
                 style: notice == nil ? .muted : .bold, into: &canvas)
         }
+    }
+
+    /// The screen cells of the preset row under the pointer, if the pointer is on a listed preset.
+    private func hit(row: Int, column: Int, width: Int, height: Int) -> (preset: SandboxPolicy.Preset, columns: Range<Int>)? {
+        let frame = SessionsDialog.Box.modal(width: width, height: height, percentX: 84, percentY: 100)
+        let contentX = frame.x + 2
+        let contentWidth = frame.width - 4
+        let list = Self.listLines(current: policy.preset, selected: selected, width: contentWidth)
+        let status = ScreenText.wrap(notice ?? "Presets replace the whole sandbox policy in .yeet/sandbox.json", width: contentWidth)
+        let boxHeight = min(frame.height, list.count + status.count + 4)
+        let box = SessionsDialog.Box(x: frame.x, y: (height - boxHeight) / 2, width: frame.width, height: boxHeight)
+        guard box.width >= 6, box.height >= 6, column >= contentX, column < contentX + contentWidth else { return nil }
+        let statusTop = box.y + box.height - 1 - status.count
+        let firstRow = box.y + 2
+        let drawn = min(list.count, max(0, statusTop - 1 - firstRow))
+        var presets: [SandboxPolicy.Preset] = []
+        for entry in Self.rows {
+            presets.append(entry.preset)
+            presets += Array(repeating: entry.preset, count: ScreenText.wrap(entry.detail, width: max(contentWidth - 4, 1)).count)
+        }
+        let index = row - firstRow
+        guard index >= 0, index < drawn, presets.indices.contains(index) else { return nil }
+        return (presets[index], contentX..<(contentX + contentWidth))
+    }
+
+    /// A click on a listed preset selects it, for the caller to apply as Enter does.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let hit = hit(row: row, column: column, width: width, height: height) else { return false }
+        selected = hit.preset
+        return true
+    }
+
+    /// The cells of the preset row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        hit(row: row, column: column, width: width, height: height)?.columns
     }
 
     /// Writes `text` clipped to `width`, starting at `column`.

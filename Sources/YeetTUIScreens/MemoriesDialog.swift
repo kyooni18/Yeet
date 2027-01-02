@@ -75,9 +75,9 @@ public struct MemoriesDialog: Equatable, Sendable {
         switch KeyboardLayout.command(key) {
         case .escape, .character("q"):
             return .close
-        case .up, .character("k"):
+        case .up, .character("k"), .wheelUp:
             selected = max(selected - 1, 0)
-        case .down, .character("j"):
+        case .down, .character("j"), .wheelDown:
             selected = min(selected + 1, max(items.count - 1, 0))
         case .home:
             selected = 0
@@ -91,6 +91,36 @@ public struct MemoriesDialog: Equatable, Sendable {
             break
         }
         return .keep
+    }
+
+    /// The screen cells of the memory row under the pointer.
+    private func hit(row: Int, column: Int, width: Int, height: Int) -> (index: Int, columns: Range<Int>)? {
+        let box = SessionsDialog.Box.modal(
+            width: width, height: height, percentX: 84, percentY: 70, rows: max(items.count, 1) + 4)
+        guard box.width >= 6, box.height >= 6, !items.isEmpty else { return nil }
+        let contentX = box.x + 2
+        let contentWidth = box.width - 4
+        guard column >= contentX, column < contentX + contentWidth else { return nil }
+        let listTop = box.y + 2
+        let capacity = max(0, box.y + box.height - 2 - listTop)
+        let start = max(0, min(selected, items.count - 1) - capacity + 1)
+        let offset = row - listTop
+        guard capacity > 0, offset >= 0, offset < capacity else { return nil }
+        let index = start + offset
+        guard index >= start, index < min(items.count, start + capacity) else { return nil }
+        return (index, contentX..<(contentX + contentWidth))
+    }
+
+    /// A click on a listed memory selects it.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let hit = hit(row: row, column: column, width: width, height: height) else { return false }
+        selected = hit.index
+        return true
+    }
+
+    /// The cells of the memory row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        hit(row: row, column: column, width: width, height: height)?.columns
     }
 
     /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.

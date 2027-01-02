@@ -131,6 +131,36 @@ public struct QuestionDialog: Equatable, Sendable {
         return (marker + typed[start...], columns)
     }
 
+    /// The option row under a screen cell: its option index and the cells the row fills.
+    private func option(atRow row: Int, column: Int, width: Int, height: Int) -> (index: Int, columns: Range<Int>)? {
+        guard let layout = layout(width: width, height: height), !question.options.isEmpty else { return nil }
+        let box = layout.box
+        let contentX = box.x + 2
+        let contentWidth = box.width - 4
+        guard column >= contentX, column < contentX + contentWidth else { return nil }
+        let bodyTop = box.y + 1 + layout.padding
+        let end = min(layout.lines.count, layout.offset + layout.room)
+        let index = layout.offset + row - bodyTop
+        guard row >= bodyTop, index < end else { return nil }
+        var cursor = layout.questionRows + 1
+        for (offset, option) in question.options.enumerated() {
+            let count = ScreenText.wrap(option, width: max(contentWidth - 3, 1)).count
+            if index >= cursor, index < cursor + count { return (offset, contentX..<(contentX + contentWidth)) }
+            cursor += count
+        }
+        return nil
+    }
+
+    /// A click on a listed option answers with it, as its number key does.
+    public func click(row: Int, column: Int, width: Int, height: Int) -> Int? {
+        option(atRow: row, column: column, width: width, height: height)?.index
+    }
+
+    /// The cells of the option row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        option(atRow: row, column: column, width: width, height: height)?.columns
+    }
+
     private struct Layout {
         let box: SessionsDialog.Box
         let lines: [String]

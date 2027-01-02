@@ -84,17 +84,34 @@ public struct CommandPalette: Equatable, Sendable {
 
     /// A click on a listed entry selects it, for the caller to run as Enter does. Returns whether the click was on one.
     public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
-        guard let layout = layout(width: width, height: height), !layout.found.isEmpty,
-              column >= layout.box.x + 2, column < layout.box.x + layout.box.width - 2 else { return false }
+        guard let index = Self.entry(atRow: row, column: column, width: width, height: height,
+                                     layout: layout(width: width, height: height), selected: selected) else { return false }
+        selected = index
+        return true
+    }
+
+    /// The cells of the listed entry under the pointer, so the row lights up before a click.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        guard let layout = layout(width: width, height: height),
+              Self.entry(atRow: row, column: column, width: width, height: height, layout: layout, selected: selected) != nil
+        else { return nil }
+        return (layout.box.x + 2)..<(layout.box.x + layout.box.width - 2)
+    }
+
+    /// The listed entry at a screen cell, as an index into `layout.found`. Shared by hover and click so they agree.
+    private static func entry(
+        atRow row: Int, column: Int, width: Int, height: Int, layout: Layout?, selected: Int
+    ) -> Int? {
+        guard let layout, !layout.found.isEmpty,
+              column >= layout.box.x + 2, column < layout.box.x + layout.box.width - 2 else { return nil }
         let current = min(selected, layout.found.count - 1)
         let spelled = Self.detail(of: layout.found[current], width: layout.box.width - 4,
                                   column: layout.titleColumn).prefix(layout.detailRows).count
         let visible = layout.listRows + layout.detailRows - spelled
         let offset = row - layout.box.y - 3
         let index = Self.firstShown(current: current, count: layout.found.count, listRows: layout.listRows, visible: visible) + offset
-        guard offset >= 0, offset < visible, layout.found.indices.contains(index) else { return false }
-        selected = index
-        return true
+        guard offset >= 0, offset < visible, layout.found.indices.contains(index) else { return nil }
+        return index
     }
 
     public mutating func handle(_ key: ScreenKey) -> Outcome {

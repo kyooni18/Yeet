@@ -77,10 +77,10 @@ public struct SessionsDialog: Equatable, Sendable {
             case .escape, .enter:
                 searching = false
                 return .keep
-            case .up:
+            case .up, .wheelUp:
                 index = max(index - 1, 0)
                 return .keep
-            case .down:
+            case .down, .wheelDown:
                 index = min(index + 1, max(filtered.count - 1, 0))
                 return .keep
             case .left, .right, .home, .end:
@@ -110,8 +110,8 @@ public struct SessionsDialog: Equatable, Sendable {
         let count = shown.count
         switch key {
         case .escape, .character("q"): return .close
-        case .up, .character("k"): index = max(index - 1, 0)
-        case .down, .character("j"): index = min(index + 1, count)
+        case .up, .character("k"), .wheelUp: index = max(index - 1, 0)
+        case .down, .character("j"), .wheelDown: index = min(index + 1, count)
         case .home, .character("g"): index = 0
         case .end, .character("G"): index = count
         case .pageUp, .clearLine: index = max(index - 8, 0)
@@ -333,10 +333,23 @@ public struct SessionsDialog: Equatable, Sendable {
     /// A click on a listed session, or on the New session row, selects it for the caller to open as Enter does. Returns
     /// whether the click was on a row. While the search field is being edited it takes no clicks.
     public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let hit = rowHit(row: row, column: column, width: width, height: height) else { return false }
+        index = hit.position
+        return true
+    }
+
+    /// The cells of the listed session or New session row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        rowHit(row: row, column: column, width: width, height: height)?.columns
+    }
+
+    /// The drawn row under a screen cell: its position in the list (`shown.count` is the New session row) and the cells it
+    /// fills. Shared by hover and click so they always agree.
+    private func rowHit(row: Int, column: Int, width: Int, height: Int) -> (position: Int, columns: Range<Int>)? {
         let box = fittedBox(width: width, height: height)
         let shown = filtered
         guard !searching, !items.isEmpty, !shown.isEmpty, box.width >= 6, box.height >= 6,
-              column >= box.x + 2, column < box.x + box.width - 2 else { return false }
+              column >= box.x + 2, column < box.x + box.width - 2 else { return nil }
         let bottom = box.y + box.height - 1
         let listTop = box.y + 3
         let listHeight = bottom - listTop
@@ -344,18 +357,16 @@ public struct SessionsDialog: Equatable, Sendable {
         let entryHeight = Self.showsDetails(listHeight: listHeight, resultCount: shown.count) ? 2 : 1
         let selectedHeight = selected < shown.count
             ? max(1, focusedTitle(shown[selected], box: box, resultCount: shown.count).lines.count) + entryHeight - 1 : 1
+        let columns = (box.x + 2)..<(box.x + box.width - 2)
         var top = listTop
         for position in Self.firstShown(selected: selected, listHeight: listHeight, selectedHeight: selectedHeight,
                                         entryHeight: entryHeight)...shown.count {
             let rows = position == selected ? selectedHeight : position == shown.count ? 1 : entryHeight
             guard top + rows <= bottom else { break }
-            if row >= top, row < top + rows {
-                index = position
-                return true
-            }
+            if row >= top, row < top + rows { return (position, columns) }
             top += rows
         }
-        return false
+        return nil
     }
 
     private static func showsDetails(listHeight: Int, resultCount: Int) -> Bool {

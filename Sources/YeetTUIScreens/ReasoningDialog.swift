@@ -42,9 +42,9 @@ public struct ReasoningDialog: Equatable, Sendable {
         switch KeyboardLayout.command(key) {
         case .escape:
             return .close
-        case .up, .character("k"):
+        case .up, .character("k"), .wheelUp:
             selected = max(selected - 1, 0)
-        case .down, .character("j"):
+        case .down, .character("j"), .wheelDown:
             selected = min(selected + 1, choices.count - 1)
         case .enter, .character(" "):
             notice = nil
@@ -54,6 +54,37 @@ public struct ReasoningDialog: Equatable, Sendable {
             break
         }
         return .keep
+    }
+
+    /// The screen cells of the reasoning level under the pointer.
+    private func hit(row: Int, column: Int, width: Int, height: Int) -> (index: Int, columns: Range<Int>)? {
+        let widthBox = SessionsDialog.Box.modal(width: width, height: height, percentX: 70, percentY: 80)
+        let contentWidth = max(widthBox.width - 4, 1)
+        let status = ScreenText.wrap(notice ?? "Auto uses the provider default.", width: contentWidth)
+        let box = SessionsDialog.Box.modal(
+            width: width, height: height, percentX: 70, percentY: 80,
+            rows: choices.count + status.count + 3)
+        guard box.width >= 6, box.height >= 6 else { return nil }
+        let contentX = box.x + 2
+        guard column >= contentX, column < contentX + contentWidth else { return nil }
+        let listTop = box.y + 2
+        let statusTop = box.y + box.height - 1 - status.count
+        let first = max(0, selected - max(statusTop - listTop, 1) + 1)
+        let index = first + row - listTop
+        guard row >= listTop, row < statusTop, choices.indices.contains(index) else { return nil }
+        return (index, contentX..<(contentX + contentWidth))
+    }
+
+    /// A click on a listed level selects it, for the caller to apply as Enter does.
+    public mutating func click(row: Int, column: Int, width: Int, height: Int) -> Bool {
+        guard let hit = hit(row: row, column: column, width: width, height: height) else { return false }
+        selected = hit.index
+        return true
+    }
+
+    /// The cells of the level row under the pointer.
+    public func hoverColumns(row: Int, column: Int, width: Int, height: Int) -> Range<Int>? {
+        hit(row: row, column: column, width: width, height: height)?.columns
     }
 
     /// Paints the dialog over `canvas`. The modal's cells are cleared first, so the screen behind shows only outside the frame.

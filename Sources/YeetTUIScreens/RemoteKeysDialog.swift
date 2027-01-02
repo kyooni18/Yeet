@@ -111,8 +111,8 @@ public struct RemoteKeysDialog: Equatable, Sendable {
         case .browse:
             switch KeyboardLayout.command(key) {
             case .escape: return .close
-            case .up: selected = max(selected - 1, 0)
-            case .down: selected = min(selected + 1, max(keys.count - 1, 0))
+            case .up, .wheelUp: selected = max(selected - 1, 0)
+            case .down, .wheelDown: selected = min(selected + 1, max(keys.count - 1, 0))
             case .character("n"): draft = Draft(); row = 0; notice = nil; stage = .form
             case .character("x"): if keys.indices.contains(selected) { notice = nil; stage = .revoke }
             default: break

@@ -252,7 +252,7 @@ public struct DiffScreen: Equatable, Sendable {
         case .escape:
             return true
         case .down, .character("j"), .up, .character("k"), .pageDown, .pageUp, .home, .end,
-             .character("n"), .character("p"):
+             .character("n"), .character("p"), .wheelDown, .wheelUp:
             navigatePatch(key, viewport: PatchViewport(columns: width, rows: height))
         case .right, .character("]"):
             moveSelection(by: 1)
@@ -443,6 +443,10 @@ public struct DiffScreen: Equatable, Sendable {
             scroll = patch.rows[min(top + 1, lastTop)].position
         case .up, .character("k"):
             scroll = patch.rows[max(top - 1, 0)].position
+        case .wheelDown:
+            scroll = patch.rows[min(top + 3, lastTop)].position
+        case .wheelUp:
+            scroll = patch.rows[max(top - 3, 0)].position
         case .pageDown:
             scroll = patch.rows[min(top + viewport.height, lastTop)].position
         case .pageUp:
