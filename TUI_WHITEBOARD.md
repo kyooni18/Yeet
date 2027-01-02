@@ -256,6 +256,16 @@ intermediate character before Enter can send. Mouse hit testing flushes any
 pending paint first. Workspace file discovery and the scheduler start after
 the welcome frame.
 
+The session list stays quick however many sessions the store holds. The store
+keeps each session's listing record (title, model, updated time, message count)
+until that session's manifest changes (inode, size or modification time), reads
+only the changed sessions, in parallel, and keeps an in-memory stamp cache.
+The TUI asks whether a batch of sessions is running with one store call rather
+than one per row, so `/sessions` and the sidebar do not walk hundreds of locks
+on the key loop. A listing with several hundred sessions is a few tens of
+milliseconds at startup and around ten when warm, rather than a full re-read on
+every open.
+
 New and reopened sessions focus the composer. Sending a prompt, streaming a
 reply and completing a run leave the current focus in place, so follow-ups only
 need typing and Enter. The line under the composer shows which area takes keys.

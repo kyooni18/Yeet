@@ -174,6 +174,40 @@ struct SessionStoreTests {
         }
     }
 
+    /// A listing keeps a session's record until its manifest changes. A rename, a new turn, a deletion and a run claim
+    /// each show on the next listing, so the kept records never stand in for changed sessions.
+    @Test func listingFollowsRenamesCountsDeletesAndRunClaims() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SessionStore(configDirectory: root.appendingPathComponent("config"))
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        for id in ["first", "second"] {
+            var session = Self.session(id: id)
+            session.workspaceRoot = workspace.path
+            session.workspaceId = try SessionWorkspace.ensureId(at: workspace)
+            try await store.save(session)
+        }
+        #expect(try await store.list(workspace: workspace).map(\.id).sorted() == ["first", "second"])
+
+        try await store.rename("first", title: "Renamed")
+        var grown = try await store.load("first")
+        grown.conversation.append(.object([JSONMember("role", .string("assistant")), JSONMember("content", .string("done"))]))
+        try await store.save(grown)
+        let listed = try await store.list(workspace: workspace)
+        let first = try #require(listed.first { $0.id == "first" })
+        #expect(first.title == "Renamed")
+        #expect(first.messageCount == 2)
+
+        // A run held while the listing runs is marked, and a held session survives deletion of another.
+        let claim = try await store.claimRun("second")
+        #expect(await store.runningSessionIDs(["first", "second"]) == ["second"])
+        _ = try await store.exportSession("first", to: root.appendingPathComponent("out/first.tar"), deleteSource: true)
+        let after = try await store.list(workspace: workspace)
+        #expect(after.map(\.id) == ["second"])
+        claim.release()
+    }
+
     /// A restart marks the runs still recorded as running as interrupted, and their activity with them. A second
     /// reconcile finds nothing left to change, so it saves nothing and reports nothing.
     @Test func orphanedRunsAreInterruptedOnceAndSavedOnlyWhenChanged() async throws {

@@ -24,10 +24,14 @@ enum SessionLayout {
 
     /// Identifiers are non-empty and use only ASCII letters, digits, `-`, and `_`, so they are safe as directory names.
     static func validateId(_ id: String) throws {
-        let allowed = !id.isEmpty && id.utf8.allSatisfy { byte in
+        guard isValidIdentifier(id) else { throw SessionStoreError.invalidIdentifier }
+    }
+
+    /// Whether `id` is a session id a path can be built from: letters, digits, `-` and `_` only.
+    static func isValidIdentifier(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.allSatisfy { byte in
             (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) || byte == 45 || byte == 95
         }
-        guard allowed else { throw SessionStoreError.invalidIdentifier }
     }
 }
 

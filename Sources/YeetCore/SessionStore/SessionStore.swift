@@ -8,6 +8,9 @@ import Foundation
 public actor SessionStore {
     /// `<config>/sessions`, the directory holding one subdirectory per session plus the lock files.
     public nonisolated let directory: URL
+    /// The listing records this process has read, by session id. A record is reused while its manifest is unchanged; see
+    /// `listRecords` in the listing extension. Internal only so that extension can keep it.
+    var listRecordCache: [String: CachedRecord] = [:]
 
     public init(configDirectory: URL) {
         directory = configDirectory.appendingPathComponent("sessions", isDirectory: true)
@@ -90,7 +93,14 @@ public actor SessionStore {
 
     /// Runs `body` while holding the store lock (shared) and the session lock. Both are released when `body` returns
     /// or throws, because the lock objects live until `withExtendedLifetime` ends.
-    func withSessionLock<Output>(_ id: String, exclusive: Bool, _ body: () throws -> Output) throws -> Output {
+    nonisolated func withSessionLock<Output>(_ id: String, exclusive: Bool, _ body: () throws -> Output) throws -> Output {
+        try Self.withSessionLock(id, directory: directory, exclusive: exclusive, body)
+    }
+
+    /// The same lock around `body` for a caller that runs off the actor, such as a listing that reads sessions in parallel.
+    nonisolated static func withSessionLock<Output>(
+        _ id: String, directory: URL, exclusive: Bool, _ body: () throws -> Output
+    ) throws -> Output {
         try SessionLayout.validateId(id)
         try PrivateFiles.prepareDirectory(directory)
         let storeLock = try SessionFileLock(
@@ -122,6 +132,25 @@ public actor SessionStore {
                 try? await Task.sleep(for: .milliseconds(10))
             }
         }
+    }
+
+    /// Which of `ids` a run holds right now, in this process or another: one probe per id, without a task hop between
+    /// them, so a picker listing hundreds of sessions stays quick. `isRunInProgress` answers the same for one id.
+    public func runningSessionIDs(_ ids: [String]) -> Set<String> {
+        var running: Set<String> = []
+        for id in ids {
+            guard (try? SessionLayout.validateId(id)) != nil else { continue }
+            let url = directory.appendingPathComponent(SessionLayout.runLockFile(id))
+            do {
+                let claim = SessionRunClaim(try SessionFileLock(url, exclusive: true, waiting: false))
+                withExtendedLifetime(claim) {}
+            } catch is SessionFileLockBusy {
+                running.insert(id)
+            } catch {
+                continue
+            }
+        }
+        return running
     }
 
     /// Whether a run holds session `id`, in this process or another. The probe takes the claim and lets it go at once.

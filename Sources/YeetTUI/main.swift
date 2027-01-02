@@ -36,6 +36,7 @@ if let command = CommandLine.arguments.dropFirst().first {
     }
 }
 
+
 // The launcher runs before anything else starts a thread, so Ctrl-D can detach the TUI and leave a run going. See Detachment.
 Detachment.launch()
 
@@ -367,12 +368,21 @@ var terminalFocused = true
 /// The sessions the sidebar lists beside session `id`: the others, most recently updated first, up to four. Each says whether
 /// a run is writing it.
 @MainActor func sidebarEntries(excluding id: String) async -> [SidebarSession] {
-    var entries: [SidebarSession] = []
-    for summary in sessions.filter({ $0.id != id }).prefix(4) {
-        let running = await isSessionRunning(summary.id)
-        entries.append(SidebarSession(id: summary.id, title: summary.title, updatedAt: summary.updatedAt, running: running))
+    let listed = Array(sessions.filter({ $0.id != id }).prefix(4))
+    let running = await runningSessions(listed.map(\.id))
+    return listed.map { summary in
+        SidebarSession(id: summary.id, title: summary.title, updatedAt: summary.updatedAt,
+                       running: running.contains(summary.id))
     }
-    return entries
+}
+
+/// Which of `ids` have a run writing them now, in this process or another: probed in one batch, so a list of hundreds is
+/// one call instead of hundreds.
+@MainActor func runningSessions(_ ids: [String]) async -> Set<String> {
+    let local = Set(ids.filter { live.isLive($0) })
+    let rest = ids.filter { !local.contains($0) }
+    guard !rest.isEmpty else { return local }
+    return local.union(await store.runningSessionIDs(rest))
 }
 
 /// Whether a run writes session `id`: one of this process's runs, or one detached in another process.
@@ -474,6 +484,7 @@ func applySessionChange(_ outcome: SessionManagerDialog.Outcome) async -> String
 @MainActor func sessionPickerItems() async -> [SessionsDialog.Item] {
     guard let catalog = try? await store.listWorkspaceCatalog(current: workspace) else { return [] }
     let owners = Dictionary(uniqueKeysWithValues: catalog.workspaces.map { ($0.id, $0) })
+    let running = await runningSessions(catalog.sessionGroups.flatMap { $0.sessions.map(\.id) })
     var items: [SessionsDialog.Item] = []
     for group in catalog.sessionGroups {
         let owner = owners[group.workspaceId]
@@ -481,7 +492,7 @@ func applySessionChange(_ outcome: SessionManagerDialog.Outcome) async -> String
             items.append(SessionsDialog.Item(
                 id: summary.id, title: summary.title, model: summary.model, updatedAt: summary.updatedAt,
                 messageCount: summary.messageCount, workspaceName: owner?.displayName ?? "",
-                workspaceCurrent: owner?.isCurrent ?? false, running: await isSessionRunning(summary.id)))
+                workspaceCurrent: owner?.isCurrent ?? false, running: running.contains(summary.id)))
         }
     }
     return items
@@ -2731,7 +2742,11 @@ loop: for await input in terminal.inputs {
         // Hit testing uses the canvas and its layout for the current view state.
         let (cols, rows) = terminal.size
         if repaintNeeded || shownCanvas?.width != cols || shownCanvas?.height != rows { redraw() }
-        if await handleMouse(mouse) { redraw() }
+        if await handleMouse(mouse) {
+            // Pointer motion only moves the highlight: a run of motion events paints once, for the last position. A press,
+            // drag or release answers at once.
+            if mouse.kind == .move { requestRepaint() } else { redraw() }
+        }
     case .resize:
         pointerAt = nil
         discardMouseState()

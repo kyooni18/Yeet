@@ -96,17 +96,19 @@ extension SessionStore {
     /// The ids of the session directories in the store. A pre-version-4 session is reported as an error, see `list`.
     private func sessionIds() throws -> [String] {
         var ids: [String] = []
-        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path) {
-            let url = directory.appendingPathComponent(name)
-            if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+        let root = directory.path
+        for name in try FileManager.default.contentsOfDirectory(atPath: root) {
+            let path = root + "/" + name
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
                 guard Self.isValidId(name) else { continue }
-                if FileManager.default.fileExists(atPath: url.appendingPathComponent(SessionLayout.manifestFile).path) {
+                if FileManager.default.fileExists(atPath: path + "/" + SessionLayout.manifestFile) {
                     ids.append(name)
-                } else if FileManager.default.fileExists(atPath: url.appendingPathComponent("metadata.json").path) {
+                } else if FileManager.default.fileExists(atPath: path + "/metadata.json") {
                     throw SessionStoreError.legacyLayoutUnsupported(name)
                 }
-            } else if url.pathExtension == "json" {
-                let stem = url.deletingPathExtension().lastPathComponent
+            } else if (name as NSString).pathExtension == "json" {
+                let stem = (name as NSString).deletingPathExtension
                 guard Self.isValidId(stem) else { continue }
                 throw SessionStoreError.legacyLayoutUnsupported(stem)
             }
@@ -115,15 +117,74 @@ extension SessionStore {
     }
 
     /// Every readable session record, in directory order. Sessions whose metadata cannot be read are skipped.
+    ///
+    /// A record is kept by the identity of its manifest file (inode, size and modification time). A manifest is replaced
+    /// whole on every commit, so a listing only reads the sessions whose manifest changed since the last one, however many
+    /// sessions the store holds: opening the picker, refreshing after a run and the startup scan stay quick.
     private func listRecords() throws -> [ListRecord] {
         defer { MessageCountCache.shared.save(to: messageCountsURL) }
-        return try sessionIds().compactMap { try? readListRecord($0) }
+        let ids = try sessionIds()
+        let counts = MessageCountCache.shared
+        counts.prepare(messageCountsURL)
+        let root = directory.path
+        var records = [ListRecord?](repeating: nil, count: ids.count)
+        var missing: [(index: Int, id: String, stamp: ManifestStamp)] = []
+        for (index, id) in ids.enumerated() {
+            // Paths as strings: this loop runs for every session in the store on every listing.
+            let manifest = root + "/" + id + "/" + SessionLayout.manifestFile
+            guard let stamp = ManifestStamp(manifest) else {
+                // The manifest went away since the directory was read: the session is gone.
+                listRecordCache[id] = nil
+                continue
+            }
+            if let cached = listRecordCache[id], cached.stamp == stamp {
+                records[index] = cached.record
+                // A conversation's count is only kept for digests a listing asked about, so ask again.
+                if let digest = cached.digest { _ = counts.count(for: digest) }
+            } else {
+                missing.append((index, id, stamp))
+            }
+        }
+        // Sessions removed since the last listing leave the cache.
+        if listRecordCache.count > ids.count {
+            let present = Set(ids)
+            listRecordCache = listRecordCache.filter { present.contains($0.key) }
+        }
+        guard !missing.isEmpty else { return records.compactMap { $0 } }
+        let directory = self.directory
+        let countsURL = messageCountsURL
+        let reads = Self.readListRecords(missing.map(\.id), directory: directory, countsURL: countsURL)
+        for (offset, entry) in missing.enumerated() {
+            let read = offset < reads.count ? reads[offset] : nil
+            records[entry.index] = read?.record
+            listRecordCache[entry.id] = CachedRecord(stamp: entry.stamp, record: read?.record, digest: read?.digest)
+        }
+        return records.compactMap { $0 }
+    }
+
+    /// Reads records for `ids` at once, one thread per session: each session's files are its own, and the store lock is
+    /// shared. An unreadable record comes back nil, as `try?` did for each session.
+    private nonisolated static func readListRecords(
+        _ ids: [String], directory: URL, countsURL: URL
+    ) -> [ReadRecord?] {
+        guard !ids.isEmpty else { return [] }
+        let results = ReadResults(count: ids.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: ids.count) { index in
+            let read = try? readListRecord(ids[index], directory: directory, countsURL: countsURL)
+            lock.lock()
+            results.values[index] = read
+            lock.unlock()
+        }
+        return results.values
     }
 
     /// Reads the metadata component of one session through the same hash-verified path as `load`. Only that component is
     /// read, so a damaged conversation does not hide the session from the list. `nil` means no committed metadata.
-    private func readListRecord(_ id: String) throws -> ListRecord? {
-        try withSessionLock(id, exclusive: false) { () throws -> ListRecord? in
+    private nonisolated static func readListRecord(
+        _ id: String, directory: URL, countsURL: URL
+    ) throws -> ReadRecord? {
+        try withSessionLock(id, directory: directory, exclusive: false) { () throws -> ReadRecord? in
             let root = directory.appendingPathComponent(id, isDirectory: true)
             guard let manifestData = try Self.readIfPresent(root.appendingPathComponent(SessionLayout.manifestFile)) else {
                 return nil
@@ -132,7 +193,9 @@ extension SessionStore {
             guard let digest = manifest.digests[.metadata] else { return nil }
             let objects = root.appendingPathComponent(SessionLayout.objectsDirectory, isDirectory: true)
             let metadata = try Self.readObject(digest, named: SessionComponent.metadata.rawValue, in: objects)
-            return ListRecord(id: id, metadata: metadata, messageCount: messageCount(manifest, objects))
+            let conversation = manifest.digests[.conversation]
+            let count = messageCount(manifest, objects, countsURL: countsURL)
+            return ReadRecord(record: ListRecord(id: id, metadata: metadata, messageCount: count), digest: conversation)
         }
     }
 
@@ -142,14 +205,68 @@ extension SessionStore {
     /// A conversation object is named by the digest of its content, so a count found once for a digest holds for good. The
     /// counts are kept by digest, in memory and in a small file beside the sessions, and the list reads and parses only the
     /// conversations it has not counted before. Without that, every listing read every conversation in the store.
-    private func messageCount(_ manifest: SessionManifest, _ objects: URL) -> Int {
+    private nonisolated static func messageCount(_ manifest: SessionManifest, _ objects: URL, countsURL: URL) -> Int {
         guard let digest = manifest.digests[.conversation] else { return 0 }
-        if let known = MessageCountCache.shared.count(for: digest, file: messageCountsURL) { return known }
+        if let known = MessageCountCache.shared.count(for: digest, file: countsURL) { return known }
         guard case .array(let entries)? = try? Self.readObject(digest, named: SessionComponent.conversation.rawValue,
                                                                 in: objects)
         else { return 0 }
         MessageCountCache.shared.record(entries.count, for: digest)
         return entries.count
+    }
+
+    /// A manifest file's identity. A manifest is committed whole, so a different inode, size or modification time means
+    /// the session may have changed and its record is read again. `stat` is called directly: the Foundation attributes
+    /// call builds a dictionary and costs about fifty times as much, and a listing takes one stamp per session.
+    struct ManifestStamp: Equatable {
+        let inode: UInt64
+        let size: UInt64
+        let modifiedNanos: UInt64
+
+        init?(_ path: String) {
+            #if os(Windows)
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+                  attributes[.type] as? FileAttributeType == .typeRegular else { return nil }
+            inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+            size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
+            let seconds = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            modifiedNanos = UInt64(max(seconds, 0) * 1_000_000_000)
+            #else
+            var info = stat()
+            guard stat(path, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return nil }
+            #if canImport(Darwin)
+            let modified = info.st_mtimespec
+            #else
+            let modified = info.st_mtim
+            #endif
+            inode = UInt64(info.st_ino)
+            size = UInt64(max(info.st_size, 0))
+            modifiedNanos = modified.tv_sec >= 0
+                ? UInt64(modified.tv_sec) * 1_000_000_000 + UInt64(modified.tv_nsec) : 0
+            #endif
+        }
+    }
+
+    /// A record read for a listing, and the conversation digest its message count belongs to.
+    struct ReadRecord: Sendable {
+        let record: ListRecord?
+        let digest: String?
+    }
+
+    /// A listing record kept until its manifest changes.
+    struct CachedRecord {
+        let stamp: ManifestStamp
+        let record: ListRecord?
+        let digest: String?
+    }
+
+    /// The records the threads of one listing read, gathered under a lock.
+    private final class ReadResults: @unchecked Sendable {
+        var values: [ReadRecord?]
+
+        init(count: Int) {
+            values = Array(repeating: nil, count: count)
+        }
     }
 
     /// The file the message counts are kept in, in the config directory beside the sessions directory.
@@ -168,7 +285,7 @@ extension SessionStore {
     }
 
     private static func isValidId(_ text: String) -> Bool {
-        (try? SessionLayout.validateId(text)) != nil
+        SessionLayout.isValidIdentifier(text)
     }
 
     /// Most recently updated first. Equal times fall back to the id, so the order is stable.
@@ -203,7 +320,7 @@ extension SessionStore {
     }
 
     /// The metadata fields the listing reads. A record missing any of them is unreadable.
-    private struct ListRecord {
+    struct ListRecord: Sendable {
         let summary: SessionSummary
         let workspaceId: String?
         let workspaceRoot: String
@@ -241,9 +358,15 @@ final class MessageCountCache: @unchecked Sendable {
     /// were since rewritten fall away.
     private var touched: Set<String> = []
 
-    func count(for digest: String, file: URL) -> Int? {
+    /// Loads the counts kept at `file`, once per process. A listing reads its sessions after one call of this, instead of
+    /// hashing the file's URL for every session.
+    func prepare(_ file: URL) {
         lock.lock()
         defer { lock.unlock() }
+        loadLocked(file)
+    }
+
+    private func loadLocked(_ file: URL) {
         if !loaded.contains(file) {
             loaded.insert(file)
             if let data = try? Data(contentsOf: file),
@@ -251,6 +374,19 @@ final class MessageCountCache: @unchecked Sendable {
                 counts.merge(stored) { current, _ in current }
             }
         }
+    }
+
+    func count(for digest: String) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        touched.insert(digest)
+        return counts[digest]
+    }
+
+    func count(for digest: String, file: URL) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        loadLocked(file)
         touched.insert(digest)
         return counts[digest]
     }
